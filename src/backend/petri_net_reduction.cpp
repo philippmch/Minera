@@ -8,7 +8,6 @@
 #include <limits>
 #include <optional>
 #include <set>
-#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -24,6 +23,9 @@ struct WorkingTransition {
   std::vector<std::size_t> reset_inputs;
   std::vector<std::size_t> inhibitor_inputs;
   std::vector<std::size_t> original_indices;
+  // Taken out by a rule. The transition keeps its position, so the index of
+  // the places' transitions stays right (Round MQ).
+  bool removed = false;
 };
 
 struct WorkingNet {
@@ -57,6 +59,7 @@ std::set<std::size_t> extended_consumers(const WorkingNet& net,
   for (std::size_t transition = 0; transition < net.transitions.size();
        ++transition) {
     const auto& candidate = net.transitions[transition];
+    if (candidate.removed) continue;
     const auto& arcs = reset ? candidate.reset_inputs
                              : candidate.inhibitor_inputs;
     if (contains(arcs, place)) result.insert(transition);
@@ -69,7 +72,8 @@ std::vector<std::size_t> ordinary_producers(const WorkingNet& net,
   std::vector<std::size_t> result;
   for (std::size_t transition = 0; transition < net.transitions.size();
        ++transition) {
-    if (contains(net.transitions[transition].outputs, place))
+    if (!net.transitions[transition].removed &&
+        contains(net.transitions[transition].outputs, place))
       result.push_back(transition);
   }
   return result;
@@ -80,72 +84,75 @@ std::vector<std::size_t> ordinary_consumers(const WorkingNet& net,
   std::vector<std::size_t> result;
   for (std::size_t transition = 0; transition < net.transitions.size();
        ++transition) {
-    if (contains(net.transitions[transition].inputs, place))
+    if (!net.transitions[transition].removed &&
+        contains(net.transitions[transition].inputs, place))
       result.push_back(transition);
   }
   return result;
 }
 
-// Round MI: each rule below takes the first place or transition it applies
-// to and returns, and the loop in reduce_petri_net calls it again; looking
-// up a place's producers and consumers by scanning every transition made
-// each call cost places x transitions, and the heuristics net of a log of
-// 400 steps (thousands of places and silent transitions) was reduced for
-// minutes. A call now indexes the net once: per place, the transitions with
-// an ordinary arc out to it (ordinary_producers) and in from it
-// (ordinary_consumers), each once and in transition order, and whether a
-// reset or inhibitor arc names it (mentions_extended_place). The rules read
-// the index while they look and change the net only once they apply, right
-// before they return.
-struct PlaceIndex {
-  // The transitions of each place in one array, place after place.
-  struct Lists {
-    std::vector<std::size_t> begin;
-    std::vector<std::size_t> transitions;
-    [[nodiscard]] std::span<const std::size_t> operator[](std::size_t place) const {
-      return {transitions.data() + begin[place], begin[place + 1] - begin[place]};
-    }
-  };
-  Lists producers;
-  Lists consumers;
+// Each rule below takes the first place or transition it applies to and
+// returns, and the loop in reduce_petri_net calls it again. The index holds,
+// per place, the transitions with an ordinary arc out to it
+// (ordinary_producers) and in from it (ordinary_consumers), each once and in
+// transition order, and whether a reset or inhibitor arc names it. Round MI
+// built it once per call; the heuristics net of a log of 400 steps takes
+// thousands of calls, so since round MQ one index follows the net: a rule
+// unlinks the transitions it is about to change and links them again after.
+class PlaceIndex {
+ public:
+  std::vector<std::vector<std::size_t>> producers;
+  std::vector<std::vector<std::size_t>> consumers;
   std::vector<char> extended;
 
-  explicit PlaceIndex(const WorkingNet& net)
-      : producers(lists(net, &WorkingTransition::outputs)),
-        consumers(lists(net, &WorkingTransition::inputs)),
-        extended(net.place_count, 0) {
-    for (const auto& transition : net.transitions) {
-      for (const auto place : transition.reset_inputs)
+  explicit PlaceIndex(const WorkingNet& net) { rebuild(net); }
+
+  void rebuild(const WorkingNet& net) {
+    producers.assign(net.place_count, {});
+    consumers.assign(net.place_count, {});
+    extended.assign(net.place_count, 0);
+    for (std::size_t transition = 0; transition < net.transitions.size(); ++transition) {
+      const auto& candidate = net.transitions[transition];
+      if (candidate.removed) continue;
+      link(net, transition);
+      for (const auto place : candidate.reset_inputs)
         if (place < net.place_count) extended[place] = 1;
-      for (const auto place : transition.inhibitor_inputs)
+      for (const auto place : candidate.inhibitor_inputs)
         if (place < net.place_count) extended[place] = 1;
     }
   }
 
+  // Takes the transition's ordinary arcs out of the lists.
+  void unlink(const WorkingNet& net, std::size_t transition) {
+    for (const auto place : net.transitions[transition].outputs) take(producers, place, transition);
+    for (const auto place : net.transitions[transition].inputs) take(consumers, place, transition);
+  }
+
+  void link(const WorkingNet& net, std::size_t transition) {
+    for (const auto place : net.transitions[transition].outputs) put(producers, place, transition);
+    for (const auto place : net.transitions[transition].inputs) put(consumers, place, transition);
+  }
+
+  // Removes a transition whose reset and inhibitor arcs, if it has any, are
+  // also those of another transition.
+  void remove(WorkingNet& net, std::size_t transition) {
+    unlink(net, transition);
+    net.transitions[transition].removed = true;
+  }
+
  private:
-  static Lists lists(const WorkingNet& net, std::vector<std::size_t> WorkingTransition::*arcs) {
-    constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
-    Lists result;
-    result.begin.assign(net.place_count + 1, 0);
-    // The transition last counted for each place: repeated arcs count once.
-    std::vector<std::size_t> last(net.place_count, kNone);
-    for (std::size_t transition = 0; transition < net.transitions.size(); ++transition)
-      for (const auto place : net.transitions[transition].*arcs)
-        if (place < net.place_count && last[place] != transition) {
-          last[place] = transition;
-          ++result.begin[place + 1];
-        }
-    for (std::size_t place = 0; place < net.place_count; ++place) result.begin[place + 1] += result.begin[place];
-    result.transitions.resize(result.begin.back());
-    std::vector<std::size_t> next(result.begin.begin(), result.begin.end() - 1);
-    std::fill(last.begin(), last.end(), kNone);
-    for (std::size_t transition = 0; transition < net.transitions.size(); ++transition)
-      for (const auto place : net.transitions[transition].*arcs)
-        if (place < net.place_count && last[place] != transition) {
-          last[place] = transition;
-          result.transitions[next[place]++] = transition;
-        }
-    return result;
+  using Lists = std::vector<std::vector<std::size_t>>;
+  static void take(Lists& lists, std::size_t place, std::size_t transition) {
+    if (place >= lists.size()) return;
+    auto& list = lists[place];
+    const auto found = std::lower_bound(list.begin(), list.end(), transition);
+    if (found != list.end() && *found == transition) list.erase(found);
+  }
+  static void put(Lists& lists, std::size_t place, std::size_t transition) {
+    if (place >= lists.size()) return;
+    auto& list = lists[place];
+    const auto found = std::lower_bound(list.begin(), list.end(), transition);
+    if (found == list.end() || *found != transition) list.insert(found, transition);
   }
 };
 
@@ -198,12 +205,12 @@ bool is_protected_place(std::size_t place, const WorkingNet& net,
   return false;
 }
 
-bool reduce_single_entry(WorkingNet& net, std::vector<bool>& place_alive,
-                         const PetriNetReductionOptions& options) {
-  const PlaceIndex index(net);
+bool reduce_single_entry(WorkingNet& net, PlaceIndex& index,
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
   for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
     const auto& transition = net.transitions[silent];
-    if (transition.activity.has_value() || transition.inputs.empty() ||
+    if (transition.removed || transition.activity.has_value() ||
+        transition.inputs.empty() ||
         has_extended_arcs(transition))
       continue;
 
@@ -230,19 +237,19 @@ bool reduce_single_entry(WorkingNet& net, std::vector<bool>& place_alive,
     // this means the replacement targets cannot carry reset/inhibitor guards.
     if (std::any_of(targets.begin(), targets.end(), [&](std::size_t place) {
           return contains(net.transitions[producer].outputs, place) ||
-                 !extended_consumers(net, place, true).empty() ||
-                 !extended_consumers(net, place, false).empty();
+                 index.extended[place];
         }))
       continue;
 
     // The entry place is only consumed by the silent transition under these
     // conditions. Remove it from its producer and splice in the silent
     // transition's former output arcs, preserving every duplicate arc.
+    index.remove(net, silent);
+    index.unlink(net, producer);
     erase_place(net.transitions[producer].outputs, entry);
     for (const auto target : targets)
       net.transitions[producer].outputs.push_back(target);
-    net.transitions.erase(net.transitions.begin() +
-                          static_cast<std::ptrdiff_t>(silent));
+    index.link(net, producer);
     place_alive[entry] = false;
     return true;
   }
@@ -253,16 +260,14 @@ bool reduce_single_entry(WorkingNet& net, std::vector<bool>& place_alive,
 // input is a private place produced by one transition.  This is kept as a
 // separate pass because the reference rule also compares reset/inhibitor
 // post-sets of the private place and of every replacement target.
-bool reduce_series_transition(WorkingNet& net,
-                              std::vector<bool>& place_alive,
-                              const PetriNetReductionOptions& options) {
-  const PlaceIndex index(net);
+bool reduce_series_transition(WorkingNet& net, PlaceIndex& index,
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
   for (std::size_t place = 0; place < net.place_count; ++place) {
     if (!place_alive[place] || is_protected_place(place, net, options) ||
         index.extended[place])
       continue;
-    const auto producers = index.producers[place];
-    const auto consumers = index.consumers[place];
+    const auto& producers = index.producers[place];
+    const auto& consumers = index.consumers[place];
     if (producers.size() != 1 || consumers.size() != 1 ||
         producers.front() == consumers.front())
       continue;
@@ -294,37 +299,42 @@ bool reduce_series_transition(WorkingNet& net,
                           std::inserter(intersection, intersection.begin()));
     if (!intersection.empty()) continue;
 
-    const auto reset_on_place = extended_consumers(net, place, true);
-    const auto inhibitor_on_place = extended_consumers(net, place, false);
+    const auto consumers_of = [&](std::size_t of, bool reset) {
+      return index.extended[of] ? extended_consumers(net, of, reset)
+                                : std::set<std::size_t>{};
+    };
+    const auto reset_on_place = consumers_of(place, true);
+    const auto inhibitor_on_place = consumers_of(place, false);
     std::set<std::size_t> reset_on_targets;
     std::set<std::size_t> inhibitor_on_targets;
     for (const auto target : targets) {
-      const auto reset = extended_consumers(net, target, true);
+      const auto reset = consumers_of(target, true);
       reset_on_targets.insert(reset.begin(), reset.end());
-      const auto inhibitor = extended_consumers(net, target, false);
+      const auto inhibitor = consumers_of(target, false);
       inhibitor_on_targets.insert(inhibitor.begin(), inhibitor.end());
     }
     if (reset_on_place != reset_on_targets ||
         inhibitor_on_place != inhibitor_on_targets)
       continue;
 
+    index.remove(net, silent);
+    index.unlink(net, producer);
     erase_place(net.transitions[producer].outputs, place);
     net.transitions[producer].outputs.insert(
         net.transitions[producer].outputs.end(), targets.begin(), targets.end());
-    net.transitions.erase(net.transitions.begin() +
-                          static_cast<std::ptrdiff_t>(silent));
+    index.link(net, producer);
     place_alive[place] = false;
     return true;
   }
   return false;
 }
 
-bool reduce_single_exit(WorkingNet& net, std::vector<bool>& place_alive,
-                        const PetriNetReductionOptions& options) {
-  const PlaceIndex index(net);
+bool reduce_single_exit(WorkingNet& net, PlaceIndex& index,
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
   for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
     const auto& transition = net.transitions[silent];
-    if (transition.activity.has_value() || transition.outputs.empty() ||
+    if (transition.removed || transition.activity.has_value() ||
+        transition.outputs.empty() ||
         has_extended_arcs(transition))
       continue;
 
@@ -348,11 +358,12 @@ bool reduce_single_exit(WorkingNet& net, std::vector<bool>& place_alive,
     // The exit place is only produced by the silent transition under these
     // conditions. Splice all of the silent transition's former input arcs
     // into its sole consumer without collapsing multiplicity.
+    index.remove(net, silent);
+    index.unlink(net, consumer);
     erase_place(net.transitions[consumer].inputs, exit);
     for (const auto source : sources)
       net.transitions[consumer].inputs.push_back(source);
-    net.transitions.erase(net.transitions.begin() +
-                          static_cast<std::ptrdiff_t>(silent));
+    index.link(net, consumer);
     place_alive[exit] = false;
     return true;
   }
@@ -364,12 +375,12 @@ bool reduce_single_exit(WorkingNet& net, std::vector<bool>& place_alive,
 // input.  We deliberately reject any extended arc mentioning the removed
 // place, because there is no equivalent place-level rewrite for a reset or
 // inhibitor guard in this compact representation.
-bool reduce_series_place(WorkingNet& net, std::vector<bool>& place_alive,
-                         const PetriNetReductionOptions& options) {
-  const PlaceIndex index(net);
+bool reduce_series_place(WorkingNet& net, PlaceIndex& index,
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
   for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
     const auto& transition = net.transitions[silent];
-    if (transition.activity.has_value() || has_extended_arcs(transition) ||
+    if (transition.removed || transition.activity.has_value() ||
+        has_extended_arcs(transition) ||
         transition.inputs.size() != 1 || transition.outputs.size() != 1)
       continue;
     const auto input = transition.inputs.front();
@@ -380,10 +391,10 @@ bool reduce_series_place(WorkingNet& net, std::vector<bool>& place_alive,
         index.extended[input])
       continue;
 
-    const auto consumers = index.consumers[input];
+    const auto& consumers = index.consumers[input];
     if (consumers.size() != 1 || consumers.front() != silent) continue;
-    const auto producers = index.producers[input];
-    const auto output_producers = index.producers[output];
+    const auto& producers = index.producers[input];
+    const auto& output_producers = index.producers[output];
     if (options.preserve_join_bridges && producers.size() > 1 &&
         std::any_of(output_producers.begin(), output_producers.end(),
                     [&](std::size_t producer) { return producer != silent; }))
@@ -399,15 +410,17 @@ bool reduce_series_place(WorkingNet& net, std::vector<bool>& place_alive,
     if (shared_producer) continue;
 
     // Preserve ordinary arc multiplicity when rewiring every producer.
-    for (const auto producer : producers) {
+    const auto rewired = producers;
+    index.remove(net, silent);
+    for (const auto producer : rewired) {
       auto& outputs = net.transitions[producer].outputs;
       const auto count = static_cast<std::size_t>(
           std::count(outputs.begin(), outputs.end(), input));
+      index.unlink(net, producer);
       erase_place(outputs, input);
       for (std::size_t i = 0; i < count; ++i) outputs.push_back(output);
+      index.link(net, producer);
     }
-    net.transitions.erase(net.transitions.begin() +
-                          static_cast<std::ptrdiff_t>(silent));
     place_alive[input] = false;
     return true;
   }
@@ -426,6 +439,7 @@ std::size_t arc_multiplicity(const std::vector<std::size_t>& values,
 bool same_place_signature(const WorkingNet& net, std::size_t first,
                           std::size_t second) {
   for (const auto& transition : net.transitions) {
+    if (transition.removed) continue;
     if (arc_multiplicity(transition.inputs, first) !=
             arc_multiplicity(transition.inputs, second) ||
         arc_multiplicity(transition.outputs, first) !=
@@ -489,10 +503,8 @@ bool reduce_parallel_places(WorkingNet& net, std::vector<bool>& place_alive,
 // several targets. The target places must carry the same extended post-set,
 // and a direct producer-to-target arc is rejected to avoid introducing a
 // duplicate route.
-bool apply_abstraction_rule(WorkingNet& net,
-                            std::vector<bool>& place_alive,
-                            const PetriNetReductionOptions& options) {
-  const PlaceIndex index(net);
+bool apply_abstraction_rule(WorkingNet& net, PlaceIndex& index,
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
   for (std::size_t private_place = 0; private_place < net.place_count;
        ++private_place) {
     if (!place_alive[private_place] || private_place == net.source ||
@@ -500,7 +512,7 @@ bool apply_abstraction_rule(WorkingNet& net,
         is_protected_place(private_place, net, options))
       continue;
 
-    const auto consumers = index.consumers[private_place];
+    const auto& consumers = index.consumers[private_place];
     if (consumers.size() != 1) continue;
     const auto silent = consumers.front();
     const auto& bridge = net.transitions[silent];
@@ -519,7 +531,7 @@ bool apply_abstraction_rule(WorkingNet& net,
         }))
       continue;
 
-    const auto producers = index.producers[private_place];
+    const auto& producers = index.producers[private_place];
     if (producers.empty()) continue;
     std::set<std::size_t> unique_producers(producers.begin(), producers.end());
     if (unique_producers.size() != producers.size()) continue;
@@ -529,12 +541,16 @@ bool apply_abstraction_rule(WorkingNet& net,
         }))
       continue;
 
-    const auto reset_post = extended_consumers(net, private_place, true);
-    const auto inhibitor_post = extended_consumers(net, private_place, false);
+    const auto consumers_of = [&](std::size_t of, bool reset) {
+      return index.extended[of] ? extended_consumers(net, of, reset)
+                                : std::set<std::size_t>{};
+    };
+    const auto reset_post = consumers_of(private_place, true);
+    const auto inhibitor_post = consumers_of(private_place, false);
     bool valid_targets = true;
     for (const auto target : targets) {
-      if (extended_consumers(net, target, true) != reset_post ||
-          extended_consumers(net, target, false) != inhibitor_post)
+      if (consumers_of(target, true) != reset_post ||
+          consumers_of(target, false) != inhibitor_post)
         valid_targets = false;
     }
     if (!valid_targets) continue;
@@ -548,13 +564,15 @@ bool apply_abstraction_rule(WorkingNet& net,
     }
     if (direct_route) continue;
 
-    for (const auto producer : producers) {
+    const auto rewired = producers;
+    index.remove(net, silent);
+    for (const auto producer : rewired) {
       auto& outputs = net.transitions[producer].outputs;
+      index.unlink(net, producer);
       erase_place(outputs, private_place);
       outputs.insert(outputs.end(), targets.begin(), targets.end());
+      index.link(net, producer);
     }
-    net.transitions.erase(net.transitions.begin() +
-                          static_cast<std::ptrdiff_t>(silent));
     place_alive[private_place] = false;
     return true;
   }
@@ -564,7 +582,7 @@ bool apply_abstraction_rule(WorkingNet& net,
 // Fusion of parallel transitions is restricted to silent transitions with
 // exactly equal ordinary and extended arc multisets.  Removing one duplicate
 // cannot change enabledness or marking effects.
-bool reduce_parallel_transitions(WorkingNet& net) {
+bool reduce_parallel_transitions(WorkingNet& net, PlaceIndex& places) {
   // Round MI: pairs compared by sorting both sides' arcs, for every pair of
   // silent transitions on every call. Equal sorted arcs are an equivalence,
   // so the first pair in (first, second) order is the first silent
@@ -577,7 +595,7 @@ bool reduce_parallel_transitions(WorkingNet& net) {
   std::map<std::array<Arcs, 4>, std::vector<std::size_t>> classes;
   for (std::size_t index = 0; index < net.transitions.size(); ++index) {
     const auto& transition = net.transitions[index];
-    if (transition.activity.has_value()) continue;
+    if (transition.removed || transition.activity.has_value()) continue;
     classes[{sorted(transition.inputs), sorted(transition.outputs),
              sorted(transition.reset_inputs), sorted(transition.inhibitor_inputs)}]
         .push_back(index);
@@ -596,27 +614,25 @@ bool reduce_parallel_transitions(WorkingNet& net) {
   auto& origins = net.transitions[first].original_indices;
   origins.insert(origins.end(), rhs.original_indices.begin(),
                  rhs.original_indices.end());
-  net.transitions.erase(net.transitions.begin() +
-                        static_cast<std::ptrdiff_t>(second));
+  places.remove(net, second);
   return true;
 }
 
 // A silent ordinary self-loop has no observable effect when the place has a
 // different ordinary producer.  The extended-arc check ensures that removing
 // it cannot discard a reset/inhibitor side effect.
-bool eliminate_self_loop(WorkingNet& net) {
-  const PlaceIndex index(net);
+bool eliminate_self_loop(WorkingNet& net, PlaceIndex& index) {
   for (std::size_t transition = 0; transition < net.transitions.size();
        ++transition) {
     const auto& candidate = net.transitions[transition];
-    if (candidate.activity.has_value() || has_extended_arcs(candidate) ||
+    if (candidate.removed || candidate.activity.has_value() ||
+        has_extended_arcs(candidate) ||
         candidate.inputs.size() != 1 || candidate.outputs.size() != 1 ||
         candidate.inputs.front() != candidate.outputs.front())
       continue;
     const auto place = candidate.inputs.front();
     if (place >= net.place_count || index.producers[place].size() < 2) continue;
-    net.transitions.erase(net.transitions.begin() +
-                          static_cast<std::ptrdiff_t>(transition));
+    index.remove(net, transition);
     return true;
   }
   return false;
@@ -626,6 +642,7 @@ bool eliminate_self_loop(WorkingNet& net) {
 // the inhibitor already requires an empty place, so the reset has no effect.
 bool remove_redundant_resets(WorkingNet& net) {
   for (auto& transition : net.transitions) {
+    if (transition.removed) continue;
     const auto before = transition.reset_inputs.size();
     transition.reset_inputs.erase(
         std::remove_if(transition.reset_inputs.begin(),
@@ -740,6 +757,7 @@ PetriNetReductionResult reduce_petri_net(
   std::vector<std::size_t> place_alias(working.place_count, 0);
   for (std::size_t place = 0; place < working.place_count; ++place)
     place_alias[place] = place;
+  PlaceIndex index(working);
   bool changed = false;
   for (;;) {
     bool pass_changed = false;
@@ -747,44 +765,46 @@ PetriNetReductionResult reduce_petri_net(
       changed = true;
       pass_changed = true;
     }
-    while (reduce_series_transition(working, place_alive, options)) {
+    while (reduce_series_transition(working, index, place_alive, options)) {
       changed = true;
       pass_changed = true;
     }
-    while (reduce_single_entry(working, place_alive, options)) {
+    while (reduce_single_entry(working, index, place_alive, options)) {
       changed = true;
       pass_changed = true;
     }
-    while (reduce_single_exit(working, place_alive, options)) {
+    while (reduce_single_exit(working, index, place_alive, options)) {
       changed = true;
       pass_changed = true;
     }
-    while (reduce_series_place(working, place_alive, options)) {
+    while (reduce_series_place(working, index, place_alive, options)) {
       changed = true;
       pass_changed = true;
     }
     if (options.enable_parallel_place_fusion) {
       while (reduce_parallel_places(working, place_alive, place_alias,
                                     options)) {
+        index.rebuild(working);
         changed = true;
         pass_changed = true;
       }
     }
     if (options.enable_abstraction) {
-      while (apply_abstraction_rule(working, place_alive, options)) {
+      while (apply_abstraction_rule(working, index, place_alive, options)) {
         changed = true;
         pass_changed = true;
       }
     }
-    while (reduce_parallel_transitions(working)) {
+    while (reduce_parallel_transitions(working, index)) {
       changed = true;
       pass_changed = true;
     }
-    while (eliminate_self_loop(working)) {
+    while (eliminate_self_loop(working, index)) {
       changed = true;
       pass_changed = true;
     }
     while (eliminate_self_loop_place(working, place_alive, options)) {
+      index.rebuild(working);
       changed = true;
       pass_changed = true;
     }
@@ -818,6 +838,7 @@ PetriNetReductionResult reduce_petri_net(
   reduced.set_source(result.old_to_new_place[working.source]);
   reduced.set_sink(result.old_to_new_place[working.sink]);
   for (const auto& transition : working.transitions) {
+    if (transition.removed) continue;
     std::vector<std::size_t> inputs;
     inputs.reserve(transition.inputs.size());
     for (const auto place : transition.inputs) {

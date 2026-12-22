@@ -24,6 +24,11 @@
 // Inductive less-memory alignment, every case fitting); the other five still
 // stop, at a trace's search instead of the preflight, so their counters
 // changed.
+//
+// Round MQ re-pinned four state-equation alignments (Inductive and POWL models
+// of many60 and random7): the program that plans a run of the model now prices
+// the cheapest one, so they stop at their first trace's search instead of the
+// preflight. All four are "alignment search exhausted" as before.
 #include "minera/alpha_miner.hpp"
 #include "minera/conformance.hpp"
 #include "minera/declare.hpp"

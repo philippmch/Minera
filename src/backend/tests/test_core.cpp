@@ -3510,7 +3510,8 @@ void final_marking_reachability_keeps_exhausted_apart() {
   // (source → τ → source + sink, sink → τ, a: source + sink → sink) keeps the
   // marking equation feasible everywhere, so the pruned A* starves on its
   // equal-f ties; the reachability search then falls back to breadth-first
-  // and finds τ, a. The alignment preflight keeps its A* outcome.
+  // and finds τ, a. The alignment preflight kept its A* outcome until round
+  // MQ, which puts the marking equation's cheapest firings in order: τ, a.
   minera::PetriNet drained;
   {
     const auto source = drained.add_place(), sink = drained.add_place();
@@ -3527,7 +3528,8 @@ void final_marking_reachability_keeps_exhausted_apart() {
   assert(minera::final_marking_reachability(drained, {1, 0}, {0, 1}) ==
          FinalMarkingReachability::kReachable);
   const auto drained_alignment = minera::check_alignment(log_from_variants({{"a"}}), drained);
-  assert(!drained_alignment.computed && drained_alignment.exhausted);
+  assert(drained_alignment.computed && !drained_alignment.exhausted);
+  assert(drained_alignment.total_cost == 0 && drained_alignment.fitting_traces == 1);
   // The JSON says "not decided" rather than only "unsound".
   minera::ModelConformance model;
   minera::set_model_soundness(model, FinalMarkingReachability::kExhausted);

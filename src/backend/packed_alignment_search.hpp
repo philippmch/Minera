@@ -76,7 +76,7 @@ class PackedAlignmentSearch {
   [[nodiscard]] std::optional<Outcome> align(
       const std::vector<std::optional<std::size_t>>& trace, const Limits& limits) const;
 
-  static constexpr std::size_t kMaxPlaces = 512;
+  static constexpr std::size_t kMaxPlaces = 4096;
 
  private:
   class Workspace;
@@ -89,6 +89,7 @@ class PackedAlignmentSearch {
   [[nodiscard]] std::vector<char> helpful_silents(std::vector<char> targets) const;
 
   bool usable_ = false;
+  bool large_ = false;  // see kLargeNetCells
   std::size_t places_ = 0;
   std::size_t activities_ = 0;
   std::size_t words_ = 0;

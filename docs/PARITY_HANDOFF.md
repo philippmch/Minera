@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MP (2026-11-05 to 2026-12-22, cloud container)
+## Review-fix loop, rounds T–MQ (2026-11-05 to 2026-12-22, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,73 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round MQ, the sixty-third usability round: logs of hundreds of different steps
+open in another half of the time, and their big models can be checked
+(OCEL/performance line, beside LM-C94 to LM-C97). MP's CI run 51139090068 was green on
+Linux and Windows and failed on macOS in its own test: two random draws were
+arguments of one call, which clang evaluates in the other order (fixed ahead of
+this round in aaaa4ff).
+
+Measured on MP's permit log (`wide.csv`: 1,200 cases, 400 different steps; its
+Alpha net has 17,912 places, its heuristics net 5,944 and 9,142 transitions) and
+two of MO's logs of long cases:
+
+| log | open | peak memory |
+|---|---|---|
+| 1,200 cases, 400 steps | 13.7 -> 8 s | 2.7 -> 1.5 GB |
+| 8 cases of 255 events, 300 steps | 9.7 -> 3.6 s | 1.3 -> 0.3 GB |
+| 5 cases of 450 events, 500 steps | 14.0 -> 6 s | 1.3 -> 0.4 GB |
+
+- On such a net a few dozen of the places hold tokens, and every loop looked at
+  all of them. Token replay, its precision walk and the search for what a
+  marking enables now visit the marked places and the final ones; the walk
+  keeps its markings as their few counts, and no tallies per place, which it
+  never read (`conformance.cpp`: `Counts::by_place`, `each_counted_place`,
+  `PrefixMarkingPool`, `ForwardEnabledPlan`).
+- The searches for a run of the model and the net footprints keep markings as
+  cells or as runs of words (`SparseMarkingTable`, `packed_footprint::Table`).
+  Their limits still count whole rows, so each search stops where it stopped.
+- A POWL model's net and its names are folded along lists of each place's arcs
+  (`PlaceArcs` in `powl_conversion.cpp`; cubic before), and the rules of
+  `reduce_petri_net` share one index of the places' transitions that follows
+  the net, where every application built it anew.
+- "Check this model" said "Alignments unavailable" for the Inductive and POWL
+  models of these logs, which are sound by construction: the searches for a
+  first run of the model gave up. One linear program now gives the cheapest
+  run where its firings can be put in order (`planned_model_run`); it is tried
+  first on a net of over 200,000 places times transitions and after the search
+  on a smaller one. The 8 cases of 255 events are aligned in 5 s (Inductive)
+  and 10 s (POWL). A soundness check that ended "not decided" can now say
+  "sound"; no other verdict changes.
+- The packed alignment search takes nets of up to 4,096 places (512 before) and
+  bounds what one search on a large net may hold (256 MB; four of them had
+  taken 8 GB). When the twelve most frequent paths have all stopped at their
+  bound for ten seconds and none is aligned, the rest are set aside: on the
+  permit log's Inductive model nothing can be aligned within the bounds, and
+  the page says so after 11 s instead of a minute.
+
+Same answers: 2,000 random nets and POWL models (weights, reset and inhibitor
+arcs, markings of hundreds of tokens, a tenth of them with over 1,000 places)
+through reduction, names, replay, precision, footprints, reachability and
+alignments against the earlier code (`fq.cpp` in the harness); the whole
+answers of the three logs, receipt, Sepsis, BPIC 2012 (two), 2017, 2019 and the
+travel permits; the alignments of Sepsis and the travel permits. Four pins of
+`mining_fast_path_pins.inc` are new: those alignments still end "exhausted", at
+their first trace instead of before it.
+
+Checks: `minera_review_mq_tests` (the earlier code's results on random nets and
+models, the large models' alignments, the packed search past 512 places). Full
+build; ctest 877/877; the fixture replay (2,673 unchanged). The frontend is
+unchanged.
+
+Next round (MR): the precision of an alignment on a model of 300 steps takes
+most of those 5 to 10 s (`enabled_activities_uncached` searches the silent
+moves on whole markings, one after the other; the replay's flat search beside
+it shows how). The permit log's deviating cases cannot be aligned with its
+Inductive model within the bounds, and its heuristics net is too large to be
+planned. MP's and MO's other leads stand; a look at the XES the backend wrote
+(118 MB of it 2.7 s, spread thin over four threads) found nothing cheap.
 
 Round MP, the sixty-second usability round: logs of hundreds of different steps
 open in half the time with a third of the answer (OCEL/performance line, beside

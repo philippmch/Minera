@@ -23,6 +23,13 @@ constexpr unsigned kMostTokens = 15;
 constexpr std::size_t kMarkingGraphBytes = std::size_t{256} << 20;
 // The table of one search's costs; past it the caller's own search answers.
 constexpr std::size_t kRowBytes = std::size_t{512} << 20;
+// Round MQ: on a net of more places times transitions than this (some
+// hundred steps, wide open) every marking takes a quarter of a kilobyte and
+// leads to a hundred others: four searches within their bounds on states
+// held 8 GB. A search on such a net stops as at its bound once what it met
+// takes this much. Smaller nets keep their bounds.
+constexpr std::size_t kLargeNetCells = 200'000;
+constexpr std::size_t kLargeNetSearchBytes = std::size_t{256} << 20;
 // The guided search solves the marking equation at its first states and then
 // now and then, and keeps the weights that raised a bound.
 constexpr std::size_t kStatesPerEquation = 200;
@@ -132,6 +139,7 @@ class PackedAlignmentSearch::Workspace {
     first_arc_.clear();
     arc_count_.clear();
     rows_.clear();
+    met_in_.clear();
     slots_.assign(1024, kNone);
     initial_ = intern(s_.initial_.data());
     final_ = intern(s_.final_.data());
@@ -220,14 +228,40 @@ class PackedAlignmentSearch::Workspace {
   // marking it meets a row of the cheapest cost by position ---
 
   void begin_search(std::size_t length) {
+    if (s_.large_ && marking_bytes() > kMarkingGraphBytes) forget_markings();
     if (++search_number_ == 0) {
       std::fill(rows_.begin(), rows_.end(), Row{});
+      std::fill(met_in_.begin(), met_in_.end(), 0u);
       search_number_ = 1;
     }
     width_ = length + 1;
     rows_used_ = 0;
     closed_ = 0;
     records_.clear();
+    met_ = 0;
+    met_arcs_ = 0;
+  }
+
+  // Counts a marking's successors as met by this search, on a large net. The
+  // count does not depend on what earlier traces left in the graph.
+  void meet(std::size_t first, std::size_t end) {
+    if (!s_.large_) return;
+    met_arcs_ += end - first;
+    if (met_in_.size() < rows_.size()) met_in_.resize(rows_.size(), 0);
+    for (std::size_t a = first; a < end; ++a) {
+      std::uint32_t& last = met_in_[arcs_[a].marking];
+      if (last == search_number_) continue;
+      last = search_number_;
+      ++met_;
+    }
+  }
+
+  // Whether what this search met on a large net takes all it may, with
+  // `row_bytes` for each marking's row.
+  bool spent(std::size_t row_bytes) const {
+    return s_.large_ && met_ * (s_.words_ * sizeof(std::uint64_t) + 40) + met_arcs_ * sizeof(Arc) +
+                                rows_used_ * row_bytes + records_.size() * sizeof(Record) >
+                            kLargeNetSearchBytes;
   }
 
   template <typename Cost>
@@ -289,7 +323,7 @@ class PackedAlignmentSearch::Workspace {
     ++closed_;
     open.push({0, 0, 0});
     std::size_t walked = 0, arcs = 0;
-    while (!open.empty() && walked < limit) {
+    while (!open.empty() && walked < limit && !spent(width_)) {
       const Entry entry = open.top();
       open.pop();
       ++walked;
@@ -307,6 +341,7 @@ class PackedAlignmentSearch::Workspace {
       if (overflow_) return std::nullopt;
       const std::vector<char>* helps = guided ? &helpful(trace, position) : nullptr;
       const std::size_t first = first_arc_[marking], end = first + arc_count_[marking];
+      meet(first, end);
       for (std::size_t a = first; a < end; ++a) {
         const Arc arc = arcs_[a];
         const auto& transition = s_.transitions_[arc.transition];
@@ -368,7 +403,7 @@ class PackedAlignmentSearch::Workspace {
       (step_cost == 0 ? now_ : later_).push_back(static_cast<std::uint32_t>(records_.size() - 1));
       ++queued;
     };
-    while (expanded < states && records_.size() < limits.records) {
+    while (expanded < states && records_.size() < limits.records && !spent(width_ * sizeof(Cost))) {
       if (head == now_.size()) {
         if (later_.empty()) break;
         now_.swap(later_);
@@ -391,6 +426,7 @@ class PackedAlignmentSearch::Workspace {
       expand(node.marking);
       if (overflow_) return std::nullopt;
       const std::size_t first = first_arc_[node.marking], end = first + arc_count_[node.marking];
+      meet(first, end);
       for (std::size_t a = first; a < end; ++a) {
         const Arc arc = arcs_[a];
         const auto& transition = s_.transitions_[arc.transition];
@@ -581,7 +617,8 @@ class PackedAlignmentSearch::Workspace {
                  static_cast<std::uint32_t>(records_.size() - 1)});
     };
     push(kNone, initial_, 0, 0, StepKind::kModel, 0);
-    while (!open.empty() && !overflow_ && expanded < limits.guided && records_.size() < limits.records) {
+    while (!open.empty() && !overflow_ && expanded < limits.guided && records_.size() < limits.records &&
+           !spent(width_ * sizeof(std::uint32_t) + kMostWeights * sizeof(double))) {
       if ((popped++ & 63u) == 0 && limits.stopped && limits.stopped()) break;
       Entry entry = open.top();
       open.pop();
@@ -612,6 +649,7 @@ class PackedAlignmentSearch::Workspace {
       expand(node.marking);
       if (overflow_) break;
       const std::size_t first = first_arc_[node.marking], end = first + arc_count_[node.marking];
+      meet(first, end);
       for (std::size_t a = first; a < end; ++a) {
         const Arc arc = arcs_[a];
         const auto& transition = s_.transitions_[arc.transition];
@@ -665,6 +703,8 @@ class PackedAlignmentSearch::Workspace {
   bool overflow_ = false;
 
   std::vector<Row> rows_;  // by marking
+  std::vector<std::uint32_t> met_in_;  // by marking, on a large net: the last search to meet it
+  std::size_t met_ = 0, met_arcs_ = 0;
   std::uint32_t search_number_ = 0;
   std::size_t width_ = 0, rows_used_ = 0;
   std::size_t closed_ = 0;  // distinct product states met
@@ -735,6 +775,7 @@ PackedAlignmentSearch::PackedAlignmentSearch(const PetriNet& net, const std::vec
   for (std::size_t t = 0; t < transitions_.size(); ++t)
     moves.push_back({transitions_[t].silent ? std::nullopt : std::optional(transitions_[t].activity), inputs_[t],
                      outputs_[t]});
+  large_ = transitions_.size() > kLargeNetCells / places_;
   equation_ = MarkingEquationBound(std::move(moves), activities_, final_tokens_);
   program_ = equation_.start(initial);
   usable_ = true;

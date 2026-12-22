@@ -418,6 +418,55 @@ struct Fragment {
   std::size_t out = 0;
 };
 
+// The transitions giving to and taking from each place, one entry per arc,
+// kept while a net is folded. The folds go to the first silent transition that
+// qualifies, one at a time; asking every arc of the net about every candidate
+// after each took two seconds for a model of 500 steps (round MQ).
+struct PlaceArcs {
+  std::vector<std::vector<std::size_t>> producers, consumers;
+
+  template <class Transitions>
+  PlaceArcs(std::size_t places, const Transitions& transitions) : producers(places), consumers(places) {
+    for (std::size_t t = 0; t < transitions.size(); ++t) {
+      if (!transitions[t].alive) continue;
+      for (const auto p : transitions[t].outputs) producers[p].push_back(t);
+      for (const auto p : transitions[t].inputs) consumers[p].push_back(t);
+    }
+  }
+  // The fold of `gone`, whose one input place `through` only `kept` fills,
+  // into `kept`: call once kept's outputs hold gone's. Returns the first
+  // transition whose turn may have come before the ones after `gone`: a place
+  // both filled now has one producer less.
+  template <class Transitions>
+  std::size_t fold_into_producer(const Transitions& transitions, std::size_t gone, std::size_t kept,
+                                 std::size_t through) {
+    producers[through].clear();
+    consumers[through].clear();
+    return fold(producers, consumers, transitions[gone].outputs, gone, kept);
+  }
+  // The same for a silent transition whose one output place only `kept` reads.
+  template <class Transitions>
+  std::size_t fold_into_consumer(const Transitions& transitions, std::size_t gone, std::size_t kept,
+                                 std::size_t through) {
+    producers[through].clear();
+    consumers[through].clear();
+    return fold(consumers, producers, transitions[gone].inputs, gone, kept);
+  }
+
+ private:
+  static std::size_t fold(std::vector<std::vector<std::size_t>>& near, const std::vector<std::vector<std::size_t>>& far,
+                          const std::vector<std::size_t>& places, std::size_t gone, std::size_t kept) {
+    std::size_t first = gone;
+    for (const auto p : places) {
+      auto& list = near[p];
+      list.erase(std::find(list.begin(), list.end(), gone));
+      if (std::find(list.begin(), list.end(), kept) == list.end()) list.push_back(kept);
+      for (const auto t : far[p]) first = std::min(first, t);
+    }
+    return first;
+  }
+};
+
 // POWL to Petri net as the reference convert_to_petri_net(powl) builds it:
 // the root sits between two inner places wired to source and sink by silent
 // transitions; a choice puts its children between its own two places; a loop
@@ -548,33 +597,18 @@ class PowlBuilder {
     add(std::nullopt, join, {out});
   }
 
-  // Producers and consumers of a live place.
-  std::vector<std::size_t> producers(std::size_t place) const {
-    std::vector<std::size_t> result;
-    for (std::size_t t = 0; t < raw_.size(); ++t)
-      if (raw_[t].alive)
-        for (const auto p : raw_[t].outputs) if (p == place) result.push_back(t);
-    return result;
-  }
-  std::vector<std::size_t> consumers(std::size_t place) const {
-    std::vector<std::size_t> result;
-    for (std::size_t t = 0; t < raw_.size(); ++t)
-      if (raw_[t].alive)
-        for (const auto p : raw_[t].inputs) if (p == place) result.push_back(t);
-    return result;
-  }
-
   static void add_unique(std::vector<std::size_t>& values, std::size_t value) {
     if (std::find(values.begin(), values.end(), value) == values.end()) values.push_back(value);
   }
 
-  bool single_entry() {
-    for (std::size_t t = 0; t < raw_.size(); ++t) {
+  // Fold the first silent transition from `from` on that qualifies; where to
+  // look for the next one, or nothing when none was left.
+  std::optional<std::size_t> single_entry(PlaceArcs& arcs, std::size_t from) {
+    for (std::size_t t = from; t < raw_.size(); ++t) {
       auto& silent = raw_[t];
       if (!silent.alive || silent.activity || silent.inputs.size() != 1) continue;
       const std::size_t place = silent.inputs.front();
-      const auto in = producers(place);
-      const auto out = consumers(place);
+      const auto &in = arcs.producers[place], &out = arcs.consumers[place];
       if (in.size() != 1 || out.size() != 1 || in.front() == t) continue;
       auto& producer = raw_[in.front()];
       producer.outputs.erase(std::remove(producer.outputs.begin(), producer.outputs.end(), place),
@@ -582,18 +616,17 @@ class PowlBuilder {
       for (const auto target : silent.outputs) add_unique(producer.outputs, target);
       silent.alive = false;
       removed_places_[place] = true;
-      return true;
+      return arcs.fold_into_producer(raw_, t, in.front(), place);
     }
-    return false;
+    return std::nullopt;
   }
 
-  bool single_exit() {
-    for (std::size_t t = 0; t < raw_.size(); ++t) {
+  std::optional<std::size_t> single_exit(PlaceArcs& arcs, std::size_t from) {
+    for (std::size_t t = from; t < raw_.size(); ++t) {
       auto& silent = raw_[t];
       if (!silent.alive || silent.activity || silent.outputs.size() != 1) continue;
       const std::size_t place = silent.outputs.front();
-      const auto in = producers(place);
-      const auto out = consumers(place);
+      const auto &in = arcs.producers[place], &out = arcs.consumers[place];
       if (in.size() != 1 || out.size() != 1 || out.front() == t) continue;
       auto& consumer = raw_[out.front()];
       consumer.inputs.erase(std::remove(consumer.inputs.begin(), consumer.inputs.end(), place),
@@ -601,9 +634,9 @@ class PowlBuilder {
       for (const auto source : silent.inputs) add_unique(consumer.inputs, source);
       silent.alive = false;
       removed_places_[place] = true;
-      return true;
+      return arcs.fold_into_consumer(raw_, t, out.front(), place);
     }
-    return false;
+    return std::nullopt;
   }
 
   // Folds until neither rule applies. A single-exit fold can open a new
@@ -614,8 +647,11 @@ class PowlBuilder {
     bool changed = true;
     while (changed) {
       changed = false;
-      while (single_entry()) changed = true;
-      while (single_exit()) changed = true;
+      PlaceArcs arcs(places_, raw_);
+      std::size_t from = 0;
+      while (const auto next = single_entry(arcs, from)) from = *next, changed = true;
+      from = 0;
+      while (const auto next = single_exit(arcs, from)) from = *next, changed = true;
     }
   }
 
@@ -2069,20 +2105,6 @@ class NamedPowlBuilder {
     throw std::invalid_argument("unknown POWL node kind");
   }
 
-  std::vector<std::size_t> producers(std::size_t place) const {
-    std::vector<std::size_t> result;
-    for (std::size_t t = 0; t < transitions_.size(); ++t)
-      if (transitions_[t].alive)
-        for (const auto p : transitions_[t].outputs) if (p == place) result.push_back(t);
-    return result;
-  }
-  std::vector<std::size_t> consumers(std::size_t place) const {
-    std::vector<std::size_t> result;
-    for (std::size_t t = 0; t < transitions_.size(); ++t)
-      if (transitions_[t].alive)
-        for (const auto p : transitions_[t].inputs) if (p == place) result.push_back(t);
-    return result;
-  }
   // Replaces `old` by the values not yet listed, where `old` was.
   static void replace_in_place(std::vector<std::size_t>& values, std::size_t old,
                                const std::vector<std::size_t>& replacements) {
@@ -2097,26 +2119,26 @@ class NamedPowlBuilder {
     values.insert(values.begin() + index, fresh.begin(), fresh.end());
   }
   // The same folds as PowlBuilder::single_entry and single_exit.
-  bool single_entry() {
-    for (std::size_t t = 0; t < transitions_.size(); ++t) {
+  std::optional<std::size_t> single_entry(PlaceArcs& arcs, std::size_t from) {
+    for (std::size_t t = from; t < transitions_.size(); ++t) {
       auto& silent = transitions_[t];
       if (!silent.alive || silent.label || silent.inputs.size() != 1) continue;
       const std::size_t p = silent.inputs.front();
-      const auto in = producers(p), out = consumers(p);
+      const auto &in = arcs.producers[p], &out = arcs.consumers[p];
       if (in.size() != 1 || out.size() != 1 || in.front() == t) continue;
       replace_in_place(transitions_[in.front()].outputs, p, silent.outputs);
       silent.alive = false;
       removed_[p] = true;
-      return true;
+      return arcs.fold_into_producer(transitions_, t, in.front(), p);
     }
-    return false;
+    return std::nullopt;
   }
-  bool single_exit() {
-    for (std::size_t t = 0; t < transitions_.size(); ++t) {
+  std::optional<std::size_t> single_exit(PlaceArcs& arcs, std::size_t from) {
+    for (std::size_t t = from; t < transitions_.size(); ++t) {
       auto& silent = transitions_[t];
       if (!silent.alive || silent.label || silent.outputs.size() != 1) continue;
       const std::size_t p = silent.outputs.front();
-      const auto in = producers(p), out = consumers(p);
+      const auto &in = arcs.producers[p], &out = arcs.consumers[p];
       if (in.size() != 1 || out.size() != 1 || out.front() == t) continue;
       const auto consumer = out.front();
       replace_in_place(transitions_[consumer].inputs, p, silent.inputs);
@@ -2129,17 +2151,20 @@ class NamedPowlBuilder {
       }
       silent.alive = false;
       removed_[p] = true;
-      return true;
+      return arcs.fold_into_consumer(transitions_, t, out.front(), p);
     }
-    return false;
+    return std::nullopt;
   }
   void reduce() {
     removed_.assign(places_.size(), false);
     bool changed = true;
     while (changed) {
       changed = false;
-      while (single_entry()) changed = true;
-      while (single_exit()) changed = true;
+      PlaceArcs arcs(places_.size(), transitions_);
+      std::size_t from = 0;
+      while (const auto next = single_entry(arcs, from)) from = *next, changed = true;
+      from = 0;
+      while (const auto next = single_exit(arcs, from)) from = *next, changed = true;
     }
   }
 };
