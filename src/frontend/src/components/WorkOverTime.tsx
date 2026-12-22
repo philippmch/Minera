@@ -4,7 +4,8 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { csvBlob } from "../download";
 import { downloadQueryBlob } from "../log-query";
 import { exportBaseName } from "../log-csv";
-import { periodCount, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workLabel, workOverTimeSlices, workSplitSlices, workTicks, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
+import { isShortPeriod, periodCount, periodsText, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workLabel, workOverTimeSlices, workSplitSlices, workTicks, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
+import { isMadeUp } from "../made-up-day";
 import { dottedColorColumns } from "../dotted-chart";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
@@ -24,12 +25,9 @@ import type { TimeFilterMode } from "../api";
 const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
 const WIDTH = 1000, LEFT = 56, RIGHT = 10, TOP = 8, HEIGHT = 100, AXIS = 22, LETTER = 7.4;
 
-/** Round LM-C100: periods shorter than a day, told by their time too. */
-const isShort = (period: WorkPeriod) => period === "hour" || period === "minute";
-
 export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK, split?: WorkSplitColumns | null, worth?: WorthColumns | null): string {
   // Round LM-C100: hours and minutes with their time ("2025-03-04 08:00").
-  const day = (time: number) => new Date(time).toISOString().slice(0, isShort(work.period) ? 16 : 10).replace("T", " ");
+  const day = (time: number) => new Date(time).toISOString().slice(0, isShortPeriod(work.period) ? 16 : 10).replace("T", " ");
   const quote = (text: string) => /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   const extra = [...(worth ? worthHeaders(worth) : []), ...(split ? splitHeaders(split) : []), ...(split && worth ? splitWorthHeaders(split, worth) : [])].map((header) => `,${quote(header)}`).join("");
   return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started,cases finished,cases open at the end${extra}\n` +
@@ -82,7 +80,7 @@ export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOC
   return {
     name: `Work per ${work.period}`,
     columns: [
-      { header: per }, { header: `${isShort(work.period) ? "Starts" : "First day"} (${clockCaption(clock)})`, kind: "date" },
+      { header: per }, { header: `${isShortPeriod(work.period) ? "Starts" : "First day"} (${clockCaption(clock)})`, kind: "date" },
       { header: "Events", kind: "count" }, { header: "Cases in progress", kind: "count" },
       { header: "Cases started", kind: "count" }, { header: "Cases finished", kind: "count" },
       // Round LM-C16: the backlog a monthly report quotes: cases still open when the period ends.
@@ -201,7 +199,7 @@ function PeriodPick({ work, selected, clock, per, busy, onKeep, onClear }: {
   const range = periodRange(work, low, high);
   const from = wallInputWithOffset(clock, range.from), to = wallInputWithOffset(clock, range.to);
   const periods = high - low + 1;
-  const these = periods === 1 ? `this ${per}` : `these ${periods} ${per}s`;
+  const these = periods === 1 ? per === "10 minutes" ? "these 10 minutes" : `this ${per}` : `these ${periodsText(periods, work.period)}`;
   return (
     <div className="work-pick" role="region" aria-label="Picked time frame">
       <p>
@@ -347,7 +345,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const { buckets, period } = work;
   const busiest = buckets[work.busiest], mostOpen = buckets[work.mostOpen];
   const shown = hover !== null ? buckets[hover] : null;
-  const per: string = period;
+  const per: string = period, madeUp = isMadeUp(work.first, work.last);
   const columnLabel = column ? column.by.kind === "step" ? "step" : column.by.kind === "resource" ? "resource" : column.label : "";
   const fileBase = `${exportBaseName(data.dataset, false)} - work per ${per}${split ? ` by ${columnLabel}` : ""}`;
   const splitColumns = split && column ? { split, label: column.by.kind === "step" ? "Step" : column.by.kind === "resource" ? "Resource" : column.label } : null;
@@ -381,15 +379,15 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
     <section className="panel reveal work-over-time" aria-label="Work over time">
       <div className="panel-head">
         <h2>Work over time</h2>
-        <span className="panel-meta">{numberFormat.format(buckets.length)} {buckets.length === 1 ? per : `${per}s`} · {clockCaption(clock)}</span>
+        <span className="panel-meta">{periodsText(buckets.length, period)} · {clockCaption(clock)}</span>
       </div>
       <div className="work-periods" role="group" aria-label="Period of the bars">
-        {WORK_PERIODS.filter((option) => !isShort(option) || fits(option)).map((option) => {
+        {WORK_PERIODS.filter((option) => isShortPeriod(option) ? fits(option) : !madeUp || option === "day" || option === "week").map((option) => {
           const ok = fits(option);
           return (
             <button key={option} type="button" className={option === period ? "btn-ghost work-period-on" : "btn-ghost"} aria-pressed={option === period}
               disabled={!ok} onClick={() => setChosen(option)}
-              title={ok ? `Count events and cases per ${option}` : `This log spans too many ${option}s to draw (more than ${numberFormat.format(MOST_PERIODS)})`}>
+              title={ok ? `Count events and cases per ${option}` : `This log spans too many ${option === "10 minutes" ? option : `${option}s`} to draw (more than ${numberFormat.format(MOST_PERIODS)})`}>
               Per {option}
             </button>
           );
@@ -445,7 +443,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
             : <>{workLabel(work, shown.start)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished, {numberFormat.format(shown.open - shown.finished)} still open at its end.</> : null}
         {shown && worth && amount && hover !== null ? <> {amount.label}{worthPart}: {amountText(worthOf("started", hover))} started, {amountText(worthOf("open", hover))} in progress.</> : null}
         {shown ? null
-          : <>Point at {per === "hour" ? "an" : "a"} {per} to read its figures{onKeep ? <>; press and drag across {per}s to keep only that time</> : null}.</>}
+          : <>Point at {per === "10 minutes" ? "a bar" : per === "hour" ? "an hour" : `a ${per}`} to read its figures{onKeep ? <>; press and drag across {per === "10 minutes" ? "bars" : `${per}s`} to keep only that time</> : null}.</>}
       </p>
       {split && by && (
         <LookalikeStepsNote key={splitId(by)} kind={by.kind === "step" ? "step" : by.kind === "resource" ? "resource" : "value"} column={by.kind === "step" || by.kind === "resource" ? undefined : by.key}

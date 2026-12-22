@@ -8,6 +8,7 @@
 import { keepEveryEvent, keepsEveryEvent } from "./csv-step-marks";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
+import { blankTableFile } from "./blank-table";
 import { isProgramLogName, keepProgramLogNote, programLogFile, programLogNote } from "./program-log";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
@@ -27,6 +28,7 @@ import { keepUnknownMarks } from "./csv-unknown-marks";
 import { fileCasesText, keepFileCases, markFileCases } from "./csv-file-cases";
 import { keepClockTimes } from "./csv-clock-times";
 import { keepDayClocks } from "./csv-day-clocks";
+import { keepDateParts } from "./csv-date-parts";
 import { keepRelativeTimes } from "./csv-relative-times";
 import { keepWrittenChanges } from "./csv-written-changes";
 import { keepRunNumbers } from "./csv-run-numbers";
@@ -338,7 +340,7 @@ async function textWorkbook(file: File): Promise<File> {
 /** A text table as opened: UTF-8, and a list drawn with bars and dashes (SAP's "unconverted" lists) as a plain CSV. */
 async function textTable(file: File, signal?: AbortSignal): Promise<File> {
   const decoded = await utf8TableFile(file, signal), text = await fileWithoutWrappedRows(decoded, signal) ?? decoded;
-  return keepEncodingNote(decoded, await ruledListFile(text, signal) ?? (/\.txt$/i.test(file.name) ? await programLogFile(text, false, signal, file) : null) ?? text);
+  return keepEncodingNote(decoded, await ruledListFile(text, signal) ?? (/\.(?:txt|dat|data|prn|lst|asc)$/i.test(file.name) ? await blankTableFile(text, signal) : null) ?? (/\.txt$/i.test(file.name) ? await programLogFile(text, false, signal, file) : null) ?? text);
 }
 
 /** Round LM-C75: a plain database's tables as a log, put together as the sheets of a workbook are; null for an OCEL database. */
@@ -605,6 +607,7 @@ export function keepSourceNotes(from: File, to: File): File {
   keepFileCases(from, to);
   keepWrittenChanges(from, to);
   keepClockTimes(from, to);
+  keepDateParts(from, to);
   keepDayClocks(from, to);
   keepRelativeTimes(from, to);
   // Round LM-C90: a table whose date and time were joined in the picker lost what was said of its amounts and rows.
@@ -642,6 +645,7 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepFileCases(from, to);
   keepWrittenChanges(from, to);
   keepClockTimes(from, to);
+  keepDateParts(from, to);
   keepDayClocks(from, to);
   keepRelativeTimes(from, to);
   // Round LM-C86: and the separators read as part of a text.

@@ -2,7 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, withoutHollow} from "../csv-column-guess";
+import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, withoutHollow} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
@@ -17,6 +17,7 @@ import {fileWithOpenEnds, hasOpenEnds} from "../csv-open-ends";
 import {jsonCellsText} from "../csv-json-cells";
 import {unknownMarksText} from "../csv-unknown-marks";
 import {dayClocksText} from "../csv-day-clocks";
+import {datePartsText} from "../csv-date-parts";
 import {relativeTimesText} from "../csv-relative-times";
 import {clockTimesText} from "../csv-clock-times";
 import {writtenChangesText} from "../csv-written-changes";
@@ -504,6 +505,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {writtenChangesText(file) && <p className="filters-hint">{writtenChangesText(file)}</p>}
     {runNumbersText(file) && <p className="filters-hint">{runNumbersText(file)}</p>}
     {relativeTimesText(file) && <p className="filters-hint">{relativeTimesText(file)}</p>}
+    {datePartsText(file) && <p className="filters-hint">{datePartsText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}
     {unknownMarksText(file) && <p className="filters-hint">{unknownMarksText(file)}</p>}
     {jsonCellsText(file) && <p className="filters-hint">{jsonCellsText(file)}</p>}
@@ -591,6 +593,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       <button className="btn-open" disabled={disabled || "missing" in outcome || !!namesProblem} onClick={() => void open()}>Open log with these columns</button>
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
       {"missing" in outcome && <span role="status">{outcome.missing}</span>}
+      {!stepsFromDates && !stepsFromStatuses && !join && picked.activityColumn && measures(sampleRows, preview.names.indexOf(picked.activityColumn), picked.activityColumn) && <span role="alert">“{picked.activityColumn}” holds measurements, and each different number would become a step of its own. Choose the column that says what happened; a table without one holds no process to show.</span>}
       {namesProblem && <span role="alert">{namesProblem}</span>}
       {combined && split && <span role="status">{joinedTimestampText(split)}</span>}
       {stepsFromDates && milestones && stepColumns.length > 0 && <span role="status">{milestoneText(milestones, stepColumns, usedBy, picked.resourceColumn, apart)}</span>}

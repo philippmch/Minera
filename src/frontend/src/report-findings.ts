@@ -21,6 +21,7 @@ import { resourceWork } from "./resource-work";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "./over-time";
+import { partChangesOfLogSlices } from "./part-changes";
 import type { Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
 import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
@@ -95,6 +96,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
+  const partChanges = yield* partChangesOfLogSlices(traces, cases, breakdowns, clock, measure);
   const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
@@ -108,7 +110,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   }
   return {
     data, clock, dateOnly, duration, fromStarts, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, standing, tied, worth,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, partChanges, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,

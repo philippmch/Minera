@@ -93,9 +93,22 @@ export const caseNamed = (name: string) => {
   return hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own);
 };
 /** Round LM-C88: what a process is about, by its plain name ("patient", "Which request is this about?"): the case where no column is named as an id. */
-const SUBJECT_HINT = /(^|[^a-z])(patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|booking|visit|admission)([^a-z]|$)/;
+const SUBJECT_HINT = /(^|[^a-z])(patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|tail[ _-]?num)([^a-z]|$)/;
 /** An amount, a price or a count tells no case, however many different ones there are. */
 const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|weight|score|rating|duration|age|percent|betrag|preis|kosten|summe|menge|wert|gewicht|dauer|alter|montant|prix|importe|precio|eur|usd|gbp|chf)([^a-z]|$)/;
+/** Round LM-C102: nor does a part of a time ("hour" of a table of flights, of which many follow each other), how far or how fast; the day alone is what a timeline goes by. */
+const PART_OF_TIME = /(^|[^a-z])(year|month|week|weekday|day|hour|minute|second|jahr|monat|woche|tag|stunde|distance|speed|temperature|delay)$/;
+/**
+ * Round LM-C102: whether a column holds what was measured ("258", "22.59"): numbers, most of them broken or many different
+ * ones. As the step it would make each of them one of its own, thousands in a sensor's table. The number of an order is no
+ * measurement.
+ */
+export function measures(rows: readonly string[][], index: number, name: string): boolean {
+  if (caseNamed(name) || subjectNamed(name)) return false;
+  const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean), numbers = values.filter(value => /^[-+]?\d+(?:[.,]\d+)?(?:e[-+]?\d+)?$/i.test(value));
+  if (values.length < 20 || numbers.length < values.length * 0.9 || stepNamed(name) && !numbers.some(value => /[.,]/.test(value))) return false;
+  return numbers.filter(value => /[.,]/.test(value)).length >= values.length * 0.5 || new Set(numbers).size > 60;
+}
 /** Round LM-C91: what is bought, looked at or stored ("product_id" of a shop's clicks beside "user_session"): it comes back, too, but other steps' cases are told by their own id. */
 const THING_NAME = /(^|[^a-z])(product|produkt|category|kategorie|article|artikel|sku|material|store|filiale|warehouse|lager)([^a-z]|$)/;
 /** Values that read as numbers of something ("REQ-001", "PO 4711"). */
@@ -245,7 +258,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const most = Math.max(...repeating.map(column => column.filled));
     // Round LM-C88: under a subject's name or with numbered values, ahead of columns that say nothing, never of an id's.
     const numbered = (column: ColumnProfile) => rows.filter(row => NUMBERED.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
-    const plain = (column: ColumnProfile) => hinted(column.name, AMOUNT_NAME) ? -1 : (hinted(column.name, SUBJECT_HINT) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
+    const pieces = names.filter(name => hinted(name, PART_OF_TIME)).length > 1;
+    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) ? -1 : (hinted(column.name, SUBJECT_HINT) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
     // Two or three values over a table ("Web", "Branch") are kinds of cases, not cases.
     const few = (column: ColumnProfile) => column.distinct <= 3 && column.filled >= 40 && !caseNamed(column.name) ? 2 : 0;
     // Round LM-C101: a "state" that stays for a while in a machine's readings is what each machine goes through, not the case.
@@ -298,13 +312,13 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       return seen.size < 3 ? 0 : Math.round(4 * Math.max(...first.values()) / seen.size);
     };
     // Round LM-C86: with no text for the step, a number named like one that comes back ("status_id"), before the row's own number.
-    const codes = () => { const back = notDates().filter(column => column.distinct > 1 && column.distinct <= column.filled * 0.5); return back.find(column => stepNamed(column.name)) ?? back.find(column => !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))); };
+    const codes = () => { const back = notDates().filter(column => !measures(rows, column.index, column.name) && column.distinct > 1 && column.distinct <= column.filled * 0.5); return back.find(column => stepNamed(column.name)) ?? back.find(column => !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))); };
     // Round LM-C101: a free text, another one on every row, is less of a step than the number of its kind ("Text" beside "PostHistoryTypeId").
     const kindCode = (best: ColumnProfile | undefined) => best && eachItsOwn(best) && score(best) < 2 ? notDates().find(column => column.numbers > column.filled * 0.5 && column.distinct > 1 && column.distinct <= Math.min(60, column.filled * 0.2) && hinted(column.name, KIND_CODE) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))) : undefined;
     const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.
-    guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : kindCode(ordered[0])?.name ?? ordered[0]?.name ?? codes()?.name ?? notDates()[0]?.name;
+    guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : kindCode(ordered[0])?.name ?? ordered[0]?.name ?? codes()?.name ?? notDates().find(column => !measures(rows, column.index, column.name))?.name;
   }
   // Round LM-C95: "Completed" on nearly every row says how it went, beside the kind of booking (PayPal's "Type").
   if (guess.activityColumn && guess.caseColumn) guess.activityColumn = kindBeside(names, rows, names.indexOf(guess.activityColumn), names.indexOf(guess.caseColumn)) ?? stepBeside(names, rows, guess.activityColumn, guess.caseColumn) ?? guess.activityColumn;

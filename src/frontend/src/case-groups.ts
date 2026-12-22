@@ -8,7 +8,7 @@ import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { countTarget, MET, MISSED, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import type { CaseSides, GroupName, Pair } from "./compare";
 import { clockDay, clockText, type LogClock } from "./log-clock";
-import { MADE_UP_DAY } from "./made-up-day";
+import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -121,6 +121,9 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], DAY = 86_400
 /** How the periods of when cases started are told: which one a time ("2025-03-04T14:05") falls in, its name and its first moment. */
 interface StartPeriods { of: (time: string) => string; name: (period: string) => GroupName; from: (period: string) => string; }
 
+/** Whether cases started from the first to the last of these moments ("2000-01-03T08:05") are on made-up days. */
+const madeUpLog = (first: string, last: string) => isMadeUp(Date.parse(`${first}Z`), Date.parse(`${last}Z`));
+
 /**
  * Months, quarters or years; round LM-C100: of a log of one month its weeks, of two weeks its days, and of a day its
  * hours, which had no periods to look at.
@@ -129,6 +132,10 @@ function startPeriods(first: string, last: string): StartPeriods {
   const at = (day: string) => Date.parse(`${day.slice(0, 10)}T00:00:00Z`), dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
   const monthOf = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
   const days = Math.round((at(last) - at(first)) / DAY) + 1, months = monthOf(last) - monthOf(first) + 1;
+  // Round LM-C102: on made-up days the third is "day 3" and the fourth week "week 4", not "Wed 5 Jan" and "Week of 24 Jan".
+  if (days > 1 && madeUpLog(first, last)) return days <= 14
+    ? { of: (time) => time.slice(0, 10), from: (day) => day, name: (day) => { const words = `day ${madeUpDay(at(day))}`; return { short: `D${words.slice(1)}`, words: `cases started on ${words}`, since: words }; } }
+    : { of: (time) => dayOf(at(time) - ((madeUpDay(at(time)) - 1) % 7) * DAY), from: (week) => week, name: (week) => { const words = `week ${madeUpWeek(at(week))}`; return { short: `W${words.slice(1)}`, words: `cases started in ${words}`, since: words }; } };
   if (days === 1) return { of: (time) => time.slice(0, 13), from: (hour) => `${hour}:00`, name: (hour) => {
     const start = `${hour.slice(11)}:00`, end = `${String(Number(hour.slice(11)) + 1).padStart(2, "0")}:00`;
     return { short: start, words: `cases started from ${start} to ${end}` };
@@ -162,10 +169,11 @@ export function startGrouping(spans: CaseSpans, clock: LogClock, since: string |
   const counts = new Map<string, number>();
   for (const time of known) { const period = periods.of(time); counts.set(period, (counts.get(period) ?? 0) + 1); }
   const from = since && since > first && since <= last ? since : oneDay ? `${middleOf(known.map(moment))}:00` : middleOf(known.map(moment));
+  const madeUp = !oneDay && madeUpLog(first, last), said = (day: string) => madeUp ? `day ${madeUpDay(Date.parse(day))}` : dayWords(day);
   const later = known.reduce((sum, time) => sum + (time >= from ? 1 : 0), 0);
   return { id: "start", label: "When they started", column: false, groups: [
-    { id: "since", from, cases: later, holds: (index) => times[index] !== "" && times[index] >= from, name: { short: `From ${dayWords(from)} on`, words: `cases started from ${dayWords(from)} on` } },
-    { id: "before", from, cases: known.length - later, holds: (index) => times[index] !== "" && times[index] < from, name: { short: `Before ${dayWords(from)}`, words: `cases started before ${dayWords(from)}` } },
+    { id: "since", from, cases: later, holds: (index) => times[index] !== "" && times[index] >= from, name: { short: `From ${said(from)} on`, words: `cases started from ${said(from)} on` } },
+    { id: "before", from, cases: known.length - later, holds: (index) => times[index] !== "" && times[index] < from, name: { short: `Before ${said(from)}`, words: `cases started before ${said(from)}` } },
     ...(counts.size > 1 ? [...counts].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([period, cases]): CaseGroup => {
       const name = periods.name(period);
       return { id: `period:${name.short}`, cases, from: periods.from(period), holds: (index) => times[index] !== "" && periods.of(times[index]) === period, name };
@@ -242,6 +250,18 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
   found.push(resourceGrouping(traces));
   yield;
   for (const entry of tellingColumns(breakdowns)) found.push(columnGrouping(traces, entry));
+  return found.filter((grouping): grouping is Grouping => grouping !== null);
+}
+
+/** Round LM-C102: the parts of a log a change may be in: the cases with a column's value, through a step, or a person's. */
+export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[]): Slices<Grouping[]> {
+  const found: (Grouping | null)[] = [];
+  // A date's values are periods themselves.
+  for (const entry of tellingColumns(breakdowns)) if (!entry.dates) { found.push(columnGrouping(traces, entry)); yield; }
+  const steps = stepGrouping(cases);
+  if (steps) found.push({ ...steps, groups: steps.groups.filter((group) => group.id.startsWith("through:")) });
+  yield;
+  found.push(resourceGrouping(traces));
   return found.filter((grouping): grouping is Grouping => grouping !== null);
 }
 

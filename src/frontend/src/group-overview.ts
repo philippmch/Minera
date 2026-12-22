@@ -203,28 +203,48 @@ export const groupOverview = (table: FlatCases, groups: readonly CaseGroup[], me
 /** Periods on each side of a change, at least; and the share of them that lie on their own side of the middle. */
 const CHANGE_PERIODS = 2, CHANGE_HELD = 0.8;
 
+/** Where a row of periods is best parted in two: its place, and the cases and average durations before it and from it on. */
+export interface ChangePoint { at: number; cases: readonly [number, number]; mean: readonly [number, number]; }
+
 /**
- * Where a row of periods is best parted in two: the split that explains most of how the durations vary, when the two
- * sides differ beyond chance (four standard errors: every split was tried) and by a tenth or more, and the periods keep
- * to their side, so that one odd month is not a change.
+ * The split of a row of periods (cases, sums and sums of squares of their durations) that explains most of how the
+ * durations vary, when the two sides differ by `errors` standard errors and by a tenth or more, and the periods keep to
+ * their side, so that one odd month is not a change; else null.
+ */
+export function changePoint(timed: readonly number[], sums: readonly number[], squares: readonly number[], errors = 4): ChangePoint | null {
+  const size = timed.length, total = (values: readonly number[], from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[at]; return sum; };
+  let best = 0, most = 0;
+  for (let at = CHANGE_PERIODS; at <= size - CHANGE_PERIODS; at++) {
+    const before = total(timed, 0, at), after = total(timed, at, size);
+    if (!before || !after) continue;
+    const gap = total(sums, at, size) / after - total(sums, 0, at) / before, weight = gap * gap * before * after / (before + after);
+    if (weight > most) { best = at; most = weight; }
+  }
+  if (!best) return null;
+  const sides = (values: readonly number[]) => [total(values, 0, best), total(values, best, size)] as const;
+  const cases = sides(timed), sum = sides(sums), square = sides(squares), mean = [sum[0] / cases[0], sum[1] / cases[1]] as const, gap = mean[1] - mean[0];
+  if (Math.abs(gap) < Math.max(60, 0.1 * mean[0]) || !meansDiffer(sum[0], square[0], cases[0], sum[1], square[1], cases[1], errors)) return null;
+  // A period of few cases (the days of a month just begun) is no witness either way.
+  const middle = (mean[0] + mean[1]) / 2, few = total(timed, 0, size) / size / 4;
+  const holds = (from: number, to: number, side: number) => {
+    let own = 0, all = 0;
+    for (let at = from; at < to; at++) if (timed[at] > few) { all++; if (Math.sign(sums[at] / timed[at] - middle) === side) own++; }
+    return all >= CHANGE_PERIODS && own >= CHANGE_HELD * all;
+  };
+  return holds(0, best, -Math.sign(gap)) && holds(best, size, Math.sign(gap)) ? { at: best, cases, mean } : null;
+}
+
+/**
+ * Since when the cases of a row of periods take longer or shorter (four standard errors: every split was tried), and the
+ * times between steps that make up the difference.
  */
 function findChange(shown: readonly CaseGroup[], rows: readonly OverviewRow[], durations: { timed: readonly number[]; sums: readonly number[]; squares: readonly number[] },
   times: readonly { sum: Float64Array; squares: Float64Array }[]): OverviewChange | null {
   const usable = rows.map((row, at) => ({ row, at, group: shown.findIndex((group) => group.id === row.id) })).filter(({ row }) => !row.unfinished && row.timed > 0 && row.from);
   const total = (values: ArrayLike<number>, from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[usable[at].group]; return sum; };
-  const size = usable.length;
-  let best = 0, most = 0;
-  for (let at = CHANGE_PERIODS; at <= size - CHANGE_PERIODS; at++) {
-    const before = total(durations.timed, 0, at), after = total(durations.timed, at, size);
-    const gap = total(durations.sums, at, size) / after - total(durations.sums, 0, at) / before, weight = gap * gap * before * after / (before + after);
-    if (weight > most) { best = at; most = weight; }
-  }
-  if (!best) return null;
-  const sides = (values: ArrayLike<number>) => [total(values, 0, best), total(values, best, size)] as const;
-  const cases = sides(durations.timed), sums = sides(durations.sums), squares = sides(durations.squares), mean = [sums[0] / cases[0], sums[1] / cases[1]] as const, gap = mean[1] - mean[0];
-  if (Math.abs(gap) < Math.max(60, 0.1 * mean[0]) || !meansDiffer(sums[0], squares[0], cases[0], sums[1], squares[1], cases[1], 4)) return null;
-  const middle = (mean[0] + mean[1]) / 2, holds = (from: number, to: number, side: number) => usable.slice(from, to).filter(({ row }) => Math.sign(row.mean - middle) === side).length >= CHANGE_HELD * (to - from);
-  if (!holds(0, best, -Math.sign(gap)) || !holds(best, size, Math.sign(gap))) return null;
+  const own = (values: readonly number[]) => usable.map(({ group }) => values[group]), found = changePoint(own(durations.timed), own(durations.sums), own(durations.squares));
+  if (!found) return null;
+  const { at: best, cases, mean } = found, gap = mean[1] - mean[0], sides = (values: ArrayLike<number>) => [total(values, 0, best), total(values, best, usable.length)] as const;
   const reasons = times.map((time, index) => {
     const spent = sides(time.sum), spread = sides(time.squares);
     return { time: index, gap: spent[1] / cases[1] - spent[0] / cases[0], apart: meansDiffer(spent[0], spread[0], cases[0], spent[1], spread[1], cases[1], 4) };

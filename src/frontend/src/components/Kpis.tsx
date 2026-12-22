@@ -54,7 +54,7 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined }: { da
   const shownBaseline = filtered ? baseline : undefined;
   const count = (label: string, value: number, whole?: number) => {
     const compared = whole !== undefined && whole !== value;
-    items.push([label, numberFormat.format(value),
+    items.push([value === 1 && !compared ? label.replace(/ies$/, "y").replace(/s$/, "") : label, numberFormat.format(value),
       compared ? `of ${numberFormat.format(whole)}` : undefined,
       compared ? `${numberFormat.format(value)} of the unfiltered log's ${numberFormat.format(whole)} ${label}${share(value, whole)}` : undefined]);
   };

@@ -17991,6 +17991,36 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C102, the import/filter/statistics/export line after LM-C101: more public files opened, and a help desk of 2,500
+cases walked through the views as its manager would. Frontend only.
+
+- **The part of the cases that became slower** (`part-changes.ts`): "Since Oct 2025 cases with Team “Network” take 1.7 days
+  longer: 5.9 days on average, 4.2 days before. The other cases take 3.8 days as before.", on Timing (with "Keep only these",
+  after which Timing names the wait behind it) and in the report's "In short". The log as a whole showed nothing. Every column
+  value, step and person is looked at by the periods the cases started in, beside all other cases: 30 cases on each side,
+  4.5 standard errors both by itself and beyond what the others changed, at most three parts. In 900 logs with the columns
+  dealt out anew at random it said nothing; of 167 sample tables it speaks in the help desk, an order
+  log and a table of players' years.
+- **Changes of the whole log** (`changePoint` in `group-overview.ts`, shared): periods of few cases (a month just begun) no
+  longer hide a change.
+- **Dates kept in pieces** (`csv-date-parts.ts`): year, month and day, with hour and minute, weeks, quarters or a year alone
+  are put together as one date, in several languages and as start and end; a table that has its dates whole is left alone.
+- **Tables without commas or names** (`blank-table.ts`): what sqlplus, sqlcmd and sacct print, and records of blanks alone
+  (CASAS sensors, CDNOW) open with numbered columns.
+- **Time axes**: ten-minute bars for logs of 3 to 8 hours with 60 events or more; "Week 4" and "Day 5" on made-up days.
+- **Columns**: a table of measurements (a glucose sensor's) asks for its step column instead of taking each number for a step,
+  which held the server for more than a minute, and says so when one is picked by hand; vehicles, aircraft and ships are cases; the hour,
+  a distance or a speed is none.
+- **Words**: the report says "take less time" and names the step that parts the cases further than any column does; "1 variant";
+  the start page lists earlier logs by the names they were picked with.
+
+Tests: `usability-lmc102.test.ts`. The guesses of the 451 sample tables differ in two, both better (flights, port calls); the
+43 JSON/XML files read as before. No C++ change, so no native tests and no fixture replay.
+
+LM-C103 ideas: the same question for targets (which part misses its target since when) and for how often cases take a step
+(reopened more since October); the Excel workbook of the report could list the parts that changed; and from before: a browser's
+performance trace ("ts" in microseconds from nought), views in SQL dumps, gathered lines (LM-C91) as steps or cases.
+
 Round LM-C101, the import/filter/statistics/export line after LM-C100: 50 more kinds of files tried, those that opened wrong
 or not at all put right. Frontend only.
 

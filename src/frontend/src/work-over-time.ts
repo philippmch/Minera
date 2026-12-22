@@ -1,14 +1,14 @@
 import { isNear } from "./far-dates";
 import { inChunks, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
-import { isMadeUp, MADE_UP_DAY } from "./made-up-day";
+import { isMadeUp, madeUpDay, madeUpWeek } from "./made-up-day";
 import { clockOffset, eventInstants, instantAt, type LogClock } from "./log-clock";
 
 /** The length of one period of the work-over-time charts. */
-export type WorkPeriod = "minute" | "hour" | "day" | "week" | "month" | "quarter";
+export type WorkPeriod = "minute" | "10 minutes" | "hour" | "day" | "week" | "month" | "quarter";
 
 /** Round LM-C14: the periods a reader can pick, in order. */
-export const WORK_PERIODS: readonly WorkPeriod[] = ["minute", "hour", "day", "week", "month", "quarter"];
+export const WORK_PERIODS: readonly WorkPeriod[] = ["minute", "10 minutes", "hour", "day", "week", "month", "quarter"];
 
 export interface WorkBucket {
   /** The period's first moment on the log's clock (epoch ms of those wall-clock fields read as UTC). */
@@ -42,15 +42,23 @@ export interface WorkOverTime {
   finest: WorkPeriod;
 }
 
-const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
+/** Round LM-C102: several periods in words: "3 hours", "12 spans of 10 minutes". */
+export const periodsText = (count: number, period: WorkPeriod): string => `${count.toLocaleString("en-US")} ${period === "10 minutes" ? `${count === 1 ? "span" : "spans"} of 10 minutes` : `${period}${count === 1 ? "" : "s"}`}`;
+
+/** Periods shorter than a day, told by their time too. */
+export const isShortPeriod = (period: WorkPeriod): boolean => period === "minute" || period === "10 minutes" || period === "hour";
+
+const MINUTE = 60_000, TEN = 600_000, HOUR = 3_600_000, DAY = 86_400_000;
 
 /**
  * The period that gives a readable number of bars: days up to three months, weeks up to two years, months beyond.
  * Round LM-C100: minutes up to three hours and hours up to three days, where the times tell them apart; a shift, a day in
  * an emergency room or a morning of web requests was one or two bars.
+ * Round LM-C102: ten minutes from there to eight hours, a shift, which was four to nine bars, if it has the events to fill them.
  */
-export function workPeriod(span: number, finest: WorkPeriod = "day"): WorkPeriod {
+export function workPeriod(span: number, finest: WorkPeriod = "day", events = Infinity): WorkPeriod {
   if (finest === "minute" && span <= 3 * HOUR) return "minute";
+  if (finest === "minute" && span <= 8 * HOUR && events >= 60) return "10 minutes";
   if (finest !== "day" && span <= 3 * DAY) return "hour";
   return span <= 92 * DAY ? "day" : span <= 2 * 366 * DAY ? "week" : "month";
 }
@@ -58,6 +66,7 @@ export function workPeriod(span: number, finest: WorkPeriod = "day"): WorkPeriod
 /** The first instant (UTC) of the period that holds `time`; weeks start on Monday. */
 export function periodStart(time: number, period: WorkPeriod): number {
   if (period === "minute") return Math.floor(time / MINUTE) * MINUTE;
+  if (period === "10 minutes") return Math.floor(time / TEN) * TEN;
   if (period === "hour") return Math.floor(time / HOUR) * HOUR;
   const date = new Date(time);
   if (period === "month") return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
@@ -70,6 +79,7 @@ export function periodStart(time: number, period: WorkPeriod): number {
 /** The first moment of the period after the one starting at `start`. */
 export function nextPeriod(start: number, period: WorkPeriod): number {
   if (period === "minute") return start + MINUTE;
+  if (period === "10 minutes") return start + TEN;
   if (period === "hour") return start + HOUR;
   if (period === "day") return start + DAY;
   if (period === "week") return start + 7 * DAY;
@@ -121,7 +131,7 @@ export function* workOverTimeSlices(traces: readonly Trace[], period?: WorkPerio
     if (time > max) max = time;
     if (finest !== "minute" && time % DAY !== 0) finest = time % HOUR !== 0 ? "minute" : "hour";
   }
-  const unit = period ?? workPeriod(max - min, finest);
+  const unit = period ?? workPeriod(max - min, finest, times.length);
   const starts: number[] = [];
   for (let start = periodStart(min, unit); start <= max; start = nextPeriod(start, unit)) starts.push(start);
   const index = (time: number) => {
@@ -160,16 +170,17 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const clockOf = (time: number) => new Date(time).toISOString().slice(11, 16);
 
 /** Round LM-C100: which day of a log without dates this is ("day 2"), as its first one was made up. */
-const madeUpDay = (time: number) => `day ${Math.floor((time - Date.parse(MADE_UP_DAY)) / DAY) + 1}`;
+const dayText = (time: number) => `day ${madeUpDay(time)}`;
 
 /**
  * Round LM-C100: a period of these charts by name. Times without a day are on a made-up one (csv-clock-times.ts): only
- * their time of day is said, with "day 2" where they run past midnight.
+ * their time of day is said, with "day 2" where they run past midnight. Round LM-C102: and their weeks counted ("week 4").
  */
 export function workLabel(work: Pick<WorkOverTime, "period" | "first" | "last">, start: number): string {
   const { period } = work;
-  if (!isMadeUp(work.first, work.last) || period === "week" || period === "month" || period === "quarter") return periodLabel(start, period);
-  const day = madeUpDay(start);
+  if (!isMadeUp(work.first, work.last) || period === "month" || period === "quarter") return periodLabel(start, period);
+  if (period === "week") return `week ${madeUpWeek(start)}`;
+  const day = dayText(start);
   return period === "day" ? day : periodStart(work.first, "day") === periodStart(work.last, "day") ? clockOf(start) : `${day}, ${clockOf(start)}`;
 }
 
@@ -190,7 +201,7 @@ export function workTicks(work: Pick<WorkOverTime, "buckets" | "period" | "first
   const { buckets, period } = work, size = buckets.length;
   if (size < 3) return [];
   const madeUp = isMadeUp(work.first, work.last), oneYear = new Date(buckets[0].start).getUTCFullYear() === new Date(buckets[size - 1].start).getUTCFullYear();
-  const spans = { minute: MINUTE, hour: HOUR, day: DAY, week: 7 * DAY, month: 28 * DAY, quarter: 90 * DAY, year: 365 * DAY };
+  const spans = { minute: MINUTE, "10 minutes": TEN, hour: HOUR, day: DAY, week: 7 * DAY, month: 28 * DAY, quarter: 90 * DAY, year: 365 * DAY };
   for (const { unit, every } of TICK_STEPS) {
     if (spans[unit] * every < spans[period] || (madeUp && (unit === "month" || unit === "year"))) continue;
     // The number of the step a time falls in; a bar in which it changes holds the step's start.
@@ -204,7 +215,7 @@ export function workTicks(work: Pick<WorkOverTime, "buckets" | "period" | "first
       const start = buckets[index].start, end = nextPeriod(start, period) - 1;
       // A week that a month begins in is that month's mark.
       if (step(end) === step(start - 1)) continue;
-      const date = new Date(end), first = new Date(start), day = madeUp ? madeUpDay(start) : `${first.getUTCDate()} ${MONTHS[first.getUTCMonth()]}`;
+      const date = new Date(end), first = new Date(start), day = madeUp ? unit === "week" ? `week ${madeUpWeek(end)}` : dayText(start) : `${first.getUTCDate()} ${MONTHS[first.getUTCMonth()]}`;
       const label = unit === "minute" || unit === "hour" ? clockOf(start) === "00:00" ? day : clockOf(start)
         : unit === "day" || unit === "week" ? day
         : unit === "month" ? oneYear || date.getUTCMonth() >= every ? MONTHS[date.getUTCMonth()] : `${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}` : String(date.getUTCFullYear());
@@ -221,7 +232,7 @@ export function periodLabel(start: number, period: WorkPeriod): string {
   if (period === "quarter") return `Q${Math.floor(date.getUTCMonth() / 3) + 1} ${date.getUTCFullYear()}`;
   const month = MONTHS[date.getUTCMonth()];
   const day = `${date.getUTCDate()} ${month} ${date.getUTCFullYear()}`;
-  if (period === "hour" || period === "minute") return `${day}, ${clockOf(start)}`;
+  if (isShortPeriod(period)) return `${day}, ${clockOf(start)}`;
   return period === "month" ? `${month} ${date.getUTCFullYear()}` : period === "week" ? `week of ${day}` : day;
 }
 
@@ -234,7 +245,7 @@ export function periodLabel(start: number, period: WorkPeriod): string {
 export function periodRange(work: Pick<WorkOverTime, "buckets" | "period">, from: number, to: number): { from: string; to: string } {
   const first = work.buckets[Math.min(from, to)].start, last = work.buckets[Math.max(from, to)].start;
   // Round LM-C100: of hours and minutes to the last thousandth of a second: a second left out is a sixtieth of a minute.
-  const short = work.period === "hour" || work.period === "minute", end = nextPeriod(last, work.period) - (short ? 1 : 1000);
+  const short = isShortPeriod(work.period), end = nextPeriod(last, work.period) - (short ? 1 : 1000);
   return { from: new Date(first).toISOString().slice(0, 16), to: new Date(end).toISOString().slice(0, short ? 23 : 19) };
 }
 
@@ -242,12 +253,12 @@ export function periodRange(work: Pick<WorkOverTime, "buckets" | "period">, from
 export function periodRangeLabel(work: Pick<WorkOverTime, "buckets" | "period" | "first" | "last">, from: number, to: number): string {
   const low = Math.min(from, to), high = Math.max(from, to);
   const first = work.buckets[low].start;
-  if (work.period === "hour" || work.period === "minute") {
+  if (isShortPeriod(work.period)) {
     // Hours read from the first one's start to the last one's end: "4 Mar 2025, 08:00 to 11:00".
     const end = nextPeriod(work.buckets[high].start, work.period), sameDay = periodStart(first, "day") === periodStart(end - 1, "day");
     return `${workLabel(work, first)} to ${sameDay ? clockOf(end) === "00:00" ? "24:00" : clockOf(end) : workLabel(work, end)}`;
   }
-  if (isMadeUp(work.first, work.last) && work.period === "day") return low === high ? workLabel(work, first) : `${workLabel(work, first)} to ${workLabel(work, work.buckets[high].start)}`;
+  if (isMadeUp(work.first, work.last) && (work.period === "day" || work.period === "week")) return low === high ? workLabel(work, first) : `${workLabel(work, first)} to ${workLabel(work, work.buckets[high].start)}`;
   if (low === high) return periodLabel(first, work.period);
   if (work.period === "month" || work.period === "quarter") return `${periodLabel(first, work.period)} to ${periodLabel(work.buckets[high].start, work.period)}`;
   // Weeks read from their first day to their last.

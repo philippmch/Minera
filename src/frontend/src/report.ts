@@ -26,6 +26,7 @@ import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-over
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { standingTotal, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
+import { partChangeSentence, type PartChange } from "./part-changes";
 import { periodsPicture, type ReportPicture } from "./report-pictures";
 
 export { shareText };
@@ -123,6 +124,8 @@ export interface ReportFindings {
   targetColumns?: readonly TargetColumn[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
   periods?: GroupOverview | null;
+  /** Round LM-C102: the parts of the log whose cases take longer or shorter from some period on, while the others do not. */
+  partChanges?: readonly PartChange[];
   /** Round LM-C66: the filtered cases beside the rest, or the two groups picked on the Compare view. */
   comparison?: ReportComparison | null;
   /** Round LM-C67: or every group side by side, as the Compare view shows them. */
@@ -189,7 +192,9 @@ export function variantsCovering(data: MineraExport, share: number): number {
   return at < 0 ? data.variants.length : at + 1;
 }
 
-const longerWord = (median: number, others: number) => median > others ? "longer" : "shorter";
+const longerWord = (median: number, others: number) => median > others ? "longer" : "less time";
+/** How many times as long the one half takes as the other. */
+const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(1, Math.min(median, othersMedian));
 
 function summaryItems(f: ReportFindings): ReportText[][] {
   const { data, duration } = f, items: ReportText[][] = [];
@@ -213,6 +218,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   }
   const changed = f.periods && changeSentence(f.periods, duration);
   if (changed) items.push(changed);
+  for (const part of f.partChanges ?? []) items.push(partChangeSentence(part, duration));
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
@@ -234,13 +240,14 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   // Round LM-C93: a step that mostly rests is no work.
   if (work && work.held && work.held >= work.total / 2) items.push([{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
   else if (work) items.push([{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
-  const value = mainDifference(f.longer);
+  const value = mainDifference(f.longer), [step] = f.byStep;
   if (value) items.push([
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.`,
   ]);
-  else if (f.byStep[0]) items.push([
-    f.byStep[0].kind === "again" ? "Cases with " : "Cases going ", { b: f.byStep[0].label },
-    ` take ${longerWord(f.byStep[0].median, f.byStep[0].othersMedian)}: typically ${duration(f.byStep[0].median)}, the others ${duration(f.byStep[0].othersMedian)}.`,
+  // Round LM-C102: the steps tell more than the columns where they part the cases further.
+  if (step && (!value || apart(step) > apart(value))) items.push([
+    step.kind === "again" ? "Cases with " : "Cases going ", { b: step.label },
+    ` take ${longerWord(step.median, step.othersMedian)}: typically ${duration(step.median)}, the others ${duration(step.othersMedian)}.`,
   ]);
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
   if (running && !mostStop(f.endings?.stopped)) items.push([{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
