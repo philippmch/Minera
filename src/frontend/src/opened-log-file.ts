@@ -6,6 +6,7 @@
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { archiveLogFiles, isZipName } from "./zip-archive";
+import { hl7LogFile, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { isProgramLogName, keepProgramLogNote, programLogFile } from "./program-log";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
@@ -241,6 +242,12 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const { combinedLogFile } = await import("./combined-log");
     return combinedLogFile(files, signal);
   }
+  // Round LM-C80: HL7 messages, under their own name or one an interface engine gave them.
+  if ((isHl7Name(file.name) || /\.(txt|dat|msg|er7|log|csv)$/i.test(file.name)) && isHl7Head(await file.slice(0, 1 << 12).text())) {
+    const table = await hl7LogFile(await utf8TableFile(file), signal);
+    if (table) return table;
+  }
+  if (isHl7Name(file.name)) throw new Error("this file holds no HL7 version 2 messages (“MSH|^~\\&|…”). Open the messages as text, or a CSV, XES or OCEL file.");
   // Round LM-C79: the text log a program or a web server writes; its lines are read into a table.
   if (isProgramLogName(file.name)) {
     const picked = file;
@@ -405,6 +412,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepReadAmounts(from, to);
   // Round LM-C79: and how a program's log was read.
   keepProgramLogNote(from, to);
+  // Round LM-C80: and HL7 messages.
+  keepHl7Note(from, to);
   return to;
 }
 
@@ -421,7 +430,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
+export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|msg|er7)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }

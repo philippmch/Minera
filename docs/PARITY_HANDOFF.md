@@ -17617,6 +17617,41 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C80, the import/filter/statistics/export line after LM-C79: the exports of well-known
+systems open right the first time, and a log read by the wrong columns says so. Frontend only.
+Files were generated in the formats of the tools below, opened with the code before and after,
+then walked with Playwright (new buttons, reloads, CSV, Excel and XES exports opened again):
+
+- **JSON of well-known systems** (`json-feeds.ts`): Jira issues with their changelog, a Trello
+  board, Stripe events, Kubernetes events, Zendesk audits, OpenTelemetry (one document or a line
+  each) and Zipkin traces, which mostly opened with the wrong case or step before. A notice says what a case and a step are and what was left out; "Open it as a plain table
+  instead" shows the columns as before.
+- **HL7 version 2 messages** (`hl7-log.ts`; .hl7, or a text that is one; several files or a zip as
+  one log): a case is the visit, else the account, else the patient; orders and results are a step
+  for each test. Patients' names, birth dates and addresses are left out.
+- **Tables with the latest rows on top** (`csv-newest-first.ts`): of steps in the same minute the
+  lower row is the earlier one; such steps were read the wrong way round before. The columns
+  line says it; left alone where tied rows are in order already.
+- **Lines that name only their request go to its order** (`program-log.ts`): "[req-ab12] Payment
+  captured" belongs to the order another line of that request names. Request ids in more
+  spellings and Spring's trace and span ids are known.
+- **A log read by the wrong columns** (`wrong-columns.ts`, `WrongColumnsNotice.tsx`): where nearly
+  every case has one event, or nearly every event a step name of its own, a notice offers the
+  columns that fit better, one click each.
+- Column guesses: "listAfter" is read as its words, a text that differs on every row is not the
+  step, and a table of dates without an id (Notion) goes by its titles, not its status.
+- The file dialog greyed out .log, .out, .tar and .tgz files, which open since LM-C79; not now.
+
+A log of a million lines is read in 11.7 s (14.1 s before). No C++ change. Tests:
+`usability-lmc80.test.ts` (18).
+
+LM-C81 ideas: a request is linked one step only (it names a payment, the payment names the
+order: not followed); ids inside nested lists (CloudTrail's resources) are not offered as the
+case; GitHub events go by the issue's id, not its number; a Slack export (a file a day) asks
+which day to open; a saved analysis does not carry the file from before; an XES log with
+"started/completed" words is not offered to be read together; a view stored in a SQLite database
+is not read; the first pass of a very large join holds the page about 1 s.
+
 Round LM-C79, the import/filter/statistics/export line after LM-C78: the text logs programs
 write open as event logs, and exports with rows or cases written twice can be read right.
 Frontend only. Walked with Playwright on generated logs in the formats of Spring Boot, Python,

@@ -286,9 +286,18 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const named = suggested.caseColumn;
   if (named !== undefined && ids.some((id) => id.name === named && !id.unique)) return null;
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
-  const caseColumn = unique.find((id) => id.name === named) ?? unique[0];
+  const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) : undefined);
   if (!caseColumn) return null;
-  return { caseColumn: caseColumn.name, dates, dayFirst, ...filler };
+  return { caseColumn, dates, dayFirst, ...filler };
+}
+
+const TITLE_NAME = /^(name|title|subject|page|item|deal|project|task|(task|project|item|deal|page|card|issue|ticket)[ _]?(name|title)|titel|betreff|aufgabe|projekt|vorgang|bezeichnung|nom|titre|sujet|nombre|asunto|naam|onderwerp)$/i;
+/** Round LM-C80: a table without any id (Notion's export begins with "Name") goes by its titles, where each row has its own. */
+function titleColumn(names: readonly string[], rows: readonly string[][]): string | undefined {
+  return names.find((name, index) => {
+    const titles = TITLE_NAME.test(name.trim()) ? rows.map((row) => (row[index] ?? "").trim()).filter(Boolean) : [];
+    return titles.length >= Math.max(5, rows.length * 0.95) && new Set(titles).size >= titles.length * 0.95;
+  });
 }
 
 /** Round LM-C62: a column's name without the zone its times are in ("Created At (UTC)", GitLab). */

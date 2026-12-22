@@ -15,6 +15,7 @@
 // shipments), or a document of such lists, have a step in each of them.
 
 import { nameWords } from "./csv-step-pairs";
+import { isJsonFeed, jsonFeed } from "./json-feeds";
 import { inSlices } from "./slices";
 import { isEventTable, STEP_TABLE_ROWS, stepTablesCsvSlices, stepTablesText, tableNoun, type StepTablesInfo } from "./step-tables";
 import { joinedTableFile, keyColumns, lookupInfo, lookupNoticeText, markOwnColumns, planLookups, tableSample, type LookupInfo, type ParsedTable } from "./lookup-join";
@@ -48,6 +49,8 @@ export interface JsonTableNote {
   lookups?: LookupInfo;
   /** Round LM-C74: lists that each hold a step of the cases, put together as one log. */
   steps?: StepTablesInfo;
+  /** Round LM-C80: a file known by its system (Jira, Trello, Stripe…): how it was read, and the list to open as a plain table instead. */
+  feed?: { text: string; plain?: string };
 }
 
 const notes = new WeakMap<File, JsonTableNote>();
@@ -74,6 +77,7 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count.toLoca
 
 /** The note in words. */
 export function jsonTableNoteText(note: JsonTableNote): string {
+  if (note.feed) return note.feed.text;
   const parts: string[] = [];
   const layout = note.layout ? { split: "pandas' “split” layout", columns: "pandas' column-by-column layout", index: "pandas' row-by-row layout", values: note.unnamed ? "rows of values without column names" : "rows of values under a header row" }[note.layout] : null;
   if (note.steps) parts.push(stepTablesText(note.steps));
@@ -441,15 +445,15 @@ const NESTED_LINES_LIMIT = 128 << 20;
 async function jsonLinesTable(file: File, signal?: AbortSignal): Promise<File | null> {
   if (file.size <= NESTED_LINES_LIMIT) {
     const items: Json[] = [];
-    let whole = true;
+    let whole = true, feed = false;
     for await (const [raw] of fileLines(file, signal)) {
       const line = raw.replace(/^\uFEFF/, "").trim();
       if (!line) continue;
       try { items.push(JSON.parse(line) as Json); } catch { whole = false; break; }
       // Told by the first records whether to go on.
-      if (items.length === 200 && !datedListKeys(items).length) { whole = false; break; }
+      if (items.length === 200 && !datedListKeys(items).length && !(feed = isJsonFeed(items))) { whole = false; break; }
     }
-    if (whole && datedListKeys(items).length) return recordsTable(file, items, signal);
+    if (whole && (feed || datedListKeys(items).length || isJsonFeed(items))) return recordsTable(file, items, signal);
   }
   const writer = new GrowingCsvWriter();
   let bad = 0, firstBad = 0;
@@ -573,6 +577,14 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
 /** The records of a parsed document as a CSV file. */
 async function recordsTable(file: File, value: Json, signal?: AbortSignal): Promise<File | null> {
   const name = `${file.name}.csv`;
+  const feed = picks.get(file) === undefined ? jsonFeed(value) : null;
+  if (feed) {
+    const writer = new GrowingCsvWriter();
+    for (const record of feed.records) writer.record(flattenRecord(record as JsonObject));
+    const csv = writer.file(name);
+    notes.set(csv, { name: file.name, source: file, records: writer.rows, others: [], feed: { text: feed.text, ...(feed.plain !== undefined ? { plain: feed.plain } : {}) } });
+    return csv;
+  }
   const layout = pandasLayout(value);
   if (layout && layout.layout !== "index") {
     const writer = new CsvWriter(layout.columns.map(String));

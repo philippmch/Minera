@@ -77,6 +77,7 @@ import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, events
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
+import { hl7Note, hl7NoteText } from "./hl7-log";
 import { programLogBy, programLogNote, programLogNoteText, caseWord } from "./program-log";
 import { jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
 import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
@@ -175,8 +176,10 @@ import { LifecycleStatusNotice, LifecycleStepsNotice } from "./components/Lifecy
 import { TextTimesNotice } from "./components/TextTimesNotice";
 import { IdSpellingsNotice } from "./components/IdSpellingsNotice";
 import { fileWithIdsAlike } from "./csv-id-spellings";
+import { WrongColumnsNotice } from "./components/WrongColumnsNotice";
 import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
+import { fileOldestFirst } from "./csv-newest-first";
 import { StepsApartNotice, StepsTogetherNotice } from "./components/StepsTogetherNotice";
 import { fileWithStepMarks, fileWithStepsTogether, keepStepsTogether, lifecycleWords, stepsReadTogether } from "./csv-step-marks";
 import {
@@ -814,7 +817,7 @@ export default function App() {
           columnsAs = before.log;
           options = {...options, ...roles};
           miningOptions = {...miningOptions, ...roles};
-        } else if (before || !programLogNote(file) && csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")))) {
+        } else if (before || !programLogNote(file) && !hl7Note(file) && csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")))) {
           // Nothing was posted, so the backend still holds the analysis already open: it stays live while the
           // columns are chosen.
           const pending = sourceRequest.current;
@@ -864,6 +867,10 @@ export default function App() {
           file = opened = keepLeftOutColumns(file, await fileWithStepMarks(file, usedDelimiter ?? ",", lifecycle!, words));
           if (!accepts()) return;
         }
+        // Round LM-C80: a table with its latest rows on top is turned over, so steps at the same time keep their order.
+        const time = column && names.includes(column) ? column : roles.timestampColumn, oldestFirst = id && step && time ? await fileOldestFirst(file, usedDelimiter ?? ",", {id, step, time}) : null;
+        if (!accepts()) return;
+        if (oldestFirst) file = opened = keepLeftOutColumns(file, oldestFirst);
       }
       if (isJsonExport(file.name) && options.miningInputFormat !== "table") {
         const classified = classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));
@@ -909,7 +916,7 @@ export default function App() {
         if (!accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
-        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
+        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
         const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result);
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;
@@ -1913,6 +1920,15 @@ export default function App() {
     }
     setColumnChoice({picked: source.picked, file: source.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial});
   };
+  /** Round LM-C80: the open table read again with another column as its case or step. */
+  const readColumnAs = (role: "case" | "step", column: string) => {
+    if (!source?.picked) return;
+    const roles = logColumnRoles(sourceHeader ?? [], source.options), key: CsvPickerRole = role === "case" ? "caseColumn" : "activityColumn";
+    // A column that was the resource (or another role) before plays its new one only.
+    const chosen = Object.fromEntries(Object.entries({...roles, [key]: column}).filter(([name, value]) => value && (name === key || value !== column))) as MineOptions, tab = shownTab;
+    loadFile(source.picked, source.xesActivityAttribute, source.xesOptions, {...Object.fromEntries(Object.entries(source.openOptions ?? {}).filter(([, value]) => value !== column)), ...chosen});
+    reopenTab.current = tab;
+  };
   if (!data || !layouts) {
     return (
       <>
@@ -2020,10 +2036,14 @@ export default function App() {
           </div>
         );
       })()}
+      {source && !mining && shownTab === "log" && hl7Note(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{hl7NoteText(hl7Note(source.file)!)}</p></div>}
       {source && !mining && shownTab === "log" && jsonTableNote(source.file) && (
         // Round LM-C28: where in a JSON file the events were, and its other lists of records.
         <div className="lifecycle-steps-notice json-table-notice" role="status">
           <p>{jsonTableNoteText(jsonTableNote(source.file)!)}</p>
+          {jsonTableNote(source.file)!.feed?.plain !== undefined && <div className="query-actions">
+            <button type="button" className="lifecycle-steps-action" onClick={() => loadFile(jsonPickFile(jsonTableNote(source.file)!.source, jsonTableNote(source.file)!.feed!.plain!))}>Open it as a plain table instead</button>
+          </div>}
           {(jsonTableNote(source.file)!.others.length > 0 || (jsonTableNote(source.file)!.lookups && jsonTableNote(source.file)!.path)) && <div className="query-actions">
             {/* Round LM-C30: the events list on its own, without the fields the other lists added. */}
             {jsonTableNote(source.file)!.lookups && jsonTableNote(source.file)!.path && (
@@ -2096,6 +2116,9 @@ export default function App() {
       )}
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
         <IdSpellingsNotice key={`ids${cacheGeneration.current}`} data={data} onApply={(spellings) => { void readRewritten((file, delimiter, column, apart) => fileWithIdsAlike(file, delimiter, column, spellings, apart)); }} />
+      )}
+      {source && !mining && !columnChoice && !filtersActive && canReadTogether && !joinedFileChoice(source.picked) && ["log", "dfg"].includes(shownTab) && (
+        <WrongColumnsNotice key={`columns${cacheGeneration.current}`} data={data} columns={sourceHeader ?? []} onRead={readColumnAs} onChoose={() => chooseColumnsAgain(logColumnRoles(sourceHeader ?? [], source.options))} />
       )}
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
         <DoubledRowsNotice key={`rows${cacheGeneration.current}`} data={data} file={source.file} onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} />

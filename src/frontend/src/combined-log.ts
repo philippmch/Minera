@@ -13,6 +13,7 @@ import { sampledXesFile } from "./log-sample";
 import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
 import { gunzipFile, openableLogFile } from "./opened-log-file";
+import { isHl7Name } from "./hl7-log";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
@@ -25,7 +26,7 @@ export interface CombinedLog {
   duplicates: number;
   /** XES: cases found in more than one file, joined into one. */
   joinedCases: number;
-  kind: "table" | "xes" | "lines";
+  kind: "table" | "xes" | "lines" | "messages";
   /** Round LM-C29: the tables whose columns were added to the events by an id. */
   lookups?: LookupInfo;
   /** Round LM-C30: the event table's own files (one, or the parts of one export), to open without the added columns. */
@@ -123,6 +124,12 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
     for (const file of ordered) plain.push(/\.gz$/i.test(file.name) ? await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "text/plain", signal) : file);
     const name = `${ordered[0].name.replace(/\.gz$/i, "")} and ${ordered.length - 1} more.log`, joined = await openableLogFile(await joinedProgramLogs(plain, name), signal);
     combined.set(joined, {files: ordered.map(file => ({name: file.name, rows: 0})), duplicates: 0, joinedCases: 0, kind: "lines"});
+    return joined;
+  }
+  // Round LM-C80: HL7 messages, often a file each.
+  if (ordered.every(file => isHl7Name(file.name))) {
+    const joined = await openableLogFile(new File(ordered.flatMap(file => [file, "\r"]), `${ordered[0].name.replace(/\.hl7$/i, "")} and ${ordered.length - 1} more.hl7`, {type: "text/plain"}), signal);
+    combined.set(joined, {files: ordered.map(file => ({name: file.name, rows: 0})), duplicates: 0, joinedCases: 0, kind: "messages"});
     return joined;
   }
   const opened: File[] = [];
@@ -409,7 +416,7 @@ export function combinedNotice(log: CombinedLog, left: readonly string[] = []): 
   const out = new Set(left);
   const lookups = log.lookups && out.size ? {...log.lookups, added: log.lookups.added.map(table => ({...table, columns: table.columns.filter(name => !out.has(name))}))} : log.lookups;
   const added = lookups ? ` ${lookupNoticeText(lookups)}` : "";
-  if (log.kind === "lines") return `This log was opened from ${log.files.length} files of one program: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
+  if (log.kind === "lines" || log.kind === "messages") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : "messages"}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
   return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}${added}`;

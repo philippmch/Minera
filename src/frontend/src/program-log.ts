@@ -39,8 +39,11 @@ const WHO_OR_WHERE = /^(user|username|usr|login|agent|operator|employee|customer
 /** What a line measures or says of itself: never what it is about. */
 const MEASURE = /(^|_)(duration|elapsed|ms|millis|milliseconds|seconds|took|amount|price|total|bytes|size|length|status|code|level|severity|line|port|attempt|version|thread|pid)$/i;
 const RESOURCE_WORD = /^(user|username|usr|login|agent|operator|employee|clerk|benutzer|bearbeiter|handled_by|assignee)$/i;
-/** An id: a digit in it, at least three signs long, or a UUID. */
-const ID = "(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|[A-Za-z]{1,8}[-_/]{0,2}\\d[\\w-]*|\\d[\\w-]{2,})";
+/** Ids of one call or connection of the program: what it was about goes through several of them. */
+const PASSING = /^(request|req|trace|correlation|corr|session|span|call|message|msg|connection|conn|process|id)$/i;
+/** An id: a digit in it, at least three signs long, a UUID, or a "req-…" or long hexadecimal number that begins with letters. */
+const ID = "(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:req|trace|corr|cid|rid|txn?)[-_](?=[a-z-]*\\d)[0-9a-z-]{6,}|(?=[a-f]*\\d)[0-9a-f]{12,40}(?![\\w-])|[A-Za-z]{1,8}[-_/]{0,2}\\d[\\w-]*|\\d[\\w-]{2,})";
+const TRACED = /^(?:([\w.-]*),)?([0-9a-f]{32}|[0-9a-f]{16})[,-][0-9a-f]{16}(?:,\w*)?$/;
 const WHOLE_ID = new RegExp(`^${ID}$`), CONTEXT_ID = new RegExp(`^([A-Za-z_]{2,24})\\s*[:=]\\s*(${ID})$`);
 const NAMED_ID = new RegExp(`(?:\\b(for|of|on|to|by|with|from|in|about)\\s+)?\\b([A-Za-zÀ-ž]{2,24})(?:[ _-]?(?:id|ID|Id|no\\.?|nr\\.?|number))?\\s?(?:[:#=]\\s?#?|\\s|\\(|\\[)["']?(${ID})(?![\\w.,:]*\\d)["')\\]]?`, "g");
 const BARE_ID = new RegExp(`(^|[\\s[(<"'#])(${ID})(?=$|[\\s\\])>"',:;.]|$)`, "g");
@@ -61,7 +64,7 @@ function plainIdName(name: string): string {
 /** The letters an id begins with ("ORD-1000": "ORD"), or what kind of id it is where it has none. */
 function idShape(id: string): string {
   if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}/i.test(id) || /^[0-9a-f]{12,}$/i.test(id)) return "id";
-  return /^([A-Za-z]{1,8})[-_/]{0,2}\d/.exec(id)?.[1].toUpperCase() ?? "number";
+  return /^([A-Za-z]{1,8})[-_/]{0,2}\d|^([A-Za-z]{2,5})[-_](?=[a-z-]*\d)/.exec(id)?.slice(1).find(Boolean)?.toUpperCase() ?? "number";
 }
 
 interface Entry {
@@ -158,8 +161,10 @@ function readText(line: string, time: string, known: ReadonlyMap<string, string>
     const bracket = /^\[([^\]]*)\]\s*:?\s*/.exec(rest);
     if (bracket) {
       const inside = bracket[1].trim(), id = WHOLE_ID.test(inside) && !/^\d+$/.test(inside) && !/^(worker|thread|main|pool|http|exec|nio|task|consumer|scheduling)/i.test(inside);
-      const named = CONTEXT_ID.exec(inside);
-      if (named) fields.set(named[1], named[2]);
+      const named = CONTEXT_ID.exec(inside), traced = TRACED.exec(inside);
+      // Spring writes "[shop,<trace>,<span>]", its later versions "[<trace>-<span>]".
+      if (traced) { fields.set("trace", traced[2]); if (traced[1] && !source) fields.set("app", traced[1]); }
+      else if (named) fields.set(named[1], named[2]);
       else if (id) fields.set(known.get(idShape(inside)) ?? idShape(inside), inside);
       else if (inside.includes("=")) for (const [, , key, value] of inside.matchAll(PAIR)) fields.set(key, unquoted(value));
       else if (/^[\w.$/-]*[a-z][\w$]*$/i.test(inside) && !/\d/.test(inside) && inside !== "main" && !source) source = inside;
@@ -274,6 +279,8 @@ export interface ProgramLogNote {
   without: number;
   continued: number;
   aside: number;
+  /** Round LM-C80: the ids by which lines that do not name the case are put with it ("request": those of a request that names it elsewhere). */
+  through?: string[];
   /** Other ids the lines could be put together by, null for visits. */
   others: (string | null)[];
 }
@@ -292,12 +299,57 @@ export function programLogNoteText(note: ProgramLogNote): string {
   const how = note.by === null
     ? `This web server log was read as visits: the ${count(note.cases, "case")} are the pages one visitor opened without a pause of half an hour, and a step is a page.`
     : `This log was read line by line: a case is all lines with the same “${caseWord(note.by)}” (${note.cases.toLocaleString("en-US")} of them), and a step is what a line says without its numbers and ids.`;
+  const through = note.through?.length ? ` Lines that name only a ${note.through.map((name) => `“${caseWord(name)}”`).join(" or ")} are put with the “${caseWord(note.by!)}” it is about.` : "";
   const out = [
     note.without ? `${count(note.without, "line")} without ${note.by === null ? "a visitor" : `“${caseWord(note.by)}”`}` : "",
     note.aside ? `${count(note.aside, "request")} for pictures and scripts or by robots` : "",
     note.continued ? `${count(note.continued, "line")} without a time (such as error details)` : "",
   ].filter(Boolean);
-  return out.length ? `${how} Left out: ${out.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : how;
+  return out.length ? `${how}${through} Left out: ${out.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : how + through;
+}
+
+/**
+ * Round LM-C80: the names by whose values lines without a `by` belong to one: a request's lines name its order once, at
+ * most. Each value goes with one `by` only, and some of its lines do not say which.
+ */
+function linksTo(entries: readonly Entry[], by: string): string[] {
+  const found = new Map<string, { of: Map<string, string | null>; alone: Map<string, number> }>();
+  for (const { fields } of entries) {
+    const own = fields.get(by);
+    for (const [name, value] of fields) {
+      if (name === by || name === VISIT || !value || value.length > 80) continue;
+      let link = found.get(name);
+      if (!link) {
+        const plain = idName(name);
+        if (MEASURE.test(plain) || WHO_OR_WHERE.test(plain) || RESOURCE_WORD.test(plain)) continue;
+        found.set(name, link = { of: new Map(), alone: new Map() });
+      }
+      if (own === undefined) link.alone.set(value, (link.alone.get(value) ?? 0) + 1);
+      else { const known = link.of.get(value); link.of.set(value, known === undefined || known === own ? own : null); }
+    }
+  }
+  return [...found].flatMap(([name, { of, alone }]) => {
+    const single = [...of.values()].filter((own) => own !== null), helped = [...alone].reduce((sum, [value, lines]) => sum + (of.get(value) ? lines : 0), 0);
+    return single.length >= 0.95 * of.size && new Set(single).size >= 2 && helped >= Math.max(2, 0.01 * entries.length) ? [{ name, helped }] : [];
+  }).sort((a, b) => b.helped - a.helped).slice(0, 3).map(({ name }) => name);
+}
+
+/** The id the lines are about where `first`, which most of them share, is one of the program's own: an order goes through several requests. */
+function caseBehind(entries: readonly Entry[], first: string, names: readonly string[]): string {
+  if (!PASSING.test(idName(first)) && first !== "REQ") return first;
+  const all = entries.filter(({ fields }) => fields.has(first)).length;
+  let best = first, most = 0.5 * all;
+  for (const name of names) {
+    const plain = idName(name);
+    if (name === first || PASSING.test(plain) || name === "REQ" || WHO_OR_WHERE.test(plain) || !(CASE_WORD.test(plain) || plain.split("_").some((word) => CASE_WORD.test(word)) || /^[A-Z]+$/.test(name) || /(^|_)id$|Id$|ID$/.test(name))) continue;
+    if (!linksTo(entries, name).includes(first)) continue;
+    const of = new Map<string, string>(), passes = new Map<string, number>();
+    for (const { fields } of entries) { const value = fields.get(first), own = fields.get(name); if (value && own && !of.has(value)) { of.set(value, own); passes.set(own, (passes.get(own) ?? 0) + 1); } }
+    const lines = entries.filter(({ fields }) => fields.has(name) || of.has(fields.get(first) ?? "")).length;
+    // One request an order: the request says as much, and also holds those of no order.
+    if (of.size >= 1.2 * passes.size && lines > most) { best = name; most = lines; }
+  }
+  return best;
 }
 
 /** Names whose values make cases: several lines share each, and those lines say more than one thing. */
@@ -388,7 +440,7 @@ const clockOf = (value: unknown): string | null => {
 const LEVELS: Record<string, string> = { 10: "TRACE", 20: "DEBUG", 30: "INFO", 40: "WARNING", 50: "ERROR", 60: "FATAL" };
 
 /** A log of JSON records, one a line, each with a text and a time: its text is read as a line's is, its fields are the line's. */
-const recordReader = (known: ReadonlyMap<string, string>): Reader => (line) => {
+const recordReader = (known: ReadonlyMap<string, string>, ownNames = new Map<string, string>()): Reader => (line) => {
   const record = jsonOf(line);
   if (record === null) return null;
   const values = JSON.parse(record) as Record<string, unknown>, textKey = TEXT_KEY.find((key) => typeof values[key] === "string"), timeKey = Object.keys(values).find((key) => TIME_KEY.test(key) && clockOf(values[key]) !== null);
@@ -402,8 +454,9 @@ const recordReader = (known: ReadonlyMap<string, string>): Reader => (line) => {
     if (/^(level|severity|lvl|@l|levelname)$/i.test(name)) entry.level = LEVELS[String(value)] ?? String(value).toUpperCase(); else if (!fields.has(name)) fields.set(name, String(value));
   };
   for (const [name, value] of Object.entries(values)) if (name !== textKey && name !== timeKey) add(name, value);
-  // The record's own names go before those read out of its text.
-  for (const [name, value] of entry.fields) if (![...fields.keys()].some((own) => idName(own) === idName(name))) fields.set(name, value);
+  // The record's own names go before those read out of its text; "order ORD-7" in one is the "orderId" of others.
+  for (const name of fields.keys()) if (!ownNames.has(idName(name))) ownNames.set(idName(name), name);
+  for (const [name, value] of entry.fields) { const own = ownNames.get(idName(name)) ?? name; if (!fields.has(own)) fields.set(own, value); }
   return { ...entry, fields };
 };
 
@@ -467,8 +520,9 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
   for (const [shape, names] of called) known.set(shape, [...names].sort((a, b) => b[1] - a[1])[0][0]);
   if (known.size) entries = sampled();
   const visits = entries.some(({ fields }) => fields.has(VISIT)), names = caseNames(entries), picked = jsonPick(source);
-  const by = visits && (picked === undefined || picked === VISITS || !names.includes(picked)) ? null : picked !== undefined && names.includes(picked) ? picked : names[0];
+  const by = visits && (picked === undefined || picked === VISITS || !names.includes(picked)) ? null : picked !== undefined && names.includes(picked) ? picked : names.length ? caseBehind(entries, names[0], names) : undefined;
   if (by === undefined) { if (sure) throw new Error(NO_CASE); return null; }
+  const links = by === null ? [] : linksTo(entries, by);
   const often = new Map<string, number>(), first = new Map<string, string>(), varied = new Set<string>();
   for (const { fields } of entries) for (const [name, value] of fields) {
     if (name === VISIT || name === by) continue;
@@ -481,6 +535,8 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
   const levels = new Set(entries.map((entry) => entry.level)).size > 1, sources = new Set(entries.map((entry) => entry.source)).size > 1, texts = entries.some((entry) => entry.text && entry.text !== entry.step);
   const taken = new Set(["case_id", "activity", "timestamp", "resource", "level", "source", "text"]), header = ["case_id", "activity", "timestamp", ...who ? ["resource"] : [], ...levels ? ["level"] : [], ...sources ? ["source"] : [], ...columns.map((name) => { let own = name; while (taken.has(own.toLowerCase())) own = `${own}_value`; taken.add(own.toLowerCase()); return own; }), ...texts ? ["text"] : []];
   const parts: string[] = [], cases = new Set<string>(), visitors = new Map<string, { last: number; visit: string }>(), named = new Map<string, number>();
+  /** The case each request (or other id by which lines are linked) is about; null where it is about several. */
+  const linked = new Map<string, string | null>();
   let rows = 0, without = 0, continued = 0, aside = 0, written = `${header.map(cell).join(",")}\n`;
   const visitOf = (visitor: string, time: string) => {
     const at = Date.parse(time), open = visitors.get(visitor);
@@ -495,17 +551,29 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
     const entry = read(line);
     if (entry === null) { continued++; return; }
     if (entry === "aside") { if (!line.startsWith("#")) aside++; return; }
-    const { fields } = entry, id = by === null ? visitOf(fields.get(VISIT) ?? "", entry.time) : fields.get(by);
-    if (!id) { without++; return; }
-    cases.add(id);
-    rows++;
+    const { fields } = entry;
+    let id = by === null ? visitOf(fields.get(VISIT) ?? "", entry.time) : fields.get(by);
+    const keys = links.flatMap((name, index) => { const value = fields.get(name); return value ? [`${index}${value}`] : []; });
+    // The line that says which order a request is about may come later: the case is written in at the end.
+    if (!id && keys.length) id = `\u0001${keys.join("\u0002")}\u0001`;
+    else if (!id) { without++; return; }
+    else { cases.add(id); rows++; for (const key of keys) { const known = linked.get(key); if (known === undefined) linked.set(key, id); else if (known !== null && known !== id) linked.set(key, null); } }
     const done = step(entry.step);
     written += `${[id, done.step || entry.level || "(no text)", entry.time, ...who ? [resource !== undefined && fields.get(resource) || (done.by ?? "")] : [], ...levels ? [entry.level] : [], ...sources ? [entry.source] : [], ...columns.map((name) => fields.get(name) ?? ""), ...texts ? [entry.text] : []].map(cell).join(",")}\n`;
     if (written.length > 1 << 22) { parts.push(written); written = ""; }
   }, signal);
   parts.push(written);
+  if (links.length) for (let part = 0; part < parts.length; part++) {
+    parts[part] = parts[part].replace(/^"?\u0001([^\u0001]*)\u0001"?(.*\n)/gm, (_, keys: string, rest: string) => {
+      const id = keys.split("\u0002").map((key) => linked.get(key.replace(/""/g, '"'))).find(Boolean);
+      if (!id) { without++; return ""; }
+      cases.add(id); rows++;
+      return cell(id) + rest;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
   const table = new File(parts, `${file.name}.csv`, { type: "text/csv", lastModified: file.lastModified });
-  notes.set(table, { source, by, cases: cases.size, rows, without, continued, aside, others: [...visits && by !== null ? [null] : [], ...names.filter((name) => name !== by)].slice(0, 3) });
+  notes.set(table, { source, by, cases: cases.size, rows, without, continued, aside, ...(links.length ? { through: links } : {}), others: [...visits && by !== null ? [null] : [], ...names.filter((name) => name !== by)].slice(0, 3) });
   return table;
 }
 
