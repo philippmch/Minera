@@ -7,7 +7,7 @@
 // once; within one file a repeated row may be real (two scans in one minute),
 // so how many there are is said, and leaving them out is one click.
 import { csvRecords } from "./app-logic";
-import { rowHash } from "./combined-log";
+import { rowHash } from "./row-hash";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
 

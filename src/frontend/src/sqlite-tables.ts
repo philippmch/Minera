@@ -408,6 +408,13 @@ export interface SqliteSheets {
 
 const cell = (text: string) => /[",\r\n]/.test(text) || text !== text.trim() ? `"${text.replace(/"/g, '""')}"` : text;
 
+/** The tables that are not a framework's own, and those with rows by the name they are shown and picked by. */
+export function countedTables(file: TableSource) {
+  const kept = file.tables.filter((table) => !HOUSEKEEPING.test(table.name)), prefix = sharedPrefix(kept.map((table) => table.name).filter((name) => name !== "auth_user"));
+  const shownName = (table: DatabaseTable) => prefix && table.name.startsWith(prefix) ? table.name.slice(prefix.length) : table.name;
+  return { kept, shownName, counted: kept.map((table) => ({ table, name: shownName(table), rows: file.count(table) })).filter(({ rows }) => rows > 0) };
+}
+
 /** The tables of a database as the sheets of a workbook; null for an OCEL 2.0 database. `only` reads that table alone. */
 export const sqliteSheets = (data: ArrayBuffer, only?: string, most?: number): SqliteSheets | null => wholly(sqliteSheetsSlices(data, only, most));
 export const sqliteSheetsSlices = (data: ArrayBuffer, only?: string, most?: number): Slices<SqliteSheets | null> => databaseSheets(new SqliteFile(new Uint8Array(data)), only, most);
@@ -416,9 +423,7 @@ export function* databaseSheets(file: TableSource, only?: string, most = SQLITE_
   if (isOcelDatabase(file.tables)) return null;
   const known = new Set(file.tables.map((table) => table.name.toLowerCase()));
   if (known.has("urls") && known.has("visits") || known.has("moz_places")) throw new Error("this is a browser's history. Open it under Tools, “Acquire source data”, as a Chrome or Firefox history database.");
-  const kept = file.tables.filter((table) => !HOUSEKEEPING.test(table.name)), prefix = sharedPrefix(kept.map((table) => table.name).filter((name) => name !== "auth_user"));
-  const shownName = (table: DatabaseTable) => prefix && table.name.startsWith(prefix) ? table.name.slice(prefix.length) : table.name;
-  const counted = kept.map((table) => ({ table, name: shownName(table), rows: file.count(table) })).filter(({ rows }) => rows > 0);
+  const { kept, shownName, counted } = countedTables(file);
   if (!counted.length) throw new Error(kept.length
     ? "the tables of this database are empty. If the program using it is still open, its last changes may be in a file of the same name ending in “-wal”: close that program and open the database again."
     : `this database holds no tables${file.views.length ? ", only views. Export the view with the log as CSV and open that file" : ""}.`);

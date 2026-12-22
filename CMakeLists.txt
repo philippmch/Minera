@@ -115,6 +115,7 @@ add_library(minera_core
   src/backend/source_acquisition.cpp
   src/backend/windows_event_source.cpp
   src/backend/database_history_source.cpp
+  src/backend/sqlite_view.cpp
   src/backend/outlook_source.cpp
   src/backend/batches.cpp
   src/backend/batches/discovery_registry.cpp
@@ -4733,6 +4734,18 @@ if(MINERA_BUILD_TESTS)
   target_compile_features(minera_browser_history_tests PRIVATE cxx_std_20)
   target_compile_options(minera_browser_history_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_browser_history_tests COMMAND minera_browser_history_tests)
+
+  # Round LM-C81: the rows of a database's views.
+  add_executable(minera_sqlite_view_tests src/backend/tests/test_sqlite_view.cpp)
+  target_link_libraries(minera_sqlite_view_tests PRIVATE minera::core)
+  if(WIN32)
+    target_link_libraries(minera_sqlite_view_tests PRIVATE winsqlite3)
+  elseif(SQLite3_FOUND)
+    target_link_libraries(minera_sqlite_view_tests PRIVATE SQLite::SQLite3)
+  endif()
+  target_compile_features(minera_sqlite_view_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_sqlite_view_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_sqlite_view_tests COMMAND minera_sqlite_view_tests)
 
   add_executable(minera_windows_event_log_tests
     src/backend/tests/test_windows_event_log.cpp

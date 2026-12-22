@@ -8,6 +8,7 @@
 // one log; otherwise the largest opens and the others are one click away.
 
 import { isHl7Name } from "./hl7-log";
+import { isJsonPartName, keepPath } from "./json-parts";
 import { isProgramLogName } from "./program-log";
 import { LOOKUP_STREAM_LIMIT, lookupOpen } from "./lookup-join";
 
@@ -291,6 +292,13 @@ export async function archiveLogFiles(archive: File, signal?: AbortSignal): Prom
     return open(chosen);
   }
   if (partsOfOneLog(logs)) return open(logs);
+  // Round LM-C81: JSON files are told by what is in them (their names often end in random letters).
+  if (logs.length > 1 && logs.every((entry) => isJsonPartName(entry.name))) {
+    const files: File[] = [];
+    for (const entry of [...logs].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }))) files.push(keepPath(await extractEntry(packed, entry, signal), entry.path));
+    const joined = await (await import("./combined-log")).jsonPartsLog(files, archive.name.replace(ZIP_NAME, ""), false, signal);
+    if (joined) return [joined];
+  }
   const single = (): Promise<File[]> => {
     // Round LM-C27: no log clearly the largest (a log beside its variants, two exports of a week): asked first.
     if (logs.length > 1 && logs.length <= CHOICES && logs[0].size < CLEARLY_LARGEST * logs[1].size)

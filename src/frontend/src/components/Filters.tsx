@@ -2152,6 +2152,10 @@ export function Filters({
   };
   // "Clear filters" re-mines once the cleared fields have rendered (apply reads them).
   const [clearPending, setClearPending] = useState(false);
+  // Round LM-C81: something was set in the panel since it was last applied. The panel is longer than a screen and nothing
+  // said that a choice at its top waits for a button at its end.
+  const [unapplied, setUnapplied] = useState(false);
+  useEffect(() => { if (mining) setUnapplied(false); }, [mining]);
   // A reopened log's filters fill the form, so Apply starts from them; those
   // the form cannot show are carried along unchanged (and listed in the form).
   const [carried, setCarried] = useState<FilterOptions & MinerOptions>({});
@@ -2634,7 +2638,9 @@ export function Filters({
       </div>
 
       {open && (
-        <div className="filters-body" ref={body}>
+        <div className="filters-body" ref={body} onChange={() => setUnapplied(true)}
+          onClick={(e) => { const button = (e.target as Element).closest("button"); if (button && !button.closest(".filters-actions") && !button.hasAttribute("aria-expanded")) setUnapplied(true); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement && /^(number|datetime-local)$/.test(e.target.type)) { e.preventDefault(); body.current?.querySelector<HTMLButtonElement>(".filters-apply")?.click(); } }}>
           {carriedPhrases.length > 0 && (
             <div className="filters-carried" role="note">
               <span>Also applied (these filters have no field below): {carriedPhrases.join(" · ")}</span>
@@ -3047,7 +3053,7 @@ export function Filters({
                   ))}
                 </select>
               </label>
-              <label className="filters-field">
+              {numericAttributeKey && <label className="filters-field">
                 <span>Numeric range applies to</span>
                 <select
                   value={numericAttributeMode}
@@ -3058,17 +3064,17 @@ export function Filters({
                   <option value="events">matching events</option>
                   <option value="traces">whole cases with a match</option>
                 </select>
-              </label>
-              <label className="filters-field">
-                <span>Numeric polarity</span>
+              </label>}
+              {numericAttributeKey && <label className="filters-field">
+                <span>Numbers to keep</span>
                 <select
                   value={numericAttributePositive ? "keep" : "remove"}
                   onChange={(e) => setNumericAttributePositive(e.target.value === "keep")}
                 >
-                  <option value="keep">keep in-range</option>
-                  <option value="remove">keep outside range</option>
+                  <option value="keep">those in the range</option>
+                  <option value="remove">those outside it</option>
                 </select>
-              </label>
+              </label>}
             </div>
           )}
           {numericAttributeKey && (
@@ -5080,7 +5086,7 @@ export function Filters({
             selectorValidationError) && (
             <p className="filters-validation" role="alert">{temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || pathWorkingError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError}</p>
           )}
-          <div className="filters-actions">
+          <div className={unapplied ? "filters-actions unapplied" : "filters-actions"}>
             <button className="filters-apply" onClick={apply} disabled={mining || Boolean(temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || pathWorkingError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError)}>
               Apply
             </button>
@@ -5091,6 +5097,7 @@ export function Filters({
             >
               Reset
             </button>
+            {unapplied && <span className="filters-unapplied" role="status">Your changes are not applied yet.</span>}
           </div>
         </div>
       )}

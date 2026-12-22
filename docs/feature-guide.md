@@ -388,11 +388,13 @@ The launch screen takes a CSV event log (`case_id`, `activity`, `timestamp`
 columns; a bundled order-to-cash sample is one click away) or an `.xes` file.
 A SQLite database (`.db`, `.sqlite`) or a SQL dump (`.sql` from MySQL, PostgreSQL,
 SQL Server or SQLite) opens too: the table with the log, or tables that each hold
-a step (orders, deliveries, payments) put together.
+a step (orders, deliveries, payments) put together. A view of a SQLite database that is
+an event log opens first; the local server computes it.
 Several files picked or dropped together (exports of one log, a file a month
 or a plant) open as one log: tables (CSV, TSV, Excel, Parquet, gzip CSV) that
 share a header are read in name order row under row, a row an earlier file
-held as well is kept once, and XES logs keep the first file's head and gather
+held as well is kept once, JSON files (a file a day, a file an event, a Slack
+export) are read record under record, and XES logs keep the first file's head and gather
 every file's traces (a case found in several files becomes one case, its
 events in time order). The Event log names the files and what was joined;
 files with other columns, or tables beside XES logs, are refused naming the
