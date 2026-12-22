@@ -99,7 +99,7 @@ export interface BreakdownOptions {
 
 /** Values listed per column; the rest are counted in one line. */
 export const BREAKDOWN_VALUES = 25;
-const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?: \d{1,2}:\d{2})?|\d{1,2}[-/ ][a-z]{3}[a-z]*\.?[-/ ]\d{2,4}\b|[a-z]{3}[a-z]*\.? \d{1,2},? \d{4}\b)/iu;
+const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?:,? \d{1,2}:\d{2})?|\d{1,2}[-/ ][a-z]{3}[a-z]*\.?[-/ ]\d{2,4}\b|[a-z]{3}[a-z]*\.? \d{1,2},? \d{4}\b)/iu;
 
 /** Round LM-C59: the month names dates are written with ("20/Feb/25" as Jira writes a due date, "Feb 20, 2025"). */
 const MONTH_ABBREVIATIONS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

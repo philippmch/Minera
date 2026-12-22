@@ -5,6 +5,7 @@
 
 import { requestTest, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
+import { targetMet, type CaseTarget } from "./case-target";
 import type { CaseSides, GroupName, Pair } from "./compare";
 import { clockDay, type LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
@@ -19,6 +20,8 @@ export interface CaseGroup {
   holds: (index: number) => boolean;
   /** The step every one of its cases goes through (or repeats): no finding of the comparison. */
   given?: number;
+  /** Round LM-C68: a period's first day ("2025-03-01"). */
+  from?: string;
 }
 
 /** Something the cases are told apart by. */
@@ -77,10 +80,16 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const LISTED = 200;
 
 /** Cases by how long they take: the slowest and the fastest quarter, the slowest tenth. Null when they all take as long. */
-function durationGrouping(spans: CaseSpans, duration: (seconds: number) => string): Grouping | null {
+function durationGrouping(spans: CaseSpans, duration: (seconds: number) => string, target: CaseTarget | null, running: Uint8Array | null): Grouping | null {
   const { seconds } = spans, sorted = seconds.filter((value) => !Number.isNaN(value)).sort();
-  if (sorted.length < 8 || sorted[0] === sorted[sorted.length - 1]) return null;
   const groups: CaseGroup[] = [];
+  // Round LM-C68: the cases that miss their target, and those that keep it (not those still running within it).
+  if (target) for (const met of [false, true]) {
+    const holds = (index: number) => targetMet(seconds[index], running?.[index] === 1, target.seconds) === met, cases = seconds.reduce((sum, _, index) => sum + (holds(index) ? 1 : 0), 0);
+    if (cases > 0 && cases < seconds.length) groups.push({ id: met ? "within" : "over", cases, holds, name: { short: `${met ? "Within" : "Over"} ${target.words}`, words: `cases that ${met ? "finish within" : "take over"} ${target.words}` } });
+  }
+  const found = (): Grouping | null => groups.length ? { id: "duration", label: "How long they take", column: false, groups } : null;
+  if (sorted.length < 8 || sorted[0] === sorted[sorted.length - 1]) return found();
   const add = (id: string, words: string, share: number, slow: boolean) => {
     const rank = Math.max(1, Math.round(sorted.length * share));
     const limit = slow ? sorted[sorted.length - rank] : sorted[rank - 1];
@@ -96,7 +105,7 @@ function durationGrouping(spans: CaseSpans, duration: (seconds: number) => strin
   add("slow4", "slowest quarter", 0.25, true);
   add("slow10", "slowest tenth", 0.1, true);
   add("fast4", "fastest quarter", 0.25, false);
-  return groups.length ? { id: "duration", label: "How long they take", column: false, groups } : null;
+  return found();
 }
 
 /** "2025-03-01" as "1 Mar 2025". */
@@ -125,7 +134,7 @@ function startGrouping(spans: CaseSpans, clock: LogClock, since: string | null):
     { id: "since", cases: later, holds: (index) => days[index] !== "" && days[index] >= day, name: { short: `From ${dayWords(day)} on`, words: `cases started from ${dayWords(day)} on` } },
     { id: "before", cases: known.length - later, holds: (index) => days[index] !== "" && days[index] < day, name: { short: `Before ${dayWords(day)}`, words: `cases started before ${dayWords(day)}` } },
     ...(counts.size > 1 ? [...counts].sort((a, b) => a[0] - b[0]).map(([period, cases]): CaseGroup => ({
-      id: `period:${label(period)}`, cases, holds: (index) => days[index] !== "" && Math.floor(monthOf(days[index]) / size) === period,
+      id: `period:${label(period)}`, cases, from: `${String(Math.floor(period * size / 12)).padStart(4, "0")}-${String(period * size % 12 + 1).padStart(2, "0")}-01`, holds: (index) => days[index] !== "" && Math.floor(monthOf(days[index]) / size) === period,
       name: { short: label(period), words: `cases started in ${label(period)}` },
     })) : []),
   ] };
@@ -187,9 +196,11 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
 /** Everything the cases shown can be told apart by; `breakdowns` (attributeBreakdowns) are the log's columns. */
 export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[], options: {
   measure: SpanMeasure; clock: LogClock; duration: (seconds: number) => string; since: string | null;
+  /** Round LM-C68: the target cases are held to, and which of them are still running (1). */
+  target?: CaseTarget | null; running?: Uint8Array | null;
 }): Slices<Grouping[]> {
   const spans = yield* caseSpanSlices(cases, options.measure);
-  const found: (Grouping | null)[] = [durationGrouping(spans, options.duration)];
+  const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.target ?? null, options.running ?? null)];
   yield;
   found.push(startGrouping(spans, options.clock, options.since));
   yield;

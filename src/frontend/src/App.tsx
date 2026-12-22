@@ -78,6 +78,7 @@ import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
+import { carryCaseTarget } from "./case-target";
 import { setCompareChoice } from "./compare-choice";
 import { LOGS, NO_CHOICE, OTHERS } from "./case-groups";
 import { reportMapNote } from "./report";
@@ -1306,11 +1307,13 @@ export default function App() {
   const showOnChart: ShowCaseOnChart | null = data ? (id) => { setChartCase({ id, serial: ++caseSerial.current }); selectView("dotted"); } : null;
   // A mark names a case of the log that was open: another log lets it go.
   // Round LM-C67: a log opened from the Compare view to be compared with the one before it comes back there.
-  const compareNext = useRef(false);
+  const compareNext = useRef(false), comparedFrom = useRef<string | null>(null);
   useEffect(() => {
     setChartCase(null); setSplitRequest(null); setMapFocus(null);
     const compare = compareNext.current && source !== null;
     setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : NO_CHOICE);
+    // Round LM-C68: and its cases are held to the same target.
+    if (compare && comparedFrom.current) carryCaseTarget(comparedFrom.current, shownLogName(source.file.name));
     compareNext.current = false;
     if (compare) selectView("compare");
   }, [source?.file]);
@@ -1880,7 +1883,7 @@ export default function App() {
       {shownTab === "compare" && (
         <main className="layout-log">
           <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")}
-            onOpenOther={source ? (file) => { compareNext.current = true; loadFile(file); } : undefined} />
+            onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} />
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}

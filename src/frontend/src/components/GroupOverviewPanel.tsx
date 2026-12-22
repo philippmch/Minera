@@ -1,17 +1,19 @@
 import { useMemo, useState } from "react";
 import { timeWords, type ComparisonText } from "../compare";
 import { overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
-import { OBJECT_TYPE_COLORS } from "../object-type-colors";
+import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, timeColor } from "../period-chart";
+import { dayWords } from "../case-groups";
+import { shareCell } from "../report";
+import { PeriodChart } from "./PeriodChart";
 
 const count = (value: number) => value.toLocaleString("en-US");
-/** Times with a colour in the bars and a column of their own; rows before "Show all". */
-const TIMES = 6, ROWS = 15;
-const OTHER_COLOR = "#a8a297";
+/** Rows before "Show all". */
+const ROWS = 15;
 
 const Runs = ({ text }: { text: readonly ComparisonText[] }) => <>{text.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</>;
 
 /** Round LM-C67: every group of a grouping side by side: how long its cases take and what that time is made up of. */
-export function GroupOverviewPanel({ overview, label, byStart, duration, working, onPick }: {
+export function GroupOverviewPanel({ overview, label, byStart, duration, working, onPick, onPart }: {
   overview: GroupOverview;
   /** What the groups tell apart ("Region"). */
   label: string;
@@ -21,6 +23,8 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
   working: boolean;
   /** Compare one group with the other cases. */
   onPick: (id: string) => void;
+  /** Round LM-C68: compare the cases started from a day on with those before it. */
+  onPart: (day: string) => void;
 }) {
   const [all, setAll] = useState(false);
   const { rows, times, names } = overview, shown = all ? rows : rows.slice(0, ROWS), told = times.slice(0, TIMES);
@@ -28,7 +32,8 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
   const longest = Math.max(1, ...rows.map((row) => row.mean || 0));
   const signed = (seconds: number) => `${seconds > 0 ? "+" : "−"}${duration(Math.abs(seconds))}`;
-  const rest = (row: OverviewRow) => { let sum = 0; for (let index = TIMES; index < row.perCase.length; index++) sum += row.perCase[index]; return sum; };
+  const { target, change } = overview, kept = (row: Pick<OverviewRow, "target">) => row.target && row.target.met + row.target.missed ? shareCell(row.target.met, row.target.met + row.target.missed) : "–";
+  const unfinished = rows.filter((row) => row.unfinished).length;
   const words = told.map((item) => { const text = timeWords(item, names); return text.charAt(0).toUpperCase() + text.slice(1); }), others = times.length > TIMES;
   const more = rows.length > ROWS && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? `Show the first ${ROWS}` : `Show all ${count(rows.length)}`}</button>;
   return (
@@ -38,18 +43,21 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
         <ul className="compare-sentences">{sentences.map((text, index) => <li key={index}><Runs text={text} /></li>)}</ul>
         {overview.more > 0 && <p className="filters-hint">The {count(rows.length)} with the most cases; {count(overview.more)} more are left out.</p>}
         {overview.overlap && <p className="filters-hint">A case can be in several of the groups.</p>}
-        {byStart && <p className="filters-hint">Cases started late in the log may not have finished yet, so they read shorter than they will be.</p>}
-        <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: OBJECT_TYPE_COLORS[index] }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>
+        {change && <button type="button" className="btn-ghost compare-part" onClick={() => onPart(change.from)}>Compare the cases from {dayWords(change.from)} on with those before</button>}
+        {unfinished > 0 && <p className="filters-hint">{unfinished === 1 ? "One period holds" : `${count(unfinished)} periods hold`} many cases still running when the log ends. {unfinished === 1 ? "It is" : "They are"} drawn paler, as {unfinished === 1 ? "its" : "their"} cases read shorter than they will be, and left out of what is said above.</p>}
+        {target && overview.all.running > 0 && <p className="filters-hint">Cases still running within the target are not counted for or against it.</p>}
+        <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>
+        {byStart && rows.length > 1 && <PeriodChart overview={overview} duration={duration} onPick={onPick} />}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started in" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th><th>What an average case's time is made up of</th></tr></thead>
+          <thead><tr><th>{byStart ? "Started in" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{target && <th className="num">Within {target.words}</th>}<th>What an average case's time is made up of</th></tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}>
-            <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button></td>
-            <td className="num">{count(row.cases)}</td><td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>
-            <td className="compare-made"><div style={{ width: `${100 * (row.mean || 0) / longest}%` }}>
-              {told.map((_, index) => row.perCase[index] > 0 && <i key={index} title={`${words[index]}: ${time(row.perCase[index])}`} style={{ flexGrow: row.perCase[index], background: OBJECT_TYPE_COLORS[index] }} />)}
-              {others && rest(row) > 0 && <i title={`Everything else: ${time(rest(row))}`} style={{ flexGrow: rest(row), background: OTHER_COLOR }} />}
+            <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{shareCell(row.running, row.cases)} still running</small>}</td>
+            <td className="num">{count(row.cases)}</td><td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{target && <td className="num">{kept(row)}</td>}
+            <td className="compare-made"><div className={row.unfinished ? "period-unfinished" : undefined} style={{ width: `${100 * (row.mean || 0) / longest}%` }}>
+              {told.map((_, index) => row.perCase[index] > 0 && <i key={index} title={`${words[index]}: ${time(row.perCase[index])}`} style={{ flexGrow: row.perCase[index], background: timeColor(index) }} />)}
+              {others && otherTimes(row) > 0 && <i title={`Everything else: ${time(otherTimes(row))}`} style={{ flexGrow: otherTimes(row), background: OTHER_COLOR }} />}
             </div></td></tr>)}
-            <tr className="compare-total"><td>All cases</td><td className="num">{count(overview.all.cases)}</td><td className="num">{time(overview.all.median)}</td><td className="num">{time(overview.all.mean)}</td><td /></tr>
+            <tr className="compare-total"><td>All cases</td><td className="num">{count(overview.all.cases)}</td><td className="num">{time(overview.all.median)}</td><td className="num">{time(overview.all.mean)}</td>{target && <td className="num">{kept(overview.all)}</td>}<td /></tr>
           </tbody></table></div>
         {more}
       </section>
@@ -61,7 +69,7 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
           <tbody>{shown.map((row) => <tr key={row.id} title={rowReasons(row).map((index) => reasonWords(overview, row, index, duration)).join(", ") || undefined}>
             <td className="compare-label">{row.name.short}</td>
             {told.map((_, index) => { const marked = row.notable[index] && Math.abs(row.gaps[index]) >= Math.max(60, 0.02 * overview.all.mean); return <td key={index} className={marked ? row.gaps[index] > 0 ? "num compare-more" : "num compare-less" : "num"}>{time(row.perCase[index])}{marked && <small>{signed(row.gaps[index])}</small>}</td>; })}
-            {others && <td className="num">{time(rest(row))}</td>}</tr>)}
+            {others && <td className="num">{time(otherTimes(row))}</td>}</tr>)}
           </tbody></table></div>
         {more}
       </section>}

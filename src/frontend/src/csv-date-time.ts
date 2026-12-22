@@ -7,6 +7,7 @@ import {CSV_HEADER_DELIMITERS, csvHeaderNames, csvRecords} from "./app-logic";
 import {utf8TableFile} from "./opened-log-file";
 import {zonedTimeText} from "./zoned-times";
 import {spanName} from "./csv-durations";
+import {looseTimeConverter, wallTime} from "./loose-times";
 
 // Round LM-C58: SAP tables write a date as eight digits ("20250422", CDHDR's UDATE) and a time as six ("134338", UTIME).
 const COMPACT_DATE = /^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
@@ -322,16 +323,8 @@ export function excelSerialText(value: string): string | null {
 // Both open with no time read, each case's events ordered by that text.
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const ORACLE_TIME = /^(\d{1,2})-([a-z]{3})-(\d{2}|\d{4})(?:\s+(\d{1,2})[.:](\d{2})(?:[.:](\d{2})(?:[.,](\d{1,9}))?)?(?:\s*([ap]\.?m\.?))?)?$/i;
-const COMPACT_TIME = /^(\d{4})(\d{2})(\d{2})(?:[T ]?(\d{2})(\d{2})(\d{2})?)?$/;
-
-function wallTime(year: number, month: number, day: number, hour = 0, minute = 0, second = 0, fraction = ""): string | null {
-  if (year < 1900 || year >= 2100 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return null;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (date.getUTCDate() !== day) return null;
-  const two = (value: number) => String(value).padStart(2, "0");
-  const digits = fraction.replace(/0+$/, "").slice(0, 6);
-  return `${year}-${two(month)}-${two(day)}T${two(hour)}:${two(minute)}:${two(second)}${digits ? `.${digits}` : ""}`;
-}
+// Round LM-C68: with thousandths and GMT too ("20250203T081200.123 GMT", Pega's times).
+const COMPACT_TIME = /^(\d{4})(\d{2})(\d{2})(?:[T ]?(\d{2})(\d{2})(?:(\d{2})(?:\.(\d{1,9}))?)?(?:\s*(GMT|UTC|Z))?)?$/;
 
 /** An Oracle-style or compact-digit time as an ISO wall time ("18-APR-24 08.16.00.000000 PM": "2024-04-18T20:16:00"); null for other text. */
 export function writtenTimeText(value: string): string | null {
@@ -349,9 +342,9 @@ export function writtenTimeText(value: string): string | null {
   }
   const compact = COMPACT_TIME.exec(text);
   if (compact) {
-    const [, year, month, day, hour, minute, second] = compact;
-    const time = wallTime(Number(year), Number(month), Number(day), Number(hour ?? 0), Number(minute ?? 0), Number(second ?? 0));
-    return time && Number(year) >= 1990 ? time : null;
+    const [, year, month, day, hour, minute, second, fraction, zone] = compact;
+    const time = wallTime(Number(year), Number(month), Number(day), Number(hour ?? 0), Number(minute ?? 0), Number(second ?? 0), fraction ?? "");
+    return time && Number(year) >= 1990 ? `${time}${zone ? "Z" : ""}` : null;
   }
   return null;
 }
@@ -366,15 +359,18 @@ export function writtenTimeColumn(rows: readonly string[][], index: number): boo
 /**
  * Round LM-C5: how a sampled timestamp column must be rewritten before the
  * CSV reader can read it (zone names, Unix times or, round LM-C11, Excel date
- * serials, Oracle-style or compact-digit times), else null.
+ * serials, Oracle-style or compact-digit times, round LM-C68: loosely written ones), else null.
  */
-export function timeColumnRewrite(rows: readonly string[][], index: number): {kind: "zone names" | "unix" | "excel" | "written"; unit?: string; convert: (value: string) => string | null} | null {
+export function timeColumnRewrite(rows: readonly string[][], index: number): {kind: "zone names" | "unix" | "excel" | "written" | "loose"; unit?: string; convert: (value: string) => string | null} | null {
   if (zoneNamedColumn(rows, index)) return {kind: "zone names", convert: zonedTimeText};
   // Before Unix times: "202404180816" also reads as milliseconds (in 2034).
   if (writtenTimeColumn(rows, index)) return {kind: "written", convert: writtenTimeText};
   const unit = unixTimeUnit(rows, index);
   if (unit) return {kind: "unix", unit: unit.name, convert: (value) => unixTimeText(value, unit)};
-  return excelSerialColumn(rows, index) ? {kind: "excel", convert: excelSerialText} : null;
+  if (excelSerialColumn(rows, index)) return {kind: "excel", convert: excelSerialText};
+  // Round LM-C68: as people and browsers write them ("03/02/2025, 08:05", "03.02.2025 08:05 Uhr").
+  const loose = index < 0 ? null : looseTimeConverter(rows.map(row => (row[index] ?? "").trim()).filter(value => value !== ""));
+  return loose ? {kind: "loose", convert: loose} : null;
 }
 
 /**

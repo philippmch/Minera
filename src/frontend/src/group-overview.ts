@@ -6,9 +6,11 @@
 
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { CaseGroup } from "./case-groups";
-import { gapWords, meansDiffer, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
+import { targetMet, type CaseTarget, type TargetCount } from "./case-target";
+import { gapWords, meansDiffer, sharesApart, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import { hours, type SheetTable } from "./sheet-export";
+import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
 
 export interface OverviewTime {
@@ -38,6 +40,26 @@ export interface OverviewRow {
   gaps: Float64Array;
   /** Which of those differences are beyond chance. */
   notable: readonly boolean[];
+  /** Round LM-C68: its cases still running when the log ends. */
+  running: number;
+  /** A period with so many of them that its cases read shorter than they will be: no finding is told of it. */
+  unfinished: boolean;
+  /** With a target: how many of its cases kept it. */
+  target: TargetCount | null;
+  /** The first day of a period ("2025-03-01"). */
+  from?: string;
+}
+
+/** Round LM-C68: the period from which on cases take longer or shorter than before. */
+export interface OverviewChange {
+  /** The period's place among the rows, and its first day. */
+  row: number;
+  from: string;
+  cases: readonly [number, number];
+  /** Average durations before it and from it on (seconds). */
+  mean: readonly [number, number];
+  /** Of the times: what an average case spends from then on less what it spent before, those that make up the change first. */
+  reasons: readonly { time: number; gap: number }[];
 }
 
 export interface GroupOverview {
@@ -45,7 +67,7 @@ export interface GroupOverview {
   /** In the order given (periods), else the groups with the longest average first. */
   rows: OverviewRow[];
   /** All the log's cases. */
-  all: { cases: number; median: number; mean: number; p90: number };
+  all: { cases: number; median: number; mean: number; p90: number; running: number; target: TargetCount | null };
   /** Where time goes, those the groups differ most at first. */
   times: OverviewTime[];
   /** Groups left out for having fewer cases than those shown. */
@@ -55,19 +77,27 @@ export interface GroupOverview {
   /** The ids of the groups that stand out, the one that matters most first: each beside the cases of none of those before it. */
   standOut: readonly string[];
   started: boolean;
+  /** Round LM-C68: the target the cases are held to. */
+  target: CaseTarget | null;
+  /** Of periods: when cases began to take longer or shorter, if they did. */
+  change: OverviewChange | null;
 }
 
 /** Groups shown at most: those with the most cases. */
 export const OVERVIEW_GROUPS = 40;
 /** Groups told in a sentence at most. */
 const STAND_OUTS = 4;
+/** A period reads short when this share of its cases is still running. */
+const UNFINISHED = 0.1;
 
-export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder: boolean): Slices<GroupOverview | null> {
+export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder: boolean,
+  held: { running?: Uint8Array | null; target?: CaseTarget | null } = {}): Slices<GroupOverview | null> {
+  const still = held.running ?? null, target = held.target ?? null;
   const size = table.ids.length, count = table.names.length;
   const shown = groups.length <= OVERVIEW_GROUPS ? [...groups]
     : [...groups].map((group, index) => ({ group, index })).sort((a, b) => (b.group.cases ?? 0) - (a.group.cases ?? 0) || a.index - b.index).slice(0, OVERVIEW_GROUPS).sort((a, b) => a.index - b.index).map(({ group }) => group);
   // The last place stands for every case, in a group or not.
-  const every = shown.length, cases = new Int32Array(every + 1); let overlap = false;
+  const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), met = new Int32Array(every + 1), missed = new Int32Array(every + 1); let overlap = false;
   const durations: number[][] = Array.from({ length: every + 1 }, () => []);
   interface Entry { from: number | null; to: number; sum: Float64Array; squares: Float64Array; inCase: number; lastCase: number; }
   const entries = new Map<number, Entry>(), touched: Entry[] = [], own: number[] = [];
@@ -84,8 +114,11 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
         if (entry.lastCase !== index) { entry.lastCase = index; entry.inCase = 0; touched.push(entry); }
         entry.inCase += spent;
       });
+      const kept = target && targetMet(seconds, still?.[index] === 1, target.seconds);
       for (const group of own) {
         cases[group]++;
+        if (still?.[index]) running[group]++;
+        if (kept === true) met[group]++; else if (kept === false) missed[group]++;
         if (!Number.isNaN(seconds)) durations[group].push(seconds);
         for (const entry of touched) { entry.sum[group] += entry.inCase; entry.squares[group] += entry.inCase * entry.inCase; }
       }
@@ -104,11 +137,15 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   yield;
   // Many rows hold a difference of three standard errors by chance now and then.
   const errors = every > 12 ? 4 : every > 4 ? 3.5 : 3;
+  // Periods whose cases have not all finished read short: they are shown, but neither told nor set against the others.
+  const unfinished = shown.map((_, group) => inOrder && running[group] >= UNFINISHED * cases[group] && running[group] > 0);
+  const finished = (values: ArrayLike<number>) => { let sum = values[every]; for (let group = 0; group < every; group++) if (unfinished[group]) sum -= values[group]; return sum; };
+  const finishedTimed = finished(timed);
   const against = (group: number, sum: ArrayLike<number>, squares: ArrayLike<number>) => {
-    const others = timed[every] - timed[group];
+    const own = unfinished[group] ? 0 : 1, others = finishedTimed - own * timed[group], rest = finished(sum) - own * sum[group];
     return {
-      gap: timed[group] && others ? sum[group] / timed[group] - (sum[every] - sum[group]) / others : NaN,
-      apart: meansDiffer(sum[group], squares[group], timed[group], sum[every] - sum[group], squares[every] - squares[group], others, errors),
+      gap: timed[group] && others ? sum[group] / timed[group] - rest / others : NaN,
+      apart: own === 1 && meansDiffer(sum[group], squares[group], timed[group], rest, finished(squares) - squares[group], others, errors),
     };
   };
   // Where the groups differ most, weighed by their cases.
@@ -122,19 +159,23 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
       perCase: Float64Array.from(ranked, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
+      running: running[index], unfinished: unfinished[index], target: target && { met: met[index], missed: missed[index] }, ...(group.from ? { from: group.from } : {}),
     };
   }).filter((row) => row.cases > 0);
   // One slow group makes all the others shorter "than the other cases": the one that explains most is told first, and
   // the next beside what is left without it.
   const standOut: string[] = [];
-  let left = { cases: timed[every], sum: sums[every], squares: squares[every] };
-  const waiting = new Set(shown.keys());
+  let left = { cases: finishedTimed, sum: finished(sums), squares: finished(squares) };
+  const change = inOrder && !overlap ? findChange(shown, rows, { timed, sums, squares }, ranked) : null, turned = change ? shown.findIndex((group) => group.id === rows[change.row].id) : -1;
+  const waiting = new Set([...shown.keys()].filter((group) => !unfinished[group]));
   while (standOut.length < STAND_OUTS) {
     let best = -1, most = 0;
     for (const group of waiting) {
       const others = left.cases - timed[group];
       if (!meansDiffer(sums[group], squares[group], timed[group], left.sum - sums[group], left.squares - squares[group], others, errors)) continue;
       const gap = sums[group] / timed[group] - (left.sum - sums[group]) / others, weight = Math.abs(gap) < 60 ? 0 : gap * gap * timed[group] * others / left.cases;
+      // Once a change is told, a month that is slow or quick like the others on its side of it is no news.
+      if (change && Math.sign(gap) === Math.sign(change.mean[1] - change.mean[0]) * (group < turned ? -1 : 1)) continue;
       if (weight > most) { best = group; most = weight; }
     }
     if (best < 0) break;
@@ -146,12 +187,45 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const { median, mean, p90 } = figures[every];
   if (!inOrder) rows.sort((a, b) => (Number.isNaN(b.mean) ? -1 : b.mean) - (Number.isNaN(a.mean) ? -1 : a.mean));
   return {
-    names: table.names, rows, all: { cases: size, median, mean, p90 }, more: groups.length - shown.length, overlap, standOut, started: table.starts !== null,
+    names: table.names, rows, all: { cases: size, median, mean, p90, running: running[every], target: target && { met: met[every], missed: missed[every] } }, target, change, more: groups.length - shown.length, overlap, standOut, started: table.starts !== null,
     times: ranked.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every] })),
   };
 }
 
-export const groupOverview = (table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder = false): GroupOverview | null => wholly(groupOverviewSlices(table, groups, measure, inOrder));
+export const groupOverview = (table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder = false, held: { running?: Uint8Array | null; target?: CaseTarget | null } = {}): GroupOverview | null =>
+  wholly(groupOverviewSlices(table, groups, measure, inOrder, held));
+
+/** Periods on each side of a change, at least; and the share of them that lie on their own side of the middle. */
+const CHANGE_PERIODS = 2, CHANGE_HELD = 0.8;
+
+/**
+ * Where a row of periods is best parted in two: the split that explains most of how the durations vary, when the two
+ * sides differ beyond chance (four standard errors: every split was tried) and by a tenth or more, and the periods keep
+ * to their side, so that one odd month is not a change.
+ */
+function findChange(shown: readonly CaseGroup[], rows: readonly OverviewRow[], durations: { timed: readonly number[]; sums: readonly number[]; squares: readonly number[] },
+  times: readonly { sum: Float64Array; squares: Float64Array }[]): OverviewChange | null {
+  const usable = rows.map((row, at) => ({ row, at, group: shown.findIndex((group) => group.id === row.id) })).filter(({ row }) => !row.unfinished && row.timed > 0 && row.from);
+  const total = (values: ArrayLike<number>, from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[usable[at].group]; return sum; };
+  const size = usable.length;
+  let best = 0, most = 0;
+  for (let at = CHANGE_PERIODS; at <= size - CHANGE_PERIODS; at++) {
+    const before = total(durations.timed, 0, at), after = total(durations.timed, at, size);
+    const gap = total(durations.sums, at, size) / after - total(durations.sums, 0, at) / before, weight = gap * gap * before * after / (before + after);
+    if (weight > most) { best = at; most = weight; }
+  }
+  if (!best) return null;
+  const sides = (values: ArrayLike<number>) => [total(values, 0, best), total(values, best, size)] as const;
+  const cases = sides(durations.timed), sums = sides(durations.sums), squares = sides(durations.squares), mean = [sums[0] / cases[0], sums[1] / cases[1]] as const, gap = mean[1] - mean[0];
+  if (Math.abs(gap) < Math.max(60, 0.1 * mean[0]) || !meansDiffer(sums[0], squares[0], cases[0], sums[1], squares[1], cases[1], 4)) return null;
+  const middle = (mean[0] + mean[1]) / 2, holds = (from: number, to: number, side: number) => usable.slice(from, to).filter(({ row }) => Math.sign(row.mean - middle) === side).length >= CHANGE_HELD * (to - from);
+  if (!holds(0, best, -Math.sign(gap)) || !holds(best, size, Math.sign(gap))) return null;
+  const reasons = times.map((time, index) => {
+    const spent = sides(time.sum), spread = sides(time.squares);
+    return { time: index, gap: spent[1] / cases[1] - spent[0] / cases[0], apart: meansDiffer(spent[0], spread[0], cases[0], spent[1], spread[1], cases[1], 4) };
+  }).filter((time) => time.apart && Math.sign(time.gap) === Math.sign(gap) && Math.abs(time.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2).map(({ time, gap }) => ({ time, gap }));
+  return { row: usable[best].at, from: usable[best].row.from!, cases, mean, reasons };
+}
 
 /** The times that make up a row's difference from the other cases: those beyond chance that go its way, a tenth of it or more. */
 export function rowReasons(row: OverviewRow, most = 2): number[] {
@@ -164,28 +238,64 @@ export function rowReasons(row: OverviewRow, most = 2): number[] {
 export const reasonWords = (overview: GroupOverview, row: OverviewRow, index: number, duration: (seconds: number) => string): string =>
   `${gapWords([row.gaps[index], 0], duration)} ${timeWords(overview.times[index], overview.names)}`;
 
-/** The groups that stand out by how long their cases take, a sentence each. */
+/** The groups that stand out by how long their cases take, a sentence each; of periods, first when that changed; with a target, who keeps it. */
 export function overviewSentences(overview: GroupOverview, duration: (seconds: number) => string): ComparisonText[][] {
-  const apart = overview.standOut.map((id) => overview.rows.find((row) => row.id === id)!);
-  if (!apart.length) return [["No group's cases take longer or shorter than the others on average, beyond what chance would have."]];
-  return apart.map((row) => {
+  const { change, target, rows } = overview, out: ComparisonText[][] = [];
+  if (change) {
+    const gap = change.mean[1] - change.mean[0];
+    const line: ComparisonText[] = [{ b: `Since ${rows[change.row].name.short}` }, " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before`];
+    change.reasons.forEach(({ time, gap: part }, place) => line.push(place ? " and " : ": ", `${gapWords([part, 0], duration)} ${timeWords(overview.times[time], overview.names)}`));
+    line.push(".");
+    out.push(line);
+  }
+  const apart = overview.standOut.map((id) => rows.find((row) => row.id === id)!);
+  for (const row of apart) {
     const line: ComparisonText[] = [{ b: row.name.short }, `: ${duration(row.mean)} on average, `, { b: `${duration(Math.abs(row.gap))} ${row.gap > 0 ? "longer" : "shorter"}` }, " than the other cases"];
     rowReasons(row).forEach((index, place) => line.push(place ? " and " : ": ", reasonWords(overview, row, index, duration)));
     line.push(".");
-    return line;
-  });
+    out.push(line);
+  }
+  if (!out.length) out.push(["No group's cases take longer or shorter than the others on average, beyond what chance would have."]);
+  if (target && overview.all.target) out.push(...targetSentences(overview.all.target, target, rows, change));
+  return out;
+}
+
+/** "82% of the cases finish within the target of 5 days; 412 take longer." and the two groups furthest from the others. */
+function targetSentences(all: TargetCount, target: CaseTarget, rows: readonly OverviewRow[], change: OverviewChange | null): ComparisonText[][] {
+  const line = targetSentence(all, target);
+  if (!line) return [];
+  if (change) {
+    // Beside a change, what became of the target with it; the months follow from it.
+    const side = (from: number, to: number) => rows.slice(from, to).filter((row) => !row.unfinished).reduce((sum, row) => ({ met: sum.met + row.target!.met, of: sum.of + row.target!.met + row.target!.missed }), { met: 0, of: 0 });
+    const before = side(0, change.row), since = side(change.row, rows.length);
+    return [line, ...(before.of && since.of ? [[`Since ${rows[change.row].name.short} `, { b: shareText(since.met, since.of) }, ` of them do, ${shareText(before.met, before.of)} before${sharesApart(before.met, before.of, since.met, since.of) ? "" : ": no notable difference"}.`]] : [])];
+  }
+  const shared = rows.filter((row) => row.target && !row.unfinished).map((row) => {
+    const own = row.target!, of = own.met + own.missed, metOthers = all.met - own.met, others = all.met + all.missed - of;
+    return { row, met: own.met, of, metOthers, others, gap: of && others ? own.met / of - metOthers / others : 0, apart: of > 0 && others > 0 && sharesApart(own.met, of, metOthers, others) };
+  }).filter((item) => item.apart).sort((a, b) => a.gap - b.gap);
+  const told = shared.length > 2 ? [shared[0], shared[shared.length - 1]] : shared;
+  return [line, ...told.map((item): ComparisonText[] => [{ b: item.row.name.short }, ` keeps it ${item.gap < 0 ? "less" : "more"} often: `, { b: shareText(item.met, item.of) }, ` of its cases, ${shareText(item.metOthers, item.others)} of the others.`])];
+}
+
+/** How many cases keep a target, in words; null when none has finished. */
+export function targetSentence(all: TargetCount, target: CaseTarget): ComparisonText[] | null {
+  const of = all.met + all.missed;
+  return of ? [{ b: shareText(all.met, of) }, ` of the cases finish within the target of ${target.words}`, all.missed ? `; ${all.missed.toLocaleString("en-US")} ${all.missed === 1 ? "takes" : "take"} longer.` : "."] : null;
 }
 
 /** Every group and every time, as sheets. */
 export function overviewTables(overview: GroupOverview, label: string, working = false): SheetTable[] {
-  const unit = working ? "working hours" : "hours", { names, times, rows } = overview;
+  const unit = working ? "working hours" : "hours", { names, times, rows, target } = overview;
+  const targetCells = (kept: TargetCount | null) => target && kept ? [kept.met, kept.missed, kept.met + kept.missed ? kept.met / (kept.met + kept.missed) : null] : [];
   const heads = rows.map((row) => row.name.short), used = new Map<string, number>();
   const distinct = heads.map((head) => { const seen = (used.get(head) ?? 0) + 1; used.set(head, seen); return seen > 1 ? `${head} (${seen})` : head; });
   return [
     { name: "Side by side", columns: [{ header: label }, { header: "Cases", kind: "count" }, { header: `Typical duration (${unit})`, kind: "hours" }, { header: `Average duration (${unit})`, kind: "hours" },
-      { header: `Nine in ten finish within (${unit})`, kind: "hours" }, { header: `Average against the other cases (${unit})`, kind: "hours" }, { header: "Beyond chance" }],
-      rows: [...rows.map((row) => [row.name.short, row.cases, hours(row.median), hours(row.mean), hours(row.p90), hours(row.gap), row.apart ? "yes" : "no"]),
-        ["All cases", overview.all.cases, hours(overview.all.median), hours(overview.all.mean), hours(overview.all.p90), null, ""]] },
+      { header: `Nine in ten finish within (${unit})`, kind: "hours" }, { header: `Average against the other cases (${unit})`, kind: "hours" }, { header: "Beyond chance" }, { header: "Still running", kind: "count" },
+      ...(target ? [{ header: `Within ${target.words}`, kind: "count" as const }, { header: `Over ${target.words}`, kind: "count" as const }, { header: "Target kept", kind: "percent" as const }] : [])],
+      rows: [...rows.map((row) => [row.name.short, row.cases, hours(row.median), hours(row.mean), hours(row.p90), hours(row.gap), row.apart ? "yes" : "no", row.running, ...targetCells(row.target)]),
+        ["All cases", overview.all.cases, hours(overview.all.median), hours(overview.all.mean), hours(overview.all.p90), null, "", overview.all.running, ...targetCells(overview.all.target)]] },
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" }, { header: `All cases (${unit})`, kind: "hours" }, ...distinct.map((head) => ({ header: `${head} (${unit})`, kind: "hours" as const }))],
       rows: times.map((time, index) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], hours(time.perCase), ...rows.map((row) => hours(row.perCase[index]))]) },
   ];

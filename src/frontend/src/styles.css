@@ -3173,6 +3173,24 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .compare-same-done { margin: 0 0 8px; font-size: 14px; }
 .compare-same-done span { margin-right: 14px; }
 .compare-other { cursor: pointer; }
+/* Round LM-C68: how long cases take over time, and the target they are held to. */
+.period-chart { margin: 6px 0 18px; overflow-x: auto; }
+@media (max-width: 800px) { .period-strip { min-width: 640px; } .period-chart .work-title, .period-chart .work-readout { position: sticky; left: 0; width: fit-content; max-width: 100%; } }
+.period-chart .work-title { font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
+.period-strip { display: block; width: 100%; height: auto; }
+.period-unfinished { opacity: .4; }
+.period-hit { cursor: pointer; }
+.period-typical { fill: none; stroke: var(--ink); stroke-width: 2; }
+.period-dot { fill: var(--ink); stroke: var(--paper, #fff); stroke-width: 1.5; }
+.period-change { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.period-kept { fill: none; stroke: var(--accent); stroke-width: 2; }
+.period-kept-dot { fill: var(--accent); }
+.compare-part { margin: 0 0 12px; }
+.compare-controls .compare-part, .compare-short .compare-part { font-size: 12px; padding: 6px 12px; }
+.timing-working-hours input.target-amount { min-width: 0; width: 6.5rem; padding: .25rem .45rem; }
+.timing-working-hours select { padding: .25rem .45rem; }
+.timing-target { margin: 0 0 12px; font-size: 15px; }
+.timing-target .btn-ghost { margin-left: 8px; font-size: 12px; padding: 5px 10px; }
 .compare-other.disabled { opacity: .5; pointer-events: none; }
 .compare-other:has(input:focus-visible) { outline: 2px solid var(--copper); outline-offset: 2px; }
 @media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } }

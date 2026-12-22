@@ -6,6 +6,9 @@
 import { oneLine } from "./display-label";
 import { type GraphLayout } from "./layout";
 import { xmlEscape } from "./sheet-export";
+import { timeWords } from "./compare";
+import type { GroupOverview } from "./group-overview";
+import { brokenLine, CHART_TIMES, periodChart, timeColor } from "./period-chart";
 import type { DurationBucket } from "./timing-overview";
 import { numberFormat } from "./types";
 import { periodLabel, type WorkOverTime } from "./work-over-time";
@@ -71,6 +74,35 @@ export function workPicture(work: WorkOverTime, of: "events" | "open", label: st
   const marks = size === 1 ? [0] : size > 4 ? [0, Math.floor((size - 1) / 2), size - 1] : [0, size - 1];
   marks.forEach((i, k) => parts.push(text(k === 0 ? left : i === size - 1 ? width - right : x(i) + step / 2, floor + 17, periodLabel(work.buckets[i].start, work.period), `font-size="11" fill="${SOFT}" text-anchor="${k === 0 ? "start" : i === size - 1 ? "end" : "middle"}"`)));
   return picture(width, height, label, parts.join(""));
+}
+
+/** Round LM-C68: the average duration by when cases started, made up of its times, the typical one as a line; the share keeping a target below. */
+export function periodsPicture(overview: GroupOverview, duration: (seconds: number) => string): ReportPicture | null {
+  const { rows, times, names, target } = overview;
+  if (rows.length < 2) return null;
+  const width = 720, box = { left: 78, right: 712, top: 10, floor: 170 };
+  const { bars, top, marks } = periodChart(overview, box, 8), middle = (index: number) => bars[index].x + bars[index].width / 2;
+  const tick = (y: number, words: string) => text(box.left - 7, y + 4, words, `text-anchor="end" font-size="11" fill="${SOFT}"`);
+  const rule = (y: number, color: string) => `<line x1="${box.left}" x2="${box.right}" y1="${at(y)}" y2="${at(y)}" stroke="${color}"/>`;
+  const labels = (y: number) => marks.map((index) => text(middle(index), y, rows[index].name.short, `text-anchor="middle" font-size="11" fill="${SOFT}"`)).join("");
+  const parts = [rule(box.top, LINE), tick(box.top, duration(top)), tick(box.floor, "0")];
+  bars.forEach((bar, index) => { for (const part of bar.parts) parts.push(`<rect x="${at(bar.x)}" y="${part.y.toFixed(2)}" width="${at(bar.width)}" height="${part.height.toFixed(2)}" fill="${timeColor(part.time)}"${rows[index].unfinished ? ` fill-opacity="0.4"` : ""}/>`); });
+  if (overview.change) { const x = at(box.left + overview.change.row * (box.right - box.left) / rows.length); parts.push(`<line x1="${x}" x2="${x}" y1="0" y2="${box.floor}" stroke="${INK}" stroke-dasharray="5 4"/>`); }
+  parts.push(`<path d="${brokenLine(bars.map((bar, index) => bar.median === null ? null : [middle(index), bar.median]))}" fill="none" stroke="${INK}" stroke-width="1.8"/>`,
+    ...bars.flatMap((bar, index) => bar.median === null ? [] : [`<circle cx="${at(middle(index))}" cy="${at(bar.median)}" r="2.6" fill="${INK}"/>`]), rule(box.floor, INK), labels(box.floor + 16));
+  let y = box.floor + 40;
+  const key = (color: string, words: string) => { parts.push(`<rect x="${box.left}" y="${y - 9}" width="10" height="10" fill="${color}"/>`, text(box.left + 16, y, oneLine(words), `font-size="11.5"`)); y += 17; };
+  times.slice(0, CHART_TIMES).forEach((time, index) => { const words = timeWords(time, names); key(timeColor(index), words.charAt(0).toUpperCase() + words.slice(1)); });
+  if (times.length > CHART_TIMES) key(timeColor(CHART_TIMES), "Everything else");
+  parts.push(`<line x1="${box.left}" x2="${box.left + 10}" y1="${y - 4}" y2="${y - 4}" stroke="${INK}" stroke-width="1.8"/>`, text(box.left + 16, y, "Typical duration (half finish within)", `font-size="11.5"`));
+  if (target) {
+    const head = y + 28, high = head + 14, floor = high + 60, share = (kept: number) => floor - kept * (floor - high);
+    parts.push(text(box.left, head, `Finished within ${target.words}`, `font-size="12" font-weight="600"`), rule(high, LINE), tick(high, "100%"), tick(floor, "0%"), rule(floor, INK),
+      `<path d="${brokenLine(bars.map((bar, index) => bar.kept === null ? null : [middle(index), share(bar.kept)]))}" fill="none" stroke="${COPPER}" stroke-width="1.8"/>`,
+      ...bars.flatMap((bar, index) => bar.kept === null ? [] : [`<circle cx="${at(middle(index))}" cy="${at(share(bar.kept))}" r="3" fill="${COPPER}"${rows[index].unfinished ? ` fill-opacity="0.4"` : ""}/>`]), labels(floor + 16));
+    y = floor + 16;
+  }
+  return picture(width, y + 8, `Average duration by when cases started${target ? `, and the share finished within ${target.words}` : ""}`, parts.join(""));
 }
 
 /** The picture as PNG bytes, drawn by the browser at twice its size (less for a very large map). */

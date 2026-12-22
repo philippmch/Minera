@@ -13,6 +13,7 @@
 // "Invoice" as "Approve - Invoice"). The file is rewritten in the browser
 // with the joined column added, as the date and time columns are joined.
 
+import { looseTimeText } from "./loose-times";
 import type { StepDurationChoice } from "./csv-step-duration";
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { fileRewrittenInPieces, forEachPieceOf, writtenTimeText } from "./csv-date-time";
@@ -60,12 +61,13 @@ export interface FieldCarry {
 /**
  * The name of a column of field names in a change history ("Field", "fieldname", "FNAME", "Feld"). Round LM-C67:
  * "Field/Event" (Salesforce's history reports), "Field Caption" (Dynamics beside its "Field No."), "Field Label".
+ * Round LM-C68: "Changes - Field name" beside "Changes - New value" (Zendesk's reports).
  */
-const FIELD_NAME = /^(?:changed[ _-]?)?(?:field|feld)(?:[ _-]?(?:name|caption|label|description)|\s*\/\s*event)?$|^fname$|^(?:changed[ _-]?)?(?:attribute|property)$/i;
+const FIELD_NAME = /^(?:changes?[ _-]+|changed[ _-]?)?(?:field|feld)(?:[ _-]?(?:name|caption|label|description)|\s*\/\s*event)?$|^fname$|^(?:changed[ _-]?)?(?:attribute|property)$/i;
 /** The name of a column of new values ("To", "New value", "newvalue", "VALUE_NEW", "Neuer Wert", "to_string", Odoo's "New Value Char"). */
-const NEW_VALUE = /^(?:to|to[ _-]?(?:string|value)|new|new[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?new|neuer[ _-]?wert|wert[ _-]?neu|nach|after)$/i;
+const NEW_VALUE = /^(?:changes?[ _-]+)?(?:to|to[ _-]?(?:string|value)|new|new[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?new|neuer[ _-]?wert|wert[ _-]?neu|nach|after)$/i;
 /** The name of a column of old values: never the activity of a change history. */
-const OLD_VALUE = /^(?:from|from[ _-]?(?:string|value)|old|(?:old|previous)[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?old|alter[ _-]?wert|wert[ _-]?alt|von|before)$/i;
+const OLD_VALUE = /^(?:changes?[ _-]+)?(?:from|from[ _-]?(?:string|value)|old|(?:old|previous)[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?old|alter[ _-]?wert|wert[ _-]?alt|von|before|(?:list|status|state|stage)[ _-]?(?:before|from|old|alt)|(?:previous|old|alter)[ _-]?(?:list|status|state|stage))$/i;
 /** A field that holds a state: read alone first ("status", "Status", "state", "STAT", "stage", "phase"). */
 const STATE_FIELD = /^(?:status|state|stat|stage|phase|zustand|statut|estado)$/i;
 
@@ -271,6 +273,9 @@ export function changeTime(text: string, dayFirst = false): number {
   }
   const written = writtenTimeText(value);
   if (written) return changeTime(written);
+  // Round LM-C68: "Mo, 03.02.2025 um 08:05 Uhr".
+  const loose = looseTimeText(value, dayFirst);
+  if (loose) return changeTime(loose);
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : Number.NaN;
 }

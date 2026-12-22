@@ -17429,6 +17429,63 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C68, the import/filter/statistics/export line after LM-C67: the months
+on Compare as a chart with the moment cases changed, a target cases are held to,
+and more tools' exports and times. Frontend only. Walked with Playwright on
+generated orders of two years (3,000 and 2,500 cases, then 150,000), 29 exports
+written with the tools' own column names and 23 ways of writing a time:
+
+- **Compare by "When they started"** draws the periods beside each other
+  (`period-chart.ts`, `PeriodChart.tsx`): the average case's time in its parts,
+  the typical duration as a line, a bar's figures on pointing at it and its cases
+  against the others on a click. `findChange` (`group-overview.ts`) looks for the
+  one split of the periods where cases take longer or shorter from then on (two
+  periods on each side, 4 standard errors, 10%, four of five periods on their own
+  side) and says it first: "Since Jun 2025 cases take 24 hours shorter ... 8.4
+  hours less between ...", with a dashed line and a button that compares the cases
+  from that day on with those before.
+- **Periods not finished yet**: the last months of an export read short because
+  their slow cases still run. `runningCaseSlices` (`case-target.ts`) marks a case
+  whose last step most cases go on from and that is younger than that step's usual
+  wait; a period with a tenth or more of them is drawn paler, says "55% still
+  running" and no finding is told of it.
+- **"Cases should finish within"** (`case-target.ts`, `TargetControl.tsx`) on
+  Timing and Compare, in minutes, hours or days (working ones while working hours
+  are counted), kept with the log's name and carried to a second log opened
+  beside it. It gives the share that finishes in time, "Keep only" for those that
+  do not, a column and a line per period, the cases over and within it as groups
+  under "How long they take", and the same in the report and the workbooks. A case
+  still running counts only once it is past the target.
+- Column guesses (`csv-column-guess.ts`, `csv-activity-join.ts`): 16 of the 29
+  exports read wrong at first, 27 are right now: Zendesk Explore and NetSuite
+  change histories, Trello (a constant "updateCard" was the step), Pega
+  ("20250203T081200.123 GMT", performer), Workday, Genesys, Bizagi, Stripe, German
+  shop-floor terminals ("Anmeldung"/"Abmeldung", "Personalnr."), "Gestionnaire",
+  "Behandelaar", "Handläggare" and others. Left: Airflow's constant "operator" as
+  the resource, OTRS's "owner" rather than "create_by".
+- **Times as people and browsers write them** (`loose-times.ts`): JavaScript's
+  "03/02/2025, 08:05" and "2/3/2025, 8:05:00 AM" (a narrow no-break space before
+  the AM), "03.02.2025 08:05 Uhr", "Mo, 03.02.2025 um 08:05", "3. Februar 2025
+  08:05", "03/02/2025 08h05", "Monday, 3 February 2025, 8:05 AM", ctime and
+  `Date.toString()`. The CSV reader keeps them as text (no durations at all), and
+  read Moodle's "9/02/25, 23:48" and "Mon 03/02/2025 08:05" with day and month
+  exchanged for some rows (a median of 92 days for 4). The browser rewrites such a
+  column before the upload, as it did for zone names and Unix times. The order of
+  day and month comes from the sample (a number over 12, the weekday, dots), else
+  the numbers keep their order and the server learns it from the whole column.
+
+150,000 cases: Compare 2.6 s the first time, the months 0.45 s, longest hold 0.4
+s. No C++ change. Tests: `usability-lmc68.test.ts` (14).
+
+LM-C69 ideas: step codes, positions and row ids ("AFO", "SEQUENCE_NUM", OTRS's
+"id") and Splunk's `_raw` come first in Cases by attribute and say nothing there;
+a target per value (gold customers within 2 days, others within 5) or per step
+("approve within 4 hours"); the change point on Timing and the Event log, not only
+on Compare; more than two logs at once; HubSpot's Create/Close Date beside the
+stages of the same moment; names for SAP's one-letter codes; the resource picked
+per step by hand; other date columns of a log (due dates) written loosely are
+still text.
+
 Round LM-C67, the import/filter/statistics/export line after LM-C66: every group
 of cases side by side, this log beside another file, and event logs as other
 tools export them. Walked with Playwright on generated orders of two years

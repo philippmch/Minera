@@ -4,6 +4,7 @@
 // Time"), or start and complete lifecycle events (XES logs such as BPIC
 // 2012). Without start times a log only tells the time between two ends,
 // which mixes the work of the next step into the wait before it.
+import { looseTimeText } from "./loose-times";
 import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
 import { eventTimes, namedMonthDate } from "./attribute-breakdown";
@@ -15,7 +16,7 @@ export type StartSource =
   | { kind: "column"; key: string; dayFirst: boolean };
 
 // Round LM-C38: "von"/"from" as words ("Datum Von", the start of a step whose end is "Datum Bis").
-export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date))?$|^intime$|arriv|admi(?:t|ssion)|entered|start|begin|beginn|anfang|opened|created|received|eingang|inicio|debut|aanvang|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
+export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date))?$|^intime$|arriv|admi(?:t|ssion)|entered|start|begin|beginn|anfang|opened|created|received|eingang|in[ií]cio|inizio|d[eé]but|aanvang|anmeld|check[ _-]?in(?:[^a-z]|$)|log[ _-]?in(?:[^a-z]|$)|rozpocz|pocz[aą]tek|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
 const LIFECYCLE_START = /^start$/i;
 const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 
@@ -48,7 +49,13 @@ function namedStartTime(text: string): number | null {
 export function parseStartTime(text: string, dayFirst: boolean): number {
   const trimmed = text.trim();
   const numeric = NUMERIC_DATE.exec(trimmed);
-  if (!numeric) return namedStartTime(trimmed) ?? parseTime(trimmed);
+  if (!numeric) {
+    const time = namedStartTime(trimmed) ?? parseTime(trimmed);
+    if (Number.isFinite(time)) return time;
+    // Round LM-C68: "Mo, 03.02.2025 um 08:05 Uhr", as the log's own times are read before it opens.
+    const loose = looseTimeText(trimmed, dayFirst);
+    return loose === null ? time : parseTime(loose);
+  }
   const [, a, , b, y, h, m, s, ampm] = numeric;
   const first = Number(a), second = Number(b);
   const [day, month] = dayFirst ? [first, second] : [second, first];

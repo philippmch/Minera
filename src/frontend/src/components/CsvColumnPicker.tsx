@@ -112,6 +112,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
     const column = guessed[role.key];
     if (!picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
   }
+  // Round LM-C68: a step column by its name that never changes ("Action": "updateCard") gives way to one that does.
+  const activityAt = named.activityColumn === undefined ? -1 : names.indexOf(named.activityColumn);
+  if (activityAt >= 0 && guessed.activityColumn && guessed.activityColumn !== named.activityColumn && rows.every(row => row[activityAt] === rows[0][activityAt])) picked.activityColumn = guessed.activityColumn;
   // Round LM-C66: steps written as codes go by the column that names them.
   picked.activityColumn = codeNameColumn(names, rows, picked.activityColumn, [...used]) ?? picked.activityColumn;
   if (picked.activityColumn === undefined) delete picked.activityColumn;

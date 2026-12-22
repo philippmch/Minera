@@ -10,6 +10,10 @@ import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
+import { caseTarget, countTarget, useCaseTarget } from "../case-target";
+import { targetSentence } from "../group-overview";
+import { shownLogName } from "../opened-log-file";
+import { TargetControl } from "./TargetControl";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
 import type { MapFilterRequest } from "./ProcessMap";
@@ -66,6 +70,17 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C34: worked out after the page shows on a big log (0.24 s on a million events), as on the Event log.
   const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : known(null), [load.status, traces, activityNames, logSpan, schedule], small);
+  // Round LM-C68: the time cases should finish within, shared with Compare and the report.
+  const [targetSetting, setTarget] = useCaseTarget(shownLogName(data.dataset));
+  const target = useMemo(() => caseTarget(targetSetting, schedule), [targetSetting, schedule]);
+  const kept = useMemo(() => target && endings ? countTarget(durations, endings.open?.end?.ids ?? [], target) : null, [target, durations, endings]);
+  const keptWords = target && kept && targetSentence(kept, target);
+  // A bound to edit in the Filters; cases that take exactly the target keep it, so where there are any the others go by id.
+  const keepLate = () => {
+    if (!target) return;
+    if (onFilterCases && durations.some((item) => Math.abs(item.seconds - target.seconds) < 1)) onFilterCases(durations.filter((item) => item.seconds > target.seconds + 0.001).map((item) => item.caseId), true, `cases that take over ${target.words}`);
+    else onFilter?.({ kind: "duration", min: target.seconds, working: Boolean(schedule) });
+  };
   const buckets = useMemo(() => schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly), [durations, schedule, dateOnly]);
   const slowest = useMemo(() => slowestCases(durations), [durations]);
   const serverWaits = useMemo(() => schedule ? traceWaits(data, traces, measure) : waitingSteps(data), [data, traces, schedule, measure]);
@@ -114,6 +129,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   return <section className="panel timing-overview" aria-label="How long cases take">
     <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case (its duration, last step and how it ends)${steps ? ", every step" : ""} and every wait${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
     {workingControl}
+    {summary && <TargetControl setting={targetSetting} onChange={setTarget} working={schedule !== null} />}
     {!summary && <TraceLoadNote load={load} />}
     {summary && <>
       <div className="timing-figures">
@@ -122,6 +138,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
         <div><strong title={`${Math.round(summary.mean)} s`}>{shown(summary.mean)}</strong><span className="timing-caption">average</span></div>
         <div><strong title={`${Math.round(summary.max)} s`}>{shown(summary.max)}</strong><span className="timing-caption">longest case</span></div>
       </div>
+      {keptWords && <p className="timing-target" role="status">{keptWords.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
+        {onFilter && kept!.missed > 0 && kept!.missed < data.trace_count && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the cases that take over ${target!.words}`}
+          onClick={keepLate}>Keep only {kept!.missed === 1 ? "that one" : `those ${count(kept!.missed)}`}</button>}</p>}
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}, often cases with a single event.</p>}
       {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}

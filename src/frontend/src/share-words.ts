@@ -1,0 +1,6 @@
+/** A share as the views say it: "under 1%", "49%", "over 99%". */
+export function shareText(part: number, whole: number): string {
+  if (!(whole > 0) || part <= 0) return "0%";
+  const percent = (100 * part) / whole;
+  return percent < 1 ? "under 1%" : part < whole && percent >= 99.5 ? "over 99%" : `${Math.round(percent)}%`;
+}

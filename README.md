@@ -69,7 +69,9 @@ small order-to-cash sample to try first.
 **Report** puts the main findings on one page for Word or PDF, and **Compare**
 sets groups of cases side by side (one customer group and the others, every region
 at once, before and after a change, this year's export and last year's) and says
-where the difference in time comes from.
+where the difference in time comes from, month by month as a chart and since when
+cases take longer or shorter. A target ("cases should finish within 5 days") set
+on Timing or Compare counts there and in the report.
 
 <p align="center">
   <img src="docs/images/minera-start.png" alt="Minera's start screen with a drop zone for event logs, three sample logs and the tool catalogue" width="900">

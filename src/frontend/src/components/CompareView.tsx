@@ -16,6 +16,7 @@ import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { LOG_FILE_ACCEPT } from "./ui";
 import { useComparison } from "./useComparison";
+import { TargetControl } from "./TargetControl";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -88,6 +89,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
         {filtered && !byFilter && !byLog && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
         {filtered && byLog && <p className="filters-hint">The filters apply to this log only: {counted(traces.length)} of it are compared.</p>}
         <WorkingHoursControl working={working} setWorking={setWorking} schedule={state.schedule} clock={state.clock} />
+        <TargetControl setting={state.targetSetting} onChange={state.setTarget} working={state.schedule !== null} />
         {(result || overview || onOpenOther) && <div className="query-actions">
           {result && !byFilter && !byLog && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to ${result.names[0].words}, on every view`}
             onClick={() => onFilterCases(result.ids(), true, result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
@@ -100,7 +102,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
       </section>
       {joined && picked?.b && <JoinedNote names={[picked.a.name.short, picked.b.name.short]} joined={joined} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"}
-          duration={duration} working={state.schedule !== null} onPick={(id) => choose({ ...now, a: id, b: OTHERS })} />
+          duration={duration} working={state.schedule !== null} onPick={(id) => choose({ ...now, a: id, b: OTHERS })} onPart={(day) => choose({ ...now, a: "since", b: "before", since: day })} />
         : result ? <Findings compared={result.compared} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}
@@ -155,6 +157,7 @@ function Findings({ compared, names, both, given, byDuration, byStart, duration,
     ["Steps per case", oneDecimal(a.steps), oneDecimal(b.steps)],
     ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
     ["Different paths", count(a.paths), count(b.paths)],
+    ...(compared.target ? [[`Finish within ${compared.target.words}`, ...compared.target.kept.map(({ met, missed }) => met + missed ? shareCell(met, met + missed) : "–")] as [string, string, string]] : []),
   ];
   const widest = Math.max(1, ...compared.times.map((item) => Math.abs(item.perCase[0] - item.perCase[1])));
   const heads = <><th className="num compare-a">{names[0].short}</th><th className="num">{names[1].short}</th></>;

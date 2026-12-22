@@ -5,7 +5,9 @@
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
 import type { FarDates } from "./far-dates";
-import { overviewSentences, type GroupOverview } from "./group-overview";
+import type { CaseTarget, TargetCount } from "./case-target";
+import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
+import { shareText } from "./share-words";
 import { comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { waitWords } from "./attribute-breakdown";
@@ -18,7 +20,9 @@ import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
-import type { ReportPicture } from "./report-pictures";
+import { periodsPicture, type ReportPicture } from "./report-pictures";
+
+export { shareText };
 
 /** A run of text; `b` in bold. */
 export type ReportText = string | { b: string };
@@ -94,6 +98,8 @@ export interface ReportFindings {
   bucketsPicture: ReportPicture | null;
   workPictures: readonly { title: string; picture: ReportPicture }[];
   workNote: ReportText[] | null;
+  /** Round LM-C68: the time cases should finish within, and how many do. */
+  target?: { target: CaseTarget; kept: TargetCount } | null;
   /** Round LM-C66: the filtered cases beside the rest, or the two groups picked on the Compare view. */
   comparison?: ReportComparison | null;
   /** Round LM-C67: or every group side by side, as the Compare view shows them. */
@@ -106,13 +112,6 @@ const ROWS = 10;
 const count = (value: number) => value.toLocaleString("en-US");
 const counted = (value: number, noun: string) => `${count(value)} ${noun}${value === 1 ? "" : "s"}`;
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
-/** A share as the views say it: "under 1%", "49%", "over 99%". */
-export function shareText(part: number, whole: number): string {
-  if (!(whole > 0) || part <= 0) return "0%";
-  const percent = (100 * part) / whole;
-  return percent < 1 ? "under 1%" : part < whole && percent >= 99.5 ? "over 99%" : `${Math.round(percent)}%`;
-}
 
 /** As a table's cell says it: "<1%". */
 export const shareCell = (part: number, whole: number) => shareText(part, whole).replace("under ", "<").replace("over ", ">");
@@ -179,6 +178,8 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   if (f.summary && f.summary.max > 0) items.push([
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
+  const kept = f.target && targetSentence(f.target.kept, f.target.target);
+  if (kept) items.push(kept);
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
@@ -219,6 +220,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   };
   const measured = f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : "";
   const name = (id: number) => data.activities[id]?.name ?? "?";
+  const keptTarget = f.target ? targetSentence(f.target.kept, f.target.target) : null;
 
   add("summary", [
     { kind: "figures", items: [
@@ -253,6 +255,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
       { value: duration(f.summary.median), label: "half the cases finish within" }, { value: duration(f.summary.p90), label: "nine in ten finish within" },
       { value: duration(f.summary.mean), label: "average" }, { value: duration(f.summary.max), label: "longest case" },
     ] },
+    ...(keptTarget ? [{ kind: "text" as const, text: keptTarget }] : []),
     ...(f.bucketsPicture ? [{ kind: "picture" as const, ...f.bucketsPicture }] : []),
   ]);
 
@@ -337,6 +340,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       ...(timed ? [["Half finish within", time(a.median), time(b.median)], ["Nine in ten finish within", time(a.p90), time(b.p90)], ["Average duration", time(a.mean), time(b.mean)]] : []),
       ["Steps per case", (Math.round(a.steps * 10) / 10).toLocaleString("en-US"), (Math.round(b.steps * 10) / 10).toLocaleString("en-US")],
       ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
+      ...(compared.target ? [[`Finish within ${compared.target.words}`, ...compared.target.kept.map(keptCell)]] : []),
     ] },
     ...(times.length ? [
       { kind: "subheading" as const, text: "Where the difference comes from" },
@@ -353,6 +357,9 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   ];
 }
 
+/** The share of the cases that keep a target; a dash while none has finished. */
+const keptCell = (kept: TargetCount | null) => kept && kept.met + kept.missed ? shareCell(kept.met, kept.met + kept.missed) : "–";
+
 /** What Minera reads from every log, not a column's name (case-groups.ts). */
 const OWN_GROUPS: ReadonlySet<string> = new Set(["When they started", "The steps they take", "Who worked on them"]);
 /** Groups in the report's tables, and the times beside them. */
@@ -362,12 +369,15 @@ const OVERVIEW_ROWS = 20, OVERVIEW_TIMES = 4;
 function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverview; label: string }): ReportBlock[] {
   const { duration } = f, time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
   const rows = value.rows.slice(0, OVERVIEW_ROWS), times = value.times.slice(0, OVERVIEW_TIMES), left = value.rows.length + value.more - rows.length;
+  const drawn = label === "When they started" ? periodsPicture(value, duration) : null, unfinished = value.rows.some((row) => row.unfinished);
   return [
     { kind: "text", text: [`Groups of cases (${OWN_GROUPS.has(label) ? label.charAt(0).toLowerCase() + label.slice(1) : `by ${label}`}), each beside all the others.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: overviewSentences(value, duration) },
-    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, { header: "Against the others", right: true }],
-      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
-        ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ""]] },
+    ...(drawn ? [{ kind: "subheading" as const, text: "Average duration by when cases started" }, { kind: "picture" as const, ...drawn }] : []),
+    ...(unfinished ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler are still running when the log ends, so they read shorter than they will be; nothing is said of them above."] }] : []),
+    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, ...(value.target ? [{ header: `Within ${value.target.words}`, right: true }] : []), { header: "Against the others", right: true }],
+      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...(value.target ? [keptCell(row.target)] : []), row.unfinished ? "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
+        ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ...(value.target ? [keptCell(value.all.target)] : []), ""]] },
     ...(times.length ? [
       { kind: "subheading" as const, text: "Where their time goes" },
       { kind: "text" as const, small: true, text: [`What an average case of each spends at the ${times.length === 1 ? "time" : `${times.length} times`} the groups differ most at.`] },

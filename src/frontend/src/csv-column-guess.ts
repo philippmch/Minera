@@ -1,3 +1,4 @@
+import {looksLikeLooseTime} from "./loose-times";
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
@@ -19,8 +20,9 @@ const DATE_LIKE = [
   new RegExp(`^${MONTH_NAME} \\d{1,2},? \\d{4}${CLOCK}$`, "i"),
 ];
 
+// Round LM-C68: and one written as people and browsers write it ("Mo, 03.02.2025 um 08:05 Uhr").
 // Round LM-C5: a time that names its zone ("2024-01-15 10:00:00 CET", Java's "Mon Jan 15 10:00:00 CET 2024") is a date too.
-export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern => pattern.test(value.trim())) || zonedTimeText(value) !== null;
+export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern => pattern.test(value.trim())) || zonedTimeText(value) !== null || looksLikeLooseTime(value);
 
 const NUMBER = /^[+-]?(?:\d+[.,]?\d*|\d*[.,]\d+)(?:[eE][+-]?\d+)?$/;
 
@@ -54,14 +56,23 @@ const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
 // Round LM-C67: "Time Out", "outtime", "Departure", "Date exited" beside when it was entered.
 // Round LM-C39: "Bis" ("Von;Bis" of a timesheet), "until", "erledigt": the earlier "Von" had become the timestamp.
-const END_HINT = /end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|discharg|exited/;
+const END_HINT = /end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)/;
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
 const PLANNED_HINT = /plan|schedul|target|(^|[^a-z])due([^a-z]|$)|expected|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
+// Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
+const EVENT_KIND = /(^|[^a-z])(history|event|action|activity|segment)[ _-]?(type|kind|name|code)$/;
+/** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
+const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)/;
+/** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). */
+const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|worker)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
+/** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). */
+const DOER_HINT = /(^|[^a-z])by$|edby(id)?$|perform|actor|author|updater/;
 /** Whether a column name says it holds a plan ("Planned Start", "Due date", "Soll-Beginn"), not what happened. */
 export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
-const RESOURCE_HINT = /(^|[^a-z])who([^a-z]|$)|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
+// Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
+const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|funcionario|atendente|pracownik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
@@ -107,6 +118,10 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   // rows not sorted by case its few field names ("status", "assignee") were guessed as the case.
   const history = guess.activityColumn ? null : changeLogColumns(names, rows);
   if (history) guess.activityColumn = history.field;
+  // Round LM-C68: a step column by its name that says the same in every row ("Action": "updateCard", beside "List
+  // After") is no step where another column could be.
+  const same = !history && rows.length >= 10 ? columns.find(column => column.name === guess.activityColumn && column.filled === rows.length && column.distinct === 1) : undefined;
+  if (same) delete guess.activityColumn;
   // Nor is a date or time-of-day column the picker joins into the timestamp (SAP's six-digit UTIME) the case.
   const split = splitDateTimeColumns(names, rows);
   const historyValues = new Set([...(history ? [history.value, history.old ?? ""] : []), ...(split ? [split.date, split.time, split.start?.date ?? "", split.start?.time ?? ""] : [])]);
@@ -134,18 +149,26 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
     const labels = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && !oldValueColumn(column.name));
     // Round LM-C67: people ("Attending" beside "Ward") are who did it, not what, unless nothing else is left.
-    const score = (column: ColumnProfile) => (hinted(column.name, ACTIVITY_HINT) ? 2 : hinted(column.name, RESOURCE_HINT) ? -2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
+    // Round LM-C68: nor are people called by name ("performer_name", "EMPLOYEE_NAME").
+    const person = (column: ColumnProfile) => hinted(column.name, RESOURCE_HINT) && !hinted(column.name.replace(/name/i, ""), ACTIVITY_HINT);
+    const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : hinted(column.name, ACTIVITY_HINT) ? 2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
     const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || b.meanLength - a.meanLength || a.index - b.index);
-    guess.activityColumn = ordered[0]?.name ?? notDates()[0]?.name;
+    // Nothing but people or free text beside a step column that never changes: that column after all.
+    guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : ordered[0]?.name ?? notDates()[0]?.name;
   }
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && hinted(column.name, RESOURCE_HINT));
-    guess.resourceColumn = people.sort((a, b) => a.index - b.index)[0]?.name;
+    // Round LM-C68: who did each step before who the case belongs to; else a number that stands for a person.
+    const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
+    const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
+    guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || a.index - b.index)[0]?.name
+      ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && hinted(column.name, PERSON_NUMBER))?.name;
   }
   guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken());
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;

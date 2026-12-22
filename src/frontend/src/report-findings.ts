@@ -2,6 +2,7 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
+import { caseTarget, countTarget, type TargetSetting } from "./case-target";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
@@ -38,6 +39,8 @@ export interface ReportRequest {
   stoppedFiltered?: boolean;
   map: ReportPicture | null;
   mapNote: string | null;
+  /** Round LM-C68: the time cases should finish within, as typed on Timing or Compare. */
+  target?: TargetSetting;
 }
 
 /** Rows a table of the report shows. */
@@ -81,8 +84,9 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     `Busiest ${work.period}: `, { b: periodLabel(work.buckets[work.busiest].start, work.period) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress at once: `,
     { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${periodLabel(work.buckets[work.mostOpen].start, work.period)}).`,
   ] : null;
+  const target = request.target ? caseTarget(request.target, schedule) : null;
   return {
-    data, clock, dateOnly, duration, fromStarts,
+    data, clock, dateOnly, duration, fromStarts, target: target && { target, kept: countTarget(durations, endings.open?.end?.ids ?? [], target) },
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits,
