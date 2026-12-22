@@ -73,12 +73,13 @@ EventLog log_of(const std::vector<std::pair<std::vector<std::string>, int>>& tra
   return log;
 }
 
-// A case of 1,600 events, half of them activities the model lacks: its
-// search walks 1.6 million states (11 s in a cloud container), far past a
-// 2 s budget; the 40 quick variants take 0.06 s.
+// A case of 4,800 events, half of them activities the model lacks: its search
+// takes some 45 s in a cloud container, far past a 2 s budget; the 40 quick
+// variants take 0.06 s. (Of 1,600 events it took 11 s, 5 s since round MJ, and
+// a macOS runner finished one within the budget.)
 std::vector<std::string> heavy_case(std::size_t salt) {
   std::vector<std::string> labels;
-  for (std::size_t i = 0; i < 800; ++i) {
+  for (std::size_t i = 0; i < 2400; ++i) {
     labels.push_back("a" + std::to_string((i * 3 + salt) % 10));
     labels.push_back("zz" + std::to_string((i + salt) % 4));
   }

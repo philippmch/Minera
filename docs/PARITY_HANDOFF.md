@@ -17535,6 +17535,10 @@ On 150,000 cases a due date's reasons and bands are there after 0.3 s, no hold a
 new (`usability-lmc67`: three logs can be side by side; `usability-kx`: a cell style's
 kind is a word).
 
+LM-C70's CI failed on macOS in `minera_review_lf_tests`: since MJ made alignment
+faster, a runner finished one of the "too long" cases within the test's 2 s budget
+(5 s here, 11 s before). The test's long cases are three times longer now.
+
 LM-C72 ideas: real .xls and .ods files with date and time columns walked in the
 browser (only their readers were changed and .xlsx walked); two shifts of one person on
 one day in a timesheet (no case of their own yet); naming "the same step" across all
