@@ -12,6 +12,7 @@
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
 import type { CompareChoice } from "./case-groups";
 import type { KeptLog } from "./flat-cases";
+import type { ChosenColumns } from "./log-setups";
 import type { FilePick } from "./opened-log-file";
 
 export interface LastLogFile {
@@ -26,6 +27,8 @@ export interface LastLogFile {
   made?: string[];
   /** Round LM-C79: the file as it was before each step's start and end were read together, to show every event again. */
   apart?: { file: File; pick?: FilePick; text: string; back?: string; roles?: Readonly<Record<string, string>> };
+  /** Round LM-C93: the table the log was made of when its columns were chosen, and how, to choose them again. */
+  table?: { file: File; chosen: ChosenColumns };
   savedAt: number;
 }
 
@@ -151,6 +154,7 @@ export async function saveLastLog(store: LastLogStore, entry: Omit<LastLogFile, 
     if (entry.pick) record.pick = entry.pick;
     if (entry.made?.length) record.made = entry.made;
     if (entry.apart && entry.apart.file.size <= LAST_LOG_MAX_BYTES) record.apart = entry.apart;
+    if (entry.table && entry.table.file.size <= LAST_LOG_MAX_BYTES) record.table = entry.table;
     await keepEarlier(store, entry.file);
     await store.put("state", { id, filters: null, route: null } satisfies LastLogState);
     await store.put("file", record);

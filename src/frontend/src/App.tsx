@@ -265,9 +265,11 @@ import { dataClock, logSpan, type LogClock } from "./log-clock";
 /** The choices a file's steps were put together with, as the column picker starts from them. */
 /** How `sampleNotice` begins. */
 const SAMPLED_NOTE = /^This is (part of|the most recent part of|a sample)/;
-const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initialJoin: made.join, initialSteps: made.steps, initialStepBy: made.stepBy, initialStepsApart: made.stepsApart, initialTook: made.took ?? null, initialStatuses: made.statuses?.columns});
+const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initialJoin: made.join, initialSteps: made.steps, initialStepBy: made.stepBy, initialStepsApart: made.stepsApart, initialTook: made.took ?? null, initialStatuses: made.statuses?.columns, initialPause: made.visits?.pause});
 /** The file opened at the part of it chosen in the one before, or null where it has no such part. */
 /** Round LM-C79: the file a log's steps were read together from, to keep beside it. */
+/** Round LM-C93: and the table its columns were chosen on, with the choices. */
+const keptTable = (file: File): Partial<Pick<LastLogFile, "table">> => { const joined = joinedFileChoice(file), chosen = joined && chosenColumns(undefined, joined); return chosen ? {table: {file: joined.file, chosen}} : {}; };
 const keptApart = (file: File): Partial<Pick<LastLogFile, "apart">> => { const read = stepsReadTogether(file); return read ? {apart: {file: read.apart, pick: filePick(read.apart), text: read.text, ...(read.back ? {back: read.back} : {}), ...(read.roles ? {roles: read.roles} : {})}} : {}; };
 const openedWithPart = (file: File, part: FilePick, signal: AbortSignal): Promise<File | null> => openableLogFile(fileWithPick(file, part), signal).catch(() => null);
 const hasSomethingCarried = ({filters, setup}: CarriedFilters) => !setup || hasActiveFilters(filters) || hasActiveMinerOptions(filters) || setup.targets.length > 0 || setup.compare !== null;
@@ -328,7 +330,7 @@ export default function App() {
     /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
     initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean; again?: boolean;
     /** Round LM-C58: a change history's choices (its activity's second column, the field read alone), chosen again. */
-    initialJoin?: JoinedFileChoice["join"]; initialSteps?: string[]; initialStepBy?: Record<string, string>; initialStepsApart?: boolean; initialTook?: JoinedFileChoice["took"]; initialStatuses?: string[];
+    initialJoin?: JoinedFileChoice["join"]; initialSteps?: string[]; initialStepBy?: Record<string, string>; initialStepsApart?: boolean; initialTook?: JoinedFileChoice["took"]; initialStatuses?: string[]; initialPause?: number;
     /** Round LM-C76: the log whose columns, chosen by hand, these start from; `auto`: it opens with them without asking. */
     before?: string; auto?: boolean} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
@@ -1109,7 +1111,7 @@ export default function App() {
     const store = lastLogStore.current, load = ++lastLogLoads.current;
     if (!store) return;
     if (restored) { markTabLog(restored.id); setLastLogSaved(restored.id); return; }
-    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions, pick: filePick(file), made, ...keptApart(file) }).then((id) => {
+    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions, pick: filePick(file), made, ...keptApart(file), ...keptTable(file) }).then((id) => {
       if (!id || load !== lastLogLoads.current) return;
       markTabLog(id);
       setLastLogSaved(id);
@@ -1122,7 +1124,9 @@ export default function App() {
     // Round LM-C79: a log whose steps were read together goes back to every event after a reload, too.
     if (record.apart) keepStepsTogether(record.file, {apart: fileWithPick(record.apart.file, record.apart.pick), text: record.apart.text, back: record.apart.back, roles: record.apart.roles});
     restoredCompare.current = record.compare ?? null;
-    loadFile(fileWithPick(record.file, record.pick), record.xesActivityAttribute, record.xesOptions, record.miningOptions);
+    const file = fileWithPick(record.file, record.pick);
+    if (record.table) rememberJoinedFile(file, {...record.table.chosen.made, file: record.table.file, roles: record.table.chosen.roles});
+    loadFile(file, record.xesActivityAttribute, record.xesOptions, record.miningOptions);
     const route = record.route ? parseRoute(record.route) : null;
     if (route?.kind === "view") reopenTab.current = route.id as Tab;
   };
@@ -1149,7 +1153,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -2006,7 +2010,7 @@ export default function App() {
       ))}<button type="button" className="btn-ghost" onClick={() => setLogChoice(null)}>Cancel</button></div>
     </div>
   ) : null;
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined);}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} /> : logChoicePicker;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined);}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>) => {

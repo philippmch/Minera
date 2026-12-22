@@ -470,6 +470,8 @@ export interface JoinedFileChoice {
   took?: StepDurationChoice | null;
   /** Round LM-C64: a table with the time spent in each status read with these columns as steps, from this date on. */
   statuses?: { columns: string[]; from: string };
+  /** Round LM-C93: a new case starts after a pause of this many minutes (0: with each day), of the case column's or of the whole table. */
+  visits?: { pause: number };
 }
 const joinedFiles = new WeakMap<File, JoinedFileChoice>();
 

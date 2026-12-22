@@ -168,13 +168,13 @@ const PAGE_MAP = { width: 900, height: 1250 };
 const FEWEST_STEPS = 5;
 
 /**
- * The process map with as many of its most frequent steps as can be read on a page, at the path detail the Process map
+ * The process map with as many of the steps most cases have as can be read on a page, at the path detail the Process map
  * opens with, and in words what it leaves off. `build` lays a map out (tests pass a stand-in).
  */
 export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?: ReadonlySet<number>) => GraphLayout = computeLayout): { layout: GraphLayout; note: string | null } {
   const total = data.activities.length;
   for (let steps = Math.min(total, 40); ; steps--) {
-    const activities = activitiesAtDetail(data, (100 * steps) / total);
+    const activities = activitiesAtDetail(data, (100 * steps) / total, "cases");
     const paths = pathsAtDetail(activities.data, defaultPathDetail(activities.data));
     const layout = build(withPaths(activities.data, paths.shown), activities.hidden);
     if (steps <= FEWEST_STEPS || layout.fit.w <= PAGE_MAP.width && layout.fit.h <= PAGE_MAP.height) return { layout, note: reportMapNote(paths, activities, data.activities) };

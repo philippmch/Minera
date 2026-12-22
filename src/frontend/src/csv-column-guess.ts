@@ -77,6 +77,10 @@ const RESULT = /^(?:(?:access|entry|login|request)[ _-]?)?(?:granted|denied|allo
 export const tellsResults = (rows: readonly string[][], index: number) => rows.length >= 10 && rows.every(row => RESULT.test((row[index] ?? "").trim()));
 /** Computers and programs a step ran on ("Hostname", "runner_name"), never the step where another column could be. */
 const MACHINE_WORD = /(^|[^a-z])(host|hostname|server|servername|node|machine|computer|workstation|runner|pod|container|cluster|robot|browser|user[ _-]?agent)([^a-z]|$)/;
+/** Round LM-C93: whether a column is named for one. */
+export const machineNamed = (name: string) => hinted(name, MACHINE_WORD);
+/** Round LM-C93: what a visitor looks at, the step of their way where nothing says what they did ("page" beside "device"). */
+const PAGE_WORD = /(^|[^a-z])(page|screen|view|seite|pagina)([^a-z]|$)/;
 /** What a log's line says ("message" beside "service.name"). */
 const SAID_WORD = /(^|[^a-z])(message|msg|display[ _-]?message|meldung|nachricht|mensaje)([^a-z]|$)/;
 export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP);
@@ -95,6 +99,9 @@ const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|w
 const THING_NAME = /(^|[^a-z])(product|produkt|category|kategorie|article|artikel|sku|material|store|filiale|warehouse|lager)([^a-z]|$)/;
 /** Values that read as numbers of something ("REQ-001", "PO 4711"). */
 const NUMBERED = /^\p{L}{1,8}[-_ /]?\d{2,}$/u;
+/** Round LM-C93: whether a column is named for what a process is about, and whether nearly all its values are numbered. */
+export const subjectNamed = (name: string) => hinted(name, SUBJECT_HINT);
+export const numberedValues = (rows: readonly string[][], index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length > 0 && values.filter(value => NUMBERED.test(value)).length >= values.length * 0.9; };
 const UUID = /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i;
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
 const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
@@ -243,7 +250,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C84: a text most rows go without (the "source" of a few entries of a timeline) is no step of theirs.
     const most = Math.max(...labels.map(column => column.filled));
     const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(column.name) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(column.name) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;

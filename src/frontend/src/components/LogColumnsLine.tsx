@@ -10,6 +10,7 @@ import { isXesName, wideLogText } from "../own-columns";
 import type { LogColumnNames } from "../log-csv";
 import { stepUnits } from "../csv-milestones";
 import type { JoinedFileChoice } from "../csv-activity-join";
+import { visitsText, WHOLE_TABLE } from "../csv-visits";
 import { stepDurationColumnsText } from "../csv-step-duration";
 import { statusColumnsText } from "../csv-status-times";
 import { stepMarksText } from "../csv-step-marks";
@@ -40,7 +41,12 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
   /** Round LM-C62: a step's start and end column were read as two steps. */
   stepsApart = false,
   /** Round LM-C64: each step's other end reckoned from how long it took, or the time in each status read as steps. */
-  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles">, timeColumn?: string): string {
+  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles" | "visits">, timeColumn?: string): string {
+  // Round LM-C93: cases made of pauses are said last, in place of the column written for them.
+  if (choice?.visits) {
+    const { visits, ...others } = choice, { caseColumn: _made, ...rest } = roles, read = logColumnsText(rest, startColumn, steps, stepBy, stepResource, stepsApart, others, timeColumn);
+    return `${read.replace(/\.$/, "")}; ${visitsText(choice.roles.caseColumn === WHOLE_TABLE ? null : choice.roles.caseColumn ?? null, visits.pause)}.`;
+  }
   if (choice?.statuses || choice?.took) {
     const parts = CSV_PICKER_ROLES.filter(role => roles[role.key] && role.key !== "timestampColumn" && !(choice.statuses && role.key === "activityColumn")).map(role => `${role.label.toLowerCase()} from “${roles[role.key]}”`);
     if (choice.statuses) return `Read with ${parts.join(" and ")}; ${statusColumnsText(choice.statuses.columns, choice.statuses.from)}.`;

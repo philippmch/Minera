@@ -17,7 +17,7 @@ import { archiveEntries, extractEntry } from "./zip-archive";
 /** The file in the archive that says how the log was set up. */
 export const ANALYSIS_ENTRY = "minera-analysis.json";
 /** Where the archive keeps the file as it was before it was read together. */
-const BEFORE = "before/";
+const BEFORE = "before/", TABLE = "table/";
 const VERSION = 1;
 /** Far more than a setup takes; a list of case ids is the longest thing in one. */
 const LARGEST_SETUP = 32 << 20;
@@ -40,6 +40,8 @@ export interface AnalysisSetup {
   made?: string[];
   /** Round LM-C81: the file as it was before its steps, rows or ids were read together, to go back to. */
   apart?: LastLog["apart"];
+  /** Round LM-C93: the table the log was made of when its columns were chosen, to choose them again. */
+  table?: LastLog["table"];
   /** Round LM-C76: the names of the log's columns as picked, and those chosen by hand: the next export opens like it. */
   columns?: readonly string[];
   chosen?: ChosenColumns;
@@ -51,20 +53,22 @@ export interface Analysis extends AnalysisSetup { file: File; }
 export const analysisFileName = (base: string): string => `${base} - analysis.zip`;
 
 export async function analysisBlob(analysis: Analysis, now = new Date()): Promise<Blob> {
-  const { file, xesOptions, miningOptions, filters, compare, apart, ...rest } = analysis;
+  const { file, xesOptions, miningOptions, filters, compare, apart, table, ...rest } = analysis;
   // The file before it was read together lies in a folder of its own: the two often have one name.
   const before = apart && { ...apart, file: `${BEFORE}${apart.file.name}` };
+  const from = table && { ...table, file: `${TABLE}${table.file.name}` };
   const setup = {
     minera: "analysis", version: VERSION, saved: now.toISOString(), log: file.name, ...rest,
     xesOptions: storableOptions(xesOptions), miningOptions: storableOptions(miningOptions), filters: storableOptions(filters ?? undefined) ?? null,
     // Another log beside this one is not in the file.
     compare: compare?.by === LOGS ? null : compare,
-    ...(before ? { apart: before } : {}),
+    ...(before ? { apart: before } : {}), ...(from ? { table: from } : {}),
   };
   // A log beside a setup of the same name would be one entry over the other.
   const name = file.name === ANALYSIS_ENTRY ? `log-${file.name}` : file.name;
   return zipBlob([{ name: ANALYSIS_ENTRY, data: [JSON.stringify({ ...setup, log: name }, null, 1)] }, { name, data: [new Uint8Array(await file.arrayBuffer())] },
-    ...(before ? [{ name: before.file, data: [new Uint8Array(await apart.file.arrayBuffer())] }] : [])]);
+    ...(before ? [{ name: before.file, data: [new Uint8Array(await apart.file.arrayBuffer())] }] : []),
+    ...(from ? [{ name: from.file, data: [new Uint8Array(await table.file.arrayBuffer())] }] : [])]);
 }
 
 type Plain = Record<string, unknown>;
@@ -77,7 +81,7 @@ function readCompare(value: unknown): CompareChoice | null {
 }
 
 /** The setup a file's text holds; an error in words when it is none, or a newer version's. */
-export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart"> & { log: string; before?: { path: string; text: string; back?: string; pick?: FilePick } }) | { error: string } {
+export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | "table"> & { log: string; before?: { path: string; text: string; back?: string; pick?: FilePick }; from?: { path: string; chosen: ChosenColumns } }) | { error: string } {
   let value: unknown;
   try { value = JSON.parse(json); } catch { value = null; }
   if (!isPlain(value) || value.minera !== "analysis" || typeof value.log !== "string") return { error: "its setup cannot be read. Extract the log from it and open that file." };
@@ -94,7 +98,9 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart"> &
   const pick = readPick(value.pick), apart = isPlain(value.apart) ? value.apart : {}, path = text(apart.file), said = text(apart.text), back = text(apart.back), partPick = readPick(apart.pick);
   const made = Array.isArray(value.made) ? value.made.filter((note): note is string => typeof note === "string") : [];
   const columns = Array.isArray(value.columns) ? value.columns.filter((name): name is string => typeof name === "string") : [], chosen = readChosen(value.chosen);
+  const table = isPlain(value.table) ? value.table : {}, tablePath = text(table.file), tableChosen = readChosen(table.chosen);
   return {
+    ...(tablePath?.startsWith(TABLE) && tableChosen ? { from: { path: tablePath, chosen: tableChosen } } : {}),
     ...(columns.length ? { columns, ...(chosen ? { chosen } : {}) } : {}),
     ...(pick ? { pick } : {}), ...(made.length ? { made } : {}),
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
@@ -111,16 +117,16 @@ export async function readAnalysisFile(archive: File, signal?: AbortSignal): Pro
   if (setupEntry.size > LARGEST_SETUP) throw new Error("its setup cannot be read. Extract the log from it and open that file.");
   const setup = readAnalysisSetup(await (await extractEntry(archive, setupEntry, signal)).text());
   if ("error" in setup) throw new Error(setup.error);
-  const { log, before, ...rest } = setup, earlier = before && entries.find((item) => item.path === before.path), entry = entries.find((item) => item.path === log);
+  const { log, before, from, ...rest } = setup, source = from && entries.find((item) => item.path === from.path), earlier = before && entries.find((item) => item.path === before.path), entry = entries.find((item) => item.path === log);
   if (!entry) throw new Error(`the log “${log}” is not in it any more.`);
   const apart = before && earlier ? { file: await extractEntry(archive, earlier, signal), text: before.text, ...(before.back !== undefined ? { back: before.back } : {}), ...(before.pick ? { pick: before.pick } : {}) } : undefined;
-  return { ...rest, ...(apart ? { apart } : {}), file: await extractEntry(archive, entry, signal) };
+  return { ...rest, ...(apart ? { apart } : {}), ...(from && source ? { table: { file: await extractEntry(archive, source, signal), chosen: from.chosen } } : {}), file: await extractEntry(archive, entry, signal) };
 }
 
 /** The analysis as a log opened before, `id` naming the copy the browser keeps. */
 export const analysisLog = (analysis: Analysis, id: string, now = Date.now()): LastLog => ({
   id, file: analysis.file, savedAt: now, filters: analysis.filters, route: analysis.route,
   ...(analysis.xesActivityAttribute !== undefined ? { xesActivityAttribute: analysis.xesActivityAttribute } : {}),
-  ...(analysis.pick ? { pick: analysis.pick } : {}), ...(analysis.apart ? { apart: analysis.apart } : {}), ...(analysis.made ? { made: analysis.made } : {}),
+  ...(analysis.pick ? { pick: analysis.pick } : {}), ...(analysis.apart ? { apart: analysis.apart } : {}), ...(analysis.table ? { table: analysis.table } : {}), ...(analysis.made ? { made: analysis.made } : {}),
   ...(analysis.xesOptions ? { xesOptions: analysis.xesOptions } : {}), ...(analysis.miningOptions ? { miningOptions: analysis.miningOptions } : {}),
 });

@@ -143,6 +143,8 @@ export function columnsChosenBefore(names: readonly string[]): { log: string; ch
   for (const { log, columns, chosen } of logSetups()) {
     if (!chosen || !alike(columns, names)) continue;
     const { roles, made } = chosen;
+    // Round LM-C93: a download of a log whose cases were made of pauses has them in a column.
+    if (made?.visits && names.some((name) => /^case( \d+)?$/.test(name) && !columns.includes(name))) continue;
     // Two columns joined, or steps made of several, go by names the header does not have.
     if (!made && !ROLES.every((role) => !roles[role] || has.has(roles[role]!))) continue;
     return { log, chosen, certain: columns.length === names.length && columns.every((name) => has.has(name)) || !made };

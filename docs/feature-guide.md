@@ -12,6 +12,7 @@ and tracks every family as complete, partial, or missing.
 ## Current Core
 
 - CSV event-log import with configurable case, activity, and timestamp columns.
+- CSV tables without a case column: a new case starts after a pause (or each day), of a user, a machine or the whole table.
 - XES event-log import **and export** (IEEE 1849-2016), the standard
   interchange format used by public datasets (e.g. the BPI Challenge logs),
   reading and writing the common `concept:name` / `time:timestamp` /

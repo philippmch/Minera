@@ -95,13 +95,16 @@ export interface ActivityDetail {
  * The map with only the most frequent activities, `percent` (0 to 100) of them and at least two: each variant runs
  * through the shown activities only, so a case that passed a hidden step goes straight from the step before it to
  * the one after (as Disco's activity slider draws it). A path whose count changed loses its waiting time, which was
- * measured between those two steps only.
+ * measured between those two steps only. Round LM-C93: `by` cases, the activities most cases have: by events, one that
+ * is done over and over in some cases goes before the step every case ends with.
  */
-export function activitiesAtDetail(data: MineraExport, percent: number): ActivityDetail {
+export function activitiesAtDetail(data: MineraExport, percent: number, by: "events" | "cases" = "events"): ActivityDetail {
   const total = data.activities.length;
   const keep = Math.max(Math.min(total, 2), Math.round(total * Math.min(100, Math.max(0, percent)) / 100));
   if (keep >= total) return {data, hidden: new Set(), shown: total, total};
-  const order = data.activities.map((_, id) => id).sort((a, b) => data.activities[b].count - data.activities[a].count || a - b);
+  const cases = data.activities.map(() => 0);
+  if (by === "cases") for (const variant of data.variants) for (const id of new Set(variant.activities)) cases[id] += variant.count;
+  const order = data.activities.map((_, id) => id).sort((a, b) => cases[b] - cases[a] || data.activities[b].count - data.activities[a].count || a - b);
   const kept = new Set(order.slice(0, keep)), hidden = new Set(order.slice(keep));
   const starts = new Map<number, number>(), ends = new Map<number, number>(), edges = new Map<string, {source: number; target: number; count: number}>();
   const add = (map: Map<number, number>, id: number, count: number) => map.set(id, (map.get(id) ?? 0) + count);

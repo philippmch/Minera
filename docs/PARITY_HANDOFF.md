@@ -17787,6 +17787,38 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C93, the import/filter/statistics/export line after LM-C92: tables whose events belong to no case
+(clicks, the Windows event log, what users did in their programs, machine alarms, audit logs, door badges).
+Frontend only.
+
+- **A new case after a pause** (`csv-visits.ts`, `CsvColumnPicker.tsx`): nothing in such a table names a case, and the
+  picker offered a page, an application or an event's number for it. It now takes the user, machine or visitor (or
+  nobody: the table as a whole) and starts a new case after a pause, or with each day. How long a pause must be is
+  read off the pauses: a length hardly any of them has. "A new case starts" lists every length with the cases it
+  makes. The case is a column of its own ("Anna Kern 2025-03-03 08:12"); with a start column, pauses run from a
+  step's end to the next one's start. Any table can be read so with "none: a new case starts after a pause".
+- **What stays as it is**: a table with a case, a change history, and people who do each step once (new employees). For
+  customers, students and the like the pause is only offered, as their whole way is a case too.
+- **Windows event logs** (Event Viewer in English or German, PowerShell's `Get-WinEvent`): the step is the program with
+  the event's number ("EventLog - 6005").
+- **Columns chosen again after a reload** (`last-log.ts`, `analysis-file.ts`): the table a log was made of when its
+  columns were chosen is kept beside it, also in "Save analysis". Before, "Choose other columns" offered the
+  made columns only, for tables of date columns, joined times and durations too.
+- **The report's map** keeps the steps most cases have: ranked by events, it left off the two steps every case ended
+  with, for others done over and over. The sliders of the Process map rank by events as before.
+- **On hold in the report**: a column beside each step's time, and a step that mostly rests is no longer called "the
+  most work".
+
+Tests: `usability-lmc93.test.ts`. Of 13 generated files the cases made were counted against what they were made from:
+all as generated (800 visits, 402 tasks, 151 stops, 80 days…), save badges, where 21 early shifts begin within four hours of
+a night shift's end. 540,000 clicks open in about 11 s, the picker shows its guess after 2 s. Guesses for 260 sample
+tables were compared before and after: the column guesses are the same; one, a course's log by "User full name", would
+be split and is on the list of those only offered. No C++ change, so no native tests and no fixture replay.
+
+LM-C94 ideas: the pause cannot be changed from the opened log without the picker; XES logs whose cases are users cannot
+be split; gathered lines (LM-C91) as steps or cases of their own; views in SQL dumps (they need SQL run on the
+dump's tables); the Resources view names nobody where the machine or visitor is only part of the case.
+
 Round LM-C92, the import/filter/statistics/export line after LM-C91: logs that record each step as scheduled,
 started, paused and completed, the wait for large tables, and 17 generated exports no round had tried. Frontend only.
 

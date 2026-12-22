@@ -211,7 +211,9 @@ function summaryItems(f: ReportFindings): ReportText[][] {
     "Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }, `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   const [work] = f.stepDurations;
-  if (work) items.push([{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
+  // Round LM-C93: a step that mostly rests is no work.
+  if (work && work.held && work.held >= work.total / 2) items.push([{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
+  else if (work) items.push([{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
   const value = mainDifference(f.longer);
   if (value) items.push([
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.`,
@@ -279,10 +281,12 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   ]);
 
   const waits: ReportBlock[] = [];
+  // Round LM-C93: how much of a step's time it was paused, as Timing shows it.
+  const held = f.stepDurations.some((step) => step.held);
   if (f.stepDurations.length) waits.push(
     { kind: "subheading", text: "How long each step takes" },
-    { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Share of all work", right: true }],
-      rows: f.stepDurations.slice(0, ROWS).map((step) => [step.activity, count(step.count), duration(step.median), duration(step.mean), shareCell(step.share, 1)]) });
+    { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Share of all work", right: true }, ...(held ? [{ header: "On hold", right: true }] : [])],
+      rows: f.stepDurations.slice(0, ROWS).map((step) => [step.activity, count(step.count), duration(step.median), duration(step.mean), shareCell(step.share, 1), ...(held ? [step.held ? shareCell(step.held, step.total) : "–"] : [])]) });
   else if (f.stays?.length) waits.push(
     { kind: "subheading", text: "How long cases stay at each step" },
     { kind: "text", small: true, text: ["From reaching a step to the case's next step, the longest in all first."] },

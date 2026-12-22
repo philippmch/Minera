@@ -1,0 +1,252 @@
+// Round LM-C93: tables whose events belong to no case.
+//
+// A computer's event log, the clicks of a shop's visitors, what a user did in SAP and Excel, a machine's alarms: they
+// say when, what and mostly who, and nothing names a case. The picker offered an application, a page or an event's
+// number for it, and the map that opened said nothing. Such events come in bursts, with a pause before the next: here a
+// new case starts after a pause, of one user (machine, visitor) or of the table as a whole, or with each day. How long
+// a pause is long is read off the pauses themselves: a length hardly any of them has, with shorter ones within a case
+// and longer ones between two.
+import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
+import { changeLogColumns } from "./csv-activity-join";
+import { caseNamed, machineNamed, numberedValues, personNamed, subjectNamed } from "./csv-column-guess";
+import { fileRewrittenInPieces, forEachPieceOf, joinedDayClock, timeColumnRewrite } from "./csv-date-time";
+import { inChunks, inSlices, wholly, type Slices } from "./slices";
+import { dayFirstColumn, parseStartTime } from "./step-durations";
+
+/** As the case column: none, the rows of the table follow one another. */
+export const WHOLE_TABLE = "\u0000whole";
+/** As the pause: a new case with each day. */
+export const EACH_DAY = 0;
+/** The pauses offered, in minutes. */
+export const PAUSES = [5, 10, 15, 30, 60, 120, 240, 480, 720, 1440, 2 * 1440, 3 * 1440, 7 * 1440, 14 * 1440, 30 * 1440, 90 * 1440] as const;
+/** What a pause is taken to be where the table does not tell: web statistics count visits by it. */
+const USUAL = 30;
+/** Of a file larger than this, the start is read to find the pause. */
+export const READ_AHEAD = 32 << 20;
+const MINUTE = 60_000, DAY = 86_400_000;
+
+export interface VisitColumns {
+  /** The column of who or what comes back; null: the table as a whole. */
+  of: string | null;
+  /** The time of each event, in one column or as a date and a time of day. */
+  time: string | readonly [string, string];
+  /** When the step started, where `time` is its end. */
+  start?: string;
+}
+
+/** The events of each user (machine, ...) in time order: when each starts and ends, and the row it is on. */
+export interface Comings { groups: { of: string; from: number[]; to: number[]; /** What a day begins by: the offset the time is written with. */ zone: number[]; rows: number[]; steps: string[] }[]; /** Whether the times say more than the day. */ clock: boolean; rows: number; }
+
+const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
+const COMES_BACK = /(^|[^a-z])(user|username|login|visitor|besucher|customer|kunde|client|member|mitglied|account|konto|device|gerat|badge|card ?holder|card ?(?:number|no)|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot|employee|mitarbeiter|person|player|student)([^a-z]|$)/;
+/** Whether a column names someone or something (a place is neither) that comes back again and again, and is no case by itself. */
+export const comesBack = (name: string): boolean => !/(^|[^a-z])(ticket|order|case|session|door|gate|reader|room|zone|station|location)([^a-z]|$)/.test(plain(name)) && (personNamed(name) || machineNamed(name) || COMES_BACK.test(plain(name)));
+/** Whose way over weeks and months is a case as well: a pause is offered, and not taken by itself. */
+const HAS_A_WAY = /(^|[^a-z])(customer|kunde|client|member|mitglied|employee|mitarbeiter|person|player|student|full ?name)([^a-z]|$)/;
+export const hasAWay = (name: string): boolean => HAS_A_WAY.test(plain(name));
+/** What an event was done with or on: never a case, though it comes back too. */
+const PART_OF_STEP = /(^|[^a-z])(application|app|program|programm|anwendung|software|window|fenster|screen|page|seite|url|path|view|site|menu|button|element|ip|address|adresse|category|kategorie|type|typ|art|level|ebene|severity|priority|source|quelle|provider|channel|kanal|module|modul|object|browser|os|platform|country|city|room|raum|door|location)([^a-z]|$)/;
+
+const cellOf = (row: readonly string[], at: number) => (row[at] ?? "").trim();
+
+/** Whether a column's values each stand for one step, as an event's number does: the rows of one value all say the same. */
+function namesStep(rows: readonly string[][], index: number, step: number): boolean {
+  const seen = new Map<string, { rows: number; steps: Set<string> }>();
+  for (const row of rows) {
+    const value = cellOf(row, index);
+    if (!value) continue;
+    let held = seen.get(value);
+    if (!held) seen.set(value, held = { rows: 0, steps: new Set() });
+    held.rows++; held.steps.add(cellOf(row, step));
+  }
+  const several = [...seen.values()].filter((held) => held.rows >= 3);
+  return several.length >= 3 && several.filter((held) => held.steps.size > 1).length <= several.length * 0.1;
+}
+
+/**
+ * Whose events a table holds where none of its columns is a case: a column, or null for the table as a whole. Undefined
+ * where it has a case, as `roles` were guessed.
+ */
+export function comingsColumn(names: readonly string[], rows: readonly string[][], roles: { caseColumn?: string; activityColumn?: string; timestampColumn?: string; resourceColumn?: string }): string | null | undefined {
+  const { caseColumn, activityColumn, timestampColumn } = roles;
+  if (!timestampColumn || rows.length < 10 || names.some((name) => /^Column \d+$/.test(name)) || changeLogColumns(names, rows)) return undefined;
+  if (caseColumn && !comesBack(caseColumn)) {
+    const at = names.indexOf(caseColumn), step = activityColumn ? names.indexOf(activityColumn) : -1;
+    if (at < 0) return undefined;
+    const code = step >= 0 && step !== at && namesStep(rows, at, step);
+    // "Application" is a loan's or the program in front: of the latter there are a few.
+    const kinds = new Set(rows.map((row) => cellOf(row, at)).filter(Boolean)).size, few = kinds <= 20 && kinds <= rows.length * 0.1;
+    if (!code && (!PART_OF_STEP.test(plain(caseColumn)) || numberedValues(rows, at) || (caseNamed(caseColumn) || subjectNamed(caseColumn)) && !few)) return undefined;
+  }
+  const filled = (name: string) => { const at = names.indexOf(name), held = rows.map((row) => cellOf(row, at)).filter(Boolean); return held.length >= rows.length * 0.9 && new Set(held).size < held.length * 0.7; };
+  if (caseColumn && comesBack(caseColumn)) return caseColumn;
+  const people = [roles.resourceColumn, ...names.filter((name) => comesBack(name))].filter((name): name is string => name !== undefined && name !== activityColumn && filled(name));
+  return people[0] ?? null;
+}
+
+/** A computer's own log, as the Windows Event Viewer and PowerShell export it: what happened is a program's event by its number. */
+export function eventNumberColumns(names: readonly string[]): { source: string; number: string } | null {
+  const find = (pattern: RegExp) => names.find((name) => pattern.test(plain(name.trim())));
+  const source = find(/^(source|quelle|origine|origen|provider ?name|source ?name)$/), number = find(/^(event ?id|ereignis-?id|id de l.evenement|id\. del evento|id de evento)$/) ?? (names.some((name) => /^(provider ?name|level ?display ?name)$/.test(plain(name))) ? find(/^id$/) : undefined);
+  return source && number ? { source, number } : null;
+}
+
+/** The start of a large file, up to the end of a line. */
+async function startOf(file: File): Promise<File> {
+  if (file.size <= READ_AHEAD) return file;
+  const text = await file.slice(0, READ_AHEAD).text();
+  return new File([text.slice(0, text.lastIndexOf("\n") + 1)], file.name, { type: file.type });
+}
+
+/** "2025-03-01T08:12:00+01:00": an hour, in ms. */
+const zoneOf = (text: string): number => { const found = /\d[ T]?\d*:\d\d(?::\d\d(?:[.,]\d+)?)? ?([+-])(\d\d):?(\d\d)?$/.exec(text); return found ? (found[1] === "-" ? -1 : 1) * (Number(found[2]) * 60 + Number(found[3] ?? 0)) * MINUTE : 0; };
+
+function* comingsSlices(records: readonly string[], names: readonly string[], delimiter: string, columns: VisitColumns, step?: string): Slices<Comings> {
+  const place = (name: string) => names.indexOf(name), of = columns.of === null ? -1 : place(columns.of), what = step === undefined ? -1 : place(step);
+  const time = typeof columns.time === "string" ? [place(columns.time)] : columns.time.map(place), begins = columns.start === undefined ? -1 : place(columns.start);
+  const text = (row: readonly string[]) => time.length > 1 ? joinedDayClock(cellOf(row, time[0]), cellOf(row, time[1])) : cellOf(row, time[0]);
+  const events: { of: string; from: number; to: number; zone: number; row: number; step: string }[] = [];
+  // Rows from all over the table: its first thousand may all be of days up to the twelfth.
+  const sample = Array.from({ length: Math.min(1000, records.length) }, (_, index, every = Math.max(1, records.length / 1000)) => csvHeaderNames(records[Math.floor(index * every)], delimiter));
+  const dayFirst = dayFirstColumn(sample.map(text)), convert = time.length === 1 ? timeColumnRewrite(sample, time[0])?.convert : undefined;
+  let clock = false;
+  yield* inChunks(records.length, (from, to) => {
+    const rows = records.slice(from, to).map((record) => csvHeaderNames(record, delimiter));
+    const at = (value: string) => value ? parseStartTime(convert?.(value) ?? value, dayFirst) : NaN;
+    rows.forEach((row, index) => {
+      const who = of < 0 ? "" : cellOf(row, of), said = text(row), end = at(said), start = begins < 0 ? NaN : at(cellOf(row, begins));
+      // A step still running has its start alone.
+      const last = Number.isFinite(end) ? end : start;
+      if (of >= 0 && !who || !Number.isFinite(last)) return;
+      const zone = zoneOf(said);
+      if ((last + zone) % DAY) clock = true;
+      events.push({ of: who, from: Number.isFinite(start) && start <= last ? start : last, to: last, zone, row: from + index, step: what < 0 ? "" : cellOf(row, what) });
+    });
+  });
+  const by = new Map<string, typeof events>();
+  yield* inChunks(events.length, (from, to) => { for (const event of events.slice(from, to)) { const list = by.get(event.of); if (list) list.push(event); else by.set(event.of, [event]); } });
+  const groups: Comings["groups"] = [], lists = [...by];
+  yield* inChunks(lists.length, (from, to) => {
+    for (const [who, list] of lists.slice(from, to)) {
+      list.sort((a, b) => a.from - b.from || a.row - b.row);
+      groups.push({ of: who, from: list.map((event) => event.from), to: list.map((event) => event.to), zone: list.map((event) => event.zone), rows: list.map((event) => event.row), steps: what < 0 ? [] : list.map((event) => event.step) });
+    }
+  });
+  return { groups, clock, rows: records.length };
+}
+
+/** When each user (machine, visitor) of a table came; of a large file, its first part unless `whole`. */
+export async function readComings(file: File, delimiter: string, columns: VisitColumns, step?: string, whole = false): Promise<Comings> {
+  const records: string[] = [];
+  let names: string[] = [];
+  await forEachPieceOf(whole ? file : await startOf(file), (text) => { const [header, ...rows] = csvRecords(text, false, Number.POSITIVE_INFINITY); if (!names.length) names = csvHeaderNames(header, delimiter); for (const row of rows) records.push(row); });
+  return inSlices(comingsSlices(records, names, delimiter, columns, step));
+}
+
+/** Where a group's cases start, as places in its lists. */
+function starts(group: Comings["groups"][number], pause: number): number[] {
+  const out = [0];
+  const day = (i: number) => Math.floor((group.from[i] + group.zone[i]) / DAY);
+  let until = group.to[0];
+  for (let i = 1; i < group.from.length; i++) {
+    if (pause === EACH_DAY ? day(i) !== day(i - 1) : group.from[i] - until > pause * MINUTE) out.push(i);
+    until = Math.max(until, group.to[i]);
+  }
+  return out;
+}
+
+/** How many cases a pause makes. */
+export const casesByPause = ({ groups }: Comings, pause: number): number => groups.reduce((sum, group) => sum + starts(group, pause).length, 0);
+
+/**
+ * The pause that parts the bursts: hardly any pause is about that long, many are shorter and some longer. Null where the
+ * pauses are of every length, or where nobody comes back and does the same again.
+ */
+export function likelyPause({ groups, clock }: Comings): number | null {
+  const gaps: number[] = [];
+  let events = 0, kinds = 0;
+  for (const group of groups) {
+    let until = group.to[0];
+    for (let i = 1; i < group.from.length; i++) { gaps.push(Math.max(0, group.from[i] - until) / MINUTE); until = Math.max(until, group.to[i]); }
+    if (group.steps.length) { events += group.steps.length; kinds += new Set(group.steps).size; }
+  }
+  // Each step once for everyone (what a new employee is given): one case each, however long the waits.
+  if (gaps.length < 10 || events && events < kinds * 1.5) return null;
+  const found = PAUSES.filter((pause) => clock || pause >= 1440).flatMap((pause) => {
+    const near = gaps.filter((gap) => gap > pause / 2 && gap <= pause * 2).length / gaps.length, longer = gaps.filter((gap) => gap > pause).length;
+    return near <= 0.05 && longer >= Math.max(2, gaps.length * 0.01) && longer <= gaps.length * 0.5 && longer >= groups.length * 0.5 ? [{ pause, near }] : [];
+  });
+  const least = Math.min(...found.map(({ near }) => near)), far = (pause: number) => Math.abs(Math.log(pause / USUAL));
+  return found.filter(({ near }) => near <= least + 0.005).sort((a, b) => far(a.pause) - far(b.pause))[0]?.pause ?? null;
+}
+
+const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+/** "30 minutes", "4 hours", "7 days". */
+export const pauseText = (pause: number): string => pause < 60 ? unit(pause, "minute") : pause < 1440 ? unit(pause / 60, "hour") : unit(pause / 1440, "day");
+/** "after 30 minutes without an event", "with each day". */
+export const newCaseText = (pause: number): string => pause === EACH_DAY ? "with each day" : `after ${pauseText(pause)} without an event`;
+
+const two = (value: number) => String(value).padStart(2, "0");
+/** "2025-03-01 08:12", on the clock the table is written in. */
+const startText = (at: number, day: boolean) => { const date = new Date(at); return `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}${day ? "" : ` ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}`}`; };
+
+/** The name of each row's case: whose events they are and when they begin ("Anna Kern 2025-03-01 08:12"). */
+export function* visitNames({ groups, clock, rows }: Comings, pause: number): Slices<string[]> {
+  const out = new Array<string>(rows).fill("");
+  yield* inChunks(groups.length, (from, to) => {
+    for (const group of groups.slice(from, to)) {
+      const begins = starts(group, pause);
+      begins.forEach((first, index) => {
+        const name = `${group.of ? `${group.of} ` : ""}${startText(group.from[first] + group.zone[first], pause === EACH_DAY || !clock)}`, end = begins[index + 1] ?? group.rows.length;
+        for (let i = first; i < end; i++) out[group.rows[i]] = name;
+      });
+    }
+  });
+  return out;
+}
+
+/** Whose cases, and after what pause a new one starts (undefined: none is taken by itself), for a table without a case of its own. */
+export interface VisitGuess { of: string | null; pause: number | undefined; comings: Comings; roles: Partial<Record<"caseColumn" | "activityColumn" | "timestampColumn" | "resourceColumn" | "lifecycleColumn", string>>; /** Read with the activity ("EventLog - 6005"). */ second?: string; }
+
+/**
+ * How a table without a case is read, or null for one that has a case. `again` guesses the columns of a table: with the
+ * cases made as a column of it, the step is told by how it moves within them.
+ */
+export async function guessedVisits(file: File, delimiter: string, names: readonly string[], rows: readonly string[][], roles: VisitGuess["roles"], columns: Omit<VisitColumns, "of"> | null,
+  again: (names: readonly string[], rows: readonly string[][]) => VisitGuess["roles"]): Promise<VisitGuess | null> {
+  const of = columns ? comingsColumn(names, rows, roles) : undefined;
+  if (of === undefined || !columns) return null;
+  const computer = eventNumberColumns(names), comings = await readComings(file, delimiter, { ...columns, of }, computer?.source ?? roles.activityColumn);
+  const own = roles.caseColumn === of, found = own && of !== null && hasAWay(of) ? null : likelyPause(comings);
+  // Nothing better than the column guessed; an event's number is worse than the days, though.
+  const code = !!computer || roles.caseColumn === undefined || !own && !!roles.activityColumn && namesStep(rows, names.indexOf(roles.caseColumn), names.indexOf(roles.activityColumn));
+  const pause = found ?? (own || !code || casesByPause(comings, EACH_DAY) < 2 ? undefined : EACH_DAY);
+  if (pause === undefined) return own ? { of, pause, comings, roles } : null;
+  const ids = wholly(visitNames(comings, pause)), named = "case_id", withCases = again([...names, named], rows.map((row, at) => [...names.map((_, index) => row[index] ?? ""), ids[at] ?? ""]));
+  const read: VisitGuess["roles"] = { ...withCases, caseColumn: of ?? WHOLE_TABLE, timestampColumn: roles.timestampColumn };
+  if (read.activityColumn === of || !read.activityColumn) read.activityColumn = roles.activityColumn;
+  if (of !== null && personNamed(of)) read.resourceColumn ??= of;
+  if (read.resourceColumn === read.activityColumn) delete read.resourceColumn;
+  if (computer) read.activityColumn = computer.source;
+  return { of, pause, comings, roles: read, ...(computer ? { second: computer.number } : {}) };
+}
+
+/** What is said of the cases made: 'each case is a run of events of one “User”; a new one starts after 30 minutes without an event'. */
+export const visitsText = (of: string | null, pause: number): string =>
+  `each case is ${pause === EACH_DAY ? "a day" : "a run of events"}${of === null ? "" : ` of one “${of}”`}; a new one starts ${newCaseText(pause)}`;
+
+/** The table with a column more, the case each row belongs to. */
+export async function fileWithVisits(file: File, delimiter: string, columns: VisitColumns, pause: number): Promise<{ file: File; column: string }> {
+  const names = csvHeaderNames(csvHeaderLine(await file.slice(0, 1 << 16).text()), delimiter), ids = await inSlices(visitNames(await readComings(file, delimiter, columns, undefined, true), pause));
+  const taken = new Set(names.map((name) => name.trim().toLowerCase()));
+  let column = "case";
+  for (let next = 2; taken.has(column); next++) column = `case ${next}`;
+  const cell = (value: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  let row = 0;
+  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, at) => {
+    // A row cut short keeps the new column in its place.
+    const short = at && names.length > 1 ? names.length - csvHeaderNames(record, delimiter).length : 0;
+    return record + delimiter.repeat(Math.max(1, short + 1)) + cell(at ? ids[row++] ?? "" : column);
+  }).join("\n") + "\n");
+  return { file: written, column };
+}
