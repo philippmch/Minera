@@ -40,6 +40,7 @@
 #include <string_view>
 #include <vector>
 
+#include "json_record_list.hpp"
 #include "minera/version.hpp"
 #include "minera/csv_untimed_rows.hpp"
 
@@ -51,6 +52,9 @@ thread_local bool t_omit_analysis_traces = false;
 thread_local bool t_compact_analysis_lists = false;
 // Set while the per-case conformance lists are too (CaseResultsByReference).
 thread_local bool t_case_results_by_reference = false;
+// Whether the long lists of pairs and rules are written by columns too
+// (JsonRecordList, round MP): the app asks for both at once.
+bool lists_by_columns() { return t_compact_analysis_lists && t_case_results_by_reference; }
 // While the models' conformance is written compactly: each top-level
 // variant's activity ids and its position in the answer's "variants".
 thread_local const std::map<std::vector<std::size_t>, std::size_t>* t_variant_positions = nullptr;
@@ -284,8 +288,7 @@ bool log_skeleton_null_pair(const LogSkeletonPair& pair) {
 void write_log_skeleton_pairs(std::ostream& out,
                               const std::vector<LogSkeletonPair>& pairs,
                               const DirectlyFollowsGraph& graph) {
-  out << '[';
-  std::size_t emitted = 0;
+  detail::JsonRecordList list(out, lists_by_columns(), pairs.size(), {"source", "target"});
   for (std::size_t i = 0; i < pairs.size(); ++i) {
     if (log_skeleton_null_pair(pairs[i])) continue;
     const auto source = graph.activity_id(pairs[i].source);
@@ -293,10 +296,9 @@ void write_log_skeleton_pairs(std::ostream& out,
     if (!source || !target) {
       throw std::invalid_argument("log skeleton activity is not registered");
     }
-    if (emitted++ != 0) out << ", ";
-    out << "{\"source\": " << *source << ", \"target\": " << *target << '}';
+    list.row(*source, *target);
   }
-  out << ']';
+  list.finish();
 }
 
 void write_log_skeleton_model(std::ostream& out,
@@ -583,10 +585,10 @@ void write_declare_model(std::ostream& out, const DeclareModel& model,
     if (i != 0) out << ", ";
     const auto family = kDeclareFamilies[i];
     write_json_string(out, family);
-    out << ": [";
+    out << ": ";
     const auto found = model.rules.find(std::string(family));
+    std::vector<const DeclareConstraint*> ordered;
     if (found != model.rules.end()) {
-      std::vector<const DeclareConstraint*> ordered;
       ordered.reserve(found->second.size());
       for (const auto& rule : found->second) ordered.push_back(&rule);
       std::stable_sort(ordered.begin(), ordered.end(),
@@ -596,24 +598,44 @@ void write_declare_model(std::ostream& out, const DeclareModel& model,
                                 std::tie(rhs->first, rhs->second, rhs->binary,
                                          rhs->support, rhs->confidence);
                        });
-      for (std::size_t j = 0; j < ordered.size(); ++j) {
-        const auto& rule = *ordered[j];
-        if (j != 0) out << ", ";
-        out << '{';
-        if (rule.binary) {
-          out << "\"source\": " << *graph.activity_id(rule.first)
-              << ", \"target\": " << *graph.activity_id(rule.second);
-        } else {
-          out << "\"activity\": " << *graph.activity_id(rule.first);
-        }
+    }
+    const auto exactly = [](double value) {
+      return [value](std::ostream& text) { write_round_trip_double(text, value); };
+    };
+    const auto pairs = static_cast<std::size_t>(
+        std::count_if(ordered.begin(), ordered.end(), [](const auto* rule) { return rule->binary; }));
+    if (pairs == ordered.size()) {
+      detail::JsonRecordList list(out, lists_by_columns(), ordered.size(),
+                                  {"source", "target", "support", "confidence"});
+      for (const auto* rule : ordered)
+        list.row(*graph.activity_id(rule->first), *graph.activity_id(rule->second),
+                 exactly(rule->support), exactly(rule->confidence));
+      list.finish();
+    } else if (pairs == 0) {
+      detail::JsonRecordList list(out, lists_by_columns(), ordered.size(),
+                                  {"activity", "support", "confidence"});
+      for (const auto* rule : ordered)
+        list.row(*graph.activity_id(rule->first), exactly(rule->support), exactly(rule->confidence));
+      list.finish();
+    } else {
+      // A family of pairs also holds rules keyed by their first step alone
+      // where the second is falsy (round HF): row by row, each with its keys.
+      out << '[';
+      for (const auto* rule : ordered) {
+        if (rule != ordered.front()) out << ", ";
+        if (rule->binary)
+          out << "{\"source\": " << *graph.activity_id(rule->first)
+              << ", \"target\": " << *graph.activity_id(rule->second);
+        else
+          out << "{\"activity\": " << *graph.activity_id(rule->first);
         out << ", \"support\": ";
-        write_round_trip_double(out, rule.support);
+        write_round_trip_double(out, rule->support);
         out << ", \"confidence\": ";
-        write_round_trip_double(out, rule.confidence);
+        write_round_trip_double(out, rule->confidence);
         out << '}';
       }
+      out << ']';
     }
-    out << ']';
   }
   out << '}';
 }
@@ -644,20 +666,36 @@ void write_declare_rule(std::ostream& out, const DeclareDeviation& deviation,
 
 // The distinct rules the cases break, in the order the list meets them, as
 // the "declare_deviation_rules" list (CompactAnalysisLists); `positions`
-// receives each rule's place in it.
+// receives each rule's place in it. By columns (round MP), a rule about one
+// step has no source and target, one about two no activity (null).
 void write_declare_deviation_rules(std::ostream& out,
                                    const std::vector<DeclareConformance>& conformance,
                                    const DirectlyFollowsGraph& graph,
                                    std::map<DeclareRuleKey, std::size_t>& positions) {
-  out << '[';
+  std::vector<const DeclareDeviation*> rules;
   for (std::size_t n = 0; n < conformance.size(); ++n) {
     const auto i = constraint_list_trace(n, conformance.size(), true);
-    for (const auto& deviation : conformance[i].deviations) {
-      const auto [it, inserted] = positions.emplace(declare_rule_key(deviation), positions.size());
-      if (!inserted) continue;
-      if (it->second != 0) out << ", ";
-      write_declare_rule(out, deviation, graph);
-    }
+    for (const auto& deviation : conformance[i].deviations)
+      if (positions.emplace(declare_rule_key(deviation), rules.size()).second) rules.push_back(&deviation);
+  }
+  if (lists_by_columns() && rules.size() >= detail::JsonRecordList::kColumnsFrom) {
+    detail::JsonRecordList list(out, true, rules.size(), {"template", "source", "target", "activity"});
+    const auto id = [&](const std::string& activity, bool present) {
+      return [&activity, &graph, present](std::ostream& text) {
+        if (present) text << *graph.activity_id(activity);
+        else text << "null";
+      };
+    };
+    for (const auto* rule : rules)
+      list.row([&](std::ostream& text) { write_json_string(text, rule->template_name); },
+               id(rule->first, rule->binary), id(rule->second, rule->binary), id(rule->first, !rule->binary));
+    list.finish();
+    return;
+  }
+  out << '[';
+  for (std::size_t k = 0; k < rules.size(); ++k) {
+    if (k != 0) out << ", ";
+    write_declare_rule(out, *rules[k], graph);
   }
   out << ']';
 }
@@ -876,13 +914,9 @@ void write_footprint_pairs(std::ostream& out,
                           footprint_activity_id(graph, pair.second));
   }
   std::sort(resolved.begin(), resolved.end());
-  out << '[';
-  for (std::size_t i = 0; i < resolved.size(); ++i) {
-    out << "{\"source\": " << resolved[i].first
-        << ", \"target\": " << resolved[i].second << '}'
-        << (i + 1 < resolved.size() ? ", " : "");
-  }
-  out << ']';
+  detail::JsonRecordList list(out, lists_by_columns(), resolved.size(), {"source", "target"});
+  for (const auto& [source, target] : resolved) list.row(source, target);
+  list.finish();
 }
 
 void write_footprint(std::ostream& out, const Footprint& footprint,
@@ -913,14 +947,9 @@ void write_footprint(std::ostream& out, const Footprint& footprint,
                 return std::tie(lhs.source, lhs.target, lhs.count) <
                        std::tie(rhs.source, rhs.target, rhs.count);
               });
-    out << '[';
-    for (std::size_t i = 0; i < resolved.size(); ++i) {
-      out << "{\"source\": " << resolved[i].source
-          << ", \"target\": " << resolved[i].target
-          << ", \"count\": " << resolved[i].count << '}'
-          << (i + 1 < resolved.size() ? ", " : "");
-    }
-    out << ']';
+    detail::JsonRecordList list(out, lists_by_columns(), resolved.size(), {"source", "target", "count"});
+    for (const auto& edge : resolved) list.row(edge.source, edge.target, edge.count);
+    list.finish();
   }
   field("sequence");
   write_footprint_pairs(out, footprint.sequence, graph);
@@ -1429,24 +1458,27 @@ void write_heuristics_net(std::ostream& out,
     write_activity_label(out, export_activities[i]);
     if (i + 1 < export_activities.size()) out << ", ";
   }
-  out << "], \"edges\": [";
-  for (std::size_t i = 0; i < net.edges.size(); ++i) {
-    const auto& edge = net.edges[i];
-    out << "{\"source\": " << resolve(edge.source)
-        << ", \"target\": " << resolve(edge.target)
-        << ", \"dependency\": " << edge.dependency
-        << ", \"frequency\": " << edge.frequency
-        << ", \"representation\": ";
-    if (edge.representation_value)
-      write_heuristic_performance_value(out, *edge.representation_value);
-    else
-      out << edge.representation;
-    out << ", \"length_two_loop\": "
-        << (edge.length_two_loop ? "true" : "false") << '}'
-        << (i + 1 < net.edges.size() ? ", " : "");
+  // Round MP: this net's long lists by columns, when asked for.
+  const bool by_columns = lists_by_columns();
+  using List = detail::JsonRecordList;
+  const auto representation_of = [](const auto& stat) {
+    return [&stat](std::ostream& text) {
+      if (stat.representation_value) write_heuristic_performance_value(text, *stat.representation_value);
+      else text << stat.representation;
+    };
+  };
+  const auto flag = [](bool value) { return value ? "true" : "false"; };
+  out << "], \"edges\": ";
+  {
+    List list(out, by_columns, net.edges.size(),
+              {"source", "target", "dependency", "frequency", "representation", "length_two_loop"});
+    for (const auto& edge : net.edges)
+      list.row(resolve(edge.source), resolve(edge.target), edge.dependency, edge.frequency,
+               representation_of(edge), flag(edge.length_two_loop));
+    list.finish();
   }
   if (net.performance_values) {
-    out << "], \"performance_dfg\": [";
+    out << ", \"performance_dfg\": [";
     std::size_t index = 0;
     for (const auto& [pair, value] : *net.performance_values) {
       out << "{\"source\": " << resolve_name(pair.first)
@@ -1455,16 +1487,16 @@ void write_heuristics_net(std::ostream& out,
       write_heuristic_performance_value(out, value);
       out << '}' << (++index < net.performance_values->size() ? ", " : "");
     }
+    out << ']';
   }
-  out << "], \"dependency_measures\": [";
-  for (std::size_t i = 0; i < net.dependency_measures.size(); ++i) {
-    const auto& measure = net.dependency_measures[i];
-    out << "{\"source\": " << resolve(measure.source)
-        << ", \"target\": " << resolve(measure.target)
-        << ", \"value\": " << measure.value << '}'
-        << (i + 1 < net.dependency_measures.size() ? ", " : "");
+  out << ", \"dependency_measures\": ";
+  {
+    List list(out, by_columns, net.dependency_measures.size(), {"source", "target", "value"});
+    for (const auto& measure : net.dependency_measures)
+      list.row(resolve(measure.source), resolve(measure.target), measure.value);
+    list.finish();
   }
-  out << "], \"loop_length_two\": [";
+  out << ", \"loop_length_two\": [";
   for (std::size_t i = 0; i < net.loop_length_two.size(); ++i) {
     const auto& loop = net.loop_length_two[i];
     out << "{\"source\": " << resolve(loop.source)
@@ -1505,38 +1537,28 @@ void write_heuristics_net(std::ostream& out,
     }
     out << '}';
   }
-  out << ", \"relation_statistics\": [";
-  for (std::size_t i = 0; i < net.relation_statistics.size(); ++i) {
-    const auto& stat = net.relation_statistics[i];
-    out << "{\"source\": " << resolve(stat.source)
-        << ", \"target\": " << resolve(stat.target)
-        << ", \"eventually_follows_frequency\": "
-        << stat.eventually_follows_frequency
-        << ", \"direct_adjacency_frequency\": "
-        << stat.direct_adjacency_frequency
-        << ", \"mean_wait_seconds\": " << stat.mean_wait_seconds
-        << ", \"raw_frequency\": " << stat.raw_frequency
-        << ", \"cleaned_frequency\": " << stat.cleaned_frequency
-        << ", \"representation\": ";
-    if (stat.representation_value)
-      write_heuristic_performance_value(out, *stat.representation_value);
-    else
-      out << stat.representation;
-    out << ", \"length_two_loop\": "
-        << (stat.length_two_loop ? "true" : "false")
-        << ", \"wait_samples\": [";
-    for (std::size_t j = 0; j < stat.wait_samples.size(); ++j) {
-      out << stat.wait_samples[j]
-          << (j + 1 < stat.wait_samples.size() ? ", " : "");
-    }
-    out << "], \"median_wait_seconds\": " << stat.median_wait_seconds
-        << ", \"min_wait_seconds\": " << stat.min_wait_seconds
-        << ", \"max_wait_seconds\": " << stat.max_wait_seconds
-        << ", \"stdev_wait_seconds\": " << stat.stdev_wait_seconds
-        << ", \"sum_wait_seconds\": " << stat.sum_wait_seconds << '}'
-        << (i + 1 < net.relation_statistics.size() ? ", " : "");
+  out << ", \"relation_statistics\": ";
+  {
+    List list(out, by_columns, net.relation_statistics.size(),
+              {"source", "target", "eventually_follows_frequency", "direct_adjacency_frequency",
+               "mean_wait_seconds", "raw_frequency", "cleaned_frequency", "representation",
+               "length_two_loop", "wait_samples", "median_wait_seconds", "min_wait_seconds",
+               "max_wait_seconds", "stdev_wait_seconds", "sum_wait_seconds"});
+    for (const auto& stat : net.relation_statistics)
+      list.row(resolve(stat.source), resolve(stat.target), stat.eventually_follows_frequency,
+               stat.direct_adjacency_frequency, stat.mean_wait_seconds, stat.raw_frequency,
+               stat.cleaned_frequency, representation_of(stat), flag(stat.length_two_loop),
+               [&](std::ostream& text) {
+                 text << '[';
+                 for (std::size_t j = 0; j < stat.wait_samples.size(); ++j)
+                   text << stat.wait_samples[j] << (j + 1 < stat.wait_samples.size() ? ", " : "");
+                 text << ']';
+               },
+               stat.median_wait_seconds, stat.min_wait_seconds, stat.max_wait_seconds,
+               stat.stdev_wait_seconds, stat.sum_wait_seconds);
+    list.finish();
   }
-  out << "], \"concurrency_statistics\": [";
+  out << ", \"concurrency_statistics\": [";
   for (std::size_t i = 0; i < net.concurrency_statistics.size(); ++i) {
     const auto& stat = net.concurrency_statistics[i];
     out << "{\"first\": " << resolve(stat.first)
@@ -1561,28 +1583,16 @@ void write_heuristics_net(std::ostream& out,
         << (i + 1 < net.raw_concurrency_statistics.size() ? ", " : "");
   }
   const auto write_frequency_dfg = [&](const HeuristicFrequencyDfg& dfg) {
-    out << '[';
-    std::size_t index = 0;
-    for (const auto& [pair, count] : dfg) {
-      out << "{\"source\": " << resolve_name(pair.first)
-          << ", \"target\": " << resolve_name(pair.second)
-          << ", \"count\": " << count << '}'
-          << (++index < dfg.size() ? ", " : "");
-    }
-    out << ']';
+    List list(out, by_columns, dfg.size(), {"source", "target", "count"});
+    for (const auto& [pair, count] : dfg) list.row(resolve_name(pair.first), resolve_name(pair.second), count);
+    list.finish();
   };
   const auto write_and_measures =
       [&](const std::vector<HeuristicAndMeasure>& measures) {
-        out << '[';
-        for (std::size_t i = 0; i < measures.size(); ++i) {
-          const auto& measure = measures[i];
-          out << "{\"activity\": " << resolve(measure.activity)
-              << ", \"first\": " << resolve(measure.first)
-              << ", \"second\": " << resolve(measure.second)
-              << ", \"value\": " << measure.value << '}'
-              << (i + 1 < measures.size() ? ", " : "");
-        }
-        out << ']';
+        List list(out, by_columns, measures.size(), {"activity", "first", "second", "value"});
+        for (const auto& measure : measures)
+          list.row(resolve(measure.activity), resolve(measure.first), resolve(measure.second), measure.value);
+        list.finish();
       };
   out << "], \"raw_dfg\": ";
   write_frequency_dfg(net.raw_dfg);
@@ -1590,93 +1600,58 @@ void write_heuristics_net(std::ostream& out,
   write_frequency_dfg(net.cleaned_dfg);
   out << ", \"window_two_dfg\": ";
   write_frequency_dfg(net.window_two_dfg);
-  out << ", \"frequency_triples\": [";
+  out << ", \"frequency_triples\": ";
   {
-    std::size_t index = 0;
+    List list(out, by_columns, net.frequency_triples.size(), {"first", "middle", "last", "count"});
     for (const auto& [triple, count] : net.frequency_triples) {
       const auto& [first, middle, last] = triple;
-      out << "{\"first\": " << resolve_name(first)
-          << ", \"middle\": " << resolve_name(middle)
-          << ", \"last\": " << resolve_name(last)
-          << ", \"count\": " << count << '}'
-          << (++index < net.frequency_triples.size() ? ", " : "");
+      list.row(resolve_name(first), resolve_name(middle), resolve_name(last), count);
     }
+    list.finish();
   }
-  out << ']';
+  // The miner's own two tables, under the names of their steps.
+  const auto write_public_window_two = [&] {
+    List list(out, by_columns, net.window_two_dfg.size(), {"key", "value"});
+    for (const auto& entry : net.window_two_dfg)
+      list.row([&](std::ostream& text) {
+        text << '[';
+        write_activity_label(text, entry.first.first);
+        text << ", ";
+        write_activity_label(text, entry.first.second);
+        text << ']';
+      }, entry.second);
+    list.finish();
+  };
+  const auto write_public_triples = [&] {
+    List list(out, by_columns, net.frequency_triples.size(), {"key", "value"});
+    for (const auto& entry : net.frequency_triples)
+      list.row([&](std::ostream& text) {
+        text << '[';
+        write_activity_label(text, std::get<0>(entry.first));
+        text << ", ";
+        write_activity_label(text, std::get<1>(entry.first));
+        text << ", ";
+        write_activity_label(text, std::get<2>(entry.first));
+        text << ']';
+      }, entry.second);
+    list.finish();
+  };
   if (net.variant == HeuristicMinerVariant::kClassic) {
     out << ", \"classic_public_fields\": {\"dfg_window_2\": ";
-    if (!net.classic_public_dfg_window_2_present) {
-      out << "null";
-    } else {
-      out << '[';
-      std::size_t index = 0;
-      for (const auto& [pair, count] : net.window_two_dfg) {
-        out << "{\"key\": [";
-        write_activity_label(out, pair.first);
-        out << ", ";
-        write_activity_label(out, pair.second);
-        out << "], \"value\": " << count << '}'
-            << (++index < net.window_two_dfg.size() ? ", " : "");
-      }
-      out << ']';
-    }
+    if (net.classic_public_dfg_window_2_present) write_public_window_two();
+    else out << "null";
     out << ", \"freq_triples\": ";
-    if (!net.classic_public_freq_triples_present) {
-      out << "null";
-    } else {
-      out << '[';
-      std::size_t index = 0;
-      for (const auto& [triple, count] : net.frequency_triples) {
-        const auto& [first, middle, last] = triple;
-        out << "{\"key\": [";
-        write_activity_label(out, first);
-        out << ", ";
-        write_activity_label(out, middle);
-        out << ", ";
-        write_activity_label(out, last);
-        out << "], \"value\": " << count << '}'
-            << (++index < net.frequency_triples.size() ? ", " : "");
-      }
-      out << ']';
-    }
+    if (net.classic_public_freq_triples_present) write_public_triples();
+    else out << "null";
     out << '}';
   }
   if (net.variant == HeuristicMinerVariant::kPlusPlus) {
     out << ", \"plusplus_public_fields\": {\"dfg_window_2\": ";
-    if (!net.plusplus_public_dfg_window_2_present) {
-      out << "null";
-    } else {
-      out << '[';
-      std::size_t index = 0;
-      for (const auto& [pair, count] : net.window_two_dfg) {
-        out << "{\"key\": [";
-        write_activity_label(out, pair.first);
-        out << ", ";
-        write_activity_label(out, pair.second);
-        out << "], \"value\": " << count << '}'
-            << (++index < net.window_two_dfg.size() ? ", " : "");
-      }
-      out << ']';
-    }
+    if (net.plusplus_public_dfg_window_2_present) write_public_window_two();
+    else out << "null";
     out << ", \"freq_triples\": ";
-    if (!net.plusplus_public_freq_triples_present) {
-      out << "null";
-    } else {
-      out << '[';
-      std::size_t index = 0;
-      for (const auto& [triple, count] : net.frequency_triples) {
-        const auto& [first, middle, last] = triple;
-        out << "{\"key\": [";
-        write_activity_label(out, first);
-        out << ", ";
-        write_activity_label(out, middle);
-        out << ", ";
-        write_activity_label(out, last);
-        out << "], \"value\": " << count << '}'
-            << (++index < net.frequency_triples.size() ? ", " : "");
-      }
-      out << ']';
-    }
+    if (net.plusplus_public_freq_triples_present) write_public_triples();
+    else out << "null";
     out << ", \"performance_dfg\": ";
     if (!net.plusplus_computed_performance_dfg) {
       out << "null";
@@ -2380,15 +2355,13 @@ void write_alignments(std::ostream& out,
 void write_footprints(std::ostream& out, const FootprintResult& footprints,
                       const DirectlyFollowsGraph& graph) {
   const auto pairs = [&](const std::vector<FootprintRelation>& relations) {
-    out << '[';
-    for (std::size_t i = 0; i < relations.size(); ++i) {
-      const auto source = graph.activity_id(relations[i].source);
-      const auto target = graph.activity_id(relations[i].target);
-      out << "{\"source\": " << (source ? *source : 0)
-          << ", \"target\": " << (target ? *target : 0) << '}'
-          << (i + 1 < relations.size() ? ", " : "");
+    detail::JsonRecordList list(out, lists_by_columns(), relations.size(), {"source", "target"});
+    for (const auto& relation : relations) {
+      const auto source = graph.activity_id(relation.source);
+      const auto target = graph.activity_id(relation.target);
+      list.row(source ? *source : 0, target ? *target : 0);
     }
-    out << ']';
+    list.finish();
   };
   out << "{\"fitness\": ";
   write_round_trip_double(out, footprints.fitness);
@@ -3679,17 +3652,11 @@ void write_temporal_profile(
     ~RestorePrecision() { stream.precision(precision); }
   } restore_precision{
       out, out.precision(std::numeric_limits<double>::max_digits10)};
-  out << "[";
-  for (std::size_t i = 0; i < profile.size(); ++i) {
-    const auto& entry = profile[i];
-    out << "{\"source\": " << entry.source << ", \"target\": " << entry.target
-        << ", \"count\": " << entry.count
-        << ", \"mean_seconds\": " << entry.mean_seconds
-        << ", \"standard_deviation_seconds\": "
-        << entry.standard_deviation_seconds << '}'
-        << (i + 1 < profile.size() ? ", " : "");
-  }
-  out << "]";
+  detail::JsonRecordList list(out, lists_by_columns(), profile.size(),
+                              {"source", "target", "count", "mean_seconds", "standard_deviation_seconds"});
+  for (const auto& entry : profile)
+    list.row(entry.source, entry.target, entry.count, entry.mean_seconds, entry.standard_deviation_seconds);
+  list.finish();
 }
 
 struct ResolvedTransitionSystem {
@@ -3897,16 +3864,29 @@ void write_transition_system(std::ostream& out, const TransitionSystem& system,
     }
     out << "}" << (i + 1 < system.states().size() ? ", " : "");
   }
+  if (!options.include_data) {
+    out << "], \"transitions\": ";
+    detail::JsonRecordList list(out, lists_by_columns(), system.transitions().size(),
+                                {"source", "target", "activity", "count"});
+    for (std::size_t i = 0; i < system.transitions().size(); ++i) {
+      const auto& transition = system.transitions()[i];
+      list.row(transition.source, transition.target, [&](std::ostream& text) {
+        if (resolved.labels[i]) text << *resolved.labels[i];
+        else text << "null";
+      }, transition.count);
+    }
+    list.finish();
+    out << '}';
+    return;
+  }
   out << "], \"transitions\": [";
   for (std::size_t i = 0; i < system.transitions().size(); ++i) {
     const auto& transition = system.transitions()[i];
     out << "{\"source\": " << transition.source << ", \"target\": " << transition.target
         << ", \"activity\": "; write_activity(resolved.labels[i]);
     out << ", \"count\": " << transition.count;
-    if (options.include_data) {
-      out << ", \"occurrences\": ";
-      write_transition_occurrences(out, transition.occurrences);
-    }
+    out << ", \"occurrences\": ";
+    write_transition_occurrences(out, transition.occurrences);
     out << "}" << (i + 1 < system.transitions().size() ? ", " : "");
   }
   out << "]}";
@@ -5682,14 +5662,11 @@ void write_analysis_json(std::ostream& out,
     write_resources(out, *resources);
   }
   if (eventually_follows != nullptr) {
-    out << ",\n  \"eventually_follows\": [\n";
-    for (std::size_t i = 0; i < eventually_follows->size(); ++i) {
-      const auto& edge = (*eventually_follows)[i];
-      out << "    {\"source\": " << edge.source
-          << ", \"target\": " << edge.target << ", \"count\": " << edge.count
-          << '}' << (i + 1 < eventually_follows->size() ? "," : "") << '\n';
-    }
-    out << "  ]";
+    out << ",\n  \"eventually_follows\": ";
+    detail::JsonRecordList list(out, lists_by_columns(), eventually_follows->size(),
+                                {"source", "target", "count"}, true);
+    for (const auto& edge : *eventually_follows) list.row(edge.source, edge.target, edge.count);
+    list.finish();
   }
   if (decisions != nullptr) {
     out << ",\n  \"decisions\": ";

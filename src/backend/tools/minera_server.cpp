@@ -6984,47 +6984,84 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       } else {
         checkpoint(net_name + ": reachability");
       }
-      // In the order the braced initializer evaluated them.
-      const auto reachability = minera::final_marking_reachability(petri, cancelled);
-      if (!side_by_side) mine_progress_stage(net_name + ": token replay");
-      // pm4py's POWL and heuristics nets' names break its routing ties, and
-      // its silent path search on the POWL net follows the arcs as the
-      // converter made them (rounds GE and GF; ReferenceReplayNet).
-      const ReferenceReplayNet* named = is_powl && powl_replay ? &*powl_replay
-          : id == "heuristic" && heuristic_replay ? &*heuristic_replay : nullptr;
-      const bool use_names = named && replay_options.place_names.empty() &&
-          replay_options.transition_names.empty() && !replay_options.nullable_transition_names &&
-          !replay_options.place_outgoing_transition_order;
-      if (use_names) replay_options.place_outgoing_transition_order = named->place_outgoing;
-      // The Alpha net's None label is silent on an XES upload's log shape.
-      std::optional<NoneSilentReplay> none_silent;
-      if (is_alpha && xes_input && !use_names) {
-        if (explicit_legacy && conformance_log == &explicit_legacy->log)
-          none_silent = none_silent_replay(petri, log, params.alpha.activity_attribute, *explicit_legacy);
-        else if (alpha_legacy && alpha_keyed_log && conformance_log == &*alpha_keyed_log)
-          none_silent = none_silent_replay(petri, log, params.alpha.activity_attribute, *alpha_legacy);
-      }
-      auto token_replay = none_silent
-          ? minera::detail::check_conformance_null_silent(none_silent->log, none_silent->net, replay_options)
-          : minera::check_conformance(*conformance_log, use_names ? named->net : petri, replay_options);
-      if (!precision_keyed && powl_precision_keyed) precision_keyed = &*powl_precision_keyed;
-      if (precision_keyed) token_replay.precision_error = legacy_precision_error(*precision_keyed);
-      // pm4py lists the frame's cases in the case-id order of the replayed
-      // log (its own case key; see session_case_order).
-      minera::order_trace_diagnostics(token_replay,
-          session_case_order(active_source.get(), *conformance_log));
-      if (!side_by_side) mine_progress_stage(net_name + ": footprints");
+      const auto find_reachability = [&] { return minera::final_marking_reachability(petri, cancelled); };
       // The model's marking exploration can take seconds; a disconnect (or a
       // cancel) stops it.
       // Round MO: the Inductive and POWL models' steps are read from their
       // structure, which has no bound to stop at.
-      auto model_footprints =
-          is_powl ? minera::detail::check_footprints(powl_log, powl, petri, cancelled)
-          : is_inductive ? minera::detail::check_footprints(inductive_log, tree, petri, cancelled)
-                         : minera::check_footprints(is_alpha ? alpha_log : log, petri, std::vector<int>{}, cancelled);
+      const auto find_footprints = [&] {
+        return is_powl ? minera::detail::check_footprints(powl_log, powl, petri, cancelled)
+               : is_inductive ? minera::detail::check_footprints(inductive_log, tree, petri, cancelled)
+                              : minera::check_footprints(is_alpha ? alpha_log : log, petri, std::vector<int>{}, cancelled);
+      };
+      // Round MP: side by side, these two run beside the replay (one after
+      // the other, as each may hold a GiB of markings): the heuristics net of
+      // a log with hundreds of different steps takes seconds in each of the
+      // three, long after the other nets are done. Their errors are raised in
+      // the old order: reachability, replay, footprints.
+      struct Explored {
+        minera::FinalMarkingReachability reachability{};
+        minera::FootprintResult footprints;
+        std::exception_ptr footprints_error;
+      };
+      std::future<Explored> explored_beside;
+      if (side_by_side)
+        explored_beside = std::async(std::launch::async, [&, literal = minera::literal_activity_key_flag()] {
+          const minera::LiteralActivityKeyScope scope(literal);
+          Explored explored;
+          explored.reachability = find_reachability();
+          try {
+            explored.footprints = find_footprints();
+          } catch (...) {
+            explored.footprints_error = std::current_exception();
+          }
+          return explored;
+        });
+      Explored explored;
+      if (!side_by_side) explored.reachability = find_reachability();
+      if (!side_by_side) mine_progress_stage(net_name + ": token replay");
+      minera::ConformanceResult token_replay;
+      try {
+        // pm4py's POWL and heuristics nets' names break its routing ties, and
+        // its silent path search on the POWL net follows the arcs as the
+        // converter made them (rounds GE and GF; ReferenceReplayNet).
+        const ReferenceReplayNet* named = is_powl && powl_replay ? &*powl_replay
+            : id == "heuristic" && heuristic_replay ? &*heuristic_replay : nullptr;
+        const bool use_names = named && replay_options.place_names.empty() &&
+            replay_options.transition_names.empty() && !replay_options.nullable_transition_names &&
+            !replay_options.place_outgoing_transition_order;
+        if (use_names) replay_options.place_outgoing_transition_order = named->place_outgoing;
+        // The Alpha net's None label is silent on an XES upload's log shape.
+        std::optional<NoneSilentReplay> none_silent;
+        if (is_alpha && xes_input && !use_names) {
+          if (explicit_legacy && conformance_log == &explicit_legacy->log)
+            none_silent = none_silent_replay(petri, log, params.alpha.activity_attribute, *explicit_legacy);
+          else if (alpha_legacy && alpha_keyed_log && conformance_log == &*alpha_keyed_log)
+            none_silent = none_silent_replay(petri, log, params.alpha.activity_attribute, *alpha_legacy);
+        }
+        token_replay = none_silent
+            ? minera::detail::check_conformance_null_silent(none_silent->log, none_silent->net, replay_options)
+            : minera::check_conformance(*conformance_log, use_names ? named->net : petri, replay_options);
+        if (!precision_keyed && powl_precision_keyed) precision_keyed = &*powl_precision_keyed;
+        if (precision_keyed) token_replay.precision_error = legacy_precision_error(*precision_keyed);
+        // pm4py lists the frame's cases in the case-id order of the replayed
+        // log (its own case key; see session_case_order).
+        minera::order_trace_diagnostics(token_replay,
+            session_case_order(active_source.get(), *conformance_log));
+      } catch (...) {
+        if (explored_beside.valid()) (void)explored_beside.get();  // the reachability's error comes first
+        throw;
+      }
+      if (side_by_side) {
+        explored = explored_beside.get();
+        if (explored.footprints_error) std::rethrow_exception(explored.footprints_error);
+      } else {
+        mine_progress_stage(net_name + ": footprints");
+        explored.footprints = find_footprints();
+      }
       minera::ModelConformance result{std::move(id), true, std::move(token_replay),
-                                      std::move(model_footprints), std::nullopt};
-      minera::set_model_soundness(result, reachability);
+                                      std::move(explored.footprints), std::nullopt};
+      minera::set_model_soundness(result, explored.reachability);
       return result;
     };
     // Round MB: side by side the replay logs, the decorations and the four

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MN (2026-11-05 to 2026-12-22, cloud container)
+## Review-fix loop, rounds T–MP (2026-11-05 to 2026-12-22, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,67 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round MP, the sixty-second usability round: logs of hundreds of different steps
+open in half the time with a third of the answer (OCEL/performance line, beside
+LM-C90 to LM-C93). MO's CI run 51100974301 was green on Linux and Windows
+(macOS cancelled without a runner).
+
+The log to measure with is a permit log in the manner of BPIC 2015: 1,200
+cases, 52,877 events, 400 different steps, no two cases alike (`mkwide.py` in
+the harness). Beside it MO's 6 cases of 300 steps and 5 of 500.
+
+- The footprints of a tree and of a POWL model (`footprints/discovery_models.cpp`)
+  are rows of bits per activity instead of sets of name pairs that every block
+  copied from its children: 17 s of CPU for the two models of that log, now
+  0.05.
+- The Inductive miner asks bit rows first whether any cut could exist without an
+  activity (`CutProbe` in `inductive_miner.cpp`) and measures only those that
+  could. The probe only ever rejects; the exact search still decides. A caller
+  whose graph names only its activities gets no probe.
+- The silent place paths of a replay (`petri_replay_internal.hpp`) read the
+  marked places of a net of 18,000 by words (libstdc++; a plain loop elsewhere)
+  and keep each path tree's parents by position.
+- Where the model checks run side by side, a net's reachability and its
+  footprints now run beside its token replay instead of around it (one after
+  the other, as each may hold a GiB of markings). Errors keep their order.
+- The app's answer writes its long lists by columns (`json_record_list.hpp`;
+  only with `case_results_by_reference=true`, only from 64 rows): each key
+  once, repeated values as runs. Declare and its broken rules, log skeleton,
+  footprints, temporal profile, eventually-follows, the heuristics net's
+  tables, the transition system. `compact-analysis.ts` puts the rows back
+  before anything looks at them. Callers that do not ask get what they got.
+- The Declare and log skeleton pages show 50 rules a list, the most widely
+  applicable first, 50 more per click, and find the rules about a step by its
+  name. A log of 300 steps has over 100,000.
+
+Measured: the permit log opens in 14 to 17 instead of 30 s (peak 2.7 instead of 2.3
+GB), its answer is 23 instead of 59 MB; 500 steps 143 -> 19 MB, 300 steps 45 ->
+7 MB. Reading an answer in the app takes about as long as before (0.4 instead of
+0.5 s for the permit log): the rows are still made, there is only less text.
+The real logs open as fast as before.
+
+Same answers: the footprints of 90,000 random models and 48,000 random
+Inductive trees against the earlier code; the answers for the three logs above
+and for receipt, Sepsis, BPIC 2012 (two), 2017, 2019 and the travel permits,
+each expanded by the app's own code and compared value by value.
+
+Checks: `minera_review_mp_tests` (the earlier code's results on random models
+and logs, the list writer), `minera_server_review_mp_tests` (each list of a
+log of 60 steps against the complete answer), `usability-mp.test.ts`. Three of
+the 40 pins in `test_review_me_pins.inc` are new: those logs' compact answers
+now hold a list by columns (without it all 40 held). Full build; ctest 876/876;
+vitest 12,221 on LM-C92, then the tests of this round and of LM-C93 on both
+together; the fixture replay (2,673 unchanged).
+
+Next round (MQ): what is left of the permit log's open is the heuristics net,
+9,142 transitions: its replay, reachability and footprints take about ten
+seconds side by side, spread thin (a flat profile). Its answer still has 5 MB
+of rule positions per case and 3 MB of a temporal profile's doubles. Picking a
+variant on its process map takes 0.4 s, as the map is laid out again with the
+variant's paths. MO's other leads stand: reading an XES the backend itself
+wrote, the language-model study's "Open", first grouping 3.9 s, the anonymized
+release 4.5 s, process cubes 1.8 s, 1.6 million events.
 
 Round MO, the sixty-first usability round: logs of long cases open in seconds
 (OCEL/performance line, beside LM-C87 and LM-C88). MN's CI run 51075106251 was green on

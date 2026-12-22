@@ -10,9 +10,16 @@
 //   {"order"?: [trace...], "results": [{...}], "of_case": [k...]}
 // beside "conformance_case_ids" (each trace's case id): Road Traffic Fines'
 // 150,370 cases hold 99 distinct results, 40 MB of its 41 MB answer.
+// Since round MP the long lists of flat records (Declare rules, pairs of
+// steps, the heuristics net's tables) are written by columns, from 64 rows:
+//   {"rows": n, "columns": {"source": [...], "support": {"runs": [1, n]}}}
+// a column of repeated values as runs, value and length in turn. A log of
+// 500 different steps answered with 143 MB before, 20 since.
 // expandCompactAnalysis puts the referenced items back in place (rules and
 // paths shared, not copied) right after the answer is read, so every view
 // reads the usual shape.
+
+import { keepNativeInteger, nativeIntegers } from "./native-json";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -34,7 +41,7 @@ export function wasCompactAnalysis(analysis: object): boolean {
 export function expandCompactAnalysis(value: unknown): void {
   const analysis = record(value) && value.family === "ACTIVE_SOURCE_MINING" ? value.analysis : value;
   if (!record(analysis)) return;
-  let changed = false;
+  let changed = expandColumns(analysis);
   const rules = analysis.declare_deviation_rules;
   const named = (deviations: unknown[]) => !Array.isArray(rules) ? deviations : deviations.map((item) =>
     typeof item === "number" && Number.isInteger(item) && item >= 0 && item < rules.length ? rules[item] : item);
@@ -77,6 +84,87 @@ export function expandCompactAnalysis(value: unknown): void {
     }
   }
   if (changed) expanded.add(analysis);
+}
+
+/**
+ * Where a list of an analysis may be written by columns ("*": any key).
+ * Only these are looked at, so that a log's own attributes are never taken
+ * for such a list. json_export.cpp writes them (JsonRecordList).
+ */
+const COLUMN_LISTS = [
+  "temporal_profile", "eventually_follows", "declare_deviation_rules", "transition_system.transitions",
+  "declare.*", "log_skeleton.*", "footprints.discovery.*.*", "conformance.*.footprints.*",
+  "heuristics_net.*", "heuristics_net.classic_public_fields.*", "heuristics_net.plusplus_public_fields.*",
+].map((path) => path.split("."));
+
+/** Puts the lists written by columns back in place as rows; whether there were any. */
+function expandColumns(analysis: Record<string, unknown>): boolean {
+  let changed = false;
+  const visit = (holder: Record<string, unknown>, path: string[], depth: number): void => {
+    const keys = path[depth] === "*" ? Object.keys(holder) : [path[depth]];
+    for (const key of keys) {
+      const value = holder[key];
+      if (!record(value)) continue;
+      if (depth + 1 < path.length) {
+        visit(value, path, depth + 1);
+        continue;
+      }
+      const rows = columnRows(value);
+      if (!rows) continue;
+      holder[key] = rows;
+      changed = true;
+    }
+  };
+  for (const path of COLUMN_LISTS) visit(analysis, path, 0);
+  // A broken rule about one step has no source and target, one about two no activity.
+  const rules = analysis.declare_deviation_rules;
+  if (changed && Array.isArray(rules) && record(rules[0]) && "source" in rules[0] && "activity" in rules[0])
+    analysis.declare_deviation_rules = rules.map(({ template, source, target, activity }: Record<string, unknown>) =>
+      activity === null ? { template, source, target } : { template, activity });
+  return changed;
+}
+
+/** The records of a list written by columns; undefined when `value` is not a complete one. */
+function columnRows(value: Record<string, unknown>): Record<string, unknown>[] | undefined {
+  const { rows, columns } = value;
+  if (typeof rows !== "number" || !Number.isInteger(rows) || rows < 0 || !record(columns) || Object.keys(value).length !== 2) return undefined;
+  const keys = Object.keys(columns);
+  const lists: unknown[][] = [];
+  // Integers past 2^53 keep their digits (native-json.ts): row, key, digits.
+  const integers: Array<[number, string, string]> = [];
+  for (const key of keys) {
+    const column = columns[key];
+    const runs = record(column) && Array.isArray(column.runs) ? column.runs : undefined;
+    const list: unknown[] | undefined = Array.isArray(column) ? column : runs ? runValues(runs, rows) : undefined;
+    if (list?.length !== rows) return undefined;
+    lists.push(list);
+    if (!runs) for (const [at, digits] of nativeIntegers(list)) integers.push([Number(at), key, digits]);
+    else for (const [at, digits] of nativeIntegers(runs)) {
+      let row = 0;
+      for (let k = 1; k < Number(at); k += 2) row += runs[k] as number;
+      for (let n = 0; n < (runs[Number(at) + 1] as number); ++n) integers.push([row + n, key, digits]);
+    }
+  }
+  const records: Record<string, unknown>[] = new Array(rows);
+  // Every record gets its keys in one order, so that they share one shape.
+  for (let row = 0; row < rows; ++row) {
+    const item: Record<string, unknown> = {};
+    for (let k = 0; k < keys.length; ++k) item[keys[k]] = lists[k][row];
+    records[row] = item;
+  }
+  for (const [row, key, digits] of integers) keepNativeInteger(records[row], key, digits);
+  return records;
+}
+
+/** A column written as runs: value and length in turn. Undefined when they are not `rows` values. */
+function runValues(runs: unknown[], rows: number): unknown[] | undefined {
+  const values: unknown[] = [];
+  for (let k = 0; k < runs.length; k += 2) {
+    const length = runs[k + 1];
+    if (typeof length !== "number" || !Number.isInteger(length) || length < 1 || values.length + length > rows) return undefined;
+    for (let n = 0; n < length; ++n) values.push(runs[k]);
+  }
+  return values;
 }
 
 /** The keys of a case's result, in the order the full answer writes them after the case id. */

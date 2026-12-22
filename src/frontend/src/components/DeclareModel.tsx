@@ -1,11 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { CaseLink } from "./CaseLink";
 import { declareCheckSummary, declareModelJson, declareRuleSentence, type DeclareCheckCase } from "../declare-rules";
 import { downloadQueryBlob } from "../log-query";
+import { activitiesNamed, RULES_STEP, rulesAbout } from "../rule-lists";
+import { RuleList, RuleSearch } from "./RuleList";
 import {
   DECLARE_TEMPLATES,
   type DeclareConformanceTrace,
   type DeclareModel as DeclareData,
+  type DeclareRule,
   type MineraExport,
 } from "../types";
 
@@ -46,6 +49,7 @@ export function declareRuleStats(support: number, confidence: number): string {
 }
 
 const SHOWN_BROKEN_RULES = 10;
+const ruleSupport = (rule: DeclareRule) => rule.support;
 
 /** The model's conformance cases in the Declare check's shape (activity names instead of ids). */
 export function declareConformanceCases(conformance: readonly DeclareConformanceTrace[], data: MineraExport): DeclareCheckCase[] {
@@ -61,20 +65,26 @@ export function declareConformanceCases(conformance: readonly DeclareConformance
 
 export function DeclareModel({ model, conformance, data, title = "Declare", actions, onCheckLog }: DeclareModelProps) {
   const [allCases, setAllCases] = useState(false);
+  const [search, setSearch] = useState("");
   const listed = DECLARE_TEMPLATES.filter((template) => Array.isArray(model[template]));
   // Families with rules first-class; the empty ones are named in one line below.
-  const families = listed.filter((template) => (model[template]?.length ?? 0) > 0);
+  const discovered = listed.filter((template) => (model[template]?.length ?? 0) > 0);
+  const ruleCount = discovered.reduce((total, family) => total + (model[family]?.length ?? 0), 0);
+  const steps = useMemo(() => activitiesNamed(data.activities, search), [data.activities, search]);
+  const rulesOf = useMemo(() => new Map(DECLARE_TEMPLATES.map((family) => [family as string, rulesAbout(model[family] ?? [], steps)])), [model, steps]);
+  const countOf = (family: string) => rulesOf.get(family)?.length ?? 0;
+  const families = discovered.filter((family) => countOf(family) > 0);
   const positive = families.filter((family) => !NEGATIVE.has(family)), negative = families.filter((family) => NEGATIVE.has(family));
-  const negativeCount = negative.reduce((total, family) => total + (model[family]?.length ?? 0), 0);
+  const negativeCount = negative.reduce((total, family) => total + countOf(family), 0);
   const empty = listed.filter((template) => (model[template]?.length ?? 0) === 0);
   const rulesFile = () => new File([declareModelJson(model, data)], `${(data.dataset || "log").replace(/\.[^.]+$/, "")}-declare-rules.json`, { type: "application/json" });
   const familySection = (family: string) => {
-    const rules = model[family as keyof DeclareData] as DeclareData[keyof DeclareData] | undefined ?? [];
+    const rules = rulesOf.get(family) ?? [];
     return (
       <section className="declare-family" key={family}>
-        <h3>{labels[family] ?? family} <span className="declare-count">{rules.length}</span></h3>
-        <ul className="declare-rules">
-          {rules.map((rule, index) => {
+        <h3>{labels[family] ?? family} <span className="declare-count">{rules.length.toLocaleString("en-US")}</span></h3>
+        <RuleList key={search} className="declare-rules" rules={rules} weight={ruleSupport} order="The most widely applicable">
+          {(rule, index) => {
             const binary = "source" in rule && "target" in rule;
             const sentence = binary ? declareRuleSentence(family, activityName(data, rule.source), activityName(data, rule.target)) : declareRuleSentence(family, activityName(data, rule.activity));
             return <li key={`${family}-${index}`} title={sentence}>
@@ -83,15 +93,15 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
               </span>
               <span className="declare-rule-stats" title={`support ${rule.support} · confidence ${rule.confidence}`}>{declareRuleStats(rule.support, rule.confidence)}</span>
             </li>;
-          })}
-        </ul>
+          }}
+        </RuleList>
       </section>
     );
   };
-  const unfit = (conformance ?? []).filter((trace) => !trace.is_fit);
+  const unfit = useMemo(() => (conformance ?? []).filter((trace) => !trace.is_fit), [conformance]);
   // Which rules the cases break, most cases first: on a log where most cases
   // break something, this says more than reading the cases one by one.
-  const broken = unfit.length > 0 ? declareCheckSummary(declareConformanceCases(unfit, data)).broken : [];
+  const broken = useMemo(() => unfit.length > 0 ? declareCheckSummary(declareConformanceCases(unfit, data)).broken : [], [unfit, data]);
   const total = conformance?.length ?? 0;
   return (
     <section className="model-card declare-model reveal">
@@ -103,8 +113,9 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
           <button className="btn-ghost" onClick={() => { const file = rulesFile(); downloadQueryBlob(file, file.name); }}>Download rules (JSON)</button>
         </div>
       </div>
-      <p className="model-caption">{families.reduce((total, family) => total + (model[family]?.length ?? 0), 0)} rules in {families.length} template {families.length === 1 ? "family" : "families"}. Hover a rule to read it in words.</p>
+      <p className="model-caption">{ruleCount.toLocaleString("en-US")} rules in {discovered.length} template {discovered.length === 1 ? "family" : "families"}. Hover a rule to read it in words.</p>
       {conformance && conformance.length > 0 && <p className="declare-fit-summary"><strong>{(conformance.length - unfit.length).toLocaleString("en-US")} of {conformance.length.toLocaleString("en-US")} cases keep every rule.</strong></p>}
+      {ruleCount > 2 * RULES_STEP && <RuleSearch value={search} onChange={setSearch} found={steps && families.reduce((total, family) => total + countOf(family), 0)} />}
       <div className="declare-families">
         {positive.map(familySection)}
       </div>
@@ -127,13 +138,13 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
             {(allCases ? unfit : unfit.slice(0, SHOWN_CASES)).map((trace, index) => (
               <article className="declare-trace unfit" key={trace.trace_index ?? index}>
                 <header><strong>{trace.case_id ? <CaseLink id={trace.case_id} from="the Declare check" /> : `trace ${trace.trace_index ?? index}`}</strong><span>keeps {(trace.dev_fitness * 100).toFixed(1)}% of the rules</span></header>
-                <ul>
-                  {trace.deviations.map((deviation, deviationIndex) => {
+                <RuleList rules={trace.deviations}>
+                  {(deviation, deviationIndex) => {
                     const binary = "source" in deviation && "target" in deviation;
                     const sentence = binary ? declareRuleSentence(deviation.template, activityName(data, deviation.source), activityName(data, deviation.target)) : declareRuleSentence(deviation.template, activityName(data, deviation.activity));
                     return <li key={`${trace.trace_index ?? index}-${deviationIndex}`} title={deviation.template}>{sentence}</li>;
-                  })}
-                </ul>
+                  }}
+                </RuleList>
               </article>
             ))}
           </div>

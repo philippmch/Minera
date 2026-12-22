@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -372,6 +374,27 @@ std::vector<std::size_t> exhaustive_hidden_transition_trial(
   return {};
 }
 
+// Visits the marked places in ascending order. libstdc++ hands out a
+// vector<bool>'s bits one at a time; a net of 18,000 places with a few marked
+// is read by its words there (round MP: listing them was a sixth of the CPU
+// time of opening a log with 400 different steps).
+template <class Visit>
+void each_marked_place(const ReplayMarkingKeys& keys, Visit&& visit) {
+#if defined(__GLIBCXX__)
+  using Word = std::remove_cv_t<std::remove_pointer_t<decltype(keys.begin()._M_p)>>;
+  constexpr std::size_t kBits = sizeof(Word) * 8;
+  const Word* words = keys.begin()._M_p;
+  for (std::size_t begin = 0; begin < keys.size(); begin += kBits) {
+    Word left = words[begin / kBits];
+    if (const auto size = keys.size() - begin; size < kBits) left &= (Word(1) << size) - 1;
+    for (; left != 0; left &= left - 1) visit(begin + static_cast<std::size_t>(std::countr_zero(left)));
+  }
+#else
+  for (std::size_t place = 0; place < keys.size(); ++place)
+    if (keys[place]) visit(place);
+#endif
+}
+
 // Structural place paths deliberately ignore enabling while searching. Replay
 // can retain an enabled prefix even when a later multi-input join is blocked.
 //
@@ -453,11 +476,10 @@ class SilentPlacePathIndex {
     std::size_t stored_steps = 0;
     // The marked targets, in ascending order, listed once for all sources.
     std::vector<std::size_t> targets;
-    for (std::size_t target = 0; target < target_keys.size(); ++target)
-      if (target_keys[target]) targets.push_back(target);
-    for (std::size_t source = 0; source < source_keys.size(); ++source) {
+    each_marked_place(target_keys, [&](std::size_t target) { targets.push_back(target); });
+    each_marked_place(source_keys, [&](std::size_t source) {
       // No silent transition leaves the place: no paths from it.
-      if (!source_keys[source] || outgoing_[source].empty()) continue;
+      if (outgoing_[source].empty()) return;
       const Tree& tree = tree_from(source);
       if (tree.overflow)
         throw std::runtime_error("Petri usage replay exceeded the silent place-path state limit");
@@ -473,18 +495,15 @@ class SilentPlacePathIndex {
           path.transitions.push_back(tree.cycle_transition);
           place = tree.cycle_parent;
         }
-        while (place != source) {
-          const auto at = tree.find(place);
+        for (auto at = tree.find(place); tree.via[at] != kNone; at = tree.parent[at])
           path.transitions.push_back(tree.via[at]);
-          place = tree.parent[at];
-        }
         std::reverse(path.transitions.begin(), path.transitions.end());
         if (path.transitions.size() > 1'000'000 - stored_steps)
           throw std::runtime_error("Petri usage replay exceeded the silent place-path size limit");
         stored_steps += path.transitions.size();
         result.push_back(std::move(path));
       }
-    }
+    });
     return result;
   }
 
@@ -493,8 +512,8 @@ class SilentPlacePathIndex {
   // slot for every place of the net: the heuristics net of a log of 400
   // steps has 12,041 places, a tree per queried source took 190 KB, and the
   // open's replays held 10 GB of them (the server was killed). `places` is
-  // ascending; `parent` and `via` are beside it (the source is its own
-  // parent, with no via).
+  // ascending; `parent` (a position in `places`) and `via` are beside it (the
+  // source is its own parent, with no via).
   struct Tree {
     std::vector<std::size_t> places, parent, via;
     std::size_t cycle_parent = kNone, cycle_transition = kNone;
@@ -561,7 +580,7 @@ class SilentPlacePathIndex {
       tree.parent.reserve(reached.size());
       tree.via.reserve(reached.size());
       for (const auto place : reached) {
-        tree.parent.push_back(scratch_parent_[place]);
+        tree.parent.push_back(tree.find(scratch_parent_[place]));
         tree.via.push_back(scratch_via_[place]);
       }
     }

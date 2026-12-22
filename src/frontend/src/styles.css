@@ -1361,6 +1361,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
   background: rgba(179, 83, 36, calc(var(--efg) * 0.5));
 }
 .efg-more { margin: 12px 0 0; color: var(--ink-70); }
+.rules-more { margin: 9px 0 0; color: var(--ink-70); font-size: 0.82rem; }
+.rules-search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; margin: 12px 0; }
 .efg-cell.empty { color: var(--ink-45); background: none; opacity: 0.35; }
 
 /* ---- event log ---- */

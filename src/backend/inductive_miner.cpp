@@ -1296,11 +1296,254 @@ std::optional<ProcessTreeNode> ActivityOncePerTraceFallThrough::apply(
   return std::nullopt;
 }
 
+// Round MP: whether a log could still have an ordinary cut once one of its
+// activities is left out, on rows of bits. The activity-concurrent
+// fall-through asks this of every activity of a level; counting the graph
+// without each and running the cut detectors on it took 10 s on a permit log
+// with 400 different steps. The relation without an activity is the log's own
+// without its row and column, plus the pairs the activity stood between,
+// which one pass over the log lists for every activity.
+class CutProbe {
+ public:
+  CutProbe(const Sublog& log, const LocalDfg& dfg)
+      : n_(dfg.size()), words_((n_ + 63) / 64), out_(n_ * words_, 0), in_(n_ * words_, 0),
+        starts_(words_, 0), ends_(words_, 0), between_(n_), first_after_(n_), last_before_(n_) {
+    for (std::size_t a = 0; a < n_; ++a) {
+      for (const std::size_t b : dfg.succ[a]) add(out_, in_, a, b);
+      if (dfg.is_start[a]) set(starts_.data(), a);
+      if (dfg.is_end[a]) set(ends_.data(), a);
+    }
+    const auto counted = [](ActId act) {
+      return !t_null_activities || act >= t_null_activities->size() || !(*t_null_activities)[act];
+    };
+    std::vector<std::size_t> steps;
+    for (const auto& trace : log) {
+      if (trace.count == 0) continue;
+      const auto& activities = trace.activities;
+      steps.clear();
+      for (const ActId act : activities) steps.push_back(dfg.to_local.at(act));
+      for (std::size_t begin = 0, end = 0; begin < steps.size(); begin = end) {
+        for (end = begin + 1; end < steps.size() && steps[end] == steps[begin];) ++end;
+        const bool first = begin == 0, last = end == steps.size();
+        if (first && last) continue;
+        if (first) {
+          if (counted(activities[end])) first_after_[steps[begin]].push_back(steps[end]);
+        } else if (last) {
+          if (counted(activities[begin - 1])) last_before_[steps[begin]].push_back(steps[begin - 1]);
+        } else {
+          between_[steps[begin]].emplace_back(steps[begin - 1], steps[end]);
+        }
+      }
+    }
+    for (auto& pairs : between_) {
+      std::sort(pairs.begin(), pairs.end());
+      pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+    }
+  }
+
+  // False only when the detectors would find no cut without `left_out` (a
+  // local id); true when they find one, or might.
+  [[nodiscard]] bool may_have_cut(std::size_t left_out) const {
+    Residual graph{out_, in_, starts_, ends_, Row(words_, 0)};
+    for (std::size_t a = 0; a < n_; ++a) {
+      if (a != left_out) set(graph.nodes.data(), a);
+      clear(row(graph.out, a), left_out);
+      clear(row(graph.in, a), left_out);
+    }
+    std::fill_n(row(graph.out, left_out), words_, 0);
+    std::fill_n(row(graph.in, left_out), words_, 0);
+    clear(graph.starts.data(), left_out);
+    clear(graph.ends.data(), left_out);
+    for (const auto& [a, b] : between_[left_out]) add(graph.out, graph.in, a, b);
+    for (const std::size_t a : first_after_[left_out]) set(graph.starts.data(), a);
+    for (const std::size_t a : last_before_[left_out]) set(graph.ends.data(), a);
+    if (n_ < 3) return true;
+    // Exclusive: more than one weakly connected part.
+    if (!one_part(graph.nodes, [&](std::size_t a, std::size_t w) { return row(graph.out, a)[w] | row(graph.in, a)[w]; }))
+      return true;
+    // Parallel: more than one part when activities not in both orders share one.
+    if (!one_part(graph.nodes, [&](std::size_t a, std::size_t w) { return ~(row(graph.out, a)[w] & row(graph.in, a)[w]); }))
+      return true;
+    return may_loop(graph) || may_sequence(graph);
+  }
+
+ private:
+  using Row = std::vector<std::uint64_t>;
+  struct Residual {
+    Row out, in, starts, ends, nodes;
+  };
+  [[nodiscard]] std::uint64_t* row(Row& rows, std::size_t a) const { return rows.data() + a * words_; }
+  [[nodiscard]] const std::uint64_t* row(const Row& rows, std::size_t a) const { return rows.data() + a * words_; }
+  static void set(std::uint64_t* bits, std::size_t a) { bits[a / 64] |= std::uint64_t{1} << (a % 64); }
+  static void clear(std::uint64_t* bits, std::size_t a) { bits[a / 64] &= ~(std::uint64_t{1} << (a % 64)); }
+  [[nodiscard]] static bool has(const std::uint64_t* bits, std::size_t a) { return ((bits[a / 64] >> (a % 64)) & 1u) != 0; }
+  void add(Row& out, Row& in, std::size_t a, std::size_t b) const {
+    set(row(out, a), b);
+    set(row(in, b), a);
+  }
+  // The lowest activity of `bits`, or n_ for none.
+  [[nodiscard]] std::size_t lowest(const Row& bits) const {
+    for (std::size_t w = 0; w < words_; ++w)
+      if (bits[w] != 0) return w * 64 + static_cast<std::size_t>(std::countr_zero(bits[w]));
+    return n_;
+  }
+
+  // Takes the part of `left` around its activity `seed` out of it: every
+  // activity reached over beside(a, w), the word w of a's neighbours.
+  template <class Beside>
+  Row part_of(Row& left, std::size_t seed, const Beside& beside) const {
+    Row part(words_, 0);
+    std::vector<std::size_t> pending{seed};
+    clear(left.data(), seed);
+    set(part.data(), seed);
+    while (!pending.empty()) {
+      const std::size_t a = pending.back();
+      pending.pop_back();
+      for (std::size_t w = 0; w < words_; ++w) {
+        std::uint64_t next = left[w] & beside(a, w);
+        left[w] &= ~next;
+        part[w] |= next;
+        for (; next != 0; next &= next - 1)
+          pending.push_back(w * 64 + static_cast<std::size_t>(std::countr_zero(next)));
+      }
+    }
+    return part;
+  }
+  template <class Beside>
+  [[nodiscard]] bool one_part(const Row& nodes, const Beside& beside) const {
+    Row left = nodes;
+    (void)part_of(left, lowest(left), beside);
+    return lowest(left) == n_;
+  }
+
+  // loop_cut's conditions, each redo part on its own: a part folds into the
+  // body when a start-only activity enters it, it enters an end-only one, or
+  // one of its activities is beside some but not all starts (or ends).
+  [[nodiscard]] bool may_loop(const Residual& graph) const {
+    Row left = graph.nodes;
+    bool boundary = false;
+    for (std::size_t w = 0; w < words_; ++w) {
+      const std::uint64_t edge = graph.starts[w] | graph.ends[w];
+      boundary = boundary || edge != 0;
+      left[w] &= ~edge;
+    }
+    if (!boundary) return true;
+    Row outside = left;
+    // Activities next to a start-only or an end-only one belong to the body.
+    Row inside(words_, 0);
+    for (std::size_t a = 0; a < n_; ++a) {
+      const bool start = has(graph.starts.data(), a), end = has(graph.ends.data(), a);
+      if (start == end) continue;
+      const std::uint64_t* beside = row(start ? graph.out : graph.in, a);
+      for (std::size_t w = 0; w < words_; ++w) inside[w] |= beside[w];
+    }
+    const auto some_not_all = [&](const std::uint64_t* beside, const Row& boundary_set) {
+      bool some = false, all = true;
+      for (std::size_t w = 0; w < words_; ++w) {
+        some = some || (beside[w] & boundary_set[w]) != 0;
+        all = all && (boundary_set[w] & ~beside[w]) == 0;
+      }
+      return some && !all;
+    };
+    for (std::size_t a = 0; a < n_; ++a)
+      if (has(outside.data(), a) &&
+          (some_not_all(row(graph.out, a), graph.starts) || some_not_all(row(graph.in, a), graph.ends)))
+        set(inside.data(), a);
+    for (std::size_t seed = lowest(left); seed != n_; seed = lowest(left)) {
+      const Row part = part_of(left, seed, [&](std::size_t a, std::size_t w) {
+        return row(graph.out, a)[w] | row(graph.in, a)[w];
+      });
+      bool folds = false;
+      for (std::size_t w = 0; w < words_; ++w) folds = folds || (part[w] & inside[w]) != 0;
+      if (!folds) return true;
+    }
+    return false;
+  }
+
+  // Whether sequence_cut would list more than one group: activities that reach
+  // each other both ways or not at all share one.
+  [[nodiscard]] bool may_sequence(const Residual& graph) const {
+    // Activities by the order a depth-first walk leaves them.
+    std::vector<std::size_t> finished;
+    finished.reserve(n_);
+    Row left = graph.nodes;
+    std::vector<std::size_t> path;
+    for (std::size_t seed = lowest(left); seed != n_; seed = lowest(left)) {
+      clear(left.data(), seed);
+      path.push_back(seed);
+      while (!path.empty()) {
+        const std::uint64_t* next = row(graph.out, path.back());
+        std::size_t to = n_;
+        for (std::size_t w = 0; w < words_ && to == n_; ++w)
+          if (const std::uint64_t bits = next[w] & left[w]; bits != 0)
+            to = w * 64 + static_cast<std::size_t>(std::countr_zero(bits));
+        if (to == n_) {
+          finished.push_back(path.back());
+          path.pop_back();
+        } else {
+          clear(left.data(), to);
+          path.push_back(to);
+        }
+      }
+    }
+    // Parts whose activities reach each other, the ones reaching others first.
+    std::vector<Row> parts;
+    std::vector<std::size_t> part_at(n_, 0);
+    left = graph.nodes;
+    for (std::size_t i = finished.size(); i-- > 0;) {
+      if (!has(left.data(), finished[i])) continue;
+      parts.push_back(part_of(left, finished[i], [&](std::size_t a, std::size_t w) { return row(graph.in, a)[w]; }));
+      each(parts.back(), [&](std::size_t a) { part_at[a] = parts.size() - 1; });
+    }
+    if (parts.size() == 1) return false;
+    // What each part reaches, and is reached from, beyond itself.
+    const auto beyond = [&](const Row& edges, bool forward) {
+      std::vector<Row> result(parts.size(), Row(words_, 0));
+      for (std::size_t step = 0; step < parts.size(); ++step) {
+        const std::size_t at = forward ? parts.size() - 1 - step : step;
+        Row& reached = result[at];
+        each(parts[at], [&](std::size_t a) {
+          for (std::size_t w = 0; w < words_; ++w)
+            for (std::uint64_t bits = row(edges, a)[w] & ~parts[at][w] & ~reached[w]; bits != 0;) {
+              const std::size_t to = part_at[w * 64 + static_cast<std::size_t>(std::countr_zero(bits))];
+              for (std::size_t v = 0; v < words_; ++v) reached[v] |= parts[to][v] | result[to][v];
+              bits &= ~reached[w];
+            }
+        });
+      }
+      return result;
+    };
+    const auto after = beyond(graph.out, true), before = beyond(graph.in, false);
+    return !one_part(graph.nodes, [&](std::size_t a, std::size_t w) {
+      return ~(after[part_at[a]][w] ^ before[part_at[a]][w]);
+    });
+  }
+  template <class Visit>
+  void each(const Row& bits, Visit&& visit) const {
+    for (std::size_t w = 0; w < words_; ++w)
+      for (std::uint64_t left = bits[w]; left != 0; left &= left - 1)
+        visit(w * 64 + static_cast<std::size_t>(std::countr_zero(left)));
+  }
+
+  std::size_t n_, words_;
+  Row out_, in_, starts_, ends_;
+  std::vector<std::vector<std::pair<std::size_t, std::size_t>>> between_;
+  std::vector<std::vector<std::size_t>> first_after_, last_before_;
+};
+
 std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
     const Sublog& log, const LocalDfg& dfg, double f,
     const InductiveMinerOptions& options, const ActivityLabels& labels) {
   if (options.disable_fallthroughs) return std::nullopt;
   const auto candidates = ordered_activities(dfg.to_global, labels);
+  // A caller's graph may name the activities alone: then each is measured.
+  std::optional<CutProbe> probe;
+  if (dfg.succ.size() == dfg.size() && dfg.is_start.size() == dfg.size() && dfg.is_end.size() == dfg.size())
+    probe.emplace(log, dfg);
+  const auto viable_without = [&](ActId candidate) {
+    return (!probe || probe->may_have_cut(dfg.to_local.at(candidate))) &&
+           has_normal_cut(count_local_dfg(log, candidate), options);
+  };
 
   // Viability checks are independent: projecting a candidate and looking for
   // an ordinary cut only reads the current recursion inputs.  Keep the
@@ -1333,8 +1576,7 @@ std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
             const std::size_t index =
                 next.fetch_add(1, std::memory_order_relaxed);
             if (index >= candidates.size()) return;
-            viable[index] =
-                has_normal_cut(count_local_dfg(log, candidates[index]), options);
+            viable[index] = viable_without(candidates[index]);
           }
         } catch (...) {
           errors[worker] = std::current_exception();
@@ -1360,7 +1602,7 @@ std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
   for (const ActId candidate : candidates) {
     throw_if_cancelled(options.cancelled, "inductive discovery was cancelled");
     // The residual's DFG, counted without splitting the log (round MC).
-    if (!has_normal_cut(count_local_dfg(log, candidate), options)) continue;
+    if (!viable_without(candidate)) continue;
     auto [candidate_log, residual_log] = split_activity(log, candidate);
     return make_node(
         ProcessTreeOperator::kParallel,

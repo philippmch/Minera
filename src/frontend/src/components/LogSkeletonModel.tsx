@@ -1,4 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { activitiesNamed, RULES_STEP, rulesAbout } from "../rule-lists";
+import { RuleList, RuleSearch } from "./RuleList";
 import {
   type LogSkeletonConformanceTrace,
   type LogSkeletonModel as LogSkeletonData,
@@ -47,9 +49,14 @@ export function LogSkeletonModel({
         traces.length
       : null;
   const deviations = traces.filter((trace) => trace.deviations?.length > 0);
-  const frequencies = Object.entries(model.activ_freq ?? {}).sort(
+  const [search, setSearch] = useState("");
+  const steps = useMemo(() => activitiesNamed(data.activities, search), [data.activities, search]);
+  const relationsOf = useMemo(() => new Map(FAMILIES.map(([key]) => [key, rulesAbout(Array.isArray(model[key]) ? model[key] : [], steps)])), [model, steps]);
+  const frequencies = useMemo(() => Object.entries(model.activ_freq ?? {}).filter(([id]) => steps === null || steps.has(Number(id))).sort(
     ([left], [right]) => Number(left) - Number(right),
-  );
+  ), [model, steps]);
+  const ruleCount = FAMILIES.reduce((total, [key]) => total + (Array.isArray(model[key]) ? model[key].length : 0), 0);
+  const found = steps && FAMILIES.reduce((total, [key]) => total + relationsOf.get(key)!.length, 0) + frequencies.length;
 
   return (
     <section className="panel map-panel log-skeleton-panel reveal">
@@ -63,23 +70,24 @@ export function LogSkeletonModel({
       <p className="model-caption">
         Rules that every case of the log keeps. Hover a family for what it means.
       </p>
+      {ruleCount > 2 * RULES_STEP && <RuleSearch value={search} onChange={setSearch} found={found} />}
       <div className="log-skeleton-families">
         {FAMILIES.map(([key, label, meaning]) => {
-          const relations = Array.isArray(model[key]) ? model[key] : [];
+          const relations = relationsOf.get(key)!;
           return (
             <section className="log-skeleton-family" key={key} title={meaning}>
-              <h3>{label}</h3>
+              <h3>{label}{relations.length > RULES_STEP && <span className="declare-count">{relations.length.toLocaleString("en-US")}</span>}</h3>
               <p className="muted log-skeleton-meaning">{meaning}.</p>
               {relations.length === 0 ? (
                 <p className="model-empty-inline">No relations</p>
               ) : (
-                <ul>
-                  {relations.map((relation, index) => (
+                <RuleList key={search} rules={relations}>
+                  {(relation, index) => (
                     <li key={`${relation.source}-${relation.target}-${index}`}>
                       {SYMMETRIC.has(key) ? `${activityName(data, relation.source)} ↔ ${activityName(data, relation.target)}` : relationLabel(data, relation.source, relation.target)}
                     </li>
-                  ))}
-                </ul>
+                  )}
+                </RuleList>
               )}
             </section>
           );
@@ -90,13 +98,13 @@ export function LogSkeletonModel({
           {frequencies.length === 0 ? (
             <p className="model-empty-inline">No frequency constraints</p>
           ) : (
-            <ul>
-              {frequencies.map(([id, allowed]) => (
+            <RuleList key={search} rules={frequencies}>
+              {([id, allowed]) => (
                 <li key={id}>
                   {activityName(data, Number(id))}: {allowed.length ? allowed.join(", ") : "none"}
                 </li>
-              ))}
-            </ul>
+              )}
+            </RuleList>
           )}
         </section>
       </div>
@@ -128,8 +136,8 @@ export function LogSkeletonModel({
                   <strong>{trace.case_id}</strong>
                   <span>{trace.deviations.length} deviation{trace.deviations.length === 1 ? "" : "s"} · {(trace.dev_fitness * 100).toFixed(1)}%</span>
                 </div>
-                <ul>
-                  {trace.deviations.map((deviation, index) => {
+                <RuleList rules={trace.deviations}>
+                  {(deviation, index) => {
                     if ("activity" in deviation) {
                       return (
                         <li key={index}>
@@ -142,8 +150,8 @@ export function LogSkeletonModel({
                         {deviation.constraint}: {relationLabel(data, deviation.source, deviation.target)}
                       </li>
                     );
-                  })}
-                </ul>
+                  }}
+                </RuleList>
               </article>
             ))}
             {deviations.length > SHOWN_CASES && <button className="btn-ghost" onClick={() => setAllCases(!allCases)}>{allCases ? `Show the first ${SHOWN_CASES}` : `Show all ${deviations.length.toLocaleString("en-US")} cases that break a rule`}</button>}

@@ -351,6 +351,8 @@ std::uint64_t pinned_hash(std::uint64_t seed) {
   return fnv1a(all);
 }
 
+// Round MP: the last answer of three of the logs writes its lists of 64 and
+// more rows by columns, so their pins are new; without it all 40 held.
 const std::uint64_t kPins[40] = {
 #ifndef ME_PRINT_PINS
 #include "test_review_me_pins.inc"
