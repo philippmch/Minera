@@ -17669,6 +17669,41 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C83, the import/filter/statistics/export line after LM-C82: real exports. The samples of
+the rounds before were generated; this one opened what this project's workflow runs, GitLab's own
+projects and public repositories hold (GitHub and GitLab API answers, a PostgreSQL dump, a service
+desk's incidents, hospital and development logs in XES, zips). Frontend only. Walked with Playwright
+(picker, notices, reload, filter, CSV, Excel, XES, Word and web page exports):
+
+- **Blanks around names and cells** (`csv-padded.ts`): "Case ID " with a blank typed after it, or
+  "patient, action, time" with one after each comma, could not be opened: the server reads names
+  without blanks, so the picked column was "not found". They are left out on opening, in sheets
+  too; quotes after a blank count, and ",," at the line ends of a ";" table go.
+- **GitHub and GitLab** (`json-forges.ts`): issues, pull and merge requests, runs, pipelines, jobs
+  with their steps, issue events, activity, label and state events, also as `gh ... --json` writes
+  them, open as cases with steps and a dozen columns. Before, a runner's number or a commit's
+  signature was the step. "Open it as a plain table instead" leads to the records.
+- **A database with a sign-in**: a dump opened with the user accounts as the cases and carried
+  password hashes into the log and its exports. Tables of how users sign in are left out, and so
+  are columns of passwords, tokens and keys, which the notice names.
+- **A ticket and its history** (`lookup-join.ts`, `step-tables.ts`): the ticket's table shares id,
+  status and date with its history and was taken for more of it, so title, category and priority
+  were missing. The history's "ticket_id" now tells, in files opened together as well.
+- **Column guesses**: addresses, hashes and texts of several lines are not taken for case or step,
+  nor a date few rows have for the time; one row per issue is found although project and author
+  repeat; the dates of another record in the row ("milestone.created_at") are no steps;
+  "Approved Date" and "Signed on" read "Approved" and "Signed".
+- **Lists** (labels) are read item by item in Cases by attribute also where every case has
+  several, and "[a, b]" without its brackets.
+
+Tests: `usability-lmc83.test.ts` (15). GitLab's label and state events need a sign-in, so that
+reader has only seen a made-up answer.
+
+LM-C84 ideas: GitHub's list of commits and `git log` text have no cases of their own; a "Path"
+column ("A > B > C") is guessed as the case; the POWL miner and the Inductive replay take 15 s each
+on 6 cases of 300 steps; a zip of JSON files is named "orderfiles.jsonl" in its note; views in an
+SQL dump are not computed; a list of runs and a list of jobs cannot be opened together.
+
 Round LM-C82, the import/filter/statistics/export line after LM-C81: more shapes an export comes in
 open right the first time, and a log read by the wrong columns no longer holds the server for
 minutes. Frontend, plus a work limit in `conformance.cpp`. Samples were generated, none is a real

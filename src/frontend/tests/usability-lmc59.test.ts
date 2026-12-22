@@ -135,10 +135,10 @@ describe("round LM-C59: one row per case with a date for each milestone", () => 
     const { header, rows: written } = await rowsOf(await fileWithMilestoneSteps(new File([lines], "lines.csv"), ",", plan));
     expect(header).toEqual(["Sales Order", "Item", "Material", "Activity", "Timestamp"]);
     expect(written.map((row) => `${row[0]} ${row[3]} ${row[4]} ${row[2]}`)).toEqual([
-      "4711 Created on 2025-03-01 Pump", "4711 Ship date 2025-03-04 Pump", "4711 Billing date 2025-03-05 Pump",
+      "4711 Created 2025-03-01 Pump", "4711 Ship date 2025-03-04 Pump", "4711 Billing date 2025-03-05 Pump",
       "4711 Ship date 2025-03-09 Valve", "4711 Billing date 2025-03-10 Valve",
-      "4712 Created on 2025-03-02 Pump", "4712 Ship date 2025-03-03 Pump"]);
-    expect(milestoneText(offered, plan.steps)).toBe("Each date filled in is read as a step named after its column, at that date (“Created on”, “Ship date”, “Billing date”), in time order; a step at the same date in another row of the same case is read once.");
+      "4712 Created 2025-03-02 Pump", "4712 Ship date 2025-03-03 Pump"]);
+    expect(milestoneText(offered, plan.steps)).toBe("Each date filled in is read as a step named after its column, at that date (“Created” from “Created on”, “Ship date”, “Billing date”), in time order; a step at the same date in another row of the same case is read once.");
     // An event log with start and end times is offered them too, never picked.
     const log = table("Case ID,Activity,Start,End\n1,A,2025-01-01 10:00,2025-01-01 11:00\n1,B,2025-01-02 10:00,2025-01-02 11:00\n");
     expect(dateStepColumns(log.names, log.rows)?.dates.map((date) => date.name)).toEqual(["Start", "End"]);

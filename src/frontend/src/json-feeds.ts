@@ -7,37 +7,8 @@
 // column of nested JSON and no step at all. Each is known by its own keys and
 // read into records with a case, a step, a time and who did it.
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-type JsonObject = { [key: string]: Json };
-
-export interface JsonFeed {
-  /** One record an event: "case_id", "activity", "timestamp", "resource" and what else is known of it. */
-  records: JsonObject[];
-  /** What was read and how, for the note on the log. */
-  text: string;
-  /** Where the records are, to open them as a plain table instead; undefined where a table of them says nothing. */
-  plain?: string;
-}
-
-const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
-const objects = (value: Json | undefined): JsonObject[] => Array.isArray(value) ? value.filter(isObject) : [];
-const inner = (value: Json | undefined, ...path: string[]): Json | undefined => path.reduce<Json | undefined>((at, key) => isObject(at) ? at[key] : undefined, value);
-const word = (value: Json | undefined): string => typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : "";
-const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
-const listed = (items: Iterable<string>, most = 4) => { const all = [...new Set(items)]; return all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", ").replace(/, ([^,]*)$/, " and $1"); };
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-/** "addMemberToCard" and "due_date" in words: "Add member to card", "Due date". */
-const inWords = (name: string) => capital(name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase());
-/** Most of the first records have what makes them that system's. */
-const most = (items: readonly JsonObject[], is: (item: JsonObject) => boolean) => { const first = items.slice(0, 50); return first.length > 0 && first.filter(is).length >= first.length * 0.8; };
-/** A record without the fields nothing is known of. */
-const known = (record: { [key: string]: Json | undefined }): JsonObject => Object.fromEntries(Object.entries(record).filter((entry): entry is [string, Json] => entry[1] !== undefined && entry[1] !== null && entry[1] !== ""));
-
-/** The records of `value`, itself a list or one under `key`, and where they are. */
-function under(value: Json, key: string): { items: JsonObject[]; path: string } | null {
-  if (Array.isArray(value)) return { items: objects(value), path: "" };
-  return isObject(value) && Array.isArray(value[key]) ? { items: objects(value[key]), path: key } : null;
-}
+import { forgeFeeds } from "./json-forges";
+import { capital, count, inner, inWords, isObject, known, listed, most, objects, under, word, type Json, type JsonFeed, type JsonObject } from "./json-values";
 
 /** Jira's search or issue API with "expand=changelog": the statuses each issue went through. */
 function jira(value: Json): JsonFeed | null {
@@ -227,17 +198,17 @@ function cloudTrail(value: Json): JsonFeed | null {
 }
 
 /** The records from the first to the last: of those at one time, the lower one of a list with the latest on top is the earlier. */
-function inOrder(records: readonly JsonObject[]): JsonObject[] {
+function inOrder(records: readonly JsonObject[], ordered = false): JsonObject[] {
   const timed = records.map((record) => ({ record, at: Date.parse(word(record.timestamp)) }));
-  if (timed.length > 1 && timed[0].at > timed[timed.length - 1].at) timed.reverse();
+  if (!ordered && timed.length > 1 && timed[0].at > timed[timed.length - 1].at) timed.reverse();
   return timed.sort((a, b) => a.at - b.at || 0).map(({ record }) => record);
 }
 
 /** What a parsed document says when it is one of these systems'; null for any other. */
 export function jsonFeed(value: unknown): JsonFeed | null {
-  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail]) {
+  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail, ...forgeFeeds]) {
     const feed = read(value as Json);
-    if (feed) return { ...feed, records: inOrder(feed.records) };
+    if (feed) return { ...feed, records: inOrder(feed.records, feed.ordered) };
   }
   return null;
 }

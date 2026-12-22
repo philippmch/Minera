@@ -398,6 +398,16 @@ function* stepTablesSlices(tables: readonly ParsedTable[]): Slices<StepTablesLog
   tables = wholeNumbers(tables);
   const sources: Source[] = [];
   for (const table of tables) { sources.push(sourceOf(table)); yield; }
+  // Round LM-C83: a table named "event" with a status, whose "event_history" tells each status it had: its rows are the
+  // cases, and its own status is only the one they have now. Each row was taken for a step, and who reported it for the case.
+  for (const [at, source] of sources.entries()) {
+    const key = source.activity ? source.keys[0] : undefined;
+    if (!key || !sources.some((other, index) => index !== at && other.activity && other.table.rows.length > source.table.rows.length
+      && linkColumn(other, key.ids, (column) => namesKey(column, source.table.names[key.index], source.table.name), allNumbers(key.ids)) >= 0)) continue;
+    delete source.activity;
+    delete source.words;
+    source.dates = [];
+  }
   if (sources.filter(gives).length < 2) return null;
   const best = yield* bestLinks(sources);
   if (!best) return null;

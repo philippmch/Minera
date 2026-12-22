@@ -28,9 +28,9 @@ export interface MilestoneDate {
   name: string;
   /** Sampled rows with a date in it. */
   filled: number;
-  /** Read as a step at first; otherwise why not ("plan": a planned or due date, "last": a last update or view, "notes": dated entries, "birth": a birthday, "same": at the moment of the step `as`, "empty": no date in the sampled rows). */
+  /** Read as a step at first; otherwise why not ("plan": a planned or due date, "last": a last update or view, "notes": dated entries, "birth": a birthday, "same": at the moment of the step `as`, "other": of a record of its own within this one (the milestone of an issue), "empty": no date in the sampled rows). */
   step: boolean;
-  why?: "plan" | "last" | "system" | "notes" | "birth" | "same" | "empty";
+  why?: "plan" | "last" | "system" | "notes" | "birth" | "same" | "other" | "empty";
   as?: string;
   /** Round LM-C61: the column holds dated entries ("date;author;text", Jira's comments), each of them a step. */
   notes?: boolean;
@@ -60,7 +60,7 @@ export interface MilestoneColumns {
 /** An id's name ("Issue key", "Order ID", "Ticket", "Auftragsnr", "Case"). */
 const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|number|nummer)([^a-z]|$)/;
 /** A kind of row, not an id ("Issue Type", "Order status", "Ticket category"). */
-const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie/;
+const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie|(^|[^a-z])(count|total|anzahl|amount|qty)([^a-z]|$)/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */
 const LAST_NAME = /updated|modified|last|changed|edited|viewed|touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) change/;
 /** Round LM-C62: a birthday, no step of the process it is recorded in. */
@@ -116,12 +116,16 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   const dates: MilestoneDate[] = [];
   const ids: Array<{ name: string; unique: boolean; distinct: number; filled: number }> = [];
   let common = 0, fillers = false;
+  // Round LM-C83: a record within the record that has an id and a creation date or a title ("milestone.id", "milestone.created_at" of
+  // an issue as a service's answer writes it) is another thing with dates of its own; "payment.paid_at" is this one's.
+  const others = new Set(names.flatMap((name) => /^(?!case:)(\S+)\.id$/i.exec(name)?.[1] ?? []).filter((of) => names.some((name) => name.startsWith(`${of}.`) && /^(created?(_?at|_?on|_?date)?|title|name|url|web_url|html_url)$/i.test(name.slice(of.length + 1)))));
+  const ofAnother = (name: string) => [...others].some((of) => name.startsWith(`${of}.`));
   names.forEach((name, index) => {
     const values = valuesOf(index);
     // Round LM-C60: a record's system dates ("sys_created_on" beside ServiceNow's "opened_at") are no step either.
     const why = isStageDate(name) ? undefined
       : plannedColumnName(name) || EXPIRY_NAME.test(plain(name)) ? "plan" as const : LAST_NAME.test(plain(name)) ? "last" as const : SYSTEM_NAME.test(plain(name)) ? "system" as const
-        : BIRTH_NAME.test(plain(name)) ? "birth" as const : undefined;
+        : BIRTH_NAME.test(plain(name)) ? "birth" as const : ofAnother(name) ? "other" as const : undefined;
     if (!values.length) {
       if (!why && rows.length && (isStageDate(name) || DATE_NAME.test(plain(name.trim())) || /[a-z]Date$/.test(name.trim()))) dates.push({ name, filled: 0, step: false, why: "empty" });
       return;
@@ -137,7 +141,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}) }); return; }
     // Round LM-C65: or a first column of codes that never repeat, whatever its name ("Contract": C-0001, C-0002, …).
     const codes = index === 0 && new Set(values).size === values.length && values.length === rows.length && !KIND_NAME.test(plain(name));
-    if (ID_NAME.test(plain(name)) && !KIND_NAME.test(plain(name)) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
+    if ((ID_NAME.test(plain(name)) || /[a-z\d](Id|ID)$/.test(name.trim())) && !KIND_NAME.test(plain(name)) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
   });
   // Round LM-C70: HubSpot's "Create Date" and "Close Date" say again when a deal entered its first and its last stage:
   // each case began and ended with two steps at one moment.
@@ -277,7 +281,10 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
     for (let row = 1; row < rows.length; row++) if ((rows[row][index] ?? "").trim() && rows[row][index] === rows[row - 1][index]) count++;
     return count;
   };
-  const repeating = ids.find((id) => !id.unique && runs(id.name) >= (id.filled - id.distinct) * 0.5);
+  // Round LM-C83: one id on every row (the "project_id" of a list of its issues) is where they all belong, and the id of a
+  // record within the record ("author.id" of a service's answer) is that one's; neither has the rows as its events.
+  const own = ids.some((id) => id.unique && !id.name.includes(".") && id.filled >= rows.length * 0.95);
+  const repeating = ids.find((id) => !id.unique && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5);
   // Round LM-C62: unless each case keeps its dates through its rows: an order's lines, one row an article (Shopify's
   // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
   if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
@@ -317,7 +324,8 @@ function stepStem(name: string): string {
  */
 export function stepNameOf(name: string): string {
   // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
-  const trimmed = zoneless(name).replace(/(\S)\s+at$/i, "$1");
+  // Round LM-C83: and what was done without the word that it is a date ("Approved Date", Salesforce's "Closed Date"); "Ship Date" stays.
+  const trimmed = zoneless(name).replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);
@@ -594,6 +602,7 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const last = left.filter((date) => date.why === "last").map((date) => date.name);
   const system = left.filter((date) => date.why === "system").map((date) => date.name);
   const entries = left.filter((date) => date.why === "notes").map((date) => date.name);
+  const elsewhere = left.filter((date) => date.why === "other").map((date) => date.name);
   const birth = left.filter((date) => date.why === "birth").map((date) => date.name);
   const same = left.filter((date) => date.why === "same" && steps.includes(date.as!)).map((date) => `“${date.name}” (the moment of “${stepNames(steps)[steps.indexOf(date.as!)]}”)`);
   const other = left.filter((date) => (!date.why || date.why === "same" && !steps.includes(date.as!)) && !date.notes).map((date) => date.name);
@@ -601,6 +610,7 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
     ...(last.length ? [`${quoted(last)} (when the row last changed, no step)`] : []),
     ...(plans.length ? [`${quoted(plans)} (a plan or due date)`] : []),
     ...(system.length ? [`${quoted(system)} (the record's own dates, no step)`] : []),
+    ...(elsewhere.length ? [`${quoted(elsewhere)} (the dates of something else named in the row)`] : []),
     ...(entries.length ? [`${quoted(entries)} (dated entries: tick to read each as a step by its author)`] : []),
     ...same,
     ...(birth.length ? [`${quoted(birth)} (a birthday, no step)`] : []),

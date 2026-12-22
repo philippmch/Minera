@@ -6,8 +6,8 @@
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { archiveLogFiles, isZipName } from "./zip-archive";
-import { hl7LogFile, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
-import { isProgramLogName, keepProgramLogNote, programLogFile } from "./program-log";
+import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
+import { isProgramLogName, keepProgramLogNote, programLogFile, programLogNote } from "./program-log";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
 import { entryText, rowsCsv, sheetsTableSlices, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
@@ -16,6 +16,7 @@ import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
 import { isMxmlHead, mxmlLogFile } from "./mxml-log";
 import { fileWithoutWrappedRows } from "./csv-wrapped-rows";
+import { fileWithoutPadding } from "./csv-padded";
 import { keepRowOrder } from "./csv-row-order";
 import { keepNumberedSteps } from "./csv-numbered-steps";
 import { keepFilledDown } from "./csv-filled-down";
@@ -242,10 +243,10 @@ async function databaseLog(file: File, source: TableSource, signal?: AbortSignal
   const found = await inSlices(databaseSheets(source, picked), signal);
   signal?.throwIfAborted();
   if (!found) return null;
-  const { sheets, large, others, naming } = found, table = large ? { csv: large.parts, opened: [large.name], rows: large.rows, others: [] } : await inSlices(sheetsTableSlices(sheets, picked, "table"), signal);
+  const { sheets, large, others, naming, secret } = found, table = large ? { csv: large.parts, opened: [large.name], rows: large.rows, others: [] } : await inSlices(sheetsTableSlices(sheets, picked, "table"), signal);
   const log = new File([table.csv].flat(), `${file.name}.csv`, { type: "text/csv" });
   if ("own" in table && table.own !== undefined) markOwnColumns(log, table.own);
-  workbookNotes.set(log, { ...("lookups" in table ? { lookups: table.lookups } : {}), ...("steps" in table && table.steps ? { steps: table.steps } : {}), workbook: file, opened: table.opened, rows: table.rows, others: [...[...table.others, ...others].filter((other) => !naming.includes(other.name)), ...listed()], picked: picked !== undefined, page: true, ...(naming.length ? { naming } : {}) });
+  workbookNotes.set(log, { ...("lookups" in table ? { lookups: table.lookups } : {}), ...("steps" in table && table.steps ? { steps: table.steps } : {}), workbook: file, opened: table.opened, rows: table.rows, others: [...[...table.others, ...others].filter((other) => !naming.includes(other.name)), ...listed()], picked: picked !== undefined, page: true, ...(naming.length ? { naming } : {}), ...(secret.length ? { secret } : {}) });
   return log;
 }
 
@@ -265,6 +266,14 @@ const readXml = async (file: File, signal?: AbortSignal) => inSlices(xmlDocument
 
 /** The file to open in place of `file`: converted when its extension (or an OCEL CSV header) needs it, otherwise itself. */
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
+  const opened = await convertedLogFile(file, signal);
+  // Round LM-C83: names and cells with blanks around them, in a sheet as in a text.
+  if (!/\.(csv|tsv|txt)$/i.test(opened.name) || programLogNote(opened) || hl7Note(opened) || /^\uFEFF?\s*</.test(await opened.slice(0, 1 << 10).text())) return opened;
+  const tidy = await fileWithoutPadding(opened, signal);
+  return tidy ? keepLeftOutColumns(opened, tidy) : opened;
+}
+
+async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   const unsupported = unsupportedLogFileMessage(file.name);
   if (unsupported) throw new Error(unsupported);
   // Round LM-C26: a zip archive opens the log inside (parts of one export as one log).
@@ -401,6 +410,8 @@ export interface WorkbookNote {
   view?: boolean;
   /** Round LM-C75: a database's tables of names ("statuses"), whose ids the log shows as those names. */
   naming?: string[];
+  /** Round LM-C83: columns of passwords and sign-in keys, which stay in the database. */
+  secret?: string[];
 }
 const workbookNotes = new WeakMap<File, WorkbookNote>();
 const sheetPicks = new WeakMap<File, string>();
@@ -435,7 +446,7 @@ export function workbookNoteText(note: WorkbookNote): string {
   const opened = note.view ? `Opened the view ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", an event log prepared in the database"}.` : note.steps ? stepTablesText(note.steps) : note.opened.length > 1
     ? `Opened the ${kind}s ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
     : `Opened the ${kind} ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
-  const added = (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "");
+  const added = (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "") + (note.secret?.length ? ` Passwords and sign-in keys (${quoted(note.secret)}) are left out.` : "");
   if (!note.others.length) return opened + added;
   const others = note.others.map((other) => `${quoted([other.name])} (${rowCount(other.rows)})`).join(", ");
   return `${opened}${added} ${note.view ? "It also holds" : note.others.length === 1 ? `Its other ${kind}` : `Its other ${kind}s`}: ${others}.`;

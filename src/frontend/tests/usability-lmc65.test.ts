@@ -260,7 +260,7 @@ describe("round LM-C65: dates far from all the others", () => {
     const steps = ["Signed on", "Approved on", "Closed on"];
     expect(milestoneText(columns, steps)).toContain("A date that stands for none yet (such as 1900-01-01 or 9999-12-31) makes no step.");
     const text = withMilestoneSteps([names, ...rows.slice(0, 2)].map((row) => row.join(",")).join("\n"), ",", milestonePlan(names, columns, steps));
-    expect(text.trim().split("\n")).toEqual(["Contract,Region,Activity,Timestamp", "C0000,N,Signed on,2025-01-10", "C0000,N,Closed on,2025-03-10", "C0001,E,Signed on,2025-01-11", "C0001,E,Approved on,2025-02-11"]);
+    expect(text.trim().split("\n")).toEqual(["Contract,Region,Activity,Timestamp", "C0000,N,Signed,2025-01-10", "C0000,N,Closed,2025-03-10", "C0001,E,Signed,2025-01-11", "C0001,E,Approved,2025-02-11"]);
   });
 
   it("reads SAP's dates in eight digits as steps, written with dashes", () => {

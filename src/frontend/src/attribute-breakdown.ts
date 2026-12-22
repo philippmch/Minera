@@ -492,12 +492,20 @@ function valueInCase(trace: Trace, { level, key }: Pick<AttributeBreakdown, "lev
   return null;
 }
 
+/** Round LM-C83: an attribute's name after "with": "a region", "an owner", "assignees". */
+export function withArticle(key: string): string {
+  return /[^su]s$/i.test(key.trim()) && !/(is|status)$/i.test(key.trim()) ? key : `${/^(?:[aeio]|u(?!ni|s[aeu]|ti))/i.test(key.trim()) ? "an" : "a"} ${key}`;
+}
+
 /** Round LM-C61: what a list in a cell is written with, most likely first (Jira's columns of one name joined with ", "). */
 const LIST_SEPARATORS = [", ", "; ", " | ", ";", "|", " / "];
 
+/** Round LM-C83: a list as JSON and Parquet columns open ("[backend, urgent]") without its brackets. */
+const unbracketed = (value: string): string => { const text = value.trim(); return text.startsWith("[") && text.endsWith("]") ? text.slice(1, -1).trim() : text; };
+
 /** Round LM-C61: the items of a list, as written, each once. */
 export function listParts(value: string, separator: string): string[] {
-  const parts = value.split(separator).map((part) => part.trim()).filter(Boolean);
+  const parts = unbracketed(value).split(separator).map((part) => part.trim()).filter(Boolean);
   return parts.length > 1 ? [...new Set(parts)] : parts;
 }
 
@@ -506,33 +514,38 @@ export function listParts(value: string, separator: string): string[] {
  * or null. A list column holds lists in a good part of its cases, and the items of its lists stand alone too
  * (an issue labelled "urgent" alone, another "backend, urgent"): a place ("Berlin, Germany"), a name written
  * "Smith, John" or a sentence with a comma has parts that do not stand alone, and stays as written.
+ * Round LM-C83: nor does a label have to stand alone where every issue has several: lists of different lengths whose
+ * items come back in many of them are lists, too (a place has as many parts as the next one).
  */
 export function listSeparator(values: ReadonlyArray<readonly [string, number]>): string | null {
   if (values.length < 3) return null;
   const total = values.reduce((sum, [, cases]) => sum + cases, 0);
   for (const separator of LIST_SEPARATORS) {
-    let listCases = 0, lists = 0, partsSeen = 0, partsAlone = 0;
+    let listCases = 0, lists = 0, partsSeen = 0, partsAlone = 0, written = 0;
+    const lengths = new Set<number>();
     const alone = new Set<string>();
-    for (const [value] of values) if (!value.includes(separator)) alone.add(value.trim());
+    for (const [value] of values) if (!value.includes(separator)) alone.add(unbracketed(value));
     // No value without the separator, or parts that never stand alone in the first lists: no list column, said
     // without reading 100,000 free texts to their end.
-    if (alone.size === 0 || alone.size === values.length) continue;
+    if (alone.size === values.length || values.every(([value]) => !value.includes(separator))) continue;
     const items = new Set<string>();
     let long = false;
     for (const [value, cases] of values) {
-      if (!value.includes(separator)) { items.add(value.trim()); continue; }
+      if (!value.includes(separator)) { const only = unbracketed(value); if (only) items.add(only); continue; }
       const parts = listParts(value, separator);
       if (parts.length < 2) continue;
-      lists += 1; listCases += cases;
+      lists += 1; listCases += cases; written += parts.length; lengths.add(parts.length);
       for (const part of parts) {
         items.add(part);
         partsSeen += cases;
         if (alone.has(part)) partsAlone += cases;
-        if (part.length > 40) long = true;
+        if (part.length > 60) long = true;
       }
-      if (long || (lists === 500 && partsAlone < 0.5 * partsSeen)) break;
+      if (long || (lists === 500 && partsAlone < 0.5 * partsSeen && items.size > written / 4)) break;
     }
-    if (lists < 2 || listCases < 0.05 * total || long) continue;
+    const comeBack = lists >= 5 && lengths.size >= 3 && items.size <= written / 4;
+    if (lists < 2 || listCases < 0.05 * total || long && !comeBack) continue;
+    if (comeBack && partsAlone < 0.8 * partsSeen) return separator;
     // Most items of the lists stand alone too, and the items are fewer than the values written.
     if (partsAlone < 0.8 * partsSeen || items.size >= values.length) continue;
     return separator;
@@ -1796,7 +1809,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
         base = merged.sort();
       }
     }
-    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with a ${entry.key}`);
+    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with ${withArticle(entry.key)}`);
   }
   // Each step of a column that changes within cases (which team did Approve), in one pass over the events.
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list).map((entry) => entry.key));

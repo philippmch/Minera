@@ -27,10 +27,14 @@ export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern 
 
 const NUMBER = /^[+-]?(?:\d+[.,]?\d*|\d*[.,]\d+)(?:[eE][+-]?\d+)?$/;
 
-type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number; nested: number; clock: number};
+type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number; nested: number; clock: number; coded: number};
 
 // A list or map written as text ("[a, b]", "{k: v}", as Parquet and JSON columns open): never a case or an activity.
 const NESTED = /^(\[.*\]|\{.*\})$/s;
+// Round LM-C83: nor is an address, a hash or a signature ("https://api.github.com/repos/…", "ca5dc899265275…"), of which
+// the answers of web services are full. Their long texts, another one on every row, were taken for the activity.
+// The same goes for texts of three lines or more.
+const ADDRESS_OR_HASH = /^(?:https?:\/\/\S+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{32,}|-----BEGIN [^]*)$/i;
 
 function profile(names: readonly string[], rows: readonly string[][]): ColumnProfile[] {
   return names.map((name, index) => {
@@ -46,6 +50,7 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
       runs,
       nested: values.filter(value => NESTED.test(value)).length,
       clock: values.filter(looksLikeTimeOfDay).length,
+      coded: values.filter(value => ADDRESS_OR_HASH.test(value) || /\n[^]*\n/.test(value)).length,
     };
   });
 }
@@ -58,7 +63,11 @@ export const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hint
 export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD);
 const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref)([^a-z]|$)|number|nummer/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
-export const caseNamed = (name: string) => hinted(name, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(name);
+export const caseNamed = (name: string) => {
+  // Round LM-C83: "case:name" is the record's own "name" beside its events' (see json-table.ts), not a case by that word.
+  const own = name.replace(/^case:/i, "");
+  return hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own);
+};
 const UUID = /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i;
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
 const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
@@ -114,7 +123,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   let dated: ColumnProfile[] = [];
   if (!guess.timestampColumn) {
     const dates = dated = free().filter(column => column.dates >= column.filled * 0.8);
-    const ordered = [...dates].sort((a, b) => Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) ||
+    // Round LM-C83: a date few rows have (the end of the epic an issue may belong to) is not when the rows happened.
+    const often = Math.max(0, ...dates.map(column => column.filled)) * 0.2;
+    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) ||
       Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
     // Round LM-C67: a day beside the moment itself ("event_date" and "event_timestamp" in microseconds, Google
@@ -132,7 +143,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   }
   // Round LM-C4: a Parquet map column ("{prio: high}") has long, varied labels and was taken for the activity.
   // Round LM-C37: nor is a time of day ("04:05", the "Uhrzeit" beside an ERP export's "Datum") a case or an activity.
-  const notDates = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5 && column.clock < column.filled * 0.5);
+  const texts = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5 && column.clock < column.filled * 0.5);
+  const notDates = () => { const all = texts(), told = all.filter(column => column.coded < column.filled * 0.9); return told.length ? told : all; };
   // Round LM-C58: a change history's field column is the activity's first part, taken before the case is guessed: on
   // rows not sorted by case its few field names ("status", "assignee") were guessed as the case.
   // Round LM-C69: also under a step column that says the same in every row (monday.com's "Event": "update_column_value").

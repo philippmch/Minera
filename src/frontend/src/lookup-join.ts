@@ -220,9 +220,16 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
   const taken = new Set(own);
   const ownNames = new Set(own.map(plain).filter(Boolean));
   let pending = [...tables];
+  // Round LM-C83: a ticket's table and its history have their id, status and date in common; the history's "ticket_id"
+  // says that the tickets are what it is about, not more of it. Their title, category and priority were left out.
+  const about = (table: ParsedTable) => keyColumns(table).some((key) => columns.some((column) => {
+    if (plain(column.name) === plain(table.names[key.index]) || !namesTheKey(column.name, table.names[key.index], table.name)) return false;
+    const filled = column.values.filter(Boolean);
+    return filled.length > 0 && filled.filter((value) => key.ids.has(value)).length >= filled.length / 2;
+  }));
   for (const table of tables) {
     const shared = table.names.filter((name) => ownNames.has(plain(name))).length;
-    if (shared * 2 > Math.min(ownNames.size, table.names.filter((name) => name.trim()).length)) {
+    if (shared * 2 > Math.min(ownNames.size, table.names.filter((name) => name.trim()).length) && !about(table)) {
       plan.skipped.push({ name: table.name, reason: `has mostly the columns of ${eventsName}`, part: true });
       pending = pending.filter((other) => other !== table);
     }

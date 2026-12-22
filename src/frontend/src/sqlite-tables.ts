@@ -296,6 +296,16 @@ export const isOcelDatabase = (tables: readonly { name: string }[]): boolean => 
 /** Tables a framework keeps for itself: when a migration ran is no step of a case. */
 const HOUSEKEEPING = /^(sqlite_\w+|django_(migrations|session|content_type|site|admin_log)|auth_(permission|group|group_permissions|user_groups|user_user_permissions)|alembic_version|schema_migrations|schema_version|ar_internal_metadata|flyway_schema_history|databasechangelog(lock)?|_prisma_migrations|__efmigrationshistory|knex_migrations(_lock)?|migrations|sequelizemeta|sessions?|android_metadata|room_master_table|z_(metadata|modelcache|primarykey))$/i;
 
+/**
+ * Round LM-C83: passwords and the keys of a sign-in. An export of a database holds them beside the names of its users, and
+ * a log made of it went on with them into its table, its exports and saved analyses.
+ */
+const SECRET = /^(user_?)?((hashed|encrypted|crypted)_?)?(password|passwd|pwd)(_?(hash|digest|salt|hashed))?$|^salt$|^(access|refresh|id|session|remember|remember_me|auth|authentication|csrf|(password_?)?reset(_password)?|confirmation|activation)_?token$|^(api|private|secret)_?key$|^(api|client|otp|totp|two_factor|2fa)_?secret$|^(two_factor|2fa)_?recovery_?codes$/i;
+/** Tables of how users sign in (better-auth's, NextAuth's, Laravel's, Rails'): each account's steps were taken for a case, not the ticket's. */
+const SIGN_IN = /^((user|auth|oauth|personal)_?)?((access|refresh|reset|verification|password_?reset)_?)?(accounts?|sessions?|credentials?|tokens?|verifications?|identit(y|ies)|logins?|password_?resets?|authenticators?|passkeys?)$/i;
+const SIGN_IN_KEY = /token|password|expire|provider/i;
+const isSignIn = (table: DatabaseTable): boolean => SIGN_IN.test(table.name) && table.columns.some((column) => SECRET.test(column.name) || /^token$/i.test(column.name) || /^(identifier|provider_?id)$/i.test(column.name)) && table.columns.filter((column) => SIGN_IN_KEY.test(column.name)).length > 1;
+
 const DATED = /date|time/i, DATED_NAME = /(^|_|[a-z])(at|on|date|time|timestamp|datum|zeit)$/i, NUMBER = /^-?\d+(\.\d+)?$/;
 const two = (n: number) => String(n).padStart(2, "0");
 const isoTime = (ms: number): string => {
@@ -404,13 +414,15 @@ export interface SqliteSheets {
   naming: string[];
   /** The tables not read, for their size or because one was asked for. */
   others: Array<{ name: string; rows: number }>;
+  /** Round LM-C83: the columns of passwords and sign-in keys left out. */
+  secret: string[];
 }
 
 const cell = (text: string) => /[",\r\n]/.test(text) || text !== text.trim() ? `"${text.replace(/"/g, '""')}"` : text;
 
 /** The tables that are not a framework's own, and those with rows by the name they are shown and picked by. */
 export function countedTables(file: TableSource) {
-  const kept = file.tables.filter((table) => !HOUSEKEEPING.test(table.name)), prefix = sharedPrefix(kept.map((table) => table.name).filter((name) => name !== "auth_user"));
+  const kept = file.tables.filter((table) => !HOUSEKEEPING.test(table.name) && !isSignIn(table)), prefix = sharedPrefix(kept.map((table) => table.name).filter((name) => name !== "auth_user"));
   const shownName = (table: DatabaseTable) => prefix && table.name.startsWith(prefix) ? table.name.slice(prefix.length) : table.name;
   return { kept, shownName, counted: kept.map((table) => ({ table, name: shownName(table), rows: file.count(table) })).filter(({ rows }) => rows > 0) };
 }
@@ -428,6 +440,7 @@ export function* databaseSheets(file: TableSource, only?: string, most = SQLITE_
     ? "the tables of this database are empty. If the program using it is still open, its last changes may be in a file of the same name ending in “-wal”: close that program and open the database again."
     : `this database holds no tables${file.views.length ? ", only views. Export the view with the log as CSV and open that file" : ""}.`);
   type Counted = typeof counted[number];
+  const secret = new Set<string>();
   const timesOf = (table: DatabaseTable, sample: readonly string[][]) => table.columns.filter((column) => column.stored).map((column, at) => numberedTimes(column.name, column.type, sample.map((row) => row[at])));
   const load = function* ({ table }: Counted): Slices<Loaded> {
     const rows: string[][] = [];
@@ -436,7 +449,11 @@ export function* databaseSheets(file: TableSource, only?: string, most = SQLITE_
     for (let row = 0; row < rows.length; row += step) sample.push(rows[row]);
     timesOf(table, sample).forEach((times, at) => { if (times) for (const row of rows) row[at] = times(row[at]); });
     // A column nothing was ever written to says nothing of a case.
-    const filled = columnsOf(table).map((_, at) => rows.some((row) => row[at] !== ""));
+    const filled = columnsOf(table).map((name, at) => {
+      const has = rows.some((row) => row[at] !== "");
+      if (has && SECRET.test(name)) secret.add(name);
+      return has && !SECRET.test(name);
+    });
     return { table: { ...table, columns: table.columns.filter((column) => column.stored).filter((_, at) => filled[at]) }, names: columnsOf(table).filter((_, at) => filled[at]), rows: filled.every(Boolean) ? rows : rows.map((row) => row.filter((_, at) => filled[at])) };
   };
   const loadAll = function* (tables: readonly Counted[]): Slices<Loaded[]> { const loaded: Loaded[] = []; for (const table of tables) loaded.push(yield* load(table)); return loaded; };
@@ -455,18 +472,20 @@ export function* databaseSheets(file: TableSource, only?: string, most = SQLITE_
   if (chosen[0].rows > most) {
     const [{ table, name, rows }] = chosen, sample = head(chosen[0]), times = timesOf(table, sample);
     const loaded: Loaded = { table, names: columnsOf(table), rows: sample }, found = showNames([loaded, ...names]), meanings = found.meanings.get(loaded) ?? [];
-    const parts = [`${loaded.names.map(cell).join(",")}\n`];
+    const open = loaded.names.map((column) => !SECRET.test(column));
+    for (const [at, shown] of open.entries()) if (!shown) secret.add(loaded.names[at]);
+    const parts = [`${loaded.names.filter((_, at) => open[at]).map(cell).join(",")}\n`];
     let lines: string[] = [];
     const flush = () => { if (lines.length) parts.push(`${lines.join("\n")}\n`); lines = []; };
     for (const row of file.rows(table)) {
-      lines.push(row.map((value, at) => cell(times[at]?.(value) ?? meanings[at]?.get(value) ?? value)).join(","));
+      lines.push(row.map((value, at) => cell(times[at]?.(value) ?? meanings[at]?.get(value) ?? value)).filter((_, at) => open[at]).join(","));
       if (lines.length >= 5_000) { flush(); yield; }
     }
     flush();
-    return { sheets: [], large: { name, rows, parts }, naming: found.naming.map(shownName), others };
+    return { sheets: [], large: { name, rows, parts }, naming: found.naming.map(shownName), others, secret: [...secret] };
   }
   const loaded = yield* loadAll(chosen);
   const { naming } = showNames([...loaded, ...names]);
   // A table that held nothing but the names shown has no more to add.
-  return { sheets: loaded.filter(({ table, names }) => names.length > 1 || !naming.some((other) => other.name === table.name)).map(({ table, names, rows }) => ({ name: shownName(table), hidden: false, rows: [names, ...rows] })), naming: naming.map(shownName), others };
+  return { sheets: loaded.filter(({ table, names }) => names.length > 1 || !naming.some((other) => other.name === table.name)).map(({ table, names, rows }) => ({ name: shownName(table), hidden: false, rows: [names, ...rows] })), naming: naming.map(shownName), others, secret: [...secret] };
 }
