@@ -67,7 +67,7 @@ const FIELD_NAME = /^(?:changes?[ _-]+|changed[ _-]?)?(?:field|feld)(?:[ _-]?(?:
 /** The name of a column of new values ("To", "New value", "newvalue", "VALUE_NEW", "Neuer Wert", "to_string", Odoo's "New Value Char"). */
 const NEW_VALUE = /^(?:changes?[ _-]+)?(?:to|to[ _-]?(?:string|value)|new|new[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?new|neuer[ _-]?wert|wert[ _-]?neu|nach|after)$/i;
 /** The name of a column of old values: never the activity of a change history. */
-const OLD_VALUE = /^(?:changes?[ _-]+)?(?:from|from[ _-]?(?:string|value)|old|(?:old|previous)[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?old|alter[ _-]?wert|wert[ _-]?alt|von|before|(?:list|status|state|stage)[ _-]?(?:before|from|old|alt)|(?:previous|old|alter|from)[ _-]?(?:list|status|state|stage))$/i;
+const OLD_VALUE = /^(?:changes?[ _-]+)?(?:removed|from|from[ _-]?(?:string|value)|old|(?:old|previous)[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?old|alter[ _-]?wert|wert[ _-]?alt|von|before|(?:list|status|state|stage)[ _-]?(?:before|from|old|alt)|(?:previous|old|alter|from)[ _-]?(?:list|status|state|stage))$/i;
 /** A field that holds a state: read alone first ("status", "Status", "state", "STAT", "stage", "phase"). */
 const STATE_FIELD = /^(?:status|state|stat|stage|phase|zustand|statut|estado)$/i;
 
@@ -90,10 +90,19 @@ export interface ChangeLogColumns {
 export function changeLogColumns(names: readonly string[], rows: readonly string[][]): ChangeLogColumns | null {
   let fieldAt = names.findIndex((name) => FIELD_NAME.test(name.trim()));
   let valueAt = names.findIndex((name) => NEW_VALUE.test(name.trim()));
+  // Round LM-C71: YouTrack and Bugzilla write what a field held and holds as "removed" and "added", Bugzilla the field as "what".
+  const added = names.findIndex((name) => /^added$/i.test(name.trim()));
+  if (valueAt < 0 && added >= 0 && names.some((name) => /^removed$/i.test(name.trim()))) {
+    valueAt = added;
+    if (fieldAt < 0) fieldAt = names.findIndex((name) => /^what$/i.test(name.trim()));
+  }
+  // Smartsheet's cell history: "Column" beside "Old Value" and "New Value".
+  const columnNamed = () => names.findIndex((name) => /^column(?:[ _-]?(?:name|title))?$/i.test(name.trim()));
+  if (valueAt >= 0 && fieldAt < 0 && names.some((name) => OLD_VALUE.test(name.trim()))) fieldAt = columnNamed();
   // Round LM-C69: "Column" and "Value" beside "Previous value" (monday.com's activity log).
   if (valueAt < 0 && names.some((name) => OLD_VALUE.test(name.trim()))) {
     valueAt = names.findIndex((name) => /^(?:current[ _-]?)?value$/i.test(name.trim()));
-    if (fieldAt < 0) fieldAt = names.findIndex((name) => /^column(?:[ _-]?(?:name|title))?$/i.test(name.trim()));
+    if (fieldAt < 0) fieldAt = columnNamed();
   }
   if (fieldAt < 0 || valueAt < 0) return null;
   const counts = new Map<string, number>();

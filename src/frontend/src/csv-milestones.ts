@@ -15,7 +15,8 @@
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
 import { looksLikeDate, plannedColumnName } from "./csv-column-guess";
-import { fileRewrittenInPieces } from "./csv-date-time";
+import { clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
+import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, type DatedNote } from "./csv-notes";
 import { DATE_WORD, isStageDate, nameWords, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
 
@@ -33,6 +34,8 @@ export interface MilestoneDate {
   as?: string;
   /** Round LM-C61: the column holds dated entries ("date;author;text", Jira's comments), each of them a step. */
   notes?: boolean;
+  /** Round LM-C71: the column holds times of day ("08:04"), on the day this other column names. */
+  day?: string;
   /** Round LM-C62: its entries are work logged ("text;date;author;seconds", Jira's "Log Work"), each with the time it took. */
   work?: boolean;
 }
@@ -42,6 +45,8 @@ export interface MilestoneColumns {
   caseColumn: string | null;
   /** Round LM-C62: the case has a row for each of its lines (an order's articles), its dates the same on all of them. */
   lines?: boolean;
+  /** Round LM-C71: the case's id comes back on other days (a flight number, a member of staff): each day of it is a case, and this is the column of the day. */
+  caseDay?: string;
   /** The date columns, in file order. */
   dates: MilestoneDate[];
   /** Whether dates written with slashes read day first ("18/02/2025"). */
@@ -179,6 +184,53 @@ function oneDateEach(names: readonly string[], rows: readonly string[][], caseCo
   });
 }
 
+/** Times of day a row holds at least to be read as a case's milestones: a date with one or two is an event with its start and end. */
+const CLOCKS = 3;
+/** The next time in a row is on the next day when it is earlier than the one before it by more than this (seconds): less is a slip. */
+const MIDNIGHT = 6 * 3600;
+/** "Break start" says when, though "Break" says how long. */
+const CLOCK_EDGE = /(^|[^a-z])(start|begin|beginn|end|ende|stop|from|von|to|bis)([^a-z]|$)/;
+
+/**
+ * Round LM-C71: a sheet of one row per case with one day and the times of day things happened ("Date, On block, Doors
+ * open, Off block" of an aircraft's turnaround; "Patient in, Knife to skin, Closure, Patient out" of a theatre list; the
+ * dock's or the shift's sheet). The times are read as steps on the row's day, past midnight on the next one. A case is a
+ * row's own id, or an id that comes back on other days (the flight number) with its day.
+ */
+function clockMilestones(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
+  const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim());
+  const share = (values: readonly string[], test: (value: string) => boolean) => { const filled = values.filter(Boolean); return filled.length >= Math.max(3, 0.2 * rows.length) && filled.filter(test).length >= 0.9 * filled.length; };
+  const columns = names.map((name, index) => ({ name, index, values: valuesOf(index), planned: plannedColumnName(name) }));
+  const days = columns.filter((column) => share(column.values, looksLikeDateOnly) && column.values.filter(Boolean).length >= 0.9 * rows.length);
+  const clocks = columns.filter((column) => !days.includes(column) && (!spanName(column.name) || CLOCK_EDGE.test(plain(column.name))) && share(column.values, looksLikeTimeOfDay));
+  const facts = clocks.filter((column) => !column.planned);
+  if (!days.length || facts.length < CLOCKS) return null;
+  const stem = (name: string) => nameWords(name).filter((word) => !DATE_WORD.test(word)).join(" ");
+  const main = days.find((column) => !column.planned) ?? days[0];
+  const dayOf = (clock: { name: string }) => days.find((column) => stem(column.name) !== "" && stem(column.name) === stem(clock.name)) ?? main;
+  // Times that do not follow each other along the row are something else (a set-up time, opening hours).
+  const shared = facts.filter((clock) => dayOf(clock) === main);
+  let steps = 0, back = 0;
+  for (let row = 0; row < rows.length; row++) {
+    const times = shared.map((clock) => clockSeconds(clock.values[row])).filter((time) => !Number.isNaN(time));
+    for (let at = 1; at < times.length; at++) { steps++; if (times[at] < times[at - 1] && times[at - 1] - times[at] <= MIDNIGHT) back++; }
+  }
+  if (back > 0.2 * steps) return null;
+  const others = columns.filter((column) => !days.includes(column) && !clocks.includes(column) && !KIND_NAME.test(plain(column.name)) && column.values.filter(Boolean).length >= 0.95 * rows.length);
+  const unique = (values: readonly string[]) => { const filled = values.filter(Boolean); return new Set(filled).size === filled.length; };
+  const idNamed = (name: string) => ID_NAME.test(plain(name));
+  const own = others.find((column) => idNamed(column.name) && unique(column.values)) ?? (others[0]?.index === 0 && unique(others[0].values) ? others[0] : undefined);
+  // An event log's rows of one case share their id and mostly their day, and name an activity.
+  const ofDay = own || suggestCsvColumns(names).activityColumn ? undefined : others.filter((column) => new Set(column.values).size > 1 && unique(column.values.map((value, row) => value && `${value}\u0000${main.values[row]}`)))
+    .sort((a, b) => Number(idNamed(b.name)) - Number(idNamed(a.name)) || new Set(b.values).size - new Set(a.values).size)[0];
+  const caseColumn = own ?? ofDay;
+  if (!caseColumn) return null;
+  return {
+    caseColumn: caseColumn.name, ...(own ? {} : { caseDay: main.name }), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
+    dates: clocks.map((clock) => ({ name: clock.name, filled: clock.values.filter(Boolean).length, step: !clock.planned, ...(clock.planned ? { why: "plan" as const } : {}), day: dayOf(clock).name })),
+  };
+}
+
 /**
  * Round LM-C59: whether the sampled rows are a table of one row per case with dates of its milestones: a column named
  * like an id whose values never repeat (no other id-like column repeating, as an event log's case does), and two
@@ -186,6 +238,8 @@ function oneDateEach(names: readonly string[], rows: readonly string[][], caseCo
  */
 export function milestoneColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (rows.length < 3 || names.length < 3) return null;
+  const sheet = clockMilestones(names, rows);
+  if (sheet) return sheet;
   const { dates, ids, dayFirst, common, fillers } = sampledColumns(names, rows);
   const filler = fillers ? { fillers } : {};
   // Two steps a case at least: a single date and a due date make no process.
@@ -355,6 +409,11 @@ export interface MilestonePlan {
   /** Round LM-C62: the start and end columns read as one step, and the new column of each step's start (also of work logged). */
   pairs?: StepPair[];
   startName?: string;
+  /** Round LM-C71: of steps with a time of day only, the column of their day, in the order of `steps`. */
+  days?: Array<string | null>;
+  /** And where the case is an id and its day, the day's column and the new column of the two. */
+  caseDay?: string;
+  caseName?: string;
   /** Round LM-C63: the new column of what each dated entry says (a comment's text, the work done). */
   textName?: string;
 }
@@ -368,6 +427,8 @@ const freeName = (names: readonly string[], candidates: readonly string[]): stri
   while (taken.has(`${candidates[0].toLowerCase()} ${index}`)) index++;
   return `${candidates[0]} ${index}`;
 };
+
+const dayOfStep = (columns: MilestoneColumns, step: string) => columns.dates.find((date) => date.name === step)?.day ?? null;
 
 /** The plan for the picked step columns, and the case column picked. */
 export function milestonePlan(names: readonly string[], columns: MilestoneColumns, steps: readonly string[], caseColumn = columns.caseColumn ?? "",
@@ -386,7 +447,9 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
   const starts = timed ? { ...(pairs.length ? { pairs } : {}), startName: freeName([...names, stepName, timeName], ["Start", "Step start", "Started"]) } : {};
   const noted = columns.dates.some((date) => date.notes && ordered.includes(date.name));
   const texts = noted ? { textName: freeName([...names.filter((name) => !ordered.includes(name)), stepName, timeName], ["Entry text", "Step text"]) } : {};
-  return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts, ...texts };
+  return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts, ...texts,
+    ...(ordered.some((step) => dayOfStep(columns, step)) ? { days: ordered.map((step) => dayOfStep(columns, step)) } : {}),
+    ...(columns.caseDay && caseColumn === columns.caseColumn ? { caseDay: columns.caseDay, caseName: freeName([...names, stepName, timeName], ["Case", "Case ID"]) } : {}) };
 }
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -415,13 +478,27 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   // Round LM-C62: the start column of each step that has one, by its end column's place; a start is no step by itself.
   const startOf = new Map((plan.pairs ?? []).map((pair) => [plan.steps.indexOf(pair.end), stepAt[plan.steps.indexOf(pair.start)]]));
   const startOrders = new Set((plan.pairs ?? []).map((pair) => plan.steps.indexOf(pair.start)));
-  const lines = [[...kept.map((index) => header[index]), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
+  const dayAt = plan.days?.map((name) => name === null ? -1 : header.indexOf(name)), caseDayAt = plan.caseDay ? header.indexOf(plan.caseDay) : -1;
+  const lines = [[...kept.map((index) => header[index]), ...(plan.caseName ? [plan.caseName] : []), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
   const named = plan.names ?? plan.steps;
   const dateIn = (value: string | undefined) => { const text = (value ?? "").trim(); return text && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? text; };
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
-    const rest = kept.map((column) => cell(values[column] ?? "", delimiter)).join(delimiter);
+    const id = caseAt >= 0 ? `${(values[caseAt] ?? "").trim()}${caseDayAt >= 0 ? ` ${(values[caseDayAt] ?? "").trim()}` : ""}` : "";
+    const rest = [...kept.map((column) => values[column] ?? ""), ...(plan.caseName ? [id] : [])].map((value) => cell(value, delimiter)).join(delimiter);
+    if (dayAt) {
+      // Along the row a time earlier than the one before it is past midnight, one day later each time.
+      const before = new Map<number, { time: number; days: number }>();
+      stepAt.forEach((column, order) => {
+        const day = (values[dayAt[order]] ?? "").trim(), clock = (values[column] ?? "").trim(), time = clockSeconds(clock), last = before.get(dayAt[order]);
+        if (dayAt[order] < 0) return;
+        if (!day || Number.isNaN(time)) { values[column] = ""; return; }
+        const days = (last?.days ?? 0) + (last && last.time - time > MIDNIGHT ? 1 : 0), written = joinedDayClock(day, clock);
+        before.set(dayAt[order], { time, days });
+        values[column] = days ? laterTime(written, days * 86_400, plan.dayFirst) : written;
+      });
+    }
     const filled = stepAt.flatMap((column, order): Array<{ order: number; text: string; note?: DatedNote; start?: string }> => {
       if (startOrders.has(order)) return [];
       const text = dateIn(values[column]);
@@ -444,7 +521,6 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
         // Round LM-C62: at the same time, a step that ended then goes before a moment (HubSpot's close date is the end of its last stage).
         .sort((a, b) => a.time - b.time || Number(b.start !== undefined) - Number(a.start !== undefined) || a.order - b.order)
       : filled;
-    const id = caseAt >= 0 ? (values[caseAt] ?? "").trim() : "";
     for (const item of ordered) {
       const key = `${id}\u0000${item.order}\u0000${item.text}${item.start ? `\u0000${item.start}` : ""}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;
       if (seen.has(key)) continue;
@@ -477,7 +553,9 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const others = units.filter((unit) => !stepBy[unit.column]).length;
   const pairText = units.some((unit) => unit.start) ? " A step with a start and an end is read as one step, so Timing shows how long it took; one not ended yet stands at its start." : "";
   const fillerText = columns.fillers ? " A date that stands for none yet (such as 1900-01-01 or 9999-12-31) makes no step." : "";
-  const notesText = pairText + fillerText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
+  const days = [...new Set(steps.flatMap((step) => dateOf(step)?.day ?? []))];
+  const dayText = days.length ? ` The times of day are read on the day in ${quoted(days)}, past midnight on the next one.` : "";
+  const notesText = pairText + fillerText + dayText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");
   const left = columns.dates.filter((date) => !steps.includes(date.name));
@@ -499,5 +577,5 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   ];
   if (columns.lines) return `Each case (${columns.caseColumn}) keeps its dates through its rows: each date filled in is read as a step named after its column, at that date, once a case (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   if (columns.caseColumn === null) return `Each date filled in is read as a step named after its column, at that date (${listed}), in time order; a step at the same date in another row of the same case is read once.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
-  return `One row per case (${columns.caseColumn}): each date filled in is read as a step named after its column, at that date (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
+  return `One row per case (${columns.caseColumn}${columns.caseDay ? ` and ${columns.caseDay}` : ""}): each ${days.length ? "time" : "date"} filled in is read as a step named after its column, at that ${days.length ? "time" : "date"} (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
 }

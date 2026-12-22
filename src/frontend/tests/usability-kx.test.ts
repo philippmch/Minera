@@ -70,7 +70,7 @@ describe("Excel workbooks open as logs", () => {
     expect(excelDate(0, true)).toBe("1904-01-01 00:00:00");
     const sheet = '<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="inlineStr"><is><t>When</t></is></c></row>'
       + '<row r="2"><c r="A2" t="str"><v>a &amp; b</v></c><c r="C2" s="1"><v>45000.25</v></c></row><row r="3"/></sheetData>';
-    const rows = sheetRows(sheet, ["Case"], [false, true]);
+    const rows = sheetRows(sheet, ["Case"], [false, "date"]);
     expect(rows).toEqual([["Case", "", "When"], ["a & b", "", "2023-03-15 06:00:00"]]);
     expect(rowsCsv([[], ...rows])).toBe("Case,,When\na & b,,2023-03-15 06:00:00\n");
   });

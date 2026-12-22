@@ -4,6 +4,7 @@
 // zip of XML parts; the cells, shared strings and date formats are all this
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
+import { looksLikeTimeOfDay } from "./csv-date-time";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
 
 interface ZipEntry { name: string; method: number; compressed: number; offset: number; }
@@ -70,8 +71,24 @@ export function isDateFormat(code: string): boolean {
   return /[dmyhs]/i.test(bare) && !/^general$/i.test(bare.trim());
 }
 
-/** Which cell styles (by index) show dates. */
-function dateStyles(styles: string): boolean[] {
+const BUILTIN_CLOCK_FORMATS = new Set([18, 19, 20, 21, 45, 47]), BUILTIN_ELAPSED_FORMATS = new Set([46]);
+/** What a cell's number stands for by its format: a day (with a time or not), a time of day, an amount of time ("[h]:mm"), or false for a number. */
+export type NumberShown = "date" | "clock" | "elapsed" | false;
+
+/**
+ * Round LM-C71: a number format's kind. A "Time" column beside a "Date" column held "1899-12-30 08:04:00" once opened,
+ * so the two were not joined and every step stood at midnight of its day.
+ */
+export function numberShown(id: number, code?: string): NumberShown {
+  if (code === undefined) return BUILTIN_ELAPSED_FORMATS.has(id) ? "elapsed" : BUILTIN_CLOCK_FORMATS.has(id) ? "clock" : BUILTIN_DATE_FORMATS.has(id) && "date";
+  if (/\[(h+|m+|s+)\]/i.test(code)) return "elapsed";
+  if (!isDateFormat(code)) return false;
+  const bare = code.replace(/"[^"]*"/g, "").replace(/\\./g, "").replace(/\[[^\]]*\]/g, "").replace(/am\/pm|a\/p/gi, "");
+  return /[hs]/i.test(bare) && !/[dy]/i.test(bare) ? "clock" : "date";
+}
+
+/** Which cell styles (by index) show dates and times. */
+function dateStyles(styles: string): NumberShown[] {
   const custom = new Map<number, string>();
   for (const match of styles.matchAll(/<numFmt\s[^>]*>/g)) {
     const id = Number(attribute(match[0], "numFmtId")), code = attribute(match[0], "formatCode");
@@ -80,7 +97,7 @@ function dateStyles(styles: string): boolean[] {
   const xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] ?? "";
   return [...xfs.matchAll(/<xf\s[^>]*?\/?>/g)].map((match) => {
     const id = Number(attribute(match[0], "numFmtId") ?? 0);
-    return BUILTIN_DATE_FORMATS.has(id) || (custom.has(id) && isDateFormat(custom.get(id)!));
+    return numberShown(id, custom.get(id));
   });
 }
 
@@ -94,6 +111,14 @@ export function excelDate(serial: number, date1904 = false): string {
   return `${day} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}${ms ? "." + String(ms).padStart(3, "0") : ""}`;
 }
 
+/** A cell's number as it is shown: a day and time, "08:04:00" for a time of day, "36:15:00" for an amount of time. */
+export function shownNumber(serial: number, shown: Exclude<NumberShown, false>, date1904 = false): string {
+  // A whole date shown by its time alone keeps its day.
+  if (shown === "date" || serial < 0 || (shown === "clock" && serial >= 2)) return excelDate(serial, date1904);
+  const seconds = Math.round(serial * 86400) - (shown === "clock" && serial >= 1 ? 86400 : 0);
+  return `${two(Math.floor(seconds / 3600))}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`;
+}
+
 const columnIndex = (reference: string) => {
   let index = 0;
   for (const char of reference.toUpperCase()) {
@@ -105,7 +130,7 @@ const columnIndex = (reference: string) => {
 };
 
 /** A sheet's rows of cell texts, in sheet order (gaps as empty cells). */
-export function sheetRows(sheet: string, shared: readonly string[], dates: readonly boolean[], date1904 = false): string[][] {
+export function sheetRows(sheet: string, shared: readonly string[], dates: readonly NumberShown[], date1904 = false): string[][] {
   const rows: string[][] = [];
   for (const row of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
     const cells: string[] = [];
@@ -123,8 +148,8 @@ export function sheetRows(sheet: string, shared: readonly string[], dates: reado
       else if (type === "b") text = value === "1" ? "TRUE" : value === "0" ? "FALSE" : "";
       else if (value !== undefined) {
         text = xmlText(value);
-        const number = Number(text);
-        if (type === "n" && text !== "" && Number.isFinite(number) && dates[Number(attribute(tag, "s") ?? 0)]) text = excelDate(number, date1904);
+        const number = Number(text), shown = dates[Number(attribute(tag, "s") ?? 0)];
+        if (type === "n" && text !== "" && Number.isFinite(number) && shown) text = shownNumber(number, shown, date1904);
       }
       while (cells.length < index) cells.push("");
       cells[index] = text;
@@ -250,7 +275,7 @@ export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): Work
     chosen = bestScore[0] ? pool.filter((candidate) => headerKey(headerAndBody(candidate.rows).header) === key) : [best];
   }
   const header = headerAndBody(chosen[0].rows).header;
-  const body = chosen.flatMap((part) => headerAndBody(part.rows).body);
+  const body = besideClocks(chosen.flatMap((part) => headerAndBody(part.rows).body));
   const opened = new Set(chosen.map((part) => part.name));
   let others = withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name));
   // Round LM-C29: a sheet with a row per case (or customer, product) beside the events adds its columns to them,
@@ -279,6 +304,19 @@ export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): Work
   };
 }
 const sheetRowsOf = (sheet: WorkbookSheet) => ({ name: sheet.name, rows: filled(sheet.rows).length - 1 });
+
+const MIDNIGHT = " 00:00:00";
+/**
+ * Round LM-C71: a workbook's days are numbers like its times, and read "2025-02-03 00:00:00". Beside a column of times
+ * of day, a column of nothing but days is written as days, for the two to be joined as in a CSV file.
+ */
+function besideClocks(rows: string[][]): string[][] {
+  const width = rows.reduce((most, row) => Math.max(most, row.length), 0), columns = Array.from({ length: width }, (_, index) => index);
+  const all = (index: number, test: (text: string) => boolean) => { let some = false; for (const row of rows) { const text = row[index] ?? ""; if (text === "") continue; if (!test(text)) return false; some = true; } return some; };
+  if (!columns.some((index) => all(index, looksLikeTimeOfDay))) return rows;
+  const days = new Set(columns.filter((index) => all(index, (text) => text.length === 19 && text.endsWith(MIDNIGHT))));
+  return days.size ? rows.map((row) => row.map((text, index) => days.has(index) ? text.slice(0, -MIDNIGHT.length) : text)) : rows;
+}
 
 /** The sheet that holds the log (see `xlsxTable`), as CSV text. */
 export async function xlsxCsv(data: ArrayBuffer, sheet?: string): Promise<string> {

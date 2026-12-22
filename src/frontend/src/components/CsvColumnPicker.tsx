@@ -118,6 +118,11 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   // Round LM-C66: steps written as codes go by the column that names them.
   picked.activityColumn = codeNameColumn(names, rows, picked.activityColumn, [...used]) ?? picked.activityColumn;
   if (picked.activityColumn === undefined) delete picked.activityColumn;
+  // Round LM-C71: app analytics (Amplitude's "user_id" beside "device_id" and "session_id"): the user is the case, not who did it.
+  if (picked.resourceColumn && picked.caseColumn && /^(?:device|session|anonymous)[ _]?id$/i.test(picked.caseColumn) && /^user[ _]?id$/i.test(picked.resourceColumn)) {
+    const user = names.indexOf(picked.resourceColumn);
+    if (rows.filter(row => (row[user] ?? "").trim() !== "").length >= rows.length * 0.95) { picked.caseColumn = picked.resourceColumn; delete picked.resourceColumn; }
+  }
   return picked;
 }
 
@@ -202,7 +207,9 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
       setSampleRows(rows);
       const roles = result ? startingCsvRoles(guessedCsvRoles(result.names, rows), initial, result.names) : {};
       // A table whose case repeats (an order's lines) offers its date columns as steps without picking them.
-      const table = result && !dateTime ? milestoneColumns(result.names, rows) ?? dateStepColumns(result.names, rows) : null;
+      const sheet = result ? milestoneColumns(result.names, rows) : null;
+      // Round LM-C71: a sheet of times of day on one date is read time by time, not as one date and time joined.
+      const table = result ? (!dateTime || sheet?.dates.some(date => date.day) ? sheet : null) ?? (dateTime ? null : dateStepColumns(result.names, rows)) : null;
       setMilestones(table);
       setStepColumns(initialSteps ? [...initialSteps] : table ? table.dates.filter(date => date.step).map(date => date.name) : []);
       const inStatus = result && !dateTime ? statusTimes(result.names, rows) : null;
@@ -254,7 +261,9 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
     const unit = unitOf(name);
     return !unit ? "" : unit.start ? ` the ${unit.start === name ? "start" : "end"} of “${unit.name}”` : unit.name !== name ? ` as “${unit.name}”` : "";
   };
-  const checked = csvPickerOptions(picked, preview.delimiter, split);
+  // Round LM-C71: a person's days are cases of their own (a timesheet), and the person who did each step.
+  const personsDays = stepsFromDates && !!milestones?.caseDay && !!picked.caseColumn && picked.caseColumn === milestones.caseColumn && picked.resourceColumn === picked.caseColumn;
+  const checked = csvPickerOptions(personsDays ? {...picked, caseColumn: milestones.caseDay} : picked, preview.delimiter, split);
   const outcome: ReturnType<typeof csvPickerOptions> = stepsFromDates && "options" in checked && !stepColumns.length ? {missing: "Tick the date columns to read as steps."}
     : stepsFromDates && "options" in checked && picked.caseColumn && stepColumns.includes(picked.caseColumn) ? {missing: "Each column can play one role only."} : stepsFromStatuses && !statusColumns.length ? {missing: "Tick the statuses to read as steps."}
     // Without a date no case can be placed in time, nor opened.
@@ -300,7 +309,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
         const plan = milestonePlan(preview.names, milestones, stepColumns, picked.caseColumn, usedBy, picked.resourceColumn, apart);
         opened = await fileWithMilestoneSteps(file, preview.delimiter ?? ",", plan);
         rememberJoinedFile(opened, {file, roles: picked, steps: plan.steps, stepBy: usedBy, stepsApart: apart});
-        onOpen(opened, {...options, activityColumn: plan.stepName, timestampColumn: plan.timeName, ...(plan.resourceName ? {resourceColumn: plan.resourceName} : {})});
+        onOpen(opened, {...options, ...(plan.caseName ? {caseColumn: plan.caseName} : {}), activityColumn: plan.stepName, timestampColumn: plan.timeName, ...(plan.resourceName ? {resourceColumn: plan.resourceName} : {})});
         return;
       }
       if (stepsFromStatuses && statuses && picked.timestampColumn) {
@@ -325,7 +334,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
   };
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{shownLogName(file.name)} · {preview.names.length} columns</span></div>
-    <p>{asBefore ? "The file has the columns of the log it is compared with, so they are picked as they were there. Check them and open the log." : initial ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : <>{split && (split.start ? `Each step's start and end are written as a date and a time of day; Minera joins them into two timestamps. ` : `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `)}{milestones?.caseColumn && stepsFromDates && (milestones.lines ? `This looks like a table of cases and their lines, with a date for each milestone of the case: the dates are read as the steps. ` : `This looks like a table of one row per case with a date for each milestone: the dates are read as the steps. `)}{statuses && stepsFromStatuses && `This looks like a time-in-status report, one row per case with the time spent in each status: the statuses are read as the steps. `}{changeLog && history && `This looks like a change history, one row for each field changed (${changeLog.field}, ${changeLog.value}${changeLog.old ? `, ${changeLog.old}` : ""}): the steps are read from the new values, not the old ones. `}{(milestones?.caseColumn && stepsFromDates) || stepsFromStatuses ? "Check the steps ticked below and open the log; the other columns are kept on every step." : guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>
+    <p>{asBefore ? "The file has the columns of the log it is compared with, so they are picked as they were there. Check them and open the log." : initial ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : <>{split && !stepsFromDates && (split.start ? `Each step's start and end are written as a date and a time of day; Minera joins them into two timestamps. ` : `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `)}{milestones?.caseColumn && stepsFromDates && (milestones.lines ? `This looks like a table of cases and their lines, with a date for each milestone of the case: the dates are read as the steps. ` : `This looks like a table of one row per case with a ${milestones.dates.some(date => date.day) ? "time" : "date"} for each milestone: the ${milestones.dates.some(date => date.day) ? "times" : "dates"} are read as the steps. `)}{statuses && stepsFromStatuses && `This looks like a time-in-status report, one row per case with the time spent in each status: the statuses are read as the steps. `}{changeLog && history && `This looks like a change history, one row for each field changed (${changeLog.field}, ${changeLog.value}${changeLog.old ? `, ${changeLog.old}` : ""}): the steps are read from the new values, not the old ones. `}{(milestones?.caseColumn && stepsFromDates) || stepsFromStatuses ? "Check the steps ticked below and open the log; the other columns are kept on every step." : guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
     {readAmounts(file).length > 0 && <p className="filters-hint">{amountsText(readAmounts(file))}</p>}
@@ -336,8 +345,8 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
         <select value={picked[role.key] ?? ""} onChange={event => picks(role.key, event.target.value || undefined)}>
           <option value="">{role.required ? "Choose a column" : "None"}</option>
           {role.key === "activityColumn" && statuses && <option value={STATUS_ACTIVITY}>each status column ticked below ({statusColumns.length} step{statusColumns.length === 1 ? "" : "s"})</option>}
-          {role.key === "activityColumn" && milestones && <option value={MILESTONE_ACTIVITY}>each date column ticked below ({units.length} step{units.length === 1 ? "" : "s"})</option>}
-          {role.key === "timestampColumn" && milestones && <option value={MILESTONE_TIME}>the date of each step</option>}
+          {role.key === "activityColumn" && milestones && <option value={MILESTONE_ACTIVITY}>each {milestones.dates.some(date => date.day) ? "time" : "date"} column ticked below ({units.length} step{units.length === 1 ? "" : "s"})</option>}
+          {role.key === "timestampColumn" && milestones && <option value={MILESTONE_TIME}>the {milestones.dates.some(date => date.day) ? "time" : "date"} of each step</option>}
           {role.key === "timestampColumn" && split && <option value={COMBINED_TIMESTAMP}>{split.date} + {split.time} (date and time joined{split.start ? `; start: ${split.start.date === split.date ? split.start.time : `${split.start.date} + ${split.start.time}`}` : ""})</option>}
           {preview.names.map(name => <option key={name} value={name}>{name || "(unnamed column)"}</option>)}
         </select><small>{stepsFromStatuses && role.key === "timestampColumn" ? "the date each case starts from" : role.hint}</small></label>)}
@@ -361,7 +370,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
       {stepsFromDates && milestones && <div className="filters-field csv-milestone-steps"><span>Steps from</span>
         <div className="csv-milestone-list">{milestones.dates.map(date => <label key={date.name} className="csv-carry-toggle"><input type="checkbox" checked={stepColumns.includes(date.name)}
           onChange={event => setStepColumns(current => event.target.checked ? preview.names.filter(name => name === date.name || current.includes(name)) : current.filter(name => name !== date.name))} />{date.name}{readAs(date.name) && <em>{readAs(date.name)}</em>}{date.notes && <em> (each entry a step)</em>}{date.why === "empty" && <em> (empty in the first rows)</em>}</label>)}</div>
-        <small>each date filled in is a step named after its column{milestones.dates.some(date => date.notes) ? "; a column of dated entries, a step for each entry by its author" : ""}</small></div>}
+        <small>each {milestones.dates.some(date => date.day) ? "time" : "date"} filled in is a step named after its column{milestones.dates.some(date => date.notes) ? "; a column of dated entries, a step for each entry by its author" : ""}</small></div>}
       {pairsFound.length > 0 && <div className="filters-field csv-activity-carry csv-step-pairs"><span>A start and an end</span>
         <label className="csv-carry-toggle"><input type="checkbox" checked={!apart} onChange={event => setApart(!event.target.checked)} />Read as one step</label>
         <small>{pairsFound.slice(0, 6).map(pair => `“${pair.name}”`).join(", ")}{pairsFound.length > 6 ? ` and ${pairsFound.length - 6} more` : ""}: from its start to its end, so Timing shows how long {pairsFound.length === 1 ? "it" : "each"} took</small></div>}

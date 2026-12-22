@@ -168,6 +168,33 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
   };
 }
 
+/** Round LM-C71: several logs' cases as one table, each log's after those of the one before it, on the first one's clock. */
+export interface LogsTogether {
+  table: FlatCases;
+  /** Where each log's cases end. */
+  until: readonly number[];
+  /** When each log ends (ms), NaN without a time. */
+  ends: readonly number[];
+  /** The steps no other of the logs has. */
+  only: readonly (readonly string[])[];
+}
+
+export function* togetherSlices(logs: readonly { table: FlatCases; clock: LogClock }[], same: readonly (readonly [string, string])[] = []): Slices<LogsTogether> {
+  let table = logs[0].table;
+  const until = [table.ids.length];
+  for (const log of logs.slice(1)) { ({ table } = yield* joinLogSlices({ table, clock: logs[0].clock }, log, same)); until.push(table.ids.length); }
+  const ends: number[] = [], used: Set<number>[] = [];
+  let at = 0;
+  for (const last of until) {
+    const steps = new Set<number>();
+    let end = NaN;
+    for (; at < table.offsets[last]; at++) { steps.add(table.steps[at]); if (!(table.ends[at] <= end) && !Number.isNaN(table.ends[at])) end = table.ends[at]; }
+    ends.push(end); used.push(steps);
+    yield;
+  }
+  return { table, until, ends, only: used.map((steps, own) => [...steps].filter((step) => used.every((others, log) => log === own || !others.has(step))).map((step) => table.names[step])) };
+}
+
 /** The first and last time in a table (ms), or null without any. */
 export function flatSpan(table: FlatCases): readonly [number, number] | null {
   let first = Infinity, last = -Infinity;

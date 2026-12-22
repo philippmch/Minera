@@ -122,7 +122,7 @@ describe("round LM-C67: two logs", () => {
     const again = wholly(joinLogSlices(own, own));
     expect([again.shared, again.only]).toEqual([90, [[], []]]);
     const groups = logGroups({ name: "export.csv", filtered: false, ...own }, [{ id: "x", name: "export.csv", table: table(NAMES), clock: UTC_CLOCK, filtered: false }]).groups;
-    expect(manyGroups({ id: "log", label: "", column: false, groups: [...groups, ...groups] })).toBe(false);
+    expect(manyGroups({ id: "log", label: "", column: false, groups: [...groups, ...groups] })).toBe(true);
     expect(groups.map((group) => group.name.short)).toEqual(["export.csv, 1 Jan 2025 to 1 Apr 2025", "export.csv, 1 Jan 2024 to 1 Feb 2024"]);
   });
 

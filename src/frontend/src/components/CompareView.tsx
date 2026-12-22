@@ -48,11 +48,11 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready";
   const choice = useCompareChoice(), [working, setWorking] = useWorkingHours();
   const state = useComparison({ data, traces, ready, filtered, wholeId, choice });
-  const { groupings, picked, result, overview, joined, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
+  const { groupings, picked, result, overview, joined, together, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
   const choose = (next: Partial<CompareChoice>) => setCompareChoice({ ...choice, ...next });
   // Several values are first shown side by side; one of them is then compared with the others.
-  const pickBy = (by: string) => { const item = groupings?.find((entry) => entry.id === by); setCompareChoice({ by, a: item && manyGroups(item) && (item.column || by === "resource") ? EVERY : null, b: OTHERS, since: choice.since }); };
+  const pickBy = (by: string) => { const item = by === LOGS ? logs : groupings?.find((entry) => entry.id === by); setCompareChoice({ by, a: item && manyGroups(item) && (item.column || by === "resource" || by === LOGS) ? EVERY : null, b: OTHERS, since: choice.since }); };
   const openOther = (files: File[]) => {
     if (!files.length || !onOpenOther) return;
     // The cases shown are what the other log is compared with; the whole of this one is kept by itself.
@@ -78,7 +78,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
           {picked && <>
             <label className="filters-field"><span className="filters-label">Compare</span>
               <select value={picked.every ? EVERY : picked.a.id} onChange={(event) => choose({ ...now, a: event.target.value, b: event.target.value === now.b ? byLog ? picked.a.id : OTHERS : now.b })}>
-                {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length)})</option>}<Options groups={picked.grouping.groups} /></select></label>
+                {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : byLog ? "Every log" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length)})</option>}<Options groups={picked.grouping.groups} /></select></label>
             {!picked.every && <label className="filters-field"><span className="filters-label">With</span>
               <select value={picked.b?.id ?? OTHERS} onChange={(event) => choose({ ...now, b: event.target.value })}>
                 {!byLog && <option value={OTHERS}>All other cases ({count(traces.length - (picked.a.cases ?? 0))})</option>}<Options groups={picked.grouping.groups} leaveOut={picked.a.id} /></select></label>}
@@ -102,6 +102,10 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
         </div>}
       </section>
       {joined && picked?.b && <JoinedNote names={[picked.a.name.short, picked.b.name.short]} joined={joined} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
+      {together && <section className="panel compare-logs reveal" aria-label="The logs">
+        <ul>{together.map((log, index) => <li key={index}><strong>{log.name}</strong>{log.span ? `: ${log.span}` : ""}{log.only.length ? `. Only here: ${listed(log.only)}` : ""}</li>)}</ul>
+        {together.filter((log) => log.only.length > 0).length > 1 && <p className="filters-hint">A step under another name in one of the logs counts as another step. Compare two of the logs to say which are the same.</p>}
+      </section>}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"}
           duration={duration} working={state.schedule !== null} onPick={(id) => choose({ ...now, a: id, b: OTHERS })} onPart={(day) => choose({ ...now, a: "since", b: "before", since: day })} />
         : result ? <Findings compared={result.compared} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
@@ -111,18 +115,19 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
   );
 }
 
+const listed = (steps: readonly string[]) => `${steps.slice(0, 6).map((step) => `“${step}”`).join(", ")}${steps.length > 6 ? ` and ${count(steps.length - 6)} more` : ""}`;
+
 /** Round LM-C67: the time each log covers, and what does not match between them. */
 function JoinedNote({ names, joined, same, onSame }: {
   names: Pair<string>; joined: NonNullable<ReturnType<typeof useComparison>["joined"]>;
   /** Steps read as one under two names, and to change them. */
   same: readonly (readonly [string, string])[]; onSame: (same: readonly (readonly [string, string])[]) => void;
 }) {
-  const list = (steps: readonly string[]) => `${steps.slice(0, 6).map((step) => `“${step}”`).join(", ")}${steps.length > 6 ? ` and ${count(steps.length - 6)} more` : ""}`;
   const { spans, only, shared, startsLeftOut } = joined;
   return (
     <section className="panel compare-logs reveal" aria-label="The two logs">
       <ul>
-        {names.map((name, side) => <li key={side}><strong>{name}</strong>{spans[side] ? `: ${spans[side]}` : ""}{only[side].length ? `. Only here: ${list(only[side])}` : ""}</li>)}
+        {names.map((name, side) => <li key={side}><strong>{name}</strong>{spans[side] ? `: ${spans[side]}` : ""}{only[side].length ? `. Only here: ${listed(only[side])}` : ""}</li>)}
       </ul>
       {only[0].length > 0 && only[1].length > 0 && <>
         <p className="filters-hint">A step under another name in one of the logs counts as another step. Say which are the same:</p>

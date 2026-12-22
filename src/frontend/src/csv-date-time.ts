@@ -32,9 +32,9 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Words of a date or a time-of-day column's name; what is left names what the date or time is of ("Start Date" and
 // "Start Time" both "start", "Belegdatum" "beleg", "Datum" and "Uhrzeit" nothing).
 // Round LM-C69: and ISDZ beside ISDD, IEDZ beside IEDD (when a confirmed operation began and ended).
-const DATE_WORD = /i[se]dd|datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
+const DATE_WORD = /i[se]dd|^wi_(?:cd|aed|led)$|datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
-const TIME_WORD = /i[se]dz|uhrzeit|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
+const TIME_WORD = /i[se]dz|^wi_(?:ct|aet|let)$|uhrzeit|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
 const PAIR_START = /isd[dz]|(?:^|[^a-z])(?:start|begin|anfang|inicio|debut|aanvang)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;
 const PAIR_END = /ied[dz]|(?:^|[^a-z])(?:end|finish|complet|stop|schluss|abschluss|fertig|erledigt)|(?:^|[^a-z])(?:bis|to|until|fin|eind)(?:[^a-z]|$)/;
@@ -102,7 +102,7 @@ const field = (value: string, delimiter: string) => value.includes(delimiter) ||
 
 const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*([AaPp])\.?[Mm]\.?)?$/;
 /** A time of day in seconds since midnight ("14:05" 50700, "2:05 PM" 50700), NaN for other text. */
-function clockSeconds(text: string): number {
+export function clockSeconds(text: string): number {
   const compact = COMPACT_CLOCK.exec(text);
   if (compact) return Number(compact[1]) * 3600 + Number(compact[2]) * 60 + Number(compact[3]);
   const match = CLOCK.exec(text);
@@ -110,6 +110,17 @@ function clockSeconds(text: string): number {
   let hour = Number(match[1]);
   if (match[4]) hour = hour % 12 + (/p/i.test(match[4]) ? 12 : 0);
   return hour * 3600 + Number(match[2]) * 60 + Number(match[3] ?? 0);
+}
+
+/**
+ * A day and a time of day as one time. Round LM-C58: SAP's "20250422" and "134338" join as "2025-04-22 13:43:38", which
+ * the CSV reader reads as a time.
+ */
+export function joinedDayClock(date: string, time: string): string {
+  const compactDay = COMPACT_DATE.exec(date), compactClock = COMPACT_CLOCK.exec(time);
+  const day = compactDay ? `${compactDay[1]}-${compactDay[2]}-${compactDay[3]}` : date;
+  const clock = compactClock ? `${compactClock[1]}:${compactClock[2]}:${compactClock[3]}` : time;
+  return day ? clock ? `${day} ${clock}` : day : "";
 }
 
 /**
@@ -181,13 +192,6 @@ export function withDateTimeColumn(text: string, delimiter: string, columns: Dat
   // Rows read once; only under one shared date are they all read first, to learn how its dates are written.
   const sharedRows = shared ? records.slice(1).map(record => csvHeaderNames(record, delimiter)) : null;
   const dayFirst = sharedRows !== null && dayFirstDates(sharedRows.map(values => values[date] ?? ""));
-  // Round LM-C58: SAP's "20250422" and "134338" join as "2025-04-22 13:43:38", which the CSV reader reads as a time.
-  const cellOf = (written: string, written2: string) => {
-    const compactDay = COMPACT_DATE.exec(written), compactClock = COMPACT_CLOCK.exec(written2);
-    const day = compactDay ? `${compactDay[1]}-${compactDay[2]}-${compactDay[3]}` : written;
-    const clock = compactClock ? `${compactClock[1]}:${compactClock[2]}:${compactClock[3]}` : written2;
-    return day ? clock ? `${day} ${clock}` : day : "";
-  };
   for (let index = 1; index < records.length; index += 1) {
     const values = sharedRows ? sharedRows[index - 1] : csvHeaderNames(records[index], delimiter);
     let day = (values[date] ?? "").trim();
@@ -195,10 +199,10 @@ export function withDateTimeColumn(text: string, delimiter: string, columns: Dat
     let startCell = "";
     if (start) {
       const startDay = (values[start.date] ?? "").trim(), startClock = (values[start.time] ?? "").trim();
-      startCell = cellOf(startDay, startClock);
+      startCell = joinedDayClock(startDay, startClock);
       if (start.date === date && day && clock && startClock && clockSeconds(clock) < clockSeconds(startClock)) day = nextDayText(day, dayFirst) ?? day;
     }
-    lines.push(joined(values, cellOf(day, clock), startCell));
+    lines.push(joined(values, joinedDayClock(day, clock), startCell));
   }
   return lines.join("\n") + "\n";
 }

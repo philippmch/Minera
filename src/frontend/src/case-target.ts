@@ -209,6 +209,10 @@ export interface TargetResult {
   met: Int8Array;
   /** The time each took (seconds; so far, for a case still running past its target), NaN without one. Of a target by a date: how long after it (0 for those in time). */
   took: Float64Array;
+  /** Round LM-C71: 1 for a case late without having got there yet (its time so far). */
+  waits: Uint8Array;
+  /** Of a target by a date: seconds of the calendar from the date to when the case got there, less than 0 for those early. */
+  margin?: Float64Array;
 }
 
 // A thousandth of a second is lost in the sum of a case's working hours.
@@ -223,8 +227,8 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
   const { offsets, steps, ends, starts, names } = table, size = table.ids.length;
   const results: TargetResult[] = [];
   for (const target of targets) {
-    const met = new Int8Array(size).fill(NOT_FOR), took = new Float64Array(size).fill(NaN);
-    if (target.due) { yield* dueSlices(table, target.due, met, took, measure, running, logEnds); results.push({ target, met, took }); continue; }
+    const met = new Int8Array(size).fill(NOT_FOR), took = new Float64Array(size).fill(NaN), waits = new Uint8Array(size);
+    if (target.due) { const margin = new Float64Array(size).fill(NaN); yield* dueSlices(table, target.due, { met, took, waits, margin }, measure, running, logEnds); results.push({ target, met, took, waits, margin }); continue; }
     const column = target.by ? table.columns?.get(target.by.id) : undefined, own = column?.values.map((value) => target.by!.own.get(value) ?? target.seconds);
     const from = target.span ? names.indexOf(target.span[0]) : -1, to = target.span ? names.indexOf(target.span[1]) : -1;
     let log = 0;
@@ -244,7 +248,7 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
             // Not there yet: late once the time is up, however long it waits by now. A case that ended without it is held to nothing.
             if (!running[index]) continue;
             const waited = measure(first, logEnds[log].end);
-            if (over(waited, limit)) { met[index] = MISSED; took[index] = waited; } else met[index] = OPEN;
+            if (over(waited, limit)) { met[index] = MISSED; took[index] = waited; waits[index] = 1; } else met[index] = OPEN;
             continue;
           }
           last = reached;
@@ -261,15 +265,16 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
         const seconds = last > first ? measure(first, last) : 0;
         met[index] = over(seconds, limit) ? MISSED : running[index] === RUNNING && !target.span ? OPEN : MET;
         took[index] = seconds;
+        if (met[index] === MISSED && running[index] === RUNNING && !target.span) waits[index] = 1;
       }
     });
-    results.push({ target, met, took });
+    results.push({ target, met, took, waits });
   }
   return results;
 }
 
 /** Round LM-C70: the same for a target by each case's date: against its last step, or the last time it reached the target's. */
-function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, met: Int8Array, took: Float64Array, measure: (start: number, end: number) => number, running: Uint8Array,
+function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met, took, waits: waiting, margin }: Required<Omit<TargetResult, "target">>, measure: (start: number, end: number) => number, running: Uint8Array,
   logEnds: readonly { until: number; end: number }[]): Slices<void> {
   const { offsets, steps, ends } = table, dates = table.dates?.get(due.id)?.at, wanted = due.step === null ? -1 : table.names.indexOf(due.step);
   if (!dates || (due.step !== null && wanted < 0)) return;
@@ -284,10 +289,11 @@ function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, met: 
       // Not there yet: late once the date has passed. A case that stopped long ago is done when all of it counts, and never got to a step.
       const waits = wanted < 0 ? running[index] === RUNNING && reached <= date : reached === -Infinity;
       if (waits && !running[index]) continue;
-      if (waits) { reached = logEnds[log].end; if (reached <= date) { met[index] = OPEN; continue; } }
+      if (waits) { reached = logEnds[log].end; if (reached <= date) { met[index] = OPEN; continue; } waiting[index] = 1; }
       if (reached === -Infinity) continue;
       met[index] = reached > date ? MISSED : MET;
       took[index] = reached > date ? measure(date, reached) : 0;
+      margin[index] = (reached - date) / 1000;
     }
   });
 }
@@ -369,5 +375,12 @@ export function* runningCaseSlices(table: FlatCases, end: number | null = null):
 }
 
 /** Round LM-C69: for a workbook's list of cases, how each did against the targets. */
-export const targetColumns = (ids: readonly string[], results: readonly TargetResult[]): { header: string; of: ReadonlyMap<string, string> }[] =>
-  results.map(({ target, met }) => ({ header: targetHead(target), of: new Map(ids.map((id, index) => [id, met[index] === MET ? "yes" : met[index] === MISSED ? "no" : met[index] === OPEN ? "still running" : ""])) }));
+export const targetColumns = (ids: readonly string[], results: readonly TargetResult[]): TargetColumn[] =>
+  results.flatMap(({ target, met, margin }): TargetColumn[] => [
+    { header: targetHead(target), of: new Map(ids.map((id, index) => [id, met[index] === MET ? "yes" : met[index] === MISSED ? "no" : met[index] === OPEN ? "still running" : ""])) },
+    // Round LM-C71: and by how much, as a number to sort and average by.
+    ...(margin && target.due ? [{ header: `Hours ${target.due.step ? `“${target.due.step}” is ` : ""}after ${target.due.label} (less than 0: before)`, kind: "hours" as const, of: new Map(ids.flatMap((id, index): [string, number][] => Number.isNaN(margin[index]) ? [] : [[id, margin[index] / 3600]])) }] : []),
+  ]);
+
+/** A column of a workbook's list of cases, by case id. */
+export interface TargetColumn { header: string; kind?: "hours"; of: ReadonlyMap<string, string | number>; }

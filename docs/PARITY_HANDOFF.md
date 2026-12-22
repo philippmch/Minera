@@ -17493,6 +17493,55 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C71, the import/filter/statistics/export line after LM-C70: why cases are
+late and by how many days, more than two logs side by side, Excel files with a date
+and a time column, and sheets of times of day. Frontend only. Walked with Playwright
+on a generated service desk (2,000 cases, 249 late, their causes planted and counted
+apart in Python), three years of orders, 150,000 cases with due dates, five sheets, a
+phone's width and 32 exports with the tools' own column names:
+
+- **Why cases miss a target** (`target-late.ts`, `TargetResults.tsx`): under each
+  target Timing says which cases are late most often ("Group “South”, 57% of them; 2%
+  of the others"), where the late ones spend their extra time (only up to the step
+  the target is for), which steps they go through that the others do not, whether they
+  were given less time from the start, and how many still wait and after which step.
+  "Compare the late cases with those in time" opens the two on Compare. Nothing is
+  said with fewer than five cases late, or of what chance could explain.
+- **Days early and late**: a target by a date has its cases in bands ("2 to 3 days
+  early", "on the day", "1 day late"; hours where the dates have a time of day), each
+  with Keep. Both are in the report (page, Word), and the workbook's list of cases has
+  the hours before or after the date as a number.
+- **Every log, side by side** (`togetherSlices`, `useComparison.ts`): with two or more
+  other files open, Compare shows all of them in order of time with the days each
+  covers and the steps only it has, their times, steps and targets, also in the report
+  and as Excel. A log's name there opens it against the next.
+- **Excel days and times** (`xlsx-table.ts`, `xls-sheets.ts`, `markup-sheets.ts`): a
+  "Time" column beside a "Date" column opened as "1899-12-30 08:04:00", so the two were
+  not joined and every step stood at midnight of its day. A cell with a time format is
+  now a time of day, "[h]:mm" an amount of time ("36:00:00"), and days beside times are
+  written as days. Workbooks without a column of times read as before.
+- **Sheets of times of day** (`clockMilestones` in `csv-milestones.ts`): one row per
+  case with one day and three or more times (an aircraft's turnaround, a theatre list,
+  a timesheet) opens with each time as a step on that day, past midnight on the next.
+  A number or name that comes back on other days is a case with its day ("LX100
+  2025-02-03"), and may be the resource too. "Patient in" and "Patient out" around
+  other steps stay two steps (`csv-step-pairs.ts`).
+- **Exports**: change histories of YouTrack and Bugzilla ("removed"/"added") and
+  Smartsheet ("Column", old and new value), SAP workflow items (WI_CD/WI_CT), Ivanti,
+  Intercom, Amplitude, warehouse transactions, and Greek, Arabic and Hebrew names.
+
+On 150,000 cases a due date's reasons and bands are there after 0.3 s, no hold above
+0.06 s. No C++ change. Tests: `usability-lmc71.test.ts` (15); two older ones say what is
+new (`usability-lmc67`: three logs can be side by side; `usability-kx`: a cell style's
+kind is a word).
+
+LM-C72 ideas: real .xls and .ods files with date and time columns walked in the
+browser (only their readers were changed and .xlsx walked); two shifts of one person on
+one day in a timesheet (no case of their own yet); naming "the same step" across all
+logs from the side-by-side view (now only from a pair); the resource picked per step by
+hand; the rest of the working hours hold (0.4 s); eight-digit dates in the filters' own
+date fields.
+
 Round LM-C70, the import/filter/statistics/export line after LM-C69: cases held to
 their own due date, SAP's step codes in words, more exports, and a big log that
 opens without holding the page. Frontend only. Walked with Playwright on a

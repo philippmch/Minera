@@ -16,6 +16,7 @@ import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from 
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
 import { resourceWork } from "./resource-work";
 import type { SheetTable } from "./sheet-export";
+import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "./over-time";
 import type { Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
@@ -88,8 +89,13 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
+  const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
+  for (const result of results) {
+    const bands = lateBands(result, cases.table);
+    late.push({ why: yield* lateWhySlices(cases.table, result, measure), bands: bands.length > 1 ? bucketsPicture(bands.map((band) => ({ label: band.label, count: band.cases.length, late: band.late })), `Cases by how early or late they are for their ${result.target.due!.label}`) : null });
+  }
   return {
-    data, clock, dateOnly, duration, fromStarts, targets: results.map((result) => ({ target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods,
+    data, clock, dateOnly, duration, fromStarts, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods,
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits,

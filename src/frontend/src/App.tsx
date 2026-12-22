@@ -1315,6 +1315,8 @@ export default function App() {
   const compareValue = (level: "case" | "event", key: string, value: string) => { setCompareChoice({ by: `${level}:${key}`, a: value, b: OTHERS, since: null }); selectView("compare"); };
   // Round LM-C69: the months side by side, asked for where Timing says since when cases take longer.
   const compareMonths = () => { setCompareChoice({ ...NO_CHOICE, by: "start", a: EVERY }); selectView("compare"); };
+  // Its two groups under "How long they take" (case-groups.ts).
+  const compareLate = (target: string) => { const own = target === "0" ? "" : target; setCompareChoice({ ...NO_CHOICE, by: "duration", a: `over${own}`, b: `within${own}` }); selectView("compare"); };
   const compareFiltered = () => { setCompareChoice({ ...NO_CHOICE, by: "filter" }); selectView("compare"); };
   // Names the log as opened (the file and how it was read): what is kept of it for its filtered views goes by it.
   const wholeId = useMemo(() => source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined, [source]);
@@ -1882,7 +1884,7 @@ export default function App() {
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
-        logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths}/>}
+        logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareLate={compareLate}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
         <main className="layout-log">

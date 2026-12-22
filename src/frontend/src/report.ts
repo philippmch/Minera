@@ -5,7 +5,8 @@
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
 import type { FarDates } from "./far-dates";
-import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetCount, type TargetValueRow } from "./case-target";
+import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
+import { lateSentences, type LateWhy } from "./target-late";
 import { changeSentence, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { shareText } from "./share-words";
 import { comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
@@ -99,9 +100,11 @@ export interface ReportFindings {
   workPictures: readonly { title: string; picture: ReportPicture }[];
   workNote: ReportText[] | null;
   /** Round LM-C68: the targets cases are held to, how many keep them (LM-C69: and, where they differ by a column, for each value). */
-  targets?: readonly { target: CaseTarget; kept: TargetCount; values: readonly TargetValueRow[]; lateness?: number }[];
+  targets?: readonly { target: CaseTarget; kept: TargetCount; values: readonly TargetValueRow[]; lateness?: number;
+    /** Round LM-C71: what the late cases have in common, and how early or late the cases are as a picture. */
+    why?: LateWhy | null; bands?: ReportPicture | null }[];
   /** Of the figures' list of cases: how each did against each target. */
-  targetColumns?: readonly { header: string; of: ReadonlyMap<string, string> }[];
+  targetColumns?: readonly TargetColumn[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
   periods?: GroupOverview | null;
   /** Round LM-C66: the filtered cases beside the rest, or the two groups picked on the Compare view. */
@@ -370,7 +373,14 @@ function targetBlocks(f: ReportFindings): ReportBlock[] {
     const what = targetHolds(target);
     return [row(what, targetLimit(target), kept), ...values.map((value) => row(`${what}, ${target.by!.label} ${value.value}`, value.words, value.kept))];
   });
-  return rows.length ? [{ kind: "subheading", text: "Targets" }, { kind: "table", columns: [{ header: "Time" }, { header: "Target" }, { header: "Cases", right: true }, { header: "In time", right: true }, { header: "Late", right: true }], rows }] : [];
+  return rows.length ? [{ kind: "subheading", text: "Targets" }, { kind: "table", columns: [{ header: "Time" }, { header: "Target" }, { header: "Cases", right: true }, { header: "In time", right: true }, { header: "Late", right: true }], rows },
+    ...(f.targets ?? []).flatMap(({ target, why, bands }): ReportBlock[] => {
+      const told = why ? lateSentences(why, target, f.duration) : [];
+      return told.length || bands ? [
+        { kind: "subheading", text: `Late cases: ${targetHolds(target)} ${target.due || target.by ? "" : "within "}${targetLimit(target)}` },
+        ...(told.length ? [{ kind: "list" as const, items: told }] : []), ...(bands ? [{ kind: "picture" as const, ...bands }] : []),
+      ] : [];
+    })] : [];
 }
 
 /** Round LM-C69: the periods as a picture when cases take longer or shorter from one of them on, unless the comparison shows them. */

@@ -93,6 +93,9 @@ export function stageStepName(name: string, steps: readonly string[]): string | 
   return stage[1].toLowerCase() === "exited" ? `${label} exited` : label;
 }
 
+/** Steps between a start and an end from which on the two are steps of their own. */
+const HELD = 2;
+
 /**
  * The step columns that are the start and the end of one step, by their names: each start with the one end of the
  * same step. None where the two would leave a single step (a table of one start and one end is a process of two).
@@ -106,6 +109,13 @@ export function stepPairs(steps: readonly string[]): StepPair[] {
     const ends = same(true);
     if (ends.length === 1 && same(false).length === 1) pairs.push({ name: without(edge.label, suffix), start: steps[index], end: steps[ends[0]] });
   });
+  // Round LM-C71: a start and an end with other steps between them ("Patient in", "Anaesthesia start", "Knife to skin",
+  // "Patient out") hold a stay, not a step: read as one, the map began with the anaesthesia and "Patient" came last.
+  const within = (pair: StepPair) => {
+    const from = steps.indexOf(pair.start), to = steps.indexOf(pair.end), inside = (step: string) => { const at = steps.indexOf(step); return at > from && at < to; };
+    return steps.filter((step) => inside(step) && !pairs.some((other) => other.start === step || other.end === step && !inside(other.start))).length;
+  };
+  for (const pair of pairs.filter((item) => !isStageDate(item.start) && within(item) >= HELD)) pairs.splice(pairs.indexOf(pair), 1);
   const taken = new Set(pairs.flatMap((pair) => [pair.start, pair.end]));
   const others = new Set(steps.filter((step) => !taken.has(step)).map((step) => plain(step.trim())));
   const kept = pairs.filter((pair, index) => !others.has(plain(pair.name)) && !pairs.some((other, at) => at !== index && plain(other.name) === plain(pair.name)));

@@ -47,8 +47,8 @@ export interface CompareChoice { by: GroupingId | null; a: string | null; b: str
 
 export const NO_CHOICE: CompareChoice = { by: null, a: null, b: OTHERS, since: null };
 
-/** Whether a grouping's groups can be looked at side by side: more than two of them, and not picked by how long they take. */
-export const manyGroups = (grouping: Grouping): boolean => grouping.id !== "duration" && grouping.id !== LOGS && everyGroup(grouping).length > 2;
+/** Whether a grouping's groups can be looked at side by side: more than two of them (of logs too, since LM-C71), and not picked by how long they take. */
+export const manyGroups = (grouping: Grouping): boolean => grouping.id !== "duration" && everyGroup(grouping).length > 2;
 
 /** The groups shown side by side: the periods of when cases started (not the two around a day), every value of a column. */
 export const everyGroup = (grouping: Grouping): readonly CaseGroup[] => grouping.id === "start" ? grouping.groups.filter((group) => group.id.startsWith("period:")) : grouping.groups;

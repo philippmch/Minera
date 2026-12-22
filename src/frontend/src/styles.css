@@ -3208,6 +3208,13 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .target-values { max-width: 46rem; }
 .timing-target-block { margin: 0 0 14px; }
 .timing-target-block .timing-target { margin-bottom: 6px; }
+/* Round LM-C71: how early or late cases are for their date, and what the late ones have in common. */
+.target-bands { margin: .3rem 0 .7rem; }
+.target-bands .timing-bucket-bar i { background: var(--good); }
+.target-bands .target-band-late .timing-bucket-bar i { background: var(--copper, var(--accent)); }
+.target-why { margin: 0 0 .9rem; }
+.target-why .compare-sentences { margin-bottom: 4px; font-size: 14px; }
+.target-why .link-button { font-size: .86rem; }
 .compare-other.disabled { opacity: .5; pointer-events: none; }
 .compare-other:has(input:focus-visible) { outline: 2px solid var(--copper); outline-offset: 2px; }
 @media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } }

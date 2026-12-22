@@ -7,7 +7,7 @@
 // number formats and each cell. The cells, texts and date formats are all
 // this reads; date cells become "YYYY-MM-DD HH:MM:SS" as those of .xlsx do.
 
-import { BUILTIN_DATE_FORMATS, excelDate, isDateFormat, type WorkbookSheet } from "./xlsx-table";
+import { numberShown, shownNumber, type NumberShown, type WorkbookSheet } from "./xlsx-table";
 
 const DAMAGED = "the workbook is damaged. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.";
 export const PROTECTED = "the workbook is protected by a password. Open it in Excel, save it without the password and open that file.";
@@ -140,7 +140,7 @@ function readSheets(bytes: Uint8Array): WorkbookSheet[] {
       at = next;
     }
   };
-  const formats = new Map<number, string>(), dates: boolean[] = [], cellFormats: number[] = [];
+  const formats = new Map<number, string>(), dates: NumberShown[] = [], cellFormats: number[] = [];
   const bound: { name: string; hidden: boolean; at: number }[] = [];
   let date1904 = false, strings: string[] = [], open: Uint8Array[] | null = null;
   for (const { type, data } of records(0)) {
@@ -155,8 +155,8 @@ function readSheets(bytes: Uint8Array): WorkbookSheet[] {
     // A sheet of cells only (no chart or macro sheet).
     else if (type === 0x85 && data[5] === 0) bound.push({ at: u32(data, 0), hidden: (data[4] & 3) !== 0, name: characters(data, 8, data[6], (data[7] & 1) !== 0) });
   }
-  for (const id of cellFormats) dates.push(formats.has(id) ? isDateFormat(formats.get(id)!) : BUILTIN_DATE_FORMATS.has(id));
-  const numberText = (value: number, format: number) => dates[format] ? excelDate(value, date1904) : String(value);
+  for (const id of cellFormats) dates.push(numberShown(id, formats.get(id)));
+  const numberText = (value: number, format: number) => { const shown = dates[format]; return shown ? shownNumber(value, shown, date1904) : String(value); };
   const packed = (value: number) => {
     let number: number;
     if (value & 2) number = (value | 0) >> 2;

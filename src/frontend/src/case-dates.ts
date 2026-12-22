@@ -5,7 +5,7 @@
 // leaves out and for a log opened earlier.
 
 import { dateWall, dayFirstDates, deadlineName, readsAsDate, startDateName, stepsNamedLike } from "./attribute-breakdown";
-import { parseInstant, wallToInstant, type LogClock } from "./log-clock";
+import { clockWall, parseInstant, wallToInstant, type LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -16,6 +16,8 @@ export interface CaseDate {
   at: Float64Array;
   /** Its name says that it is a deadline. */
   named: boolean;
+  /** Round LM-C71: its dates are days, without a time of day. */
+  days: boolean;
 }
 
 /** By "case:Due date" or "event:Due date", as the breakdowns name columns; those whose name says deadline first. */
@@ -72,23 +74,26 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
     });
     if (!dated || moved > MOVED * dated) continue;
     const dayFirst = dayFirstDates(texts), read = new Map<string, number>(), at = new Float64Array(size).fill(NaN);
-    let before = 0, known = 0;
+    let before = 0, known = 0, days = true;
     yield* inChunks(size, (from, to) => {
       for (let index = from; index < to; index++) {
         const text = texts[index];
         if (text === null) continue;
         let time = read.get(text);
-        if (time === undefined) read.set(text, time = dateInstant(text, dayFirst, clock));
+        if (time === undefined) { read.set(text, time = dateInstant(text, dayFirst, clock)); if (!Number.isNaN(time) && !endOfDay(clock, time)) days = false; }
         if (Number.isNaN(time)) continue;
         at[index] = time; known++;
         if (time < firsts[index]) before++;
       }
     });
     // A birth date or the day a contract began is nothing cases are to be done by.
-    if (known && 2 * before <= known) found.set(id, { label: key, at, named });
+    if (known && 2 * before <= known) found.set(id, { label: key, at, named, days });
   }
   return new Map([...found].sort(([, a], [, b]) => Number(b.named) - Number(a.named)));
 }
+
+/** Whether a moment is the last millisecond of a day where the log was written, as a date alone is read. */
+const endOfDay = (clock: LogClock, time: number) => (clockWall(clock, time).getTime() + 1) % 86_400_000 === 0;
 
 /** When a written date runs out (ms), NaN for none or one that stands for none ("9999-12-31"). */
 function dateInstant(text: string, dayFirst: boolean, clock: LogClock): number {
@@ -108,7 +113,7 @@ export function joinDates(a: CaseDates | undefined, b: CaseDates | undefined, mo
     const at = new Float64Array(first.at.length + second.at.length);
     at.set(first.at);
     second.at.forEach((time, index) => { at[first.at.length + index] = moved(time); });
-    joined.set(id, { ...first, at });
+    joined.set(id, { ...first, at, days: first.days && second.days });
   }
   return joined;
 }

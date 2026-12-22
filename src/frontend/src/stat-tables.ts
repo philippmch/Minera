@@ -1,6 +1,7 @@
 // The app's statistics as tables to copy or save (round LM-C13): the same
 // figures the panels show, every row of them, with durations in hours and
 // shares as fractions (sheet-export.ts writes them as percentages).
+import type { TargetColumn } from "./case-target";
 import type { ResourceWork } from "./resource-work";
 import type { DurationStats, MineraExport, Trace } from "./types";
 import { cumulativeCoverage } from "./variant-insights";
@@ -172,7 +173,7 @@ export function caseDurationTable(traces: readonly Trace[], durations: readonly 
   /** Round LM-C43: the steps' starts, when a column holds them (the first time is then the first step's start). */
   startSource?: StartSource | null,
   /** Round LM-C69: how each case did against each target ("yes", "no", "still running"). */
-  targets: readonly { header: string; of: ReadonlyMap<string, string> }[] = []): SheetTable {
+  targets: readonly TargetColumn[] = []): SheetTable {
   const spans = caseSpans(traces, startSource);
   const fromStarts = startSource?.kind === "column";
   const calendarSeconds = calendar ? new Map(calendar.map((entry) => [entry.caseId, entry.seconds])) : null;
@@ -184,7 +185,7 @@ export function caseDurationTable(traces: readonly Trace[], durations: readonly 
       ...(calendarSeconds ? [{ header: "Duration (calendar hours)", kind: "hours" as const }] : []),
       { header: "Events", kind: "count" }, { header: fromStarts ? "First step start" : "First event", kind: "date" }, { header: fromStarts ? "Last step end" : "Last event", kind: "date" },
       ...(ends ? [{ header: "Last step" }, { header: "Ends" }] : []),
-      ...targets.map(({ header }) => ({ header })),
+      ...targets.map(({ header, kind }) => ({ header, ...(kind ? { kind } : {}) })),
     ],
     rows: [...durations].sort((a, b) => b.seconds - a.seconds).map((entry) => {
       const span = spans.get(entry.caseId);
@@ -193,7 +194,7 @@ export function caseDurationTable(traces: readonly Trace[], durations: readonly 
         ...(calendarSeconds ? [hours(calendarSeconds.get(entry.caseId))] : []),
         entry.events, span?.[0] ?? null, span?.[1] ?? null,
         ...(ends ? [ends.get(entry.caseId)?.last ?? "", ends.get(entry.caseId)?.ends ?? ""] : []),
-        ...targets.map(({ of }) => of.get(entry.caseId) ?? ""),
+        ...targets.map(({ of, kind }) => of.get(entry.caseId) ?? (kind ? null : "")),
       ];
     }),
   };

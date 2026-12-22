@@ -95,7 +95,7 @@ export function spreadsheetXmlSheets(xml: string): WorkbookSheet[] {
         if (!data) continue;
         let text = unescaped(data[2].replace(/<[^>]*>/g, ""));
         const type = attributeOf(data[1], "(?:\\w+:)?Type");
-        if (type === "DateTime") text = text.replace("T", " ").replace(/\.0+$/, "");
+        if (type === "DateTime") text = text.replace("T", " ").replace(/\.0+$/, "").replace(/^1899-12-3[01] /, "");
         else if (type === "Boolean") text = text === "1" ? "TRUE" : "FALSE";
         while (cells.length < column) cells.push("");
         cells[column] = text;

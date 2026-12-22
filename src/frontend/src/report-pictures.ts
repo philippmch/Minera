@@ -17,7 +17,7 @@ import { periodLabel, type WorkOverTime } from "./work-over-time";
 export interface ReportPicture { svg: string; width: number; height: number; alt: string; }
 
 export const REPORT_FONT = `"Familjen Grotesk", "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
-const INK = "#201d18", SOFT = "#6b655b", COPPER = "#b04a1e", LINE = "#d9d4c8", PALE = "#fbf9f4", STEP = "#c98a63";
+const INK = "#201d18", SOFT = "#6b655b", COPPER = "#b04a1e", LINE = "#d9d4c8", PALE = "#fbf9f4", STEP = "#c98a63", EARLY = "#3f7d4f";
 
 const at = (value: number) => String(Math.round(value * 10) / 10);
 const text = (x: number, y: number, words: string, extra = "") => `<text x="${at(x)}" y="${at(y)}"${extra ? ` ${extra}` : ""}>${xmlEscape(words)}</text>`;
@@ -44,16 +44,16 @@ export function mapPicture(layout: GraphLayout): ReportPicture {
 }
 
 /** Cases per band of duration, a bar each. */
-export function bucketsPicture(buckets: readonly DurationBucket[]): ReportPicture | null {
+export function bucketsPicture(buckets: readonly (Partial<DurationBucket> & { label: string; count: number; late?: boolean })[], alt = "Cases by duration"): ReportPicture | null {
   if (!buckets.length) return null;
   const width = 720, row = 24, left = 170, right = 70, most = Math.max(1, ...buckets.map((bucket) => bucket.count));
   const body = buckets.map((bucket, i) => {
     const y = i * row, long = bucket.count ? Math.max(2, (bucket.count / most) * (width - left - right)) : 0;
     return text(left - 10, y + 16, bucket.label, `text-anchor="end" font-size="12" fill="${SOFT}"`)
-      + `<rect x="${left}" y="${y + 5}" width="${at(long)}" height="${row - 9}" fill="${STEP}"/>`
+      + `<rect x="${left}" y="${y + 5}" width="${at(long)}" height="${row - 9}" fill="${bucket.late === undefined ? STEP : bucket.late ? COPPER : EARLY}"/>`
       + text(left + long + 7, y + 16, numberFormat.format(bucket.count), `font-size="12"`);
   }).join("");
-  return picture(width, buckets.length * row + 2, "Cases by duration", body);
+  return picture(width, buckets.length * row + 2, alt, body);
 }
 
 /** One figure of Work over time per period: bars, or a filled line for the cases in progress. */
