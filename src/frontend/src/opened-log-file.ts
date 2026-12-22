@@ -5,6 +5,7 @@
 // path: OCEL XML and SQLite are imported into standard OCEL JSON, and a gzip
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
+import { keepEveryEvent, keepsEveryEvent } from "./csv-step-marks";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { isProgramLogName, keepProgramLogNote, programLogFile, programLogNote } from "./program-log";
@@ -588,6 +589,8 @@ export function keepSourceNotes(from: File, to: File): File {
   keepFilledDown(from, to);
   keepReadAmounts(from, to);
   keepMended(from, to);
+  // Round LM-C91: gone back to every event, a table whose columns are picked again stays so.
+  if (keepsEveryEvent(from)) keepEveryEvent(to);
   return to;
 }
 

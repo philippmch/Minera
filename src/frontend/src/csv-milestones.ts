@@ -14,7 +14,7 @@
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
-import { looksLikeDate, plannedColumnName } from "./csv-column-guess";
+import { looksLikeDate, plannedColumnName, surelyStep } from "./csv-column-guess";
 import { clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, type DatedNote } from "./csv-notes";
@@ -28,10 +28,12 @@ export interface MilestoneDate {
   name: string;
   /** Sampled rows with a date in it. */
   filled: number;
-  /** Read as a step at first; otherwise why not ("plan": a planned or due date, "last": a last update or view, "notes": dated entries, "birth": a birthday, "same": at the moment of the step `as`, "other": of a record of its own within this one (the milestone of an issue), "empty": no date in the sampled rows). */
+  /** Read as a step at first; otherwise why not ("plan": a planned or due date, "last": a last update or view, "notes": dated entries, "birth": a birthday, "same": at the moment of the step `as`, "day": the day of the step `as`, "other": of a record of its own within this one (the milestone of an issue), "empty": no date in the sampled rows). */
   step: boolean;
-  why?: "plan" | "last" | "system" | "notes" | "birth" | "same" | "other" | "empty";
+  why?: "plan" | "last" | "system" | "notes" | "birth" | "same" | "day" | "other" | "empty";
   as?: string;
+  /** Round LM-C91: its dates are days, without a time. */
+  days?: boolean;
   /** Round LM-C90: its dates lie past 2100 and are real ones all the same (hospital data moved in time). */
   far?: boolean;
   /** Round LM-C61: the column holds dated entries ("date;author;text", Jira's comments), each of them a step. */
@@ -51,6 +53,8 @@ export interface MilestoneColumns {
   caseDay?: string;
   /** Round LM-C72: some of them come more than once a day (a member of staff's two shifts): each row of the day is a case. */
   again?: boolean;
+  /** Round LM-C91: no column says the step and each row has its dates one after the other: they are the steps, though the case comes back. */
+  likely?: boolean;
   /** The date columns, in file order. */
   dates: MilestoneDate[];
   /** Whether dates written with slashes read day first ("18/02/2025"). */
@@ -108,6 +112,27 @@ const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g
 /** Round LM-C62: a code ("#1001", "SO-4711"), as Shopify names its orders in a column "Name". */
 const CODE = /^#?[A-Z]{0,6}[-_ ]?\d{2,}$/i;
 
+/** A day without a time ("2025-03-04", or its midnight as a workbook or a city's data portal writes it). */
+const isDay = (value: string) => !/\d:\d\d|\dT\d|\d{9}/.test(value) || /[ T](0?0:00(:00(\.0+)?)?|12:00(:00)? ?AM)$/i.test(value);
+const dayPart = (value: string) => value.trim().split(/[ T](?=\d)/)[0];
+
+/** Timed steps a row needs beside a day for the day to be no step of its own. */
+const TIMED = 4;
+/**
+ * Round LM-C91: a day that only says on which one the first of several timed steps was ("Call Date" and "Watch Date" beside
+ * "Received", "Dispatch", "On Scene"…): two more steps, at midnight, from which every call took half a day.
+ */
+function daysOfSteps(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[]): void {
+  const timed = dates.filter((date) => date.step && !date.days && !date.notes && date.filled >= rows.length * 0.5);
+  if (timed.length < TIMED) return;
+  const first = timed[0], at = names.indexOf(first.name);
+  for (const date of dates) {
+    if (!date.step || !date.days) continue;
+    const own = names.indexOf(date.name), both = rows.filter((row) => (row[own] ?? "").trim() && (row[at] ?? "").trim());
+    if (both.length && both.filter((row) => dayPart(row[own]) === dayPart(row[at])).length >= both.length * 0.95) { date.step = false; date.why = "day"; date.as = first.name; }
+  }
+}
+
 /**
  * The sampled rows' date columns and id-like columns. Round LM-C62: a date few rows have ("Cancelled at" of one order
  * in twenty) is a step too, where the table has others; it was not offered at all. `common` counts those a fifth of
@@ -138,7 +163,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
       if (filled < values.length && !why) fillers = true;
       if (!why && filled >= rows.length * 0.2) common++;
       const none = why ?? (filled ? undefined : "empty" as const);
-      dates.push({ name, filled, step: !none, ...(none ? { why: none } : {}), ...(far ? { far } : {}) });
+      dates.push({ name, filled, step: !none, ...(none ? { why: none } : {}), ...(far ? { far } : {}), ...(values.every(isDay) ? { days: true } : {}) });
       return;
     }
     if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}) }); return; }
@@ -160,6 +185,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     }
     if (same >= 0.9 * date.filled) { date.step = false; date.why = "same"; date.as = [...twins].sort((x, y) => y[1] - x[1])[0][0]; }
   }
+  daysOfSteps(names, rows, dates);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
     return date.notes ? values.flatMap((value) => datedNotes(value).map((note) => note.date)) : values;
@@ -177,7 +203,25 @@ export const tableDates = (names: readonly string[], rows: readonly string[][]):
 export function dateStepColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (!rows.length || names.length < 3) return null;
   const { dates, dayFirst, common, fillers } = sampledColumns(names, rows);
-  return common >= 2 ? { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}) } : null;
+  return common >= 2 ? { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) } : null;
+}
+
+/** Dates a row has at least to be read as the way of one unit, one visit or one line of its case. */
+const ALONG = 4;
+/**
+ * Round LM-C91: whether each row is a way of its own through the dates of its columns ("Received, Dispatch, On Scene, Available"
+ * of every engine sent to a fire), where nothing is named as a step or a state: the rows opened as events called by how
+ * the call ended, and none of the times in them was used.
+ */
+function datesAlongRows(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): boolean {
+  const steps = dates.filter((date) => date.step && !date.notes && date.filled >= rows.length * 0.5).map((date) => names.indexOf(date.name));
+  if (steps.length < ALONG || names.some((name) => surelyStep(name) && !dates.some((date) => date.name === name) && new Set(rows.map((row) => row[names.indexOf(name)])).size > 1)) return false;
+  let next = 0, forth = 0;
+  for (const row of rows) {
+    const times = steps.map((index) => changeTime((row[index] ?? "").trim(), dayFirst)).filter((time) => !Number.isNaN(time));
+    for (let at = 1; at < times.length; at++) { next++; if (times[at] >= times[at - 1]) forth++; }
+  }
+  return next > 0 && forth >= next * 0.9;
 }
 
 /** Round LM-C62: whether each case has one date at most in every date column (on one of its rows, or the same on all). */
@@ -200,6 +244,7 @@ function oneDateEach(names: readonly string[], rows: readonly string[][], caseCo
 const CLOCKS = 3;
 /** The next time in a row is on the next day when it is earlier than the one before it by more than this (seconds): less is a slip. */
 const MIDNIGHT = 6 * 3600;
+const DAY = 86_400_000;
 /** "Break start" says when, though "Break" says how long. */
 const CLOCK_EDGE = /(^|[^a-z])(start|begin|beginn|end|ende|stop|from|von|to|bis)([^a-z]|$)/;
 
@@ -336,7 +381,8 @@ function stepStem(name: string): string {
 export function stepNameOf(name: string): string {
   // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
   // Round LM-C83: and what was done without the word that it is a date ("Approved Date", Salesforce's "Closed Date"); "Ship Date" stays.
-  const trimmed = zoneless(name).replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
+  // Round LM-C91: "On Scene DtTm", "Arrival DateTime": no word of the step.
+  const trimmed = zoneless(name).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);
@@ -455,6 +501,8 @@ export interface MilestonePlan {
   days?: Array<string | null>;
   /** Round LM-C90: the step columns whose dates past 2100 are real ones. */
   far?: string[];
+  /** Round LM-C91: the step columns that hold days without a time. */
+  dayOnly?: string[];
   /** And where the case is an id and its day, the day's column and the new column of the two. */
   caseDay?: string;
   caseName?: string;
@@ -493,6 +541,7 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
   const texts = noted ? { textName: freeName([...names.filter((name) => !ordered.includes(name)), stepName, timeName], ["Entry text", "Step text"]) } : {};
   return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts, ...texts,
     ...(ordered.some((step) => dayOfStep(columns, step)) ? { days: ordered.map((step) => dayOfStep(columns, step)) } : {}),
+    ...(columns.dates.some((date) => date.days && ordered.includes(date.name)) ? { dayOnly: ordered.filter((step) => columns.dates.some((date) => date.days && date.name === step)) } : {}),
     ...(columns.dates.some((date) => date.far && ordered.includes(date.name)) ? { far: ordered.filter((step) => columns.dates.some((date) => date.far && date.name === step)) } : {}),
     ...(columns.caseDay && caseColumn === columns.caseColumn ? { caseDay: columns.caseDay, caseName: freeName([...names, stepName, timeName], ["Case", "Case ID"]) } : {}) };
 }
@@ -525,7 +574,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const startOrders = new Set((plan.pairs ?? []).map((pair) => plan.steps.indexOf(pair.start)));
   const dayAt = plan.days?.map((name) => name === null ? -1 : header.indexOf(name)), caseDayAt = plan.caseDay ? header.indexOf(plan.caseDay) : -1;
   const lines = [[...kept.map((index) => header[index]), ...(plan.caseName ? [plan.caseName] : []), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
-  const named = plan.names ?? plan.steps;
+  const named = plan.names ?? plan.steps, dayOnly = new Set(plan.dayOnly?.map((name) => plan.steps.indexOf(name)));
   const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
   const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? text; };
   for (let index = 1; index < records.length; index += 1) {
@@ -572,13 +621,25 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
         : { order, text: laterTime(note.date, note.seconds, plan.dayFirst), note, start: note.date }) : [{ order, text }];
     });
     const times = filled.map((item) => changeTime(item.text, plan.dayFirst));
+    // Round LM-C91: a day without a time, on a day that has steps with one, stands at the step before it that day, else at the
+    // first of them: at midnight it gave every wait after it hours that nobody waited.
+    const written = filled.map((item) => item.text);
+    if (dayOnly.size && times.every(Number.isFinite)) {
+      const day = times.map((time) => Math.floor(time / DAY)), timed = filled.flatMap((item, at) => dayOnly.has(item.order) || item.start ? [] : [at]);
+      filled.forEach((item, at) => {
+        if (!dayOnly.has(item.order) || item.start || item.note) return;
+        const same = timed.filter((other) => day[other] === day[at]), before = same.filter((other) => filled[other].order < item.order);
+        const to = before.length ? before.reduce((a, b) => times[b] > times[a] ? b : a) : same.length ? same.reduce((a, b) => times[b] < times[a] ? b : a) : -1;
+        if (to >= 0) { item.text = written[to]; times[at] = times[to]; }
+      });
+    }
     const ordered = times.every(Number.isFinite)
-      ? filled.map((item, at) => ({ ...item, time: times[at] }))
+      ? filled.map((item, at) => ({ ...item, time: times[at], as: written[at] }))
         // Round LM-C62: at the same time, a step that ended then goes before a moment (HubSpot's close date is the end of its last stage).
         .sort((a, b) => a.time - b.time || Number(b.start !== undefined) - Number(a.start !== undefined) || a.order - b.order)
-      : filled;
+      : filled.map((item) => ({ ...item, as: item.text }));
     for (const item of ordered) {
-      const key = `${id}\u0000${item.order}\u0000${item.text}${item.start ? `\u0000${item.start}` : ""}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;
+      const key = `${id}\u0000${item.order}\u0000${item.as}${item.start ? `\u0000${item.start}` : ""}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
       // Round LM-C60: who did the step, from its own column ("opened_by"); a step without one, the resource picked.
@@ -611,7 +672,8 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const fillerText = columns.fillers ? " A date that stands for none yet (such as 1900-01-01 or 9999-12-31) makes no step." : "";
   const days = [...new Set(steps.flatMap((step) => dateOf(step)?.day ?? []))];
   const dayText = days.length ? ` The times of day are read on the day in ${quoted(days)}, past midnight on the next one.` : "";
-  const notesText = pairText + fillerText + dayText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
+  const dayOnly = steps.filter((step) => dateOf(step)?.days), placed = dayOnly.length > 0 && dayOnly.length < steps.length ? ` ${quoted(dayOnly)} ${dayOnly.length === 1 ? "holds a day" : "hold days"} without a time: on a day with other steps ${dayOnly.length === 1 ? "it stands" : "they stand"} beside them.` : "";
+  const notesText = pairText + fillerText + dayText + placed + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");
   const left = columns.dates.filter((date) => !steps.includes(date.name));
@@ -621,8 +683,8 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const entries = left.filter((date) => date.why === "notes").map((date) => date.name);
   const elsewhere = left.filter((date) => date.why === "other").map((date) => date.name);
   const birth = left.filter((date) => date.why === "birth").map((date) => date.name);
-  const same = left.filter((date) => date.why === "same" && steps.includes(date.as!)).map((date) => `“${date.name}” (the moment of “${stepNames(steps)[steps.indexOf(date.as!)]}”)`);
-  const other = left.filter((date) => (!date.why || date.why === "same" && !steps.includes(date.as!)) && !date.notes).map((date) => date.name);
+  const same = left.filter((date) => (date.why === "same" || date.why === "day") && steps.includes(date.as!)).map((date) => `“${date.name}” (the ${date.why === "day" ? "day" : "moment"} of “${stepNames(steps)[steps.indexOf(date.as!)]}”)`);
+  const other = left.filter((date) => (!date.why || (date.why === "same" || date.why === "day") && !steps.includes(date.as!)) && !date.notes).map((date) => date.name);
   const kept = [
     ...(last.length ? [`${quoted(last)} (when the row last changed, no step)`] : []),
     ...(plans.length ? [`${quoted(plans)} (a plan or due date)`] : []),
@@ -633,7 +695,9 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
     ...(birth.length ? [`${quoted(birth)} (a birthday, no step)`] : []),
     ...(other.length ? [quoted(other)] : []),
   ];
-  if (columns.lines) return `Each case (${columns.caseColumn}) keeps its dates through its rows: each date filled in is read as a step named after its column, at that date, once a case (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
-  if (columns.caseColumn === null) return `Each date filled in is read as a step named after its column, at that date (${listed}), in time order; a step at the same date in another row of the same case is read once.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
-  return `One row per case (${columns.caseColumn}${columns.caseDay ? ` and ${columns.caseDay}${columns.again ? ", a second row of the same day a case of its own" : ""}` : ""}): each ${days.length ? "time" : "date"} filled in is read as a step named after its column, at that ${days.length ? "time" : "date"} (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
+  // Round LM-C91: a table read this way on its own says why.
+  const why = columns.likely ? "Each row has several dates, one after the other, and no column names a step. " : "";
+  if (columns.lines) return `${why}Each case (${columns.caseColumn}) keeps its dates through its rows: each date filled in is read as a step named after its column, at that date, once a case (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
+  if (columns.caseColumn === null) return `${why}Each date filled in is read as a step named after its column, at that date (${listed}), in time order; a step at the same date in another row of the same case is read once.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
+  return `${why}One row per case (${columns.caseColumn}${columns.caseDay ? ` and ${columns.caseDay}${columns.again ? ", a second row of the same day a case of its own" : ""}` : ""}): each ${days.length ? "time" : "date"} filled in is read as a step named after its column, at that ${days.length ? "time" : "date"} (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
 }

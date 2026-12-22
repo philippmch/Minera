@@ -4,7 +4,7 @@
 // under row behind one header, XES logs trace by trace. A row that two files
 // both hold (exports whose periods overlap) is kept once, and an XES case that
 // runs across files becomes one case.
-import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, csvDataRows } from "./app-logic";
+import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, csvDataRows, suggestCsvColumns } from "./app-logic";
 import { completeRecordsEnd } from "./csv-date-time";
 import { withNumberedColumns } from "./csv-headerless";
 import { withoutPreamble } from "./csv-preamble";
@@ -295,8 +295,14 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   // open failed ("events.csv could not be added to orders.csv").
   const named = (group: number[]) => [...groups.values()].some(other => other !== group && caseColumns.get(other) &&
     heads[group[0]].names.some(name => namesTheKey(caseColumns.get(other)!, name, given[group[0]].name))) ? 1 : 0;
-  const rank = new Map([...groups.values()].map(group => [group, [repeats(group), refers(group), -named(group)]]));
-  const ranked = [...groups.values()].sort((a, b) => rank.get(b)![0] - rank.get(a)![0] || rank.get(b)![1] - rank.get(a)![1] || rank.get(b)![2] - rank.get(a)![2] || total(opened, b) - total(opened, a));
+  // Round LM-C91: a table with neither times nor steps (the customers beside an order list, whose postal codes repeat like
+  // a case) holds no events, whatever else is said of it.
+  const eventful = (group: number[]) => {
+    const {names, rows} = samples.get(group)!;
+    return suggestCsvColumns(names).activityColumn || guessCsvRoles(names, rows.slice(0, 200)).timestampColumn ? 1 : 0;
+  };
+  const rank = new Map([...groups.values()].map(group => [group, [eventful(group), repeats(group), refers(group), -named(group)]]));
+  const ranked = [...groups.values()].sort((a, b) => rank.get(b)!.map((value, at) => value - rank.get(a)![at]).find(Boolean) || total(opened, b) - total(opened, a));
   const read = new Map<number, ParsedTable | string>();
   // Round LM-C74: without an event log among them, tables that each hold a step (orders, deliveries, invoices).
   const stepped = async (): Promise<File | null> => {

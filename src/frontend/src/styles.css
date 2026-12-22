@@ -2967,6 +2967,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 /* Round LM-C90: more than one note on how a file was read folds into a line. */
 .reading-notes-toggle { margin: 4px 0 6px; padding: 2px 0; border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 13px; cursor: pointer; }
 .reading-notes-toggle:hover { color: var(--ink); text-decoration: underline; }
+/* Round LM-C91: the first lines of a long note. */
+.long-note { flex: 1 1 320px; min-width: 0; }
+.long-note p { margin: 0; }
+.long-note-short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.long-note .reading-notes-toggle { margin: 4px 0 0; text-decoration: underline; }
 .reading-notes-folded .lifecycle-steps-notice { margin: 6px 0; padding: 7px 12px; font-size: 13px; }
 /* Round LM-C84: how a file's text was read, with a menu to read it another way. */
 .csv-column-picker .text-encoding-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; }

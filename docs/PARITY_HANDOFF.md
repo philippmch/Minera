@@ -17787,6 +17787,39 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C91, the import/filter/statistics/export line after LM-C90: tables built like 18 well-known public
+logs (Olist's shop archive, ServiceNow incidents, a shop's clicks, San Francisco's fire calls, bupaR's
+patients, BPI 2019, Production, a call centre…), opened the way a newcomer would. The files were generated
+with the column names and shapes of the originals, whose hosts the container cannot reach. Frontend only.
+
+- **Tables with several rows a case** (`case-lines.ts`, `lookup-join.ts`): an order's articles were left out
+  of an archive, or refused beside an event log, for having no row per id. They are gathered into one row a
+  case: amounts added up ("price (total)"), other values listed once, line numbers left out, and how many
+  lines there were. What they bring leads on to further tables (the seller of an article). Beside a quantity
+  a price is that of one piece, and is listed instead of added up.
+- **Starts and ends read together as the log opens** (`startsAndEnds`): bupaR logs and the like opened with
+  each step twice and a loop to itself, until a click. "Show every event" goes back, and stays so after a
+  reload and from a saved analysis. A log with any other lifecycle state (a "suspend" far down) opens as it is.
+- **Rows with several dates and no step** (`datesAlongRows`): fire calls opened with the outcome as the step.
+  Where at least four dates run upwards along the rows, each date is a step; the picker says why.
+- **Days beside times**: a date without a time stood at midnight, so every wait after it had hours nobody
+  waited (fire calls: a median of 13.1 hours where it is 49 minutes). It stands beside the timed steps of its
+  day now, also in logs put together from several tables; a day that only repeats the first timed step's
+  ("Call Date") is a column, no step.
+- **Long notes** (`LongNote.tsx`) on joined tables, workbooks and JSON show two lines and "Show all of it".
+- **Guesses**: a visitor's session is the case, not the product looked at; a "limit" date is a plan; a table
+  without times or steps never holds the events; a latitude has no thousands; in Cases by attribute, columns
+  with one value for all cases come after those that tell cases apart.
+
+Tests: `usability-lmc91.test.ts`. The guesses of 301 sample tables were compared before and after: two changed,
+both on purpose. Against pandas: the totals and line counts of 9,000 orders, the orders paid by boleto after a
+filter, the fire calls' events and median, and the steps of the patients. 378,000 rows of starts and ends open
+in about 7 s. No C++ change, so no native tests and no fixture replay.
+
+LM-C92 ideas: gathered lines cannot be opened as steps or cases of their own from the notice; lifecycles with
+more states (assign, suspend, resume) still open event by event; from LM-C90: how long a snapshot's last state
+lasted, JSON cells at 12 s for 500,000 rows, a table of runs alone taking its branches as cases, views in SQL dumps.
+
 Round LM-C90, the import/filter/statistics/export line after LM-C89: tables whose steps run across the page,
 lists that repeat each case every day, exports of 14 tools no round had tried (Pipedrive, MIMIC, Blue Prism,
 Step Functions, Argo, Gerrit, Asana, Redmine, Mixpanel, Matomo, Coupa, DocuSign, Datadog), and the pile of

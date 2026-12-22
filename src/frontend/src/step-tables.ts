@@ -30,7 +30,7 @@ const LINKED = 0.5;
 /** A table that names people, places or goods: its dates (a customer since 2019) are no steps of an order. */
 const MASTER = /^(customer|client|kunde|debitor|kreditor|supplier|vendor|lieferant|product|material|article|artikel|sku|user|employee|mitarbeiter|staff|person|people|contact|department|abteilung|team|plant|werk|location|store|warehouse|lager|country|region|city|category|calendar|currency|price|address|partner|company)$/;
 /** Words of a file's name that do not say what its rows are. */
-const FILE_WORD = /^(export|exports|extract|table|tables|tabelle|data|daten|list|liste|report|full|final|new|copy|raw|dump|dbo|public|tbl|dim|fact|csv|json|api|response|result|results|\d+)$/;
+const FILE_WORD = /^(export|exports|extract|dataset|table|tables|tabelle|data|daten|list|liste|report|full|final|new|copy|raw|dump|dbo|public|tbl|dim|fact|csv|json|api|response|result|results|\d+)$/;
 /** Dates of a row being written down: the step is the table's ("Invoice created"). */
 const WRITTEN: Readonly<Record<string, string>> = {
   created: "created", creation: "created", create: "created", entered: "entered", entry: "entered", recorded: "recorded", registered: "registered", registration: "registered",
@@ -526,6 +526,8 @@ function* stepTablesSlices(tables: readonly ParsedTable[]): Slices<StepTablesLog
       if (!event.day) continue;
       let after = -1;
       for (const other of list) if (!other.day && other.rank < event.rank && Math.floor(other.time / DAY) === Math.floor(event.time / DAY) && other.time > after) after = other.time;
+      // Round LM-C91: the first of its day stands at the next one that day, not at midnight, hours before it.
+      if (after < 0) for (const other of list) if (!other.day && Math.floor(other.time / DAY) === Math.floor(event.time / DAY) && (after < 0 || other.time < after)) after = other.time;
       if (after >= 0) { event.time = after; info.dayPlaced++; }
     }
     list.sort((a, b) => a.time - b.time || a.rank - b.rank || a.row - b.row);
@@ -603,6 +605,6 @@ export function stepTablesText(info: StepTablesInfo): string {
   return `This log was put together from ${info.tables.length} tables, every date in them a step of its “${info.caseColumn}”${info.caseAs ? ` (the column “${info.caseAs}”)` : ""}: ${parts.join("; ")}.`
     + (unlinked.length ? ` Left out, for naming no known “${info.caseColumn}”: ${listed(unlinked)}.` : "")
     + (info.unread ? ` ${count(info.unread)} date${info.unread === 1 ? "" : "s"} could not be read and made no step.` : "")
-    + (info.dayPlaced ? ` ${count(info.dayPlaced)} date${info.dayPlaced === 1 ? "" : "s"} without a time of day stand${info.dayPlaced === 1 ? "s" : ""} right after the steps before ${info.dayPlaced === 1 ? "it" : "them"} that day.` : "")
+    + (info.dayPlaced ? ` ${count(info.dayPlaced)} date${info.dayPlaced === 1 ? "" : "s"} without a time of day stand${info.dayPlaced === 1 ? "s" : ""} beside the other steps of that day.` : "")
     + (info.skipped.length ? ` Not used: ${info.skipped.map((table) => `${table.name} (${table.reason})`).join(", ")}.` : "");
 }

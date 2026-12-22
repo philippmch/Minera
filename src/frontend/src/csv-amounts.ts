@@ -64,8 +64,8 @@ function plainDigits(digits: string, decimal: "comma" | "point"): string | null 
   return `${whole.replace(/\D/g, "") || "0"}${fraction ? `.${fraction}` : ""}`;
 }
 
-interface ColumnMarks { filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number }
-const newMarks = (): ColumnMarks => ({ filled: 0, bad: false, comma: 0, point: 0, either: 0, dressed: 0, grouped: 0, units: new Set(), bare: 0, long: 0 });
+interface ColumnMarks { filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number; /** "1,234", but not "40.857". */ threes: number }
+const newMarks = (): ColumnMarks => ({ filled: 0, bad: false, comma: 0, point: 0, either: 0, dressed: 0, grouped: 0, units: new Set(), bare: 0, long: 0, threes: 0 });
 
 function see(marks: ColumnMarks, cell: string): void {
   if (marks.bad) return;
@@ -81,7 +81,7 @@ function see(marks: ColumnMarks, cell: string): void {
   const mark = markOf(parts.digits);
   // "03.03.2025", "10.0.0.1": marks that part neither thousands nor a fraction.
   if (mark !== "none" && plainDigits(parts.digits, mark === "either" ? "point" : mark) === null) { marks.bad = true; return; }
-  if (mark === "comma") marks.comma++; else if (mark === "point") marks.point++; else if (mark === "either") marks.either++;
+  if (mark === "comma") marks.comma++; else if (mark === "point") marks.point++; else if (mark === "either") { marks.either++; if (parts.digits.includes(",")) marks.threes++; }
   if (/['.,].*[.,]|'/.test(parts.digits)) marks.grouped++;
   if (mark === "none" && parts.digits.length > 3) marks.long++;
 }
@@ -114,7 +114,8 @@ function decided(names: readonly string[], marks: ReadonlyMap<number, ColumnMark
     if (unit && item.bare && !isCurrency(unit)) continue;
     const decimal = item.comma ? "comma" as const : item.point ? "point" as const : usual;
     // "1,234" and "999" of a file with decimal points; thousands written both with and without a comma are something else.
-    const thousands = decimal === "point" && delimiter === "," && item.either > 0 && !item.long;
+    // Round LM-C91: "40.857" has no thousands: the note named a column of latitudes, though nothing was changed in it.
+    const thousands = decimal === "point" && delimiter === "," && item.threes > 0 && !item.long;
     // Plain numbers, and decimal commas in a file not separated by commas, are read by the importer itself.
     const importer = delimiter !== "," && decimal === "comma";
     if (!item.dressed && !(item.grouped && !importer) && !thousands) continue;

@@ -13,6 +13,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { guessCsvRoles } from "./csv-column-guess";
 import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
+import { gatheredLines, holdsLines } from "./case-lines";
 
 /**
  * Files gathered from a folder or archive (not picked one by one): the
@@ -49,6 +50,8 @@ export interface ParsedTable {
    * (`rows` is empty then).
    */
   records?: { texts: string[]; delimiter: string; keys: KeyColumn[] };
+  /** Round LM-C91: the rows it had before those of one case were gathered into one (case-lines.ts). */
+  lines?: number;
 }
 
 /** A column with one row per id: its index and the row of each id. */
@@ -234,7 +237,7 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
       pending = pending.filter((other) => other !== table);
     }
   }
-  for (let progress = true; progress && pending.length;) {
+  const settle = () => { for (let progress = true; progress && pending.length;) {
     progress = false;
     for (const table of [...pending]) {
       let best: { column: number; key: number; score: [number, number, number] } | null = null;
@@ -293,7 +296,21 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
       pending = pending.filter((other) => other !== table);
       progress = true;
     }
-  }
+  } };
+  settle();
+  // Round LM-C91: a table with several rows a case (an order's articles, its payments) adds them gathered into one; what
+  // it brings may lead to another table (the articles' seller).
+  const caseValues = new Set(columns.find((column) => column.name === caseColumn)?.values.filter(Boolean));
+  const gathered = caseColumn && caseValues.size ? pending.map((table) => {
+    if (!holdsLines(table)) return table;
+    const key = table.names.findIndex((name) => {
+      if (plain(name) !== plain(caseColumn) && !namesTheKey(name, caseColumn, eventsName)) return false;
+      const at = table.names.indexOf(name), held = new Set(table.rows.map((row) => idText(row[at])));
+      return [...caseValues].filter((id) => held.has(id)).length >= caseValues.size / 2;
+    });
+    return key < 0 ? table : gatheredLines(table, key);
+  }) : pending;
+  if (gathered.some((table, at) => table !== pending[at])) { pending = gathered; settle(); }
   for (const table of pending)
     plan.skipped.push({ name: table.name, reason: keyColumns(table).length ? `shares no ids with ${eventsName}` : "has no column with one row per id" });
   return plan;
@@ -324,6 +341,8 @@ export interface LookupInfo {
     name: string; column: string; key: string; columns: string[]; matched: number; via?: string;
     /** Round LM-C30: every column the table can add, with a cell's mean length, to choose from. */
     choices?: Array<{ name: string; chars: number; single?: string }>;
+    /** Round LM-C91: its rows, where those of one case were gathered into one. */
+    lines?: number;
   }>;
   skipped: Array<{ name: string; reason: string }>;
 }
@@ -336,6 +355,7 @@ export function lookupInfo(plan: LookupPlan, events: string, rows: number, match
       name: step.table.name,
       column: step.column,
       key: step.key,
+      ...(step.table.lines ? { lines: step.table.lines } : {}),
       columns: step.added.filter((column) => !column.hidden).map((column) => column.name),
       choices: step.added.map(({ name, chars, single }) => ({ name, chars, ...(single !== undefined ? { single } : {}) })),
       matched: matched[at] ?? 0,
@@ -534,5 +554,6 @@ export function lookupNoticeText(info: LookupInfo, unit = "events"): string {
     return `${count(missing)} of ${count(info.rows)} ${unit} ${missing === 1 ? "has" : "have"} no row in ${table.name}, so its columns are empty there.`;
   });
   const skipped = info.skipped.map((table) => `${table.name} was not added: it ${table.reason}.`);
-  return [`Added to each event the columns of ${listed.join("; of ")}.`, ...misses, ...skipped].join(" ");
+  const lines = info.added.filter((table) => table.lines).map((table) => `The rows of ${table.name} (${count(table.lines!)}) are put together for each “${table.column}”: amounts are added up, other values listed.`);
+  return [`Added to each event the columns of ${listed.join("; of ")}.`, ...lines, ...misses, ...skipped].join(" ");
 }

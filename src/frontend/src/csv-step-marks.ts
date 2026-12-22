@@ -58,6 +58,27 @@ export function lifecycleWords(names: readonly string[], rows: readonly string[]
   return paired(marked) >= PAIRED ? words : null;
 }
 
+/** Share of the sample's starts that must have their end for the two to be read together as the log opens. */
+const MOSTLY_PAIRED = 0.8;
+const PAIR_SAMPLE = 20;
+/**
+ * Round LM-C91: whether a log's rows are starts and ends only, each start with its end (bupaR's "registration_type",
+ * "lifecycle:transition"): it opened with every step counted twice, loops from each step to itself, until a click.
+ */
+export function startsAndEnds(names: readonly string[], rows: readonly string[][], columns: { id: string; step: string; lifecycle: string }): boolean {
+  const [id, step, lifecycle] = [columns.id, columns.step, columns.lifecycle].map((name) => names.indexOf(name));
+  if (id < 0 || step < 0 || lifecycle < 0) return false;
+  const marks = rows.map((row) => ({ id: row[id] ?? "", step: row[step] ?? "", mark: /^\s*(start|complete)\s*$/i.test(row[lifecycle] ?? "") ? stepMark(row[lifecycle]) : null }));
+  const starts = marks.filter(({ mark }) => mark === "start").length, ends = marks.length - starts;
+  if (starts < Math.min(PAIR_SAMPLE, marks.length * 0.3) || !marks.every(({ mark }) => mark !== null)) return false;
+  return paired(marks as { id: string; step: string; mark: StepMark }[]) * ends >= MOSTLY_PAIRED * starts;
+}
+
+const asWritten = new WeakSet<File>();
+/** The person went back to every event of this file: it opens as it is. */
+export function keepEveryEvent(file: File): File { asWritten.add(file); return file; }
+export const keepsEveryEvent = (file: File): boolean => asWritten.has(file);
+
 /** The file with the words of `column` written as "start" and "complete". */
 export async function fileWithStepMarks(file: File, delimiter: string, column: string, words: ReadonlyMap<string, StepMark>): Promise<File> {
   const written = await fileWithReadableTimes(file, delimiter, column, (value) => words.get(value.trim()) ?? null);
@@ -130,7 +151,7 @@ export interface TogetherColumns {
 }
 
 /** `back`: what going back to the file as it was is called, where that is not “Show every event”. */
-export interface ReadTogether { apart: File; text: string; back?: string; }
+export interface ReadTogether { apart: File; text: string; back?: string; /** Round LM-C91: the columns that file was opened by, where they were chosen. */ roles?: Readonly<Record<string, string>>; }
 const together = new WeakMap<File, ReadTogether>();
 /** The log a file with its steps read together came from, and what was read together in words; null for any other file. */
 export const stepsReadTogether = (file: File | null | undefined) => (file && together.get(file)) ?? null;
@@ -152,7 +173,10 @@ const START_COLUMNS = ["start_timestamp", "step start", "step start time"];
  * start of a step goes with its first end (as Timing pairs them); a start without an end stays a row, as a step
  * begun and not yet done. `apart` is the file as it was picked, to go back to.
  */
-export async function fileWithStepsTogether(file: File, delimiter: string, columns: TogetherColumns, apart: File): Promise<File> {
+export async function fileWithStepsTogether(file: File, delimiter: string, columns: TogetherColumns, apart: File): Promise<File>;
+/** `whole`: null where a row is neither a start nor an end (a "suspend" far down would be lost with the column). */
+export async function fileWithStepsTogether(file: File, delimiter: string, columns: TogetherColumns, apart: File, whole: true): Promise<File | null>;
+export async function fileWithStepsTogether(file: File, delimiter: string, columns: TogetherColumns, apart: File, whole = false): Promise<File | null> {
   const named = new Map<string, readonly [string, StepMark]>();
   for (const [step, [start, end]] of columns.steps ?? []) { named.set(start, [step, "start"]); named.set(end, [step, "complete"]); }
   type Ends = { times: string[]; rows: number[] };
@@ -163,8 +187,9 @@ export async function fileWithStepsTogether(file: File, delimiter: string, colum
     return columns.steps ? named.get(step) ?? [step, null] : [step, stepMark(values[where.lifecycle] ?? "")];
   };
   const sample: string[] = [];
-  let row = 0;
+  let row = 0, other = false;
   await forEachPieceOf(file, (text) => {
+    if (other) return;
     const [header, ...records] = csvRecords(text, false, Number.POSITIVE_INFINITY), where = at(csvHeaderNames(header, delimiter));
     for (const record of records) {
       const values = csvHeaderNames(record, delimiter), [step, mark] = read(values, where), time = (values[where.time] ?? "").trim();
@@ -175,9 +200,11 @@ export async function fileWithStepsTogether(file: File, delimiter: string, colum
         ends[mark].times.push(time); ends[mark].rows.push(row);
         if (sample.length < 1000) sample.push(time);
       }
+      else if (whole && record.trim()) other = true;
       row++;
     }
   });
+  if (other) return null;
   // In the order of time, whatever order the file is in; of one time, the row written first.
   const dayFirst = dayFirstColumn(sample), startOf = new Map<number, string>(), paired = new Set<number>();
   const inOrder = ({ times, rows }: Ends) => times.map((text, index) => ({ text, row: rows[index], time: parseStartTime(text, dayFirst) })).sort((a, b) => a.time - b.time || a.row - b.row);

@@ -58,7 +58,7 @@ describe("round LM-C74: a table for each step", () => {
       "shipments.csv": [["shipment_id", "order_id", "shipped_on"], ...upTo(40).map((n) => [`${n}`, `A${n}`, day(n === 5 ? n : n + 2)])],
     });
     expect(rows.filter((row) => row[0] === "A5").map((row) => row.slice(1, 3))).toEqual([["Order", "2025-01-06 09:15:00"], ["Shipment", "2025-01-06 09:15:00"]]);
-    expect(combinedNotice(log)).toContain("1 date without a time of day stands right after the steps before it that day.");
+    expect(combinedNotice(log)).toContain("1 date without a time of day stands beside the other steps of that day.");
   });
 
   it("finds the cases where the order names its invoice, and in German", async () => {

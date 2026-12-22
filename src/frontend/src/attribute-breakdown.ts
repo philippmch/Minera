@@ -481,7 +481,8 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
     && restatesDuration(traces, (trace) => valueInCase(trace, entry))) entry.restates = "duration";
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
-  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
+  // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
+  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || (entry.distinct === 1 && entry.values[0].cases >= traces.length) ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 

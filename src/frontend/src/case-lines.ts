@@ -1,0 +1,67 @@
+// Round LM-C91: a table with several rows a case and no step in them.
+//
+// An order's articles, its payments in instalments, a claim's positions: such a table has no row per id, so it was
+// refused beside an event log ("order_items.csv has no column with one row per id") or left out of a shop's archive,
+// and what was sold, by whom and for how much never reached the log. Its rows are gathered into one per case here:
+// amounts added up, other values listed once each ("chairs, lamps", which Cases by attribute reads one by one), the
+// numbers of the lines left out, and how many lines there were.
+import { suggestCsvColumns } from "./app-logic";
+import { tableDates } from "./csv-milestones";
+import type { ParsedTable } from "./lookup-join";
+
+/** Amounts that add up over a case's lines; what one piece costs, a rate or a rating does not. */
+const ADDS_UP = /(^|[^a-z])(amount|price|cost|costs|value|total|sum|subtotal|quantity|qty|freight|shipping|fee|fees|tax|vat|discount|net|gross|betrag|preis|kosten|summe|menge|wert|netto|brutto|montant|prix|importe|precio|cantidad|bedrag|aantal)([^a-z]|$)/;
+const EACH = /unit|each|einzel|(^|[^a-z])(per|pro|je|rate|satz|percent|prozent|pct|code|id|type|typ)([^a-z]|$)|%/;
+/** Beside how many of it there are, a price is that of one piece, unless it says it is the line's. */
+const HOW_MANY = /(^|[^a-z])(quantity|qty|menge|anzahl|quantite|cantidad|aantal|pieces|units)([^a-z]|$)/;
+const PRICE = /(^|[^a-z])(price|cost|preis|prix|precio)([^a-z]|$)/, OF_LINE = /(^|[^a-z])(total|line|sum|subtotal|gesamt|extended|net|gross)([^a-z]|$)/;
+const NUMBER = /^-?\d+(\.\d+)?$/;
+/** Values of one case listed at most. */
+const MOST_LISTED = 20;
+
+const words = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
+
+/** "olist_order_items_dataset.csv": "olist order items". */
+const said = (name: string) => name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?$/i, "").replace(/^.*[/.]/, "").replace(/[\s_-]+(dataset|data|table|export)$/i, "").replace(/[\s_-]+/g, " ").trim();
+
+/** Whether a table holds lines of cases: nothing in it says what happened, nor when. */
+export const holdsLines = (table: ParsedTable): boolean => !table.records && table.rows.length > 0 && suggestCsvColumns(table.names).activityColumn === undefined
+  && !tableDates(table.names, table.rows.slice(0, 1000)).dates.some((date) => date.step);
+
+/** The table with one row for each value of its column `key`. */
+export function gatheredLines(table: ParsedTable, key: number): ParsedTable {
+  const byId = new Map<string, string[][]>();
+  for (const row of table.rows) { const id = (row[key] ?? "").trim(); if (!id) continue; const rows = byId.get(id); if (rows) rows.push(row); else byId.set(id, [row]); }
+  const groups = [...byId], valuesOf = (rows: readonly string[][], index: number) => rows.map((row) => (row[index] ?? "").trim()).filter(Boolean);
+  const many = table.names.some((name) => HOW_MANY.test(words(name)));
+  const adds = (name: string) => ADDS_UP.test(name) && !EACH.test(name) && !(many && PRICE.test(name) && !OF_LINE.test(name));
+  const kinds = table.names.map((name, index): "key" | "sum" | "list" | "none" => {
+    if (index === key) return "key";
+    // The line's own id.
+    if (/^(id|key|uuid|guid|row_?(id|no))$/i.test(name.trim())) return "none";
+    let numbers = true, counted = true, several = false;
+    for (const [, rows] of groups) {
+      const values = valuesOf(rows, index);
+      if (numbers && !values.every((value) => NUMBER.test(value))) numbers = false;
+      if (values.length > 1) several = true;
+      if (counted && values.map(Number).sort((a, b) => a - b).some((value, at) => value !== at + 1 && value !== (at + 1) * 10)) counted = false;
+      if (!numbers && !counted) break;
+    }
+    if (!numbers) return "list";
+    // 1, 2, 3 (or 10, 20, 30) in every case: the line's number.
+    if (counted && several) return "none";
+    return adds(words(name)) ? "sum" : "list";
+  });
+  const counts = `${said(table.name) || "lines"} (count)`;
+  const rows = groups.map(([id, own]) => [...table.names.flatMap((_, index) => {
+    const kind = kinds[index];
+    if (kind === "none") return [];
+    if (kind === "key") return [id];
+    const values = valuesOf(own, index);
+    if (kind === "sum") return [values.length ? String(Number(values.reduce((sum, value) => sum + Number(value), 0).toFixed(6))) : ""];
+    const once = [...new Set(values)];
+    return [once.length > MOST_LISTED ? `${once.slice(0, MOST_LISTED).join(", ")} …` : once.join(", ")];
+  }), String(own.length)]);
+  const names = [...table.names.flatMap((name, index) => kinds[index] === "none" ? [] : [kinds[index] === "sum" ? `${name} (total)` : name]), counts];
+  return { name: table.name, names, rows, lines: table.rows.length };
+}
