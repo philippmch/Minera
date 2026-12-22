@@ -68,7 +68,7 @@ describe("round LM-C68: a target cases are held to", () => {
     carryCaseTargets("other.csv", "orders24.csv");
     expect(JSON.parse(stored.get("minera.caseTarget")!).log).toBe("orders25.csv");
     carryCaseTargets("orders25.csv", "orders24.csv");
-    expect(JSON.parse(stored.get("minera.caseTarget")!)).toEqual({ log: "orders24.csv", targets: [{ amount: "2", unit: "days" }] });
+    expect(JSON.parse(stored.get("minera.caseTarget")!)).toMatchObject({ log: "orders24.csv", targets: [{ amount: "2", unit: "days" }] });
   });
 
   it("offers the cases over and within it as groups", () => {

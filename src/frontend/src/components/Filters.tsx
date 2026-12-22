@@ -10,7 +10,7 @@ import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filt
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { cleanRenames, lookalikeValueChoices, mergeLookalikeValues, renamedSteps, renameShownStep, valuesAfterRenames } from "../step-names";
+import { cleanRenames, lookalikeValueChoices, mergeLookalikeValues, renamedSteps, valuesAfterRenames } from "../step-names";
 import { ConditionFilterList, HandoverFilterList, LookalikeStepsNote, StepRenameFields, ValueRenameList } from "./StepRenameFields";
 import { Advanced } from "./ui";
 import {
@@ -2233,16 +2233,12 @@ export function Filters({
     if (!mapFilterRequest || mapFilterRequest.serial === lastMapRequest.current) return;
     lastMapRequest.current = mapFilterRequest.serial;
     const request = mapFilterRequest.request;
-    // Round LM-C25: cases by id go straight to the filters (App), not through this form.
-    if (request.kind === "cases") return;
+    // Round LM-C25: cases by id go straight to the filters (App), not through this form; so do renames (LM-C73).
+    if (request.kind === "cases" || request.kind === "rename") return;
     // The hours of a working day of the shared schedule (whatever unit the form shows now).
     const schedule = workingFilterSchedule(workingSetting.text);
     const workingDayHours = "error" in schedule ? 8 : schedule.dayHours;
-    if (request.kind === "rename") {
-      // Round LM-C43: every old name behind the step takes the new one; a step dropped or picked under the old name follows it.
-      setRenames(renameShownStep(renames, baseActivities, request.name, request.to));
-      if (removed.has(request.name)) setRemoved(new Set([...removed].map((name) => name === request.name ? request.to.trim() : name)));
-    } else if (request.kind === "activity") {
+    if (request.kind === "activity") {
       setActivityMode(request.keep ? "keep_cases" : "remove_cases");
       setRemoved(new Set([request.name]));
     } else if (request.kind === "start") {
@@ -2604,7 +2600,7 @@ export function Filters({
             <span className="filters-summary-count">{shownCasesText(summary.shown, summary.total)}</span>
             {summary.parts && onPut ? summary.parts.length > 0 && <ul className="filters-parts" aria-label="Filters applied">
               {summary.parts.map((part, at) => <li key={at}><span>{part.text}</span>
-                <button type="button" disabled={mining} aria-label={`Take off: ${part.text}`} title="Take this filter off, the others stay" onClick={() => onPut(part.without)}>×</button></li>)}
+                <button type="button" disabled={mining} aria-label={`Take off: ${part.text}`} title={part.also ? `Take this off. With it goes what is set on the new name: ${part.also}` : "Take this filter off, the others stay"} onClick={() => onPut(part.without)}>×</button></li>)}
             </ul> : summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.join(" · ")}</span>}
             {onCompare && summary.shown < summary.total && <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={onCompare}
               title="These cases beside those the filters leave out: how long they take, where the difference comes from, what each does">Compare with the rest</button>}

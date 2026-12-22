@@ -35,6 +35,9 @@ export function setWorkingHours(next: WorkingSetting): void {
   for (const listener of listeners) listener();
 }
 
+/** The remembered setting, outside a component. */
+export const workingHours = (): WorkingSetting => snapshot();
+
 /** Forgets the setting read so far (tests start each case from storage). */
 export function resetWorkingHours(): void { current = null; }
 

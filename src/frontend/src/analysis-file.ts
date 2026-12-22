@@ -1,0 +1,95 @@
+// Round LM-C73: an analysis as one file. What was set up on a log (its columns, filters, renames, targets, working
+// hours, what is compared, the report's title and notes, the view shown) lived in the browser that set it up: a
+// colleague got the log and a list of things to click. "Save analysis" writes the log and all of it into one .zip,
+// and opening that file anywhere shows the log as it was left. The log inside is the file as it was opened, so any
+// zip tool gets it out again.
+import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
+import { LOGS, type CompareChoice } from "./case-groups";
+import { readTargets, type TargetSetting } from "./case-target";
+import { restorableRoute, storableOptions, type LastLog } from "./last-log";
+import type { ReportWords } from "./report-words";
+import { zipBlob } from "./sheet-export";
+import type { WorkingSetting } from "./working-hours";
+import { archiveEntries, extractEntry } from "./zip-archive";
+
+/** The file in the archive that says how the log was set up. */
+export const ANALYSIS_ENTRY = "minera-analysis.json";
+const VERSION = 1;
+/** Far more than a setup takes; a list of case ids is the longest thing in one. */
+const LARGEST_SETUP = 32 << 20;
+
+export interface AnalysisSetup {
+  xesActivityAttribute?: string;
+  xesOptions?: CsvOptions;
+  miningOptions?: MineOptions;
+  filters: (FilterOptions & MinerOptions) | null;
+  route: string | null;
+  /** The log's name in the app, which targets and the report's words are kept by. */
+  dataset: string;
+  targets: readonly TargetSetting[];
+  workingHours: WorkingSetting | null;
+  compare: CompareChoice | null;
+  report: ReportWords | null;
+}
+
+export interface Analysis extends AnalysisSetup { file: File; }
+
+/** "orders - analysis.zip". */
+export const analysisFileName = (base: string): string => `${base} - analysis.zip`;
+
+export async function analysisBlob(analysis: Analysis, now = new Date()): Promise<Blob> {
+  const { file, xesOptions, miningOptions, filters, compare, ...rest } = analysis;
+  const setup = {
+    minera: "analysis", version: VERSION, saved: now.toISOString(), log: file.name, ...rest,
+    xesOptions: storableOptions(xesOptions), miningOptions: storableOptions(miningOptions), filters: storableOptions(filters ?? undefined) ?? null,
+    // Another log beside this one is not in the file.
+    compare: compare?.by === LOGS ? null : compare,
+  };
+  // A log beside a setup of the same name would be one entry over the other.
+  const name = file.name === ANALYSIS_ENTRY ? `log-${file.name}` : file.name;
+  return zipBlob([{ name: ANALYSIS_ENTRY, data: [JSON.stringify({ ...setup, log: name }, null, 1)] }, { name, data: [new Uint8Array(await file.arrayBuffer())] }]);
+}
+
+type Plain = Record<string, unknown>;
+const isPlain = (value: unknown): value is Plain => typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown): string | undefined => typeof value === "string" ? value : undefined;
+
+function readCompare(value: unknown): CompareChoice | null {
+  if (!isPlain(value) || typeof value.by !== "string" || value.by === LOGS || typeof value.b !== "string") return null;
+  return { by: value.by as CompareChoice["by"], a: text(value.a) ?? null, b: value.b, since: text(value.since) ?? null };
+}
+
+/** The setup a file's text holds; an error in words when it is none, or a newer version's. */
+export function readAnalysisSetup(json: string): (AnalysisSetup & { log: string }) | { error: string } {
+  let value: unknown;
+  try { value = JSON.parse(json); } catch { value = null; }
+  if (!isPlain(value) || value.minera !== "analysis" || typeof value.log !== "string") return { error: "its setup cannot be read. Extract the log from it and open that file." };
+  if (typeof value.version !== "number" || value.version > VERSION) return { error: "it was saved by a newer version of Minera. Update Minera, or extract the log from it and open that file." };
+  const options = <T>(entry: unknown) => isPlain(entry) && Object.keys(entry).length ? entry as T : undefined;
+  const hours = isPlain(value.workingHours) && typeof value.workingHours.text === "string" ? { on: value.workingHours.on === true, text: value.workingHours.text } : null;
+  const words = isPlain(value.report) ? { title: text(value.report.title) ?? null, notes: text(value.report.notes) ?? "" } : null;
+  return {
+    log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
+    xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
+    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), workingHours: hours, compare: readCompare(value.compare), report: words,
+  };
+}
+
+/** The analysis in an archive, or null when it is an ordinary one. */
+export async function readAnalysisFile(archive: File, signal?: AbortSignal): Promise<Analysis | null> {
+  const entries = await archiveEntries(archive), setupEntry = entries.find((entry) => entry.path === ANALYSIS_ENTRY);
+  if (!setupEntry) return null;
+  if (setupEntry.size > LARGEST_SETUP) throw new Error("its setup cannot be read. Extract the log from it and open that file.");
+  const setup = readAnalysisSetup(await (await extractEntry(archive, setupEntry, signal)).text());
+  if ("error" in setup) throw new Error(setup.error);
+  const { log, ...rest } = setup, entry = entries.find((item) => item.path === log);
+  if (!entry) throw new Error(`the log “${log}” is not in it any more.`);
+  return { ...rest, file: await extractEntry(archive, entry, signal) };
+}
+
+/** The analysis as a log opened before, `id` naming the copy the browser keeps. */
+export const analysisLog = (analysis: Analysis, id: string, now = Date.now()): LastLog => ({
+  id, file: analysis.file, savedAt: now, filters: analysis.filters, route: analysis.route,
+  ...(analysis.xesActivityAttribute !== undefined ? { xesActivityAttribute: analysis.xesActivityAttribute } : {}),
+  ...(analysis.xesOptions ? { xesOptions: analysis.xesOptions } : {}), ...(analysis.miningOptions ? { miningOptions: analysis.miningOptions } : {}),
+});

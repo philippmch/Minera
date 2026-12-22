@@ -61,13 +61,14 @@ import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { Advanced, PageHeader } from "./components/ui";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
 import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash } from "./routing";
-import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, saveLastLog, saveLastLogState, savedAgo, tabLogId, type LastLog } from "./last-log";
+import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, saveLastLog, saveLastLogState, savedAgo, tabLogId, UNKEPT_LOG, type LastLog } from "./last-log";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
 import { useMapWorking } from "./components/MapWorkingHours";
 import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-drop";
 import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
+import { filtersWithRenames, formFiltersFollowing } from "./rename-carry";
 import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory } from "./filter-parts";
 import { withNumberedColumns } from "./csv-headerless";
 import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-log";
@@ -81,9 +82,13 @@ import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
-import { carryCaseTargets } from "./case-target";
-import { setCompareChoice } from "./compare-choice";
-import { EVERY, LOGS, NO_CHOICE, OTHERS } from "./case-groups";
+import { carryCaseTargets, caseTargetsOf, setCaseTargets } from "./case-target";
+import { downloadBlob } from "./download";
+import { compareChoice, setCompareChoice } from "./compare-choice";
+import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
+import { keepReportWords, reportWords } from "./report-words";
+import { setWorkingHours, workingHours } from "./working-hours";
+import { EVERY, LOGS, NO_CHOICE, OTHERS, type CompareChoice } from "./case-groups";
 import { reportMapNote } from "./report";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -284,7 +289,7 @@ export default function App() {
     setVariantRequest((current) => ({serial: (current?.serial ?? 0) + 1, activities, keep}));
   // "Keep cases with it" and the like in the details of a clicked activity or path on the Process map.
   const [mapFilterRequest, setMapFilterRequest] = useState<{serial: number; request: MapFilterRequest} | undefined>(undefined);
-  const filterFromMap = (request: MapFilterRequest) =>
+  const filterFromMap = (request: MapFilterRequest) => request.kind === "rename" ? renameStep(request.name, request.to) :
     setMapFilterRequest((current) => ({serial: (current?.serial ?? 0) + 1, request}));
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<Tab>("log");
@@ -345,6 +350,8 @@ export default function App() {
     combined?: CombinedLog;
     /** Round LM-C31: the table this log was written from with some of its columns. */
     narrowed?: NarrowedLog;
+    /** Round LM-C73: the file a reload opens (the sample or table with fewer columns, where that is what opened). */
+    kept?: File;
     /** Round LM-C12: the file as picked (or joined) and the options it was opened with, to choose its columns again. */
     picked?: File;
     openOptions?: MineOptions;
@@ -659,7 +666,7 @@ export default function App() {
     objectTypeOpen.current = null;
     setObjectTypeParent(fromObjectType ? { file: fromObjectType.parent, name: fromObjectType.parentName, type: fromObjectType.type } : null);
     // Another open replaces a pending restore of the last log.
-    if (!restoreLoad.current) restoring.current = null;
+    if (!restoreLoad.current) { restoring.current = null; restoredCompare.current = null; }
     restoreLoad.current = false;
     const restored = restoring.current;
     setTool(null);
@@ -685,6 +692,14 @@ export default function App() {
         if (!accepts()) return;
         setPendingSourceFile(picked);
       } else if (isZipName(picked.name) && !sampling) {
+        // Round LM-C73: an analysis saved as a file opens with everything set up on its log.
+        const analysis = await readAnalysisFile(picked, controller.signal);
+        if (!accepts()) return;
+        if (analysis) {
+          const record = await keptAnalysis(analysis);
+          if (accepts()) openAnalysis(analysis, record);
+          return;
+        }
         // Round LM-C26: a zip archive opens the log inside it; parts of one export open as one log.
         const files = await archiveLogFiles(picked, controller.signal);
         if (!accepts()) return;
@@ -861,6 +876,7 @@ export default function App() {
           combined: combinedLogOf(sampled ? logSampleOf(sampled)?.whole : picked),
           narrowed: narrowedLogOf(narrowed ?? (sampled ? logSampleOf(sampled)?.whole : picked)),
           picked,
+          kept: sampled ?? narrowed ?? picked,
           openOptions: miningOptions,
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
@@ -940,6 +956,36 @@ export default function App() {
     const route = record.route ? parseRoute(record.route) : null;
     if (route?.kind === "view") reopenTab.current = route.id as Tab;
   };
+  // Round LM-C73: a saved analysis is kept as a log opened before is, then opened as one.
+  const restoredCompare = useRef<CompareChoice | null>(null);
+  const keptAnalysis = async (analysis: Analysis): Promise<LastLog> => {
+    const store = lastLogStore.current, id = store ? await saveLastLog(store, analysis) : null;
+    if (store && id) await saveLastLogState(store, { id, filters: analysis.filters, route: analysis.route });
+    return analysisLog(analysis, id ?? UNKEPT_LOG);
+  };
+  const openAnalysis = (analysis: Analysis, record: LastLog) => {
+    if (analysis.targets.length) setCaseTargets(analysis.dataset, analysis.targets);
+    if (analysis.workingHours) setWorkingHours(analysis.workingHours);
+    if (analysis.report) keepReportWords(exportBaseName(analysis.dataset, false), analysis.report);
+    restoredCompare.current = analysis.compare;
+    restoreLastLog(record);
+  };
+  const [savingAnalysis, setSavingAnalysis] = useState(false);
+  const saveAnalysis = async () => {
+    if (!source?.kept || !data || savingAnalysis) return;
+    const dataset = shownLogName(data.dataset), base = exportBaseName(data.dataset, false);
+    setSavingAnalysis(true);
+    try {
+      downloadBlob(await analysisBlob({
+        file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base),
+      }), analysisFileName(base));
+    } catch (cause) {
+      setError(`Could not save the analysis: ${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      setSavingAnalysis(false);
+    }
+  };
   const forgetReopenable = () => {
     setReopenable(null);
     if (lastLogStore.current) void forgetLastLog(lastLogStore.current);
@@ -1012,38 +1058,48 @@ export default function App() {
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
+  // Round LM-C73: the filters set on a step, person or value follow its new name.
+  const ownNames = () => ({activities: filterActivities, resources: source?.resources ?? []});
+  const withRenames = (renames: Pick<FilterOptions, "renameActivities" | "renameResources" | "renameValues">): FilterOptions & MinerOptions => filtersWithRenames(appliedFilters ?? {}, renames, ownNames()).filters;
   // Round LM-C43: steps written in more than one way, merged under the name used most (the Filters form shows the merge).
   const mergeSteps = (groups: LookalikeSteps[]) => {
     if (!source) return;
-    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameActivities: mergeLookalikes(appliedFilters?.renameActivities, filterActivities, groups)};
+    const filters: FilterOptions & MinerOptions = withRenames({renameActivities: mergeLookalikes(appliedFilters?.renameActivities, filterActivities, groups)});
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    applyFilters(filters);
+  };
+  // Round LM-C43: a step named anew on the Process map or Timing, or merged into another.
+  const renameStep = (name: string, to: string) => {
+    if (!source) return;
+    const filters = withRenames({renameActivities: renameShownStep(appliedFilters?.renameActivities, filterActivities, name, to)});
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
   // Round LM-C44: resources written in more than one way ("Huber", "huber", "Huber, Anna" beside "Anna Huber"), the same way.
   const mergeResources = (groups: LookalikeSteps[]) => {
     if (!source) return;
-    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameResources: mergeLookalikes(appliedFilters?.renameResources, source.resources, groups)};
+    const filters: FilterOptions & MinerOptions = withRenames({renameResources: mergeLookalikes(appliedFilters?.renameResources, source.resources, groups)});
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
   // Round LM-C44: one resource named anew from the Resources view, or merged into another ("Schulz" into "Anna Schulz").
   const renameResource = (name: string, to: string) => {
     if (!source) return;
-    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameResources: renameShownStep(appliedFilters?.renameResources, source.resources, name, to)};
+    const filters: FilterOptions & MinerOptions = withRenames({renameResources: renameShownStep(appliedFilters?.renameResources, source.resources, name, to)});
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
   // Round LM-C45: another column's values written in more than one way ("Nord", "nord"), merged from Cases by attribute.
   const mergeValues = (key: string, groups: LookalikeSteps[]) => {
     if (!source) return;
-    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameValues: mergeLookalikeValues(appliedFilters?.renameValues, key, groups)};
+    const filters: FilterOptions & MinerOptions = withRenames({renameValues: mergeLookalikeValues(appliedFilters?.renameValues, key, groups)});
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
   // Round LM-C45: one value named anew from Cases by attribute, or merged into another ("N" into "Nord").
   const renameValue = (key: string, value: string, to: string) => {
     if (!source) return;
-    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameValues: renameShownValue(appliedFilters?.renameValues, key, value, to)};
+    const filters: FilterOptions & MinerOptions = withRenames({renameValues: renameShownValue(appliedFilters?.renameValues, key, value, to)});
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
@@ -1367,7 +1423,9 @@ export default function App() {
   useEffect(() => {
     setChartCase(null); setSplitRequest(null); setMapFocus(null);
     const compare = compareNext.current && source !== null;
-    setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : NO_CHOICE);
+    const saved = restoredCompare.current;
+    restoredCompare.current = null;
+    setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : saved ?? NO_CHOICE);
     // Round LM-C68: and its cases are held to the same target.
     if (compare && comparedFrom.current) carryCaseTargets(comparedFrom.current, shownLogName(source.file.name));
     compareNext.current = false;
@@ -1476,7 +1534,7 @@ export default function App() {
   }, []);
   // Closing the tab or reloading drops the open data, so the browser asks first while there is some.
   // A log kept for the reload (last-log.ts) opens again, so it needs no warning.
-  const reloadKeepsData = Boolean(data && lastLogSaved && !ocelResult);
+  const reloadKeepsData = Boolean(data && lastLogSaved && lastLogSaved !== UNKEPT_LOG && !ocelResult);
   useEffect(() => {
     if (!hasOpenData || reloadKeepsData) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -1761,7 +1819,11 @@ export default function App() {
         eyebrow={VIEW_GROUPS.find((group) => group.id === view.group)?.title}
         title={view.title}
         summary={view.summary}
-        actions={exportable ? exportToggle : undefined}
+        actions={<>
+          {source?.kept && <button className="btn-ghost" disabled={mining || savingAnalysis} onClick={() => void saveAnalysis()}
+            title="One file with the log, its columns, filters, renames, targets and your report's notes. Opened in Minera, here or by a colleague, it shows the log as you left it. It holds the whole log, also the cases the filters leave out">{savingAnalysis ? "Saving…" : "Save analysis"}</button>}
+          {exportable && exportToggle}
+        </>}
       />
       {error && <div className="error-banner" role="alert">{error}{sampleButton}</div>}
       {columnPicker}
@@ -1884,10 +1946,10 @@ export default function App() {
           caseAttributes={source.caseAttributes}
           active={filtersActive}
           mining={mining}
-          onApply={(filters) => applyFilters(filters)}
+          onApply={(filters) => applyFilters(formFiltersFollowing(filters, appliedFilters ?? {}, ownNames()))}
           onExactEdit={cancelSourceLoad}
           summary={source.totalCases !== undefined && data && appliedFilters
-            ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters), parts: filterParts(appliedFilters)} : undefined}
+            ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters), parts: filterParts(appliedFilters, ownNames())} : undefined}
           onPut={putFilters}
           undoTo={undoTo} redoTo={redoTo} onStep={(step) => stepFilters.current(step)}
           onCompare={traceFacts(data).hasCases ? compareFiltered : undefined}

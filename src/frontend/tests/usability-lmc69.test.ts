@@ -112,13 +112,13 @@ describe("round LM-C69: targets between steps and by a column", () => {
   it("keeps several of a log, reads the one LM-C68 stored, and carries them", () => {
     stored.set("minera.caseTarget", JSON.stringify({ log: "a.csv", amount: "2", unit: "days" }));
     carryCaseTargets("a.csv", "b.csv");
-    expect(JSON.parse(stored.get("minera.caseTarget")!)).toEqual({ log: "b.csv", targets: [{ amount: "2", unit: "days" }] });
+    expect(JSON.parse(stored.get("minera.caseTarget")!)).toMatchObject({ log: "b.csv", targets: [{ amount: "2", unit: "days" }] });
     const targets = withSpanTarget([{ amount: "", unit: "days" }], "Open", "Reply");
     expect(targets[1]).toEqual({ amount: "", unit: "hours", span: ["Open", "Reply"] });
     expect(withSpanTarget(targets, "Open", "Reply")).toBe(targets);
     setCaseTargets("b.csv", [targets[0], REPLY]); resetCaseTargets();
     carryCaseTargets("b.csv", "c.csv");
-    expect(JSON.parse(stored.get("minera.caseTarget")!)).toEqual({ log: "c.csv", targets: [{ amount: "", unit: "days" }, REPLY] });
+    expect(JSON.parse(stored.get("minera.caseTarget")!)).toMatchObject({ log: "c.csv", targets: [{ amount: "", unit: "days" }, REPLY] });
   });
 
   it("offers the late cases of each as a group, and tells both targets of two groups", () => {

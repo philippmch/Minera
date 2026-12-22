@@ -124,7 +124,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
         {slowest && <> Cases stay longest with <strong>{slowest.name}</strong>: typically {formatDuration(slowest.time)}, counted from the step that handed it the work.</>}
         {slower && <> Cases handed from <strong>{slower.from}</strong> to <strong>{slower.to}</strong> typically take {formatDuration(slower.caseTime)} against {formatDuration(slower.othersTime)} without it{slowerCount > 1 ? <> ({count(slowerCount)} handovers tagged “longer”)</> : null}.</>}
       </p>
-      <table className="activity-table group-work-groups">
+      <div className="activity-table-scroll"><table className="activity-table group-work-groups">
         <thead>
           <tr><th>{label}</th><th className="num">Events</th><th className="num">Cases</th><th className="num" title="Different resources who did the group's steps">People</th>
             <th className="num" title="Typical (median) time a case spent with the group: from the step that handed it the work (or its own first step) to its last step, each turn of a case added up">Typical time with it</th><th className="bar-col" />{(onFilter || onShowOnMap || onShowOverTime) && <th aria-label="Actions" />}</tr>
@@ -148,11 +148,11 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
       {work.groups.length > SHOWN && <button className="btn-ghost" onClick={() => setAllGroups(!allGroups)}>{allGroups ? `Show the first ${SHOWN}` : `Show all ${count(work.groups.length)} groups`}</button>}
       {work.handovers.length > 0 && <>
         <h3 className="group-work-sub">Handovers between groups</h3>
-        <table className="activity-table group-work-handovers">
+        <div className="activity-table-scroll"><table className="activity-table group-work-handovers">
           <thead>
             <tr><th>From → To</th><th className="num">Times</th><th className="num">Cases</th>
               <th className="num" title="Typical (median) time from the last step of one group to the first step of the next">Typical wait</th>
@@ -172,7 +172,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         {work.handovers.length > SHOWN && <button className="btn-ghost" onClick={() => setAllHandovers(!allHandovers)}>{allHandovers ? `Show the first ${SHOWN}` : `Show all ${count(work.handovers.length)} handovers`}</button>}
       </>}
       {bounces.returns.length > 0 && <>

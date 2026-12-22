@@ -128,6 +128,13 @@ export interface JoinedLogs {
   only: readonly [readonly string[], readonly string[]];
 }
 
+/** The other names of a step under `same`, those paired with it first, then those paired with them ("Pack" of 2023, "Pack goods" of 2024, "Packing" of 2025). */
+export function sameSteps(name: string, same: readonly (readonly [string, string])[]): string[] {
+  const found = [name];
+  for (let at = 0; at < found.length; at++) for (const [x, y] of same) { const other = x === found[at] ? y : y === found[at] ? x : undefined; if (other !== undefined && !found.includes(other)) found.push(other); }
+  return found.slice(1);
+}
+
 /**
  * Two logs' cases as one table. A step is the same in both when its name is, or differs only in case and spaces
  * ("Check credit", "CHECK_CREDIT"). The second log's times are moved to the first one's clock (its wall-clock times
@@ -142,7 +149,7 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
   const inA = new Set(a.steps), inB = new Set(b.steps);
   // Two names of one log that differ in case only are two steps there: neither is taken for the other log's.
   const alike = (name: string) => { const found = plain.get(plainName(name)); return found?.length === 1 && plainB.get(plainName(name)) === 1 ? found[0] : undefined; };
-  const paired = (name: string) => { for (const [x, y] of same) { const other = x === name ? y : y === name ? x : undefined, found = other === undefined ? undefined : exact.get(other); if (found !== undefined) return found; } return undefined; };
+  const paired = (name: string) => { for (const other of sameSteps(name, same)) { const found = exact.get(other); if (found !== undefined) return found; } return undefined; };
   const step = b.names.map((name) => paired(name) ?? exact.get(name) ?? alike(name) ?? names.push(name) - 1);
   yield;
   const sizeA = a.ids.length, size = sizeA + b.ids.length, events = a.steps.length, total = events + b.steps.length;
@@ -177,6 +184,8 @@ export interface LogsTogether {
   ends: readonly number[];
   /** The steps no other of the logs has. */
   only: readonly (readonly string[])[];
+  /** Round LM-C73: the steps another of the logs has and this one has not. */
+  lacks: readonly (readonly string[])[];
 }
 
 export function* togetherSlices(logs: readonly { table: FlatCases; clock: LogClock }[], same: readonly (readonly [string, string])[] = []): Slices<LogsTogether> {
@@ -192,7 +201,8 @@ export function* togetherSlices(logs: readonly { table: FlatCases; clock: LogClo
     ends.push(end); used.push(steps);
     yield;
   }
-  return { table, until, ends, only: used.map((steps, own) => [...steps].filter((step) => used.every((others, log) => log === own || !others.has(step))).map((step) => table.names[step])) };
+  const any = new Set(used.flatMap((steps) => [...steps]));
+  return { table, until, ends, lacks: used.map((steps) => [...any].filter((step) => !steps.has(step)).map((step) => table.names[step])), only: used.map((steps, own) => [...steps].filter((step) => used.every((others, log) => log === own || !others.has(step))).map((step) => table.names[step])) };
 }
 
 /** The first and last time in a table (ms), or null without any. */

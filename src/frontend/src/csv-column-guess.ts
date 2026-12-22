@@ -193,6 +193,10 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
     guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || a.index - b.index)[0]?.name
       ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && hinted(column.name, PERSON_NUMBER))?.name;
+    // Round LM-C73: in a table without column names, the texts that read as people ("Anna Schulz", "a.schulz@…").
+    guess.resourceColumn ??= notDates().find(column => /^Column \d+$/.test(column.name) && column.distinct > 1 && column.distinct < column.filled &&
+      !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean)))?.name;
+    if (!guess.resourceColumn) delete guess.resourceColumn;
   }
   guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken());
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
@@ -228,6 +232,17 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
     }
     return [...codeOf.keys()].some(text => !STEP_CODE.test(text));
   });
+}
+
+/** A person's name in two to four capitalised words, the last name first or last, an initial among them. */
+const FULL_NAME = /^\p{Lu}[\p{L}'’-]+(?:,? (?:(?:van|von|de|der|den|del|di|da|la|le|ten|ter|al) )*\p{Lu}(?:[\p{L}'’-]+|\.)){1,3}$/u;
+/** An address or a login made of a name ("anna.schulz@firma.de", "a.schulz"). */
+const LOGIN = /^[\p{L}][\p{L}'-]*[._]\p{L}[\p{L}'-]+(?:@\S+)?$|^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+/** Whether texts read as people: nearly all of them, by at least two different first words ("Check Invoice", "Check Order" are steps). */
+export function peopleValues(values: readonly string[]): boolean {
+  if (!values.length || values.filter(value => FULL_NAME.test(value) || LOGIN.test(value)).length < values.length * 0.9) return false;
+  const all = [...new Set(values)], firsts = new Set(all.map(value => value.split(/[\s,._@]+/)[0])), lasts = new Set(all.map(value => value.split("@")[0].split(/[\s,._]+/).pop()));
+  return firsts.size >= all.length * 0.6 && lasts.size >= all.length * 0.6;
 }
 
 /** Round LM-C62: the first column of people ("Deal owner", "Operator") in a table read as steps, whose resource the guesses above left out or took for the case. */

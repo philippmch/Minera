@@ -5,6 +5,7 @@ import type { FilterOptions, MinerOptions } from "./api";
 import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
 import { carriedWithoutFilters } from "./filter-form-seed";
 import { describeFilters } from "./filter-summary";
+import { filtersWithRenames, type RenameFamily } from "./rename-carry";
 
 export type AppliedOptions = FilterOptions & MinerOptions;
 type Key = keyof FilterOptions;
@@ -34,13 +35,20 @@ export interface FilterPart {
   text: string;
   /** The applied options without it. */
   without: AppliedOptions;
+  /** Round LM-C73: filters that go with it, as they are set on a merged step that comes apart. */
+  also?: string;
 }
 
 const without = (options: AppliedOptions, keys: readonly string[]): AppliedOptions =>
   Object.fromEntries(Object.entries(options).filter(([key]) => !keys.includes(key))) as AppliedOptions;
 
-/** The filters applied, one by one, each with the options that are left without it; miner settings are no part. */
-export function filterParts(applied: AppliedOptions): FilterPart[] {
+const RENAMES: ReadonlySet<Key> = new Set<Key>(["renameActivities", "renameResources", "renameValues"]);
+
+/**
+ * The filters applied, one by one, each with the options that are left without it; miner settings are no part. `names`:
+ * the log's own steps and resources, which the others name again once a rename is taken off.
+ */
+export function filterParts(applied: AppliedOptions, names: { activities?: readonly string[]; resources?: readonly string[] } = {}): FilterPart[] {
   const parts: FilterPart[] = [], known = new Set<string>();
   for (const keys of FAMILIES) {
     for (const key of keys) known.add(key);
@@ -55,7 +63,11 @@ export function filterParts(applied: AppliedOptions): FilterPart[] {
     }
     const own = Object.fromEntries(keys.flatMap((key) => applied[key] === undefined ? [] : [[key, applied[key]]])) as FilterOptions;
     const text = describeFilters(own).join("; ");
-    if (text) parts.push({ text, without: without(applied, keys) });
+    if (text && RENAMES.has(first)) {
+      const { filters, lost } = filtersWithRenames(applied, { [first as RenameFamily]: undefined }, names);
+      const gone = describeFilters(Object.fromEntries(FAMILIES.filter((family) => family.some((key) => lost.includes(key))).flat().map((key) => [key, applied[key]])) as FilterOptions);
+      parts.push({ text, without: filters, ...(lost.length ? { also: gone.join("; ") || "a filter set on it" } : {}) });
+    } else if (text) parts.push({ text, without: without(applied, keys) });
   }
   // The panel's rarer filters, said by their number only, go together.
   const settings = new Set(Object.keys(carriedWithoutFilters(applied)));

@@ -8,6 +8,7 @@ import { keepLog } from "../flat-cases";
 import { exportBaseName } from "../log-csv";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { overviewTables } from "../group-overview";
+import { likeliestFirst, sameStepQuestions, type StepQuestion } from "../same-steps";
 import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
 import type { MineraExport } from "../types";
@@ -104,7 +105,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
       {joined && picked?.b && <JoinedNote names={[picked.a.name.short, picked.b.name.short]} joined={joined} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
       {together && <section className="panel compare-logs reveal" aria-label="The logs">
         <ul>{together.map((log, index) => <li key={index}><strong>{log.name}</strong>{log.span ? `: ${log.span}` : ""}{log.only.length ? `. Only here: ${listed(log.only)}` : ""}</li>)}</ul>
-        {together.filter((log) => log.only.length > 0).length > 1 && <p className="filters-hint">A step under another name in one of the logs counts as another step. Compare two of the logs to say which are the same.</p>}
+        <SameSteps asked={sameStepQuestions(together)} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />
       </section>}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"}
           duration={duration} working={state.schedule !== null} onPick={(id) => choose({ ...now, a: id, b: OTHERS })} onPart={(day) => choose({ ...now, a: "since", b: "before", since: day })} />
@@ -116,6 +117,19 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
 }
 
 const listed = (steps: readonly string[]) => `${steps.slice(0, 6).map((step) => `“${step}”`).join(", ")}${steps.length > 6 ? ` and ${count(steps.length - 6)} more` : ""}`;
+
+/** Steps only one log has, each with the steps of the others it may be, and those already read as one. */
+function SameSteps({ asked, same, onSame }: { asked: readonly StepQuestion[]; same: readonly (readonly [string, string])[]; onSame: (same: readonly (readonly [string, string])[]) => void }) {
+  return <>
+    {asked.length > 0 && <>
+      <p className="filters-hint">A step under another name in one of the logs counts as another step. Say which are the same:</p>
+      <div className="compare-same">{asked.slice(0, SAME_STEPS).map(({ step, log, others }) => <label key={step}><span title={`Only in ${log}`}>“{step}” is</span>
+        <select value="" aria-label={`“${step}” of ${log} is the same step as`} onChange={(event) => { if (event.target.value) onSame([...same, [event.target.value, step]]); }}>
+          <option value="">a step of its own</option>{others.map((other) => <option key={other} value={other}>the same as “{other}”</option>)}</select></label>)}</div>
+    </>}
+    {same.length > 0 && <p className="compare-same-done">Read as one step: {same.map((pair, index) => <span key={index}>“{pair[0]}” and “{pair[1]}” <button type="button" className="link-button" aria-label={`Read “${pair[0]}” and “${pair[1]}” as two steps again`} onClick={() => onSame(same.filter((_, at) => at !== index))}>Undo</button></span>)}</p>}
+  </>;
+}
 
 /** Round LM-C67: the time each log covers, and what does not match between them. */
 function JoinedNote({ names, joined, same, onSame }: {
@@ -129,13 +143,7 @@ function JoinedNote({ names, joined, same, onSame }: {
       <ul>
         {names.map((name, side) => <li key={side}><strong>{name}</strong>{spans[side] ? `: ${spans[side]}` : ""}{only[side].length ? `. Only here: ${listed(only[side])}` : ""}</li>)}
       </ul>
-      {only[0].length > 0 && only[1].length > 0 && <>
-        <p className="filters-hint">A step under another name in one of the logs counts as another step. Say which are the same:</p>
-        <div className="compare-same">{only[1].slice(0, SAME_STEPS).map((step) => <label key={step}><span>“{step}” is</span>
-          <select value="" aria-label={`“${step}” of ${names[1]} is the same step as`} onChange={(event) => { if (event.target.value) onSame([...same, [event.target.value, step]]); }}>
-            <option value="">a step of its own</option>{only[0].map((other) => <option key={other} value={other}>the same as “{other}”</option>)}</select></label>)}</div>
-      </>}
-      {same.length > 0 && <p className="compare-same-done">Read as one step: {same.map((pair, index) => <span key={index}>“{pair[0]}” and “{pair[1]}” <button type="button" className="link-button" aria-label={`Read “${pair[0]}” and “${pair[1]}” as two steps again`} onClick={() => onSame(same.filter((_, at) => at !== index))}>Undo</button></span>)}</p>}
+      <SameSteps asked={only[0].length ? only[1].map((step) => ({ step, log: names[1], others: likeliestFirst(step, only[0]) })) : []} same={same} onSame={onSame} />
       {shared > 0 && <p className="filters-hint">{counted(shared)} {shared === 1 ? "has its id" : "have their ids"} in both logs, and {shared === 1 ? "counts" : "count"} in each.</p>}
       {startsLeftOut !== null && <p className="filters-hint">Only “{names[startsLeftOut]}” knows when steps started, so both are read by when steps ended.</p>}
       <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>

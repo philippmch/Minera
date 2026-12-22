@@ -17493,6 +17493,40 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C73, the import/filter/statistics/export line after LM-C72: filters that follow
+a rename, the same step matched across several logs at once, and an analysis saved as one
+file. Frontend only. Walked with Playwright on three years of orders whose steps are
+named differently, a service desk of 2,000 cases, a table without a header, six public
+logs and a phone's width:
+
+- **Filters follow a rename** (`rename-carry.ts`, `filter-parts.ts`): renames run before
+  every other filter, so a filter on "Reminder 2" found nothing once that step was renamed
+  or merged. Filters now take the new name, and when a merge is taken off they keep the
+  steps it had joined. A filter that holds one step only and cannot stand for several is
+  removed with the merge, and the chip's title says so first.
+- **The same step across all logs** (`same-steps.ts`, `CompareView.tsx`): with more than
+  two logs side by side, Compare asks about every step only some of them have in one place,
+  with the likeliest name first. Before, this was offered only for a pair.
+- **Save analysis** (`analysis-file.ts`): a button beside "Export or explain" saves the log
+  with its filters, renames, targets, comparison, working hours, view and report notes as
+  "X - analysis.zip". Opened on the start page, on this computer or another, it comes back
+  as it was.
+- **Report notes** (`report-words.ts`): the report's title and notes are kept per log in
+  the browser; they were lost on reload.
+- **Targets per log** (`case-target.ts`): the targets of up to 20 earlier logs are kept,
+  so going back to one finds its own.
+- **People in a table without column names** (`csv-column-guess.ts`): a column of full
+  names, logins or e-mail addresses is taken as the resource.
+- **On a phone** the Event log (524 px wide on 390), Timing (500) and the groups table on
+  Resources (634) no longer widen the page.
+
+No C++ change. Tests: `usability-lmc73.test.ts` (12).
+
+LM-C74 ideas: durations of years on the Event log read as days ("2254.8d") where the
+report says years; a value that stands for "nothing" ("EMPTY", "n/a") comes up as a
+finding in Cases by attribute; a column that already holds the case's duration does too
+("duration in 18,664 – 40,704" takes longer).
+
 Round LM-C72, the import/filter/statistics/export line after LM-C71: tables without
 column names, rows pasted from a sheet, filters taken off one at a time with undo, and
 earlier logs on the start page. Frontend only. Walked with Playwright on workbooks saved

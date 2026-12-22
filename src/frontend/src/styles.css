@@ -3230,3 +3230,12 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .compare-other.disabled { opacity: .5; pointer-events: none; }
 .compare-other:has(input:focus-visible) { outline: 2px solid var(--copper); outline-offset: 2px; }
 @media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } }
+/* Round LM-C73: on a phone a long step name no longer widens its list past the page, and a case's
+   times and strip go under its name. */
+@media (max-width: 600px) {
+  .filters-field { min-width: 0; max-width: 100%; }
+  .filters-field select, .attribute-breakdown-step select { min-width: 0; max-width: 100%; }
+  .attribute-breakdown-step { display: flex; }
+  .case-row { flex-wrap: wrap; gap: 4px 14px; }
+  .case-seq { margin-left: 0; max-width: 100%; }
+}

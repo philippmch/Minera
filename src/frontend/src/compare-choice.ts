@@ -15,3 +15,5 @@ export function setCompareChoice(next: CompareChoice): void {
 }
 
 export const useCompareChoice = (): CompareChoice => useSyncExternalStore(subscribe, snapshot, snapshot);
+/** What is compared now, outside a component. */
+export const compareChoice = (): CompareChoice => current;

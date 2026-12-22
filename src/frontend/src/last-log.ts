@@ -41,6 +41,8 @@ export interface LastLogStore {
 
 /** Logs above this size are not kept (the backend's upload limit is 128 MB). */
 export const LAST_LOG_MAX_BYTES = 128 * 1024 * 1024;
+/** Round LM-C73: the id of a log this browser could not keep a copy of (its storage is blocked, or the log too large). */
+export const UNKEPT_LOG = "unkept";
 const TAB_KEY = "minera.tab-log";
 
 /** Round LM-C72: a log opened before the last one, kept the same way ("file:<id>" and "state:<id>") and listed under "earlier". */

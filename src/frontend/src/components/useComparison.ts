@@ -34,7 +34,7 @@ export interface ComparisonState {
   /** Two logs are what is compared: what is to be known about reading them as one. */
   joined: (Pick<JoinedLogs, "shared" | "startsLeftOut" | "only"> & { spans: Pair<string | null> }) | null;
   /** Round LM-C71: more than two logs side by side: the days each covers and the steps only it has. */
-  together: readonly { name: string; span: string | null; only: readonly string[] }[] | null;
+  together: readonly { name: string; span: string | null; only: readonly string[]; lacks: readonly string[] }[] | null;
   /** The cases shown as arrays, once read. */
   flat: FlatCases | null;
   /** The two groups compared, null while they are read (or when one is empty). */
@@ -104,7 +104,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     const groups = logsShown.map(({ group }, place): CaseGroup => ({ ...group, holds: (index) => index < all.until[place] && index >= (place ? all.until[place - 1] : 0) }));
     // Logs that follow each other are told as periods are: a later one whose cases still run reads short.
     const inOrder = logsShown.every(({ span }, place) => place === 0 || Boolean(span && logsShown[place - 1].span && span[0] >= logsShown[place - 1].span![1] - OVERLAP * (logsShown[place - 1].span![1] - logsShown[place - 1].span![0])));
-    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, targets: held }), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place] })) };
+    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, targets: held }), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place] })) };
   }, [byLog, picked, choice.same, targets, measure], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
   // Of both logs, or of the whole one beside its filtered cases, each against its own end.
   const resultsBeside = useSliced(function* () {

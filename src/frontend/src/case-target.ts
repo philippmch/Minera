@@ -63,7 +63,8 @@ export const MOST_TARGETS = 6;
 const TARGET_KEY = "minera.caseTarget";
 
 /** The targets last set (the first is the whole case's) and the log they were set on: another log's cases have promises of their own. */
-interface StoredTargets { log: string; targets: readonly TargetSetting[]; }
+interface StoredTargets { log: string; targets: readonly TargetSetting[]; /** Round LM-C73: those of the logs before it, the latest first, for when they are opened again. */ others?: readonly { log: string; targets: readonly TargetSetting[] }[]; }
+const OTHER_LOGS = 20;
 
 const isLimit = (value: unknown): value is TimeLimit => {
   const limit = value as Partial<TimeLimit> | null;
@@ -83,13 +84,21 @@ function readTarget(value: unknown): TargetSetting | null {
   };
 }
 
+/** A list of stored targets, without what cannot be read. */
+export const readTargets = (value: unknown): TargetSetting[] => (Array.isArray(value) ? value : []).map(readTarget).filter((target): target is TargetSetting => target !== null).slice(0, MOST_TARGETS);
+const anySet = (targets: readonly TargetSetting[]) => targets.some((target) => target.span || target.due || caseTarget(target, null));
+
 function storedTargets(): StoredTargets | null {
   try {
-    const value = JSON.parse(readStored(TARGET_KEY) ?? "null") as { log?: unknown; targets?: unknown } | null;
+    const value = JSON.parse(readStored(TARGET_KEY) ?? "null") as { log?: unknown; targets?: unknown; others?: unknown } | null;
     if (!value || typeof value.log !== "string") return null;
     // As LM-C68 stored the only one.
-    const targets = (Array.isArray(value.targets) ? value.targets : [value]).map(readTarget).filter((target): target is TargetSetting => target !== null);
-    return targets.length ? { log: value.log, targets } : null;
+    const targets = readTargets(Array.isArray(value.targets) ? value.targets : [value]);
+    const others = (Array.isArray(value.others) ? value.others as { log?: unknown; targets?: unknown }[] : []).flatMap((other) => {
+      const found = typeof other?.log === "string" ? readTargets(other.targets) : [];
+      return found.length ? [{ log: other.log as string, targets: found }] : [];
+    });
+    return targets.length || others.length ? { log: value.log, targets, ...(others.length ? { others } : {}) } : null;
   } catch {
     return null;
   }
@@ -101,7 +110,8 @@ const snapshot = () => current === undefined ? current = storedTargets() : curre
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
 export function setCaseTargets(log: string, targets: readonly TargetSetting[]): void {
-  current = { log, targets };
+  const before = snapshot(), others = [...before && before.log !== log && anySet(before.targets) ? [{ log: before.log, targets: before.targets }] : [], ...before?.others ?? []].filter((other) => other.log !== log).slice(0, OTHER_LOGS);
+  current = { log, targets, ...(others.length ? { others } : {}) };
   writeStored(TARGET_KEY, JSON.stringify(current));
   for (const listener of listeners) listener();
 }
@@ -111,14 +121,21 @@ export function resetCaseTargets(): void { current = undefined; }
 
 /** A log opened to be compared with the one before it is held to the same targets. */
 export function carryCaseTargets(from: string, to: string): void {
-  const kept = snapshot();
-  if (kept?.log === from && kept.targets.some((target) => target.span || caseTarget(target, null))) setCaseTargets(to, kept.targets);
+  const targets = caseTargetsOf(from);
+  if (targets.some((target) => target.span || caseTarget(target, null))) setCaseTargets(to, targets);
 }
+
+const targetsIn = (kept: StoredTargets | null, log: string) => {
+  const targets = kept?.log === log ? kept.targets : kept?.others?.find((other) => other.log === log)?.targets;
+  return targets?.length ? targets : undefined;
+};
+/** Round LM-C73: the targets set on `log`, for a file of its analysis. */
+export const caseTargetsOf = (log: string): readonly TargetSetting[] => { const targets = targetsIn(snapshot(), log); return targets && anySet(targets) ? targets : []; };
 
 /** The targets set on `log` (the first is the whole case's, perhaps empty), and their setter, the same in every view. */
 export function useCaseTargets(log: string): [readonly TargetSetting[], (next: readonly TargetSetting[]) => void] {
   const kept = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return [kept?.log === log ? kept.targets : NO_TARGETS, (next) => setCaseTargets(log, next)];
+  return [targetsIn(kept, log) ?? NO_TARGETS, (next) => setCaseTargets(log, next)];
 }
 
 /** Adds a target for the time between two steps, unless there is one already (or too many). */
