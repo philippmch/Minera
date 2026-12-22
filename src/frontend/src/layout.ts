@@ -80,6 +80,10 @@ const GAP_Y = 86;
 const WAYPOINT_BASE = -1000;
 const WAYPOINT_W = 10;
 const WAYPOINT_GAP = 8;
+/** Round LM-C88: with their numbers written beside them, paths side by side leave room for a number of two or three digits. */
+const LABELLED_GAP = 16;
+/** Of more paths than this none is labelled. */
+const MOST_LABELLED = 80;
 
 const measureCtx = document.createElement("canvas").getContext("2d")!;
 
@@ -433,11 +437,12 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
   // Coordinates.
   const boxes = new Map<number, Box>();
 
+  const beside = edges.length <= MOST_LABELLED ? LABELLED_GAP : WAYPOINT_GAP;
   let y = 0;
   for (const row of layers) {
     const widths = row.map((id) => id <= WAYPOINT_BASE ? WAYPOINT_W : boxWidth(data, id));
     // Waypoints sit closer to each other than boxes do.
-    const gap = (i: number) => row[i] <= WAYPOINT_BASE && row[i + 1] <= WAYPOINT_BASE ? WAYPOINT_GAP : GAP_X;
+    const gap = (i: number) => row[i] <= WAYPOINT_BASE && row[i + 1] <= WAYPOINT_BASE ? beside : GAP_X;
     const total = widths.reduce((a, b) => a + b, 0) + row.slice(1).reduce((sum, _, i) => sum + gap(i), 0);
     let x = -total / 2;
     const rowH = row.length === 1 && (row[0] === START || row[0] === END)
@@ -555,5 +560,5 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
     { id: END, label: "END", ...boxes.get(END)! },
   ];
 
-  return { nodes, terminals, edges: edgeLayouts, fit, showLabels: edges.length <= 80 };
+  return { nodes, terminals, edges: edgeLayouts, fit, showLabels: edges.length <= MOST_LABELLED };
 }

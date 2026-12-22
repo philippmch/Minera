@@ -177,6 +177,6 @@ export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?:
     const activities = activitiesAtDetail(data, (100 * steps) / total);
     const paths = pathsAtDetail(activities.data, defaultPathDetail(activities.data));
     const layout = build(withPaths(activities.data, paths.shown), activities.hidden);
-    if (steps <= FEWEST_STEPS || layout.fit.w <= PAGE_MAP.width && layout.fit.h <= PAGE_MAP.height) return { layout, note: reportMapNote(paths, activities) };
+    if (steps <= FEWEST_STEPS || layout.fit.w <= PAGE_MAP.width && layout.fit.h <= PAGE_MAP.height) return { layout, note: reportMapNote(paths, activities, data.activities) };
   }
 }

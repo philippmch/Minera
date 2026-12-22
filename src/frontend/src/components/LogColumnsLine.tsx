@@ -14,6 +14,7 @@ import { stepDurationColumnsText } from "../csv-step-duration";
 import { statusColumnsText } from "../csv-status-times";
 import { stepMarksText } from "../csv-step-marks";
 import { newestFirstText } from "../csv-newest-first";
+import { tieOrderText } from "../csv-row-order";
 
 /**
  * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
@@ -145,7 +146,7 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   const used = new Set([...Object.values(roles), start].filter((name): name is string => !!name));
   // Round LM-C64: a "duration" without a unit is not read by itself; the line says where to.
   const took = !start && !steps?.length && !choice?.statuses && !choice?.took ? tookColumnOf(names, used, traces) : null;
-  const marks = [stepMarksText(file), newestFirstText(file)].filter(Boolean).join(" ");
+  const marks = [stepMarksText(file), newestFirstText(file), tieOrderText(file)].filter(Boolean).join(" ");
   const wide = onChooseKept ? wideLogText(names.filter(name => !used.has(name)).length, data?.event_count ?? 0) : "";
   return (
     <p className="log-columns-line">

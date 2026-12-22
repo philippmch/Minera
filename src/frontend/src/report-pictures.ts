@@ -4,6 +4,7 @@
 // them without the app's style sheet.
 
 import { oneLine } from "./display-label";
+import { placeMapLabels } from "./edge-labels";
 import { type GraphLayout } from "./layout";
 import { xmlEscape } from "./sheet-export";
 import { timeWords } from "./compare";
@@ -30,7 +31,7 @@ function picture(width: number, height: number, alt: string, body: string, box =
 /** The process map as laid out for the Process map view, with how often each path is taken. */
 export function mapPicture(layout: GraphLayout): ReportPicture {
   const { fit } = layout, parts: string[] = [];
-  const edges = [...layout.edges].sort((a, b) => a.count - b.count);
+  const edges = [...layout.edges].sort((a, b) => a.count - b.count), figures = new Map(edges.map((edge) => [edge.key, numberFormat.format(edge.count)]));
   for (const edge of edges) parts.push(`<path d="${edge.path}" fill="none" stroke="${COPPER}" stroke-width="${at(edge.width)}" stroke-opacity="${at(edge.opacity)}"/><polygon points="${edge.headPoints}" fill="${COPPER}" fill-opacity="${at(Math.max(0.5, edge.opacity))}"/>`);
   for (const terminal of layout.terminals) parts.push(`<rect x="${at(terminal.x - terminal.w / 2)}" y="${at(terminal.y - terminal.h / 2)}" width="${at(terminal.w)}" height="${at(terminal.h)}" rx="${at(terminal.h / 2)}" fill="${INK}"/>`
     + text(terminal.x, terminal.y + 3.5, terminal.label === "START" ? "Start" : "End", `text-anchor="middle" font-size="10.5" fill="#fff"`));
@@ -38,7 +39,8 @@ export function mapPicture(layout: GraphLayout): ReportPicture {
     + text(node.x, node.y - 3, oneLine(node.name), `text-anchor="middle" font-size="12" font-weight="600"`)
     + text(node.x, node.y + 13, numberFormat.format(node.count), `text-anchor="middle" font-size="10.5" fill="${SOFT}"`));
   // The figures last, with a pale edge so a path crossing one does not strike it through.
-  if (layout.showLabels) for (const edge of edges) parts.push(text(edge.label.x, edge.label.y + 3.5, numberFormat.format(edge.count), `font-size="10" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke"`));
+  const spots = layout.showLabels ? placeMapLabels(layout, layout.edges, (key) => figures.get(key) ?? null) : null;
+  if (spots) for (const edge of edges) parts.push(text(spots.get(edge.key)?.x ?? edge.label.x, (spots.get(edge.key)?.y ?? edge.label.y) + 3.5, numberFormat.format(edge.count), `font-size="10" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke"`));
   const names = layout.nodes.map((node) => oneLine(node.name));
   return picture(fit.w, fit.h, `Process map with ${numberFormat.format(names.length)} steps: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
 }

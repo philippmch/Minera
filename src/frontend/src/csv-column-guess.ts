@@ -53,7 +53,8 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
       distinct: counts.size,
       meanLength: values.length ? values.reduce((sum, value) => sum + value.length, 0) / values.length : 0,
       runs,
-      together: runs >= values.length * Math.max(0.3, chance + (1 - chance) * 0.15),
+      // Round LM-C88: in the few rows looked at a "Web, Branch" column did so by luck: beyond three standard deviations too.
+      together: runs >= values.length * Math.max(0.3, chance + (1 - chance) * 0.15) && runs - values.length * chance >= 3 * Math.sqrt(values.length * chance * (1 - chance)),
       nested: values.filter(value => NESTED.test(value)).length,
       clock: values.filter(looksLikeTimeOfDay).length,
       coded: values.filter(value => ADDRESS_OR_HASH.test(value) || /\n[^]*\n/.test(value)).length,
@@ -65,8 +66,8 @@ const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/
 /** Round LM-C80: words written together ("listAfter") are looked at apart as well. */
 const hinted = (name: string, pattern: RegExp) => pattern.test(folded(name)) || /[a-z\d][A-Z]/.test(name) && pattern.test(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
 /** Whether a column is named for a person ("Clerk", "opened_by"). */
-export const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD);
-export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD);
+export const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, CARE_PERSON);
+export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP);
 const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie)([^a-z]|$)|number|nummer/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
 export const caseNamed = (name: string) => {
@@ -74,6 +75,12 @@ export const caseNamed = (name: string) => {
   const own = name.replace(/^case:/i, "");
   return hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own);
 };
+/** Round LM-C88: what a process is about, by its plain name ("patient", "Which request is this about?"): the case where no column is named as an id. */
+const SUBJECT_HINT = /(^|[^a-z])(patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|booking|visit|admission)([^a-z]|$)/;
+/** An amount, a price or a count tells no case, however many different ones there are. */
+const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|weight|score|rating|duration|age|percent|betrag|preis|kosten|summe|menge|wert|gewicht|dauer|alter|montant|prix|importe|precio|eur|usd|gbp|chf)([^a-z]|$)/;
+/** Values that read as numbers of something ("REQ-001", "PO 4711"). */
+const NUMBERED = /^\p{L}{1,8}[-_ /]?\d{2,}$/u;
 const UUID = /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i;
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
 const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
@@ -84,6 +91,12 @@ const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|
 const STEP_WORD = /(^|[^a-z])(cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
 /** Round LM-C69: and who did it. Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". */
 const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung)([^a-z]|$)|(^|[^a-z])(door|durch|par)$|(geandert|erstellt|bearbeitet|erfasst|angelegt|genehmigt|gebucht|erledigt) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
+/**
+ * Round LM-C88: a hospital's and an office's columns ("Maßnahme" beside "Arzt"): the doctors were taken for the steps, as
+ * neither name was known.
+ */
+const CARE_STEP = /(^|[^a-z])(ma(ß|ss)nahme|behandlung|leistung|prozedur|untersuchung|therapie|procedure|treatment|intervention|examination|soin|acte|tratamiento|procedimiento|trattamento|behandeling|verrichting|handling|what happened)([^a-z]|$)/;
+const CARE_PERSON = /(^|[^a-z])(arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
 /** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does. */
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
@@ -106,7 +119,7 @@ const DOER_HINT = /(^|[^a-z])by$|edby(id)?$|perform|actor|author|updater/;
 export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
 // Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
-const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|funcionario|atendente|pracownik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|adjuster|assessor|inspector|examiner|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|funcionario|atendente|pracownik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
@@ -167,13 +180,21 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   // Nor is a date or time-of-day column the picker joins into the timestamp (SAP's six-digit UTIME) the case.
   const split = splitDateTimeColumns(names, rows);
   const historyValues = new Set([...(history ? [history.value, history.old ?? ""] : []), ...(split ? [split.date, split.time, split.start?.date ?? "", split.start?.time ?? ""] : [])]);
+  const marks = stepMarksColumn(names, rows, guess.activityColumn);
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
     const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1 && !historyValues.has(column.name));
     // Round LM-C84: a row without a case is no event, so a column most rows leave empty is none unless it is named so.
     const most = Math.max(...repeating.map(column => column.filled));
-    const score = (column: ColumnProfile) => (caseNamed(column.name) ? 2 : column.filled < most * 0.4 ? -3 : 0) + (column.together ? 2 : 0);
-    const ordered = [...repeating].sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
+    // Round LM-C88: under a subject's name or with numbered values, ahead of columns that say nothing, never of an id's.
+    const numbered = (column: ColumnProfile) => rows.filter(row => NUMBERED.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
+    const plain = (column: ColumnProfile) => hinted(column.name, AMOUNT_NAME) ? -1 : (hinted(column.name, SUBJECT_HINT) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
+    // Two or three values over a table ("Web", "Branch") are kinds of cases, not cases.
+    const few = (column: ColumnProfile) => column.distinct <= 3 && column.filled >= 40 && !caseNamed(column.name) ? 2 : 0;
+    const score = (column: ColumnProfile) => (caseNamed(column.name) ? 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
+    // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
+    const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
+    const ordered = [...repeating].filter(column => !single.includes(column)).sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
     guess.caseColumn = ordered[0]?.name ?? notDates()[0]?.name;
   }
   // Round LM-C12: a date that stays the same through each case ("Created" beside "Changed" in a ticket export, an
@@ -191,10 +212,11 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.activityColumn ??= changeLogColumns(names, rows)?.field;
   if (!guess.activityColumn) {
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
-    const labels = notDates().filter(column => (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name) && !rows.every(row => UUID.test((row[column.index] ?? "").trim() || "-") || !(row[column.index] ?? "").trim()));
+    const labels = notDates().filter(column => column.name !== marks?.name && (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name) && !rows.every(row => UUID.test((row[column.index] ?? "").trim() || "-") || !(row[column.index] ?? "").trim()));
     // Round LM-C67: people ("Attending" beside "Ward") are who did it, not what, unless nothing else is left.
     // Round LM-C68: nor are people called by name ("performer_name", "EMPLOYEE_NAME").
-    const person = (column: ColumnProfile) => personNamed(column.name) && !stepNamed(column.name.replace(/name/i, ""));
+    // Round LM-C88: nor are texts that can be nothing else ("Dr. Koch", "Koch, Anna", "a.koch@…").
+    const person = (column: ColumnProfile) => (personNamed(column.name) || addressed(rows, column.index)) && !stepNamed(column.name.replace(/name/i, ""));
     // Round LM-C80: a text that is another one on every row (a Kubernetes event's "metadata.name") names the row, not a step.
     const eachItsOwn = (column: ColumnProfile) => column.filled >= 20 && column.distinct > column.filled * 0.9;
     // Round LM-C84: a text most rows go without (the "source" of a few entries of a timeline) is no step of theirs.
@@ -229,11 +251,43 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C73: in a table without column names, the texts that read as people ("Anna Schulz", "a.schulz@…").
     guess.resourceColumn ??= notDates().find(column => /^Column \d+$/.test(column.name) && column.distinct > 1 && column.distinct < column.filled &&
       !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean)))?.name;
+    // Round LM-C88: under any name the texts that can only be people, where they change within the cases (a customer's address does not).
+    guess.resourceColumn ??= notDates().find(column => column.distinct > 1 && column.distinct < column.filled && addressed(rows, column.index) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
     if (!guess.resourceColumn) delete guess.resourceColumn;
   }
   guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken());
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
   return guess;
+}
+
+/** Whether each value of a column stands on one row, or on two of which one starts and the other ends a step. */
+function stepOfItsOwn(rows: readonly string[][], index: number, marks: number): boolean {
+  const seen = new Map<string, Array<ReturnType<typeof stepMark>>>();
+  for (const row of rows) { const id = (row[index] ?? "").trim(); if (id) seen.set(id, [...seen.get(id) ?? [], stepMark(row[marks] ?? "")]); }
+  const several = [...seen.values()].filter(held => held.length > 1);
+  return several.length >= seen.size * 0.5 && several.every(held => held.length === 2 && held.includes("start") && held.includes("complete"));
+}
+
+/** Whether every value of a column goes with one value of another. */
+function within(rows: readonly string[][], index: number, outer: number): boolean {
+  const held = new Map<string, string>();
+  return rows.every(row => { const id = row[index] ?? "", value = row[outer] ?? "", known = held.get(id); if (known === undefined) held.set(id, value); return known === undefined || known === value; });
+}
+
+/** Round LM-C88: the column whose words say only whether a row starts or ends its step, where another text could be the step. */
+function stepMarksColumn(names: readonly string[], rows: readonly string[][], activity: string | undefined): {name: string; index: number} | null {
+  const index = names.findIndex((name, at) => {
+    if (name === activity) return false;
+    const marks = rows.map(row => (row[at] ?? "").trim()).filter(Boolean).map(stepMark);
+    return marks.length >= rows.length * 0.9 && marks.includes("start") && marks.includes("complete") && marks.every(Boolean);
+  });
+  if (index < 0) return null;
+  const others = names.some((name, at) => {
+    if (at === index) return false;
+    const values = rows.map(row => (row[at] ?? "").trim()).filter(Boolean), distinct = new Set(values).size;
+    return values.length >= rows.length * 0.9 && distinct > 1 && distinct <= values.length * 0.5 && !personNamed(name) && !caseNamed(name) && !values.every(value => NUMBER.test(value) || looksLikeDate(value));
+  });
+  return others ? { name: names[index], index } : null;
 }
 
 /** A step written as a code: a number, up to three capitals, or capitals with digits ("10", "E", "A04", "ME-21"). */
@@ -271,6 +325,14 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
 const FULL_NAME = /^\p{Lu}[\p{L}'’-]+(?:,? (?:(?:van|von|de|der|den|del|di|da|la|le|ten|ter|al) )*\p{Lu}(?:[\p{L}'’-]+|\.)){1,3}$/u;
 /** An address or a login made of a name ("anna.schulz@firma.de", "a.schulz"). */
 const LOGIN = /^[\p{L}][\p{L}'-]*[._]\p{L}[\p{L}'-]+(?:@\S+)?$|^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+/** A person by title, last name first, or address: "Dr. Koch", "Frau Weiss", "Koch, Anna", "a.koch@firma.de". */
+const TITLED = /^(?:(?:dr|prof|mr|mrs|ms|hr|fr|sr|sra|dott|ing)\.\s*|(?:herr|frau|mme|mevr)\s+)\p{L}|^[^\s@]+@[^\s@]+\.[^\s@]+$/iu;
+const LAST_FIRST = /^\p{Lu}[\p{L}'’-]+, \p{Lu}(?:[\p{L}'’-]+|\.)(?: \p{Lu}(?:[\p{L}'’-]+|\.))?$/u;
+/** Round LM-C88: whether nearly every text of a column can only be a person. */
+function addressed(rows: readonly string[][], index: number): boolean {
+  const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean);
+  return values.length > 0 && values.filter(value => TITLED.test(value) || LAST_FIRST.test(value)).length >= values.length * 0.9;
+}
 /** Whether texts read as people: nearly all of them, by at least two different first words ("Check Invoice", "Check Order" are steps). */
 export function peopleValues(values: readonly string[]): boolean {
   if (!values.length || values.filter(value => FULL_NAME.test(value) || LOGIN.test(value)).length < values.length * 0.9) return false;

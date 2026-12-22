@@ -4,7 +4,7 @@ import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
 import { outOfView, outOfViewWords, panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
 import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
-import { placeEdgeLabels } from "../edge-labels";
+import { placeMapLabels } from "../edge-labels";
 import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
 import type { SpanMeasure } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
@@ -255,11 +255,12 @@ export function ProcessMap({
   const labelText = (edge: GraphLayout["edges"][number]) => showTime ? formatTime(durationOf(edge) ?? NaN) : numberFormat.format(focus?.edgeCounts?.get(edge.key) ?? edge.count);
   const labelShown = (edge: GraphLayout["edges"][number]) => edge.count >= threshold && Boolean(heat ? heat.get(edge.key)?.label && durationOf(edge) !== undefined : layout.showLabels);
   // Labels moved apart where paths run side by side.
-  const labelSpots = useMemo(() => placeEdgeLabels(
-    layout.edges.filter(labelShown).map((edge) => ({key: edge.key, x: edge.label.x, y: edge.label.y, text: labelText(edge), weight: edge.count})),
-    [...layout.nodes, ...layout.terminals],
+  const labelSpots = useMemo(() => {
+    const drawn = layout.edges.filter((edge) => edge.count >= threshold), texts = new Map(drawn.filter(labelShown).map((edge) => [edge.key, labelText(edge)]));
+    return placeMapLabels(layout, drawn, (key) => texts.get(key) ?? null);
+  },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [layout, heat, showTime, threshold, waits, focus?.edgeCounts, focusWaits]);
+  [layout, heat, showTime, threshold, waits, focus?.edgeCounts, focusWaits]);
 
   // A long map opens on its start at a readable size; Fit shows all of it.
   useLayoutEffect(() => {

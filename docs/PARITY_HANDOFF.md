@@ -17725,6 +17725,45 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C88, the import/filter/statistics/export line after LM-C87: exports of tools no round had
+tried (Moodle, a Celonis activity table, bupaR, Disco, a call centre, a hospital's workbook, Greenhouse,
+Airflow, SharePoint versions, a form's answers, a LIMS; 25 generated files). Frontend only. Walked with
+Playwright (picker, filter, reload, the CSV, Excel and XES downloads opened again with the same figures):
+
+- **Steps at one time in the order a column gives** (`fileInTieOrder` in `csv-row-order.ts`): process
+  mining extracts keep days and say in a column which step of a day comes first (Celonis' "_SORTING",
+  bupaR's ".order", "Step no", "Lfd. Nr."). It was ignored: a purchasing table whose rows are in no order
+  opened with 121 variants and "113 cases stop early" where it has 4 variants and none does. Each case's
+  rows are now put in that order before the log opens, if the column's numbers rise with the times, and the
+  line above the log says so. It goes before LM-C80's turning of tables with the latest rows on top.
+  A million rows in no order open in 13 s without holding the page.
+- **Workbooks with a title over each sheet's header** (`rowsUnderHeader` in `csv-preamble.ts`, used in
+  `xlsx-table.ts`): "Fallbewegungen 2025" above the names, beside a sheet of patients. The sheets were put
+  together with the title as the header, so the picker had no column names and its Open button stayed
+  disabled. Each sheet's titles, and two header rows, are now left out before the sheets are compared. A
+  sheet that opens alone keeps them, for the app to name them as before. A title of two cells ("As of",
+  "01.10.2025") is known as one in CSV files too.
+- **Column guesses** (`csv-column-guess.ts`): bupaR's "handling_id" was the case and "start"/"complete"
+  the steps (now the patient and the treatment); "Amount in EUR" was the case of a form's answers; "Channel"
+  with two values was the case of 1,300 rows; the doctors ("Arzt") were the steps beside "Maßnahme". Rows
+  "stand together" only beyond three standard deviations; amounts and columns of two or three values lose;
+  people are known by their title, "last name, first name" or address under any column name.
+- **Numbers on the map's paths** (`edge-labels.ts`): in a bundle of paths a number stood on the next path
+  or read as its own. It slides along its own path to where the fewest others pass, and paths side by side
+  leave room for it on maps of up to 80 paths. The heuristics net and the report's map had no such placing at
+  all and use it now.
+- **The report's map** names up to six steps it leaves off, with how often they happen.
+
+Tests: `usability-lmc88.test.ts`. The guesses of 54 sample tables of this round and the last ones were
+compared before and after: five changed, each for the better. No C++ change, so no native tests and no
+fixture replay.
+
+LM-C89 ideas: a table of commits (hash, author, date, message) opens with the messages as its cases, while
+`git log` text is refused with a hint (a ticket's number in the message could be the case); views in an SQL
+dump are not computed; a list of runs and a list of jobs cannot be opened together; dates without a time
+and without such a column keep the order of the file, which nothing says; bupaR logs still ask to "Count each
+step once" by a click.
+
 Round LM-C87, the import/filter/statistics/export line after LM-C86: several files of one export
 opened together, and figures a person would have believed. Generated samples (insurance claims by
 month, a workbook with a sheet per month, twelve files with 612,000 rows, a joiners' list, clicks of a

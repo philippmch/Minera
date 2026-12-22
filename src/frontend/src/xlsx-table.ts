@@ -6,6 +6,7 @@
 
 import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
+import { rowsUnderHeader } from "./csv-preamble";
 import { inSlices, wholly, type Slices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
@@ -268,7 +269,10 @@ export async function xlsxTable(data: ArrayBuffer, sheet?: string): Promise<Work
 /** Round LM-C63: the same for the sheets of any workbook (.xls, .ods, a web page's tables). */
 export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?: "sheet" | "table"): WorkbookTable => wholly(sheetsTableSlices(all, sheet, kind));
 export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string, kind: "sheet" | "table" = "sheet"): Slices<WorkbookTable> {
-  const withData = all.filter((candidate) => filled(candidate.rows).length >= 2);
+  const full = all.filter((candidate) => filled(candidate.rows).length >= 2);
+  // Round LM-C88: "Case movements 2025" over the header of a sheet kept its columns from being told, and from being joined
+  // with the patients' sheet by their id. A sheet that opens alone is handed over with its titles, which the app names.
+  const withData = full.length > 1 ? full.map((sheet) => { const rows = rowsUnderHeader(filled(sheet.rows)); return rows && rows.length >= 2 ? { ...sheet, rows } : sheet; }) : full;
   if (!withData.length) throw new Error("the workbook has no sheet with a header row and data. Save the sheet with the log as CSV (UTF-8) and open that file.");
   let chosen: WorkbookSheet[], union: UnionNote | undefined;
   const named = sheet === undefined ? undefined : withData.find((candidate) => candidate.name === sheet);
@@ -310,8 +314,9 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
     const stepped = isEventTable(names, body.slice(0, 5000)) ? yield* stepSheets(withData.filter((candidate) => !candidate.hidden), kind, true) : null;
     if (stepped) return stepped;
   }
+  const titled = chosen.length === 1 ? full.find((sheet) => sheet.name === chosen[0].name) : undefined, whole = titled && titled.rows !== chosen[0].rows ? headerAndBody(titled.rows) : null;
   return {
-    csv: rowsCsv([header, ...body]),
+    csv: rowsCsv(whole ? [whole.header, ...besideClocks(whole.body)] : [header, ...body]),
     opened: chosen.map((part) => part.name),
     rows: body.length,
     others: others.map(sheetRowsOf),

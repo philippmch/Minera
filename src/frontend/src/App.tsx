@@ -1,6 +1,6 @@
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
-import {hasNoTimes, rowOrderText} from "./csv-row-order";
+import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
 import { describeFilters } from "./filter-summary";
@@ -897,9 +897,13 @@ export default function App() {
           if (!accepts()) return;
         }
         // Round LM-C80: a table with its latest rows on top is turned over, so steps at the same time keep their order.
-        const time = column && names.includes(column) ? column : roles.timestampColumn, oldestFirst = id && step && time ? await fileOldestFirst(file, usedDelimiter ?? ",", {id, step, time}) : null;
-        if (!accepts()) return;
-        if (oldestFirst) file = opened = keepLeftOutColumns(file, oldestFirst);
+        const time = column && names.includes(column) ? column : roles.timestampColumn;
+        if (id && step && time) {
+          // Round LM-C88: unless a column of the table says itself which step comes first ("_SORTING", "Step no").
+          const placed = await fileInTieOrder(file, usedDelimiter ?? ",", {id, step, time}) ?? await fileOldestFirst(file, usedDelimiter ?? ",", {id, step, time});
+          if (!accepts()) return;
+          if (placed) file = opened = keepLeftOutColumns(file, placed);
+        }
       }
       if (isJsonExport(file.name) && options.miningInputFormat !== "table") {
         const classified = classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));
@@ -2253,7 +2257,7 @@ export default function App() {
         <main className="layout-log">
           {/* Round LM-C65: the map as the Process map view draws it now. */}
           <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
-            viewNote={reportMapNote(mapPaths, mapActivities)} fonts={fontsReady} filters={filtersActive && appliedFilters ? describeFilters(appliedFilters) : []} allCases={filtersActive ? source?.totalCases ?? null : null}
+            viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filtersActive && appliedFilters ? describeFilters(appliedFilters) : []} allCases={filtersActive ? source?.totalCases ?? null : null}
             logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={filtersActive} wholeId={wholeId} titleBefore={titleBefore} />
         </main>
       )}

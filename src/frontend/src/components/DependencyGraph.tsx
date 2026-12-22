@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
 import { panViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { computeDependencyLayout } from "../dependency-layout";
+import { placeMapLabels } from "../edge-labels";
 import { discoverHeuristicsNet } from "../heuristic-miner";
 import { type MineraExport, numberFormat } from "../types";
 
@@ -36,6 +37,8 @@ export function DependencyGraph({ data, title, actions }: DependencyGraphProps) 
         : discoverHeuristicsNet(data, { dependencyThreshold, minFrequency });
     return computeDependencyLayout(net, data);
   }, [data, dependencyThreshold, minFrequency, fixedNet]);
+
+  const labelSpots = useMemo(() => placeMapLabels(graph, graph.edges, (key) => graph.showLabels ? dependency.get(key)?.toFixed(2) ?? null : null), [graph, dependency]);
 
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<ViewBox>(graph.fit);
@@ -175,7 +178,7 @@ export function DependencyGraph({ data, title, actions }: DependencyGraphProps) 
                   />
                   <polygon className="edge-head" points={edge.headPoints} />
                   {graph.showLabels && dep !== undefined && (
-                    <text className="edge-label" x={edge.label.x} y={edge.label.y + 3}>
+                    <text className="edge-label" x={labelSpots.get(edge.key)?.x ?? edge.label.x} y={(labelSpots.get(edge.key)?.y ?? edge.label.y) + 3}>
                       {dep.toFixed(2)}
                     </text>
                   )}

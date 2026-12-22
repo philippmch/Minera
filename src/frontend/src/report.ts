@@ -465,13 +465,22 @@ export function repeatedSteps(paths: Iterable<{ steps: readonly number[]; cases:
   return top ? { cases, step: activities[top[0]] ?? "?", stepCases: top[1] } : null;
 }
 
-/** What the map leaves off (its sliders below 100%), in words; null when it shows everything. */
-export function reportMapNote(paths: { shown: ReadonlySet<string>; total: number } | null, steps: { shown: number; total: number } | null): string | null {
+/** Left-out steps up to this many are named; of more only the number is given. */
+const NAMED_STEPS = 6;
+
+/**
+ * What the map leaves off (its sliders below 100%), in words; null when it shows everything. Round LM-C88: a few steps
+ * left off are named with how often they happen (`activities`, the whole log's), so nobody takes them for not done.
+ */
+export function reportMapNote(paths: { shown: ReadonlySet<string>; total: number } | null, steps: { shown: number; total: number; hidden?: ReadonlySet<number> } | null, activities: ReadonlyArray<{ name: string; count: number }> = []): string | null {
   const parts = [
     ...(steps && steps.shown < steps.total ? [`${count(steps.shown)} of ${count(steps.total)} steps`] : []),
     ...(paths && paths.shown.size < paths.total ? [`${count(paths.shown.size)} of ${count(paths.total)} paths`] : []),
   ];
-  return parts.length ? `Shown: the ${parts.join(" and ")} taken most.` : null;
+  if (!parts.length) return null;
+  const left = [...steps?.hidden ?? []].flatMap((id) => activities[id] ?? []).sort((a, b) => b.count - a.count);
+  const named = left.length > 0 && left.length <= NAMED_STEPS ? left.map((step, at) => `“${step.name}” (${at ? count(step.count) : counted(step.count, "time")})`) : [];
+  return `Shown: the ${parts.join(" and ")} taken most.${named.length ? ` Not on it: ${named.length > 1 ? `${named.slice(0, -1).join(", ")} and ` : ""}${named[named.length - 1]}.` : ""}`;
 }
 
 /** The text before a list, a table or a picture stays on its page. */

@@ -8,7 +8,23 @@ import {csvHeaderNames, csvRecords} from "./app-logic";
 import {looksLikeDate} from "./csv-column-guess";
 
 const DELIMITERS = [",", ";", "\t", "|"] as const;
+const NUMBER_LIKE = /^[+-]?[\d.,\s]+%?$/;
 const filled = (row: readonly string[]) => row.filter(cell => cell.trim() !== "").length;
+
+/**
+ * Round LM-C88: whether a first row of a few cells ("Report", "Fallbewegungen", or "As of", "01.10.2025") stands over
+ * a row that names every column, rather than being a header that leaves most of its columns without a name.
+ */
+function titleCells(records: readonly string[], first: readonly string[], delimiter: string): boolean {
+  // Cells side by side at the left; group titles (LM-C6) stand apart, each over its own columns.
+  if (filled(first) * 2 > first.length || first.slice(0, filled(first)).some(cell => cell.trim() === "")) return false;
+  for (const record of records.slice(1, 21)) {
+    const row = csvHeaderNames(record, delimiter);
+    if (filled(row) * 2 <= first.length) continue;
+    return row.length === first.length && filled(row) >= row.length * 0.8 && row.every(cell => !NUMBER_LIKE.test(cell) && !looksLikeDate(cell)) && new Set(row).size === row.length;
+  }
+  return false;
+}
 
 /**
  * How many records above the header a CSV sample starts with, and the
@@ -23,7 +39,7 @@ export function csvPreambleRecords(records: readonly string[]): {count: number; 
   // shape) is the header: a quoted ";" inside a comma file must not make its first line look like a title.
   for (const delimiter of DELIMITERS) {
     const first = csvHeaderNames(records[0], delimiter);
-    if (filled(first) < 2) continue;
+    if (filled(first) < 2 || titleCells(records, first, delimiter)) continue;
     const below = records.slice(1, 21).map(record => csvHeaderNames(record, delimiter).length);
     if (below.filter(length => length === first.length).length >= below.length * 0.8) return {count: 0, delimiter};
   }
@@ -47,8 +63,6 @@ export function csvPreambleRecords(records: readonly string[]): {count: number; 
 // field names ("ID", "Costs", "Activity", "Date", "Resource"). The group row
 // was read as the header, so the picker offered "Case", "Event" and unnamed
 // columns, and the names row became the first event.
-const NUMBER_LIKE = /^[+-]?[\d.,\s]+%?$/;
-
 export interface CsvGroupHeader {
   delimiter: string;
   /** The group titles, in order. */
@@ -99,6 +113,19 @@ export function csvGroupHeader(records: readonly string[], at = 0): CsvGroupHead
 
 const csvField = (value: string, delimiter: string) =>
   value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+
+/**
+ * Round LM-C88: a sheet's rows from its header on, the titles above it left out and two header rows made one, or null
+ * where its first row is the header. Sheets that are put together ("Movements" beside "Patients") each need theirs.
+ */
+export function rowsUnderHeader(rows: readonly string[][]): string[][] | null {
+  const width = rows.slice(0, 44).reduce((most, row) => Math.max(most, row.length), 0);
+  const records = rows.slice(0, 44).map(row => Array.from({length: width}, (_, i) => csvField(row[i] ?? "", ",")).join(","));
+  const {count} = csvPreambleRecords(records), grouped = csvGroupHeader(records, count);
+  if (grouped) return [grouped.names, ...rows.slice(count + 2)];
+  // "From", "2023" of a cover sheet names no columns.
+  return count && !rows[count].some(cell => NUMBER_LIKE.test(cell) || looksLikeDate(cell)) ? rows.slice(count) : null;
+}
 
 /**
  * The lines above a CSV file's header, and the file without them (a slice of
