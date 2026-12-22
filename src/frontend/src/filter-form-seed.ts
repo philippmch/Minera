@@ -5,6 +5,7 @@
 import type { AttributeCondition, FilterOptions, MinerOptions, StepSpan } from "./api";
 import type { DurationUnit } from "./components/Filters";
 import { hasActiveMinerOptions } from "./app-logic";
+import { withCondition } from "./attribute-breakdown";
 
 type Options = FilterOptions & MinerOptions;
 
@@ -196,6 +197,15 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
   if (applied.keepHandovers !== undefined) seed.keepHandovers = take("keepHandovers")?.map(([from, to]) => [from, to] as [string, string]);
   if (applied.removeHandovers !== undefined) seed.removeHandovers = take("removeHandovers")?.map(([from, to]) => [from, to] as [string, string]);
   if (applied.attributeConditions !== undefined) seed.attributeConditions = take("attributeConditions")?.map((condition) => ({ ...condition }));
+  // Round LM-C85: a column's values kept or left out from the Event log stand in the panel's own column picker, whole cases as there.
+  const picked = (key: string, keep?: string[], remove?: string[]) => {
+    for (const [values, side] of [[keep, true], [remove, false]] as const) if (values?.length) seed.attributeConditions = withCondition({ attributeConditions: seed.attributeConditions }, { key }, values, side).attributeConditions;
+  };
+  if (rest.attributeKey && applied.attributeKey && applied.attributeMode === "traces" && !applied.attributeActivity && !applied.attributeValuesText && (applied.keepAttributeValues?.length || applied.removeAttributeValues?.length)) {
+    take("attributeMode"); picked(take("attributeKey")!, take("keepAttributeValues"), take("removeAttributeValues"));
+  }
+  if (applied.caseAttributeKey && !applied.caseAttributeValuesText && (applied.keepCaseAttributeValues?.length || applied.removeCaseAttributeValues?.length))
+    picked(`case:${take("caseAttributeKey")!}`, take("keepCaseAttributeValues"), take("removeCaseAttributeValues"));
   if (applied.stepSpan !== undefined) { const span = take("stepSpan"); if (span) seed.stepSpan = { ...span }; }
 
   if (applied.timeFrom !== undefined || applied.timeTo !== undefined) {

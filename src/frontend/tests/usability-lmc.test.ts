@@ -103,7 +103,7 @@ describe("Exports, filters and the overview (round LM-C)", () => {
 
   it("reads a whole number of days as typed", () => {
     expect(plainDuration(30 * 86400)).toBe("30 days");
-    expect(plainDuration(14 * 86400)).toBe("2 weeks");
+    expect(plainDuration(14 * 86400)).toBe("14 days");
     expect(plainDuration(5400)).toBe("1.5 hours");
     expect(plainDuration(36 * 3600)).toBe("1.5 days");
     expect(plainDuration(10 * 86400)).toBe("10 days");

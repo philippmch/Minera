@@ -10,6 +10,7 @@ import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
 import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
+import { caseEndingSlices, unfinishedIds } from "../open-cases";
 import { dayDuration } from "../timing-overview";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
@@ -48,12 +49,14 @@ const scopeText = (entry: AttributeBreakdown) => entry.level === "case" ? "case 
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare }: {
+export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan }: {
   traces: readonly Trace[];
   /** Round LM-C50: Work over time split by the column, one value shown alone when given. */
   onShowOverTime?: (level: "case" | "event", key: string, value?: string) => void;
   /** Round LM-C66: a value's cases against the others, on the Compare view. */
   onCompare?: (level: "case" | "event", key: string, value: string) => void;
+  /** Round LM-C85: the whole log's first and last time, by which cases still running are told. */
+  logSpan?: readonly [number, number] | null;
   /** Round LM-C18: the cases shown are a filtered part of the log. */
   filtered?: boolean;
   /** Round LM-C18: names the log as opened (file and reading); its unfiltered counts are kept under it. */
@@ -112,8 +115,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   // Round LM-C33: each in slices, one after another (the longer and shorter cases first).
   const slower = useSliced(function* () {
     if (!counted) return null;
-    return { items: yield* durationStandOutSlices(traces, counted, activities, 5, measure), steps: yield* stepStandOutSlices(traces, activities, 5, measure) };
-  }, [traces, counted, activities, measure], false);
+    return { items: yield* durationStandOutSlices(traces, counted, activities, 5, measure), steps: yield* stepStandOutSlices(traces, activities, 5, measure, function* () { return unfinishedIds(yield* caseEndingSlices(traces, activities, logSpan)); }) };
+  }, [traces, counted, activities, measure, logSpan], false);
   const longer = slower?.items ?? null;
   const byStep = slower?.steps ?? null;
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after

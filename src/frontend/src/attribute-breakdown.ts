@@ -1177,12 +1177,15 @@ export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilte
  * `replaces`).
  */
 export function breakdownFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {
+  // Round LM-C85: a column picked in the Filters panel is a condition already: its values join it there.
+  const where = { key: request.level === "case" ? `case:${request.key}` : request.key, activity: request.activity || undefined };
+  if (!request.row.band && !request.row.period && !request.row.picked && request.valueStep === undefined && applied?.attributeConditions?.some((condition) => condition.key === where.key && (condition.activity || undefined) === where.activity))
+    return { filters: withCondition(applied, where, request.row.item ? request.row.item.members : [request.row.value], request.keep), replaces: null };
   const result = slotFilters(applied, request);
   if (result.replaces === null || !request.shown || request.row.picked) return result;
   // Round LM-C55: a value (not a band or a period) beside the column that filter holds: one more condition, which a
   // saved filter set and the next log keep (case ids belong to this log).
-  if (!request.row.band && !request.row.period) return { filters: withCondition(applied ?? {}, {
-    key: request.level === "case" ? `case:${request.key}` : request.key, activity: request.activity || undefined }, request.row.item ? request.row.item.members : [request.row.value], request.keep), replaces: null };
+  if (!request.row.band && !request.row.period) return { filters: withCondition(applied ?? {}, where, request.row.item ? request.row.item.members : [request.row.value], request.keep), replaces: null };
   // Round LM-C17: the filter for this kind of value already holds another column: the shown cases go by id.
   const ids = requestCaseIds(request.shown, request);
   return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids, text: requestText(request) } } });
@@ -1839,7 +1842,9 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   // Two values that split the cases between them (Partner and Web, Risk and Finance when no one else
   // approves) say one thing: the one with fewer cases is named.
   const complement = (item: DurationStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
-    && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
+    // Round LM-C85: or nearly (helpdesk's service type 1 and 2, 30 of 4,580 cases have another): the smaller one said it.
+    && Math.sign(other.median - other.othersMedian) !== Math.sign(item.median - item.othersMedian) && other.cases + item.cases >= 0.95 * (item.cases + item.others) && other.cases + item.cases <= item.cases + item.others
+    && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
   const perCase = new Set(breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list).map((entry) => `${entry.level}:${entry.key}`));
   const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
   const told = withoutEchoes(sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
@@ -2468,8 +2473,14 @@ export function stepStandOuts(traces: readonly Trace[], activities: readonly str
   return wholly(stepStandOutSlices(traces, activities, limit, measure));
 }
 
-/** Round LM-C33: `stepStandOuts` in slices (see slices.ts). */
-export function* stepStandOutSlices(traces: readonly Trace[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<StepStandOut[]> {
+/**
+ * Round LM-C33: `stepStandOuts` in slices (see slices.ts).
+ * Round LM-C85: `unfinished` gives the ids of the cases still running or stopped early (open-cases.ts), asked for only
+ * once a step stands out. "Through “Create purchase order”: 13.8d, the other cases 0s" was said of 27 cases that had
+ * not come to it yet: a step is named only if it still tells cases that ended apart, where most of the cases on its
+ * smaller side did not end.
+ */
+export function* stepStandOutSlices(traces: readonly Trace[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, unfinished?: () => Slices<ReadonlySet<string>>): Slices<StepStandOut[]> {
   const durations = yield* caseDurations(traces, measure);
   const timed: number[] = [];
   durations.forEach((value, index) => { if (value !== null) timed.push(index); });
@@ -2509,6 +2520,22 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     if (compared) found.push({ step, kind: "again", label: `${name(step)} more than once`, ...compared, ...(base.length < timed.length ? { among: `with ${name(step)}` } : {}), ids: [], members, base });
   }
   const gap = (item: Found) => item.median - item.othersMedian;
+  if (unfinished && found.some((item) => item.kind === "through")) {
+    const ids = yield* unfinished();
+    const cut = Uint8Array.from(traces, (trace) => ids.has(trace.case_id) ? 1 : 0), ended = timed.filter((index) => !cut[index]);
+    const endedAll = Float64Array.from(ended, (index) => durations[index]!).sort();
+    const cutAmong = (members: readonly number[]) => members.reduce((sum, index) => sum + cut[index], 0), cutTimed = timed.length - ended.length;
+    yield;
+    const onlyUnfinished = (item: Found) => {
+      if (item.kind !== "through") return false;
+      const inside = cutAmong(item.members), smaller = 2 * item.members.length <= timed.length;
+      if (2 * (smaller ? inside : cutTimed - inside) < (smaller ? item.members.length : timed.length - item.members.length)) return false;
+      const part = sortedOf(item.members.filter((index) => !cut[index]));
+      const again = apart(endedAll, part) ? compareMedians(endedAll, part, false) : null;
+      return !again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item));
+    };
+    found.splice(0, found.length, ...found.filter((item) => !onlyUnfinished(item)));
+  }
   // Of two steps splitting the cases alike (collected or paid), the one with fewer cases leads: the rarer step tells more.
   found.sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || a.cases - b.cases || (a.label < b.label ? -1 : 1));
   const kept: Found[] = [];

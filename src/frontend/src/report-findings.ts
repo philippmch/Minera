@@ -9,7 +9,7 @@ import { farDateSlices } from "./far-dates";
 import { computeLayout, type GraphLayout } from "./layout";
 import { dataClock, logSpan } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { caseEndingSlices, caseEndWords } from "./open-cases";
+import { caseEndingSlices, caseEndWords, unfinishedIds } from "./open-cases";
 import { stepDurationStandOutSlices, stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { repeatedSteps, reportMapNote } from "./report";
@@ -76,7 +76,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure);
   const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
   const longer = yield* durationStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
-  const byStep = yield* stepStandOutSlices(traces, activities, 5, schedule?.measure);
+  const byStep = yield* stepStandOutSlices(traces, activities, 5, schedule?.measure, function* () { return unfinishedIds(endings); });
   const waitingLonger = yield* waitStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
   const stepsLonger = source ? yield* stepDurationStandOutSlices(traces, activities, source, measure, 5) : [];
   const far = yield* farDateSlices(traces);

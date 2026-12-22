@@ -216,8 +216,8 @@ describe("Timing's case duration bars (round LA)", () => {
     expect(bars.length).toBeGreaterThan(3);
     expect(bars.length).toBeLessThanOrEqual(12);
     expect(bars.reduce((sum, bar) => sum + bar.count, 0)).toBe(100);
-    expect(bars[0].label).toBe("30 days – 33 days");
-    expect(stepLabel(14 * 86400)).toBe("2 weeks");
+    expect(bars[0].label).toBe("30 – 33 days");
+    expect(stepLabel(14 * 86400)).toBe("14 days");
     expect(stepLabel(90 * 60)).toBe("90 min");
     expect(Math.max(...bars.map((bar) => bar.count))).toBeLessThan(60);
   });

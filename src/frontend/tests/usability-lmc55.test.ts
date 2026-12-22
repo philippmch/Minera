@@ -208,7 +208,7 @@ describe("more columns' values on whole cases (round LM-C55)", () => {
     expect(seed.attributeConditions).toEqual(conditions);
     expect(carried).toEqual({});
     const html = renderToStaticMarkup(createElement(ConditionFilterList, { conditions, onChange: () => {} }));
-    expect(html).toContain("More columns");
+    expect(html).toContain("Picked");
     expect(html).toContain("cases with Team “North, East” on “Approve” left out");
     expect(html).toContain("Drop the filter: only cases with Priority any of “P1” and “P2”");
     expect(renderToStaticMarkup(createElement(ConditionFilterList, { conditions: [], onChange: () => {} }))).toBe("");

@@ -152,6 +152,9 @@ export function caseEndings(traces: readonly Trace[], activities: readonly strin
 
 export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null };
 
+/** Round LM-C85: the cases cut short by the log's time frame and those that stop early, as one set of ids. */
+export const unfinishedIds = (endings: CaseEndings): ReadonlySet<string> => new Set([...endings.open?.ids ?? [], ...endings.stopped?.ids ?? []]);
+
 const YEAR = 365 * 86_400_000;
 
 /** Round LM-C33: `caseEndings` in slices (see slices.ts): the Event log no longer waits on it (0.7 s on a million events). */

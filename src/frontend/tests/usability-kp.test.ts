@@ -100,8 +100,8 @@ describe("how long cases take", () => {
   it("writes headline durations in words", () => {
     expect(longDuration(2868.58)).toBe("48 minutes");
     expect(longDuration(467329)).toBe("5.4 days");
-    expect(longDuration(1209600 * 1.007)).toBe("2 weeks");
-    expect(longDuration(86400)).toBe("24 hours");
+    expect(longDuration(1209600 * 1.007)).toBe("14.1 days");
+    expect(longDuration(86400)).toBe("1 day");
     expect(longDuration(23836141)).toBe("9.1 months");
     expect(longDuration(0)).toBe("0 seconds");
     expect(longDuration(NaN)).toBe("—");

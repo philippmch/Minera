@@ -208,7 +208,7 @@ export function ConditionFilterList({ conditions, onChange }: {
 }) {
   if (!conditions.length) return null;
   return <div className="filters-activities step-renames condition-filters">
-    <span className="filters-field-label">More columns <small>(kept or left out from a search, Cases by attribute or Resources; every one must hold)</small></span>
+    <span className="filters-field-label">Picked <small>(every one must hold)</small></span>
     {conditions.map((condition, index) => {
       const text = conditionPhrases(condition).join(", ");
       return <div className="step-rename-row" key={index}>

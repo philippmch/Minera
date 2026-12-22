@@ -254,6 +254,10 @@ export function XesButton({ dataset, available = true, filtered = false, events 
 
   return (
     <span className="pnml-export">
+      {/* Round LM-C85: the button first, what it can be set to after it. */}
+      <button className="btn-ghost" onClick={download} disabled={busy || !available} title={available ? undefined : UNAVAILABLE_EXPORT} aria-describedby={available ? undefined : EXPORT_NOTE_ID}>
+        {busy ? "Exporting…" : "Download log as XES"}
+      </button>
       <label title="Download a .xes.gz: ProM, Disco and pm4py read it as it is, at a 20th of the size"><input type="checkbox" checked={compress} onChange={(event) => setCompress(event.target.checked)} /> gzip</label>
       {startColumn !== null && <label title={`Each step as a start event at “${startColumn}” and a complete event at its timestamp, the form ProM and Disco measure how long a step took from. Unticked, each event carries “${startColumn}” as a date.`}><input type="checkbox" checked={stepEvents} onChange={(event) => chooseStepEvents(event.target.checked)} /> start + complete events</label>}
       {/* The writer's own settings rarely matter; they stay folded beside the download. */}
@@ -271,9 +275,6 @@ export function XesButton({ dataset, available = true, filtered = false, events 
           <label><input aria-label="Preserve null markers" type="checkbox" checked={preserveNulls} onChange={(event) => setPreserveNulls(event.target.checked)} /> preserve null markers</label>
         </div>
       </details>
-      <button className="btn-ghost" onClick={download} disabled={busy || !available} title={available ? undefined : UNAVAILABLE_EXPORT} aria-describedby={available ? undefined : EXPORT_NOTE_ID}>
-        {busy ? "Exporting…" : "Download log as XES"}
-      </button>
       {error && <span className="pnml-error" role="alert">{error}</span>}
     </span>
   );
@@ -400,8 +401,9 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 
   return (
     <span className="pnml-export">
+      {/* Round LM-C85: few people want the graph as a file; it is folded away from the three downloads of the log. */}
       <details className="dfg-options">
-        <summary>DFG filters</summary>
+        <summary>Follows graph (.dfg)</summary>
         <div className="dfg-options-grid">
           <label>
             Noise threshold
@@ -491,10 +493,10 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
             Keep all activities
           </label>
         </div>
+        <button className="btn-ghost" onClick={download} disabled={busy || !available} title={available ? undefined : UNAVAILABLE_EXPORT} aria-describedby={available ? undefined : EXPORT_NOTE_ID}>
+          {busy ? "Exporting…" : "Download DFG"}
+        </button>
       </details>
-      <button className="btn-ghost" onClick={download} disabled={busy || !available} title={available ? undefined : UNAVAILABLE_EXPORT} aria-describedby={available ? undefined : EXPORT_NOTE_ID}>
-        {busy ? "Exporting…" : "Download DFG"}
-      </button>
       {error && <span className="pnml-error" role="alert">{error}</span>}
     </span>
   );
@@ -828,7 +830,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
     {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
       onFilter={filterIds} />}
-    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} />}
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">
         <h2>Cases</h2>

@@ -128,9 +128,10 @@ export function durationBuckets(durations: readonly CaseDuration[], dateOnly = f
 const NICE_STEPS = [1, 5, 10, 15, 30, 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600,
   86400, 2 * 86400, 3 * 86400, 7 * 86400, 14 * 86400, 28 * 86400, 91 * 86400, 182 * 86400, 365 * 86400];
 
-const STEP_UNITS: [number, string, string][] = [[7 * 86400, "week", "weeks"], [86400, "day", "days"], [3600, "hour", "hours"], [60, "min", "min"], [1, "s", "s"]];
+// Round LM-C85: bands of two weeks are counted in days ("14 – 28 days"), as the typical and longest times over them.
+const STEP_UNITS: [number, string, string][] = [[365 * 86400, "year", "years"], [91 * 86400 / 3, "month", "months"], [86400, "day", "days"], [3600, "hour", "hours"], [60, "min", "min"], [1, "s", "s"]];
 
-/** A duration in round words, in the largest unit that divides `unitOf` (default: the duration itself): "15 min", "6 hours", "3 days", "2 weeks". */
+/** A duration in round words, in the largest unit that divides `unitOf` (default: the duration itself): "15 min", "6 hours", "14 days", "3 months". */
 export function stepLabel(seconds: number, unitOf = seconds): string {
   if (seconds === 0) return "0";
   const [size, one, many] = STEP_UNITS.find(([size]) => unitOf % size === 0 && unitOf >= size) ?? STEP_UNITS[STEP_UNITS.length - 1];
@@ -154,6 +155,13 @@ export function boundLabel(seconds: number, step: number): string {
   return stepLabel(seconds, step);
 }
 
+const AMOUNT = /^([\d.]+)(?: (\S+?)s?)?$/;
+/** "30 – 33 days" for "30 days" and "33 days"; both units where they differ ("5 days – 5 days 6 h"). */
+function bandLabel(from: string, to: string): string {
+  const low = AMOUNT.exec(from), high = AMOUNT.exec(to);
+  return low && high && (!low[2] || low[2] === high[2]) ? `${low[1]} – ${to}` : `${from} – ${to}`;
+}
+
 /** At most twelve bins of one round width from the shortest case to the longest; null when all take the same time. */
 function evenBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] | null {
   let min = Infinity, max = -Infinity;
@@ -166,8 +174,8 @@ function evenBuckets(durations: readonly CaseDuration[], dateOnly = false): Dura
   const bins = Math.floor(max / step) - Math.floor(min / step) + 1;
   const out: DurationBucket[] = Array.from({length: bins}, (_, i) => {
     const from = start + i * step, to = from + step;
-    // One unit for every bar, the step's: "39 days – 42 days", not "39 days – 6 weeks".
-    return {label: `${boundLabel(from, step)} – ${boundLabel(to, step)}`, from, to, count: 0};
+    // One unit for every bar, the step's, named once: "39 – 42 days".
+    return {label: bandLabel(boundLabel(from, step), boundLabel(to, step)), from, to, count: 0};
   });
   for (const d of durations) out[Math.min(bins - 1, Math.floor((d.seconds - start) / step))].count++;
   return out;
@@ -228,29 +236,34 @@ export function slowestCases(durations: readonly CaseDuration[], limit = 10): Ca
   return durations.filter(d => !(d.seconds < least)).sort((a, b) => b.seconds - a.seconds || a.caseId.localeCompare(b.caseId)).slice(0, limit);
 }
 
-/** A headline duration in words: "47 minutes", "5.4 days", "9 months". */
+/**
+ * A headline duration in words: "47 minutes", "5.4 days", "9 months".
+ * Round LM-C85: from one of a unit on (days up to a hundred, to the tenth), the same amounts as the KPIs and tables of
+ * the other views (formatDuration): "2 weeks" stood for the Event log's 13.8 days, and "typically 2.3 weeks, the
+ * others 13 days" or "2.6 days" beside "33 hours" had to be worked out.
+ */
 export function longDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
-  const units: [number, string][] = [[365.25 * 86400, "year"], [30.44 * 86400, "month"], [7 * 86400, "week"], [86400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]];
   if (seconds < 1) return seconds === 0 ? "0 seconds" : "under a second";
-  // Days up to two weeks, then weeks to two months, and so on: no "0.3 years".
-  // Judged on the shown (rounded) value, so 47.9 hours reads "2 days" like 48.1 hours.
-  const [size, name] = units.find(([size]) => Math.round(seconds / size * 10) / 10 >= 2) ?? units.find(([size]) => seconds >= size)!;
-  const value = seconds / size;
-  const shown = value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
+  // Judged on the shown (rounded) value, so 59.98 minutes read "1 hour"; no "0.3 years".
+  const shownIn = (size: number) => Math.round(seconds / size * 10) / 10;
+  const [size, name]: [number, string] = shownIn(YEAR_SECONDS) >= 2 ? [YEAR_SECONDS, "year"] : shownIn(86400) >= 100 ? [YEAR_SECONDS / 12, "month"] : shownIn(86400) >= 1 ? [86400, "day"]
+    : shownIn(3600) >= 1 ? [3600, "hour"] : shownIn(60) >= 1 ? [60, "minute"] : [1, "second"];
+  const value = seconds / size, whole = value >= 10 && name !== "day";
+  const shown = String(whole ? Math.round(value) : Math.round(value * 10) / 10);
   return `${shown} ${name}${shown === "1" ? "" : "s"}`;
 }
+const YEAR_SECONDS = 365.25 * 86400;
 
 /**
- * Round LM-C37: a duration on a log of dates, where events are whole days apart: in days below two weeks ("1 day",
- * "1.8 days" for an average, not "24 hours" and "43 hours" beside "2 days"), "same day" for none, then as
- * longDuration.
+ * Round LM-C37: a duration on a log of dates, where events are whole days apart: in days ("1 day",
+ * "0.4 days" for an average, not "10 hours"), "same day" for none, from a day on as longDuration.
  */
 export function dayDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
   if (seconds === 0) return "same day";
-  if (seconds >= 14 * 86400) return longDuration(seconds);
-  const days = seconds / 86400, shown = days >= 10 ? String(Math.round(days)) : String(Math.round(days * 10) / 10);
+  if (seconds >= 86400) return longDuration(seconds);
+  const shown = String(Math.round(seconds / 8640) / 10);
   return shown === "0" ? "under a day" : `${shown} day${shown === "1" ? "" : "s"}`;
 }
 
@@ -262,10 +275,10 @@ export function dayDuration(seconds: number): string {
  */
 export function workingDuration(seconds: number, dayHours: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
-  if (seconds < 2 * 3600) return longDuration(seconds);
+  if (seconds < 3600) return longDuration(seconds);
   const round = (value: number) => value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
   const hours = seconds / 3600;
-  if (!(dayHours > 0) || hours < 2 * dayHours) return `${round(hours)} working hours`;
+  if (!(dayHours > 0) || hours < 2 * dayHours) return `${round(hours)} working hour${round(hours) === "1" ? "" : "s"}`;
   const days = round(hours / dayHours);
   return `${days} working day${days === "1" ? "" : "s"}`;
 }

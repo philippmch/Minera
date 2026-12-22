@@ -54,7 +54,7 @@ describe("round LM-C67: every group side by side", () => {
   });
 
   it("puts the findings in sentences", () => {
-    expect(overviewSentences(overview, longDuration).map(words)[0]).toBe("South: 47 hours on average, 35 hours longer than the other cases: 40 hours more between “Check” and “Ship”.");
+    expect(overviewSentences(overview, longDuration).map(words)[0]).toBe("South: 1.9 days on average, 1.5 days longer than the other cases: 1.7 days more between “Check” and “Ship”.");
     // One slow group makes both others shorter than the rest: only what is left without it is told next.
     const slow = orders(90).map((trace) => trace.attributes!.Region === "East" ? { ...trace, events: orders(90).find((other) => other.case_id === trace.case_id.replace(/\d+$/, (id) => String(Number(id) - 2)))!.events } : trace) as unknown as Trace[];
     expect(groupOverview(wholly(flatCaseSlices(slow, NAMES)), everyGroup(by("case:Region")), calendarSeconds)!.standOut).toEqual(["South"]);
@@ -94,7 +94,7 @@ describe("round LM-C67: two logs", () => {
     expect(compared.groups[1].mean).toBeCloseTo(compared.groups[0].mean + 20 * 3600, -3);
     const names = logGroups({ name: "2025.csv", filtered: true, ...own }, [{ id: "x", name: "2024.csv", table: table(NAMES), clock: UTC_CLOCK, filtered: false }]).groups.map((group) => group.name);
     expect(names.map((name) => name.words)).toEqual(["cases of “2025.csv” the filters keep", "cases of “2024.csv”"]);
-    expect(words(comparisonSentences(compared, [names[0], names[1]], { duration: longDuration, share: shareText })[0])).toBe("Cases of “2025.csv” the filters keep take about as long as cases of “2024.csv”: typically 17 hours and 37 hours, no more apart than chance would have them.");
+    expect(words(comparisonSentences(compared, [names[0], names[1]], { duration: longDuration, share: shareText })[0])).toBe("Cases of “2025.csv” the filters keep take about as long as cases of “2024.csv”: typically 17 hours and 1.5 days, no more apart than chance would have them.");
   });
 
   it("reads two names as one step where told to, whichever log comes first", () => {

@@ -48,10 +48,11 @@ describe("a reopened log's filters fill the Filters form (round LI)", () => {
     expect(seed.activityMode).toBe("keep_cases");
     expect(seed.activities).toEqual(["Pay"]);
     expect(carried).toEqual({});
-    // Another attribute's values stay as they are (the form shows one attribute's chips per log).
+    // Another column's values are picked under Columns (round LM-C85).
     const other = filterFormSeed({ attributeKey: "org:resource", removeAttributeValues: ["Ann"], attributeMode: "traces" });
     expect(other.seed.activities).toBeUndefined();
-    expect(other.carried).toEqual({ attributeKey: "org:resource", removeAttributeValues: ["Ann"], attributeMode: "traces" });
+    expect(other.seed.attributeConditions).toEqual([{ key: "org:resource", remove: ["Ann"] }]);
+    expect(other.carried).toEqual({});
   });
 
   it("carries what the form cannot show and sends it with the form's options", () => {
@@ -110,9 +111,9 @@ describe("durations pick their unit by the shown value (round LI)", () => {
   it("reads 47.9 hours as 2 days, like 48.1 hours", () => {
     expect(longDuration(47.9 * 3600)).toBe("2 days");
     expect(longDuration(48.1 * 3600)).toBe("2 days");
-    expect(longDuration(35 * 3600)).toBe("35 hours");
-    expect(longDuration(13.98 * 86400)).toBe("2 weeks");
-    expect(longDuration(90)).toBe("90 seconds");
+    expect(longDuration(35 * 3600)).toBe("1.5 days");
+    expect(longDuration(13.98 * 86400)).toBe("14 days");
+    expect(longDuration(90)).toBe("1.5 minutes");
     expect(longDuration(119.6)).toBe("2 minutes");
   });
 });

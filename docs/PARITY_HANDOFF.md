@@ -17669,6 +17669,39 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C85, the import/filter/statistics/export line after LM-C84: a look with fresh eyes at a
+purchasing log in German and at real logs (SEPSIS, a helpdesk, building permit receipts, a
+conference's reviews), for what a person meets on the way from file to finding. Frontend only.
+Walked with Playwright at desktop and phone width; CSV, Excel and XES exports of four logs
+reopened with the same figures, filtered exports and the three reports read through:
+
+- **Columns in the Filters panel** (`ColumnValueFilter.tsx`): to keep one plant or leave out two
+  customers a person had to find the bar in Cases by attribute, or type names into fields that
+  dropped events instead of cases. A group "Columns" lists every column, people included, and its
+  values to pick, kept only or left out as whole cases, several columns at once. What is kept or
+  left out from the Event log shows there and joins the same condition. The fields that drop
+  events are under "More log filters". The panel folds when another view opens, unless something
+  in it is not applied yet.
+- **Durations** (`timing-overview.ts`): one wait read "2 weeks" in a sentence, "14d" in the tile
+  and "0.5 months" on the chart. Sentences and charts now follow the tiles: hours, days up to
+  100, then months, years from two. Bands name the unit once ("30 – 33 days").
+- **Findings that say something** (`attribute-breakdown.ts`): "cases through “Create purchase
+  order” take longer, the others 0s" only told finished cases from those still running, and a value
+  held by nearly all cases was named beside its opposite. Both are left out, in the report too.
+- **`.xes.gz` in another encoding** opens like the plain file (`opened-log-file.ts`).
+- **Downloads of the log**: the three buttons come first; the follows graph and its nine filter
+  fields are folded away behind them.
+- A case's own attribute reads "channel" in the filter's words, not "case:channel".
+
+Tests: `usability-lmc85.test.ts` (10); the wording and seeds pinned by nine older files updated. No C++
+change, so no native tests and no fixture replay.
+
+LM-C86 ideas: the process map cuts off its END on opening and its hint lies over
+steps; GitHub's list of commits and `git log` text have no cases of their own; a "Path" column
+("A > B > C") is guessed as the case; a list of runs and a list of jobs cannot be opened together;
+views in an SQL dump are not computed; a zip of JSON files is named "orderfiles.jsonl" in its note;
+the POWL miner and the Inductive replay take 15 s each on 6 cases of 300 steps.
+
 Round LM-C84, the import/filter/statistics/export line after LM-C83: text in other encodings, and
 what a file says that the log left out without a word. Real files again (Russian insurance claims
 of 80 MB, BPIC 2017, software logs, workflow timelines, the running example). Frontend, plus a

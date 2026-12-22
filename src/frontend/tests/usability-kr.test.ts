@@ -140,7 +140,7 @@ describe("the object-centric overview", () => {
     expect(html).toContain("7 events · 5 objects · 2 object types · 3 activities");
     expect(html).toContain("Create order (100%)");
     expect(html).toContain("Where objects wait longest");
-    expect(html).toContain("36 hours");
+    expect(html).toContain("1.5 days");
   });
 });
 

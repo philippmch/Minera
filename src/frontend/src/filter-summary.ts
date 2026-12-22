@@ -8,9 +8,9 @@ import { type AttributeCondition, type FilterOptions, type StepSpan } from "./ap
 
 const count = (value: number) => value.toLocaleString("en-US");
 
-/** A case-duration bound in the largest whole-ish unit: 86400 -> "1 day", 5400 -> "1.5 hours". */
+/** A case-duration bound in the largest whole-ish unit: 86400 -> "1 day", 5400 -> "1.5 hours". Round LM-C85: no weeks, as the bands on Timing it comes from. */
 export function plainDuration(seconds: number): string {
-  const units: [number, string][] = [[604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]];
+  const units: [number, string][] = [[86400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]];
   for (const [size, name] of units) {
     if (seconds < size && size !== 1) continue;
     const value = Math.round((seconds / size) * 100) / 100;
@@ -254,6 +254,8 @@ export function conditionPhrases(condition: AttributeCondition): string[] {
   const keep = condition.keep ?? [], remove = condition.remove ?? [];
   const on = condition.activity ? ` on “${condition.activity}”` : "";
   const any = (values: readonly string[], unit: string) => values.length === 1 ? names(values, "") : `any of ${names(values, unit)}`;
+  // Round LM-C85: a case's own attribute under the name the views and the filter panel give it ("channel", not "case:channel").
+  const column = condition.key.replace(/^case:(?=.)/, "");
   if (condition.key === "concept:name" && !on) {
     if (keep.length) out.push(`cases with ${any(keep, "activities")}`);
     if (remove.length) out.push(`cases without ${names(remove, "activities")}`);
@@ -262,8 +264,8 @@ export function conditionPhrases(condition: AttributeCondition): string[] {
     if (keep.length) out.push(`only cases ${who(keep)} worked on`);
     if (remove.length) out.push(`cases ${who(remove)} worked on left out`);
   } else {
-    if (keep.length) out.push(`only cases with ${condition.key} ${any(keep, "values")}${on}`);
-    if (remove.length) out.push(`cases with ${condition.key} ${any(remove, "values")}${on} left out`);
+    if (keep.length) out.push(`only cases with ${column} ${any(keep, "values")}${on}`);
+    if (remove.length) out.push(`cases with ${column} ${any(remove, "values")}${on} left out`);
   }
   return out;
 }

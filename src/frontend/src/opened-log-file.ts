@@ -214,6 +214,26 @@ async function readableXes(file: File, signal?: AbortSignal): Promise<File> {
   return keepEncodingNote(readable, log);
 }
 
+/** Gzip bytes up to which a log is unpacked to look at all of its text; beyond, only its first line tells. */
+const LOOKED_THROUGH = 16 << 20;
+/** Round LM-C85: the same for one packed as ".xes.gz", which the server unpacks itself where it is UTF-8. */
+async function readableGzipXes(file: File, signal?: AbortSignal): Promise<File> {
+  if (typeof DecompressionStream === "undefined") return file;
+  if (file.size > LOOKED_THROUGH) {
+    const reader = file.stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+    const first = await reader.read().catch(() => null);
+    reader.cancel().catch(() => undefined);
+    const head = first?.value as Uint8Array | undefined, named = head && /^[^<]*<\?xml[^>]*\sencoding=["']([\w.:-]+)["']/i.exec(new TextDecoder("latin1").decode(head.subarray(0, 1 << 10)))?.[1];
+    if (!head || !utf16Order(head) && (!named || /^(utf-?8|us-ascii)$/i.test(named))) return file;
+  }
+  // What is no gzip file is told by the server.
+  const plain = await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "application/xml", signal).catch((cause: unknown) => { if (signal?.aborted) throw cause; return null; });
+  if (!plain) return file;
+  keepEncodingPick(file, plain);
+  const readable = await readableXes(plain, signal);
+  return readable === plain ? file : readable;
+}
+
 /** Lines with bytes beyond ASCII from `from` on: a big table's first megabytes may hold only a few. */
 async function tellingBytes(file: File, from: number, signal?: AbortSignal): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
@@ -464,7 +484,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     if (table) return keepEncodingNote(readable, table);
     if (/\.(jsonl|ndjson)$/i.test(file.name)) throw new Error("this file holds no JSON records (one object a line). Open a CSV, XES or OCEL file, or JSON Lines with one event a line.");
   }
-  return tableName ? textTable(file, signal) : /\.xes$/i.test(file.name) ? readableXes(file, signal) : file;
+  return tableName ? textTable(file, signal) : /\.xes$/i.test(file.name) ? readableXes(file, signal) : /\.xes\.gz$/i.test(file.name) ? readableGzipXes(file, signal) : file;
 }
 
 const leftOut = new WeakMap<File, string[]>();

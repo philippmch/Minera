@@ -2169,6 +2169,7 @@ export default function App() {
       {source && (
         <Filters
           key={`${sourceLoadSerial}:${filterSeed.serial}`}
+          view={shownTab}
           initialRemovedLifecycles={filterSeed.removedLifecycles}
           initialActivityWithLifecycle={filterSeed.activityWithLifecycle}
           initialFilters={filterSeed.filters}

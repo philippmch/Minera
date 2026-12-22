@@ -12,6 +12,7 @@ import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cleanRenames, lookalikeValueChoices, mergeLookalikeValues, renamedSteps, valuesAfterRenames } from "../step-names";
+import { ColumnValueFilter, filterColumns } from "./ColumnValueFilter";
 import { ConditionFilterList, HandoverFilterList, LookalikeStepsNote, StepRenameFields, ValueRenameList } from "./StepRenameFields";
 import { Advanced } from "./ui";
 import {
@@ -166,6 +167,8 @@ export function TokenReplayRootCauseControls({ enabled, strings, numerics, multi
 }
 
 interface FiltersProps {
+  /** Round LM-C85: the view shown below the bar; on another one the panel folds, unless something in it waits for Apply. */
+  view?: string;
   /** The log's own clock (round LM-C3): the time frame is typed on it. */
   clock?: LogClock;
   /** Round LM-C4: the unfiltered log's first and last instant (epoch ms); the time frame opens on them. */
@@ -833,6 +836,7 @@ export function Filters({
   startColumn = null,
   clock = UTC_CLOCK,
   span = null,
+  view,
 }: FiltersProps) {
   const [open, setOpen] = useState(false);
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
@@ -1341,6 +1345,10 @@ export function Filters({
   const selectedCaseAttribute = caseAttributes.find(
     (a) => a.key === caseAttributeKey,
   );
+  const columns = useMemo(() => {
+    const named = (listed: typeof attributes | typeof caseAttributes) => listed.map((column) => ({ ...column, values: valuesAfterRenames(column.values, valueRenames, column.key) }));
+    return filterColumns(named(attributes), named(caseAttributes), resources);
+  }, [attributes, caseAttributes, resources, valueRenames]);
   // Round LM-C46: the picked column's values as they read after the value renames (merged lookalikes show once).
   const attributeValuesShown = selectedAttribute ? valuesAfterRenames(selectedAttribute.values, valueRenames, selectedAttribute.key) : [];
   const caseAttributeValuesShown = selectedCaseAttribute ? valuesAfterRenames(selectedCaseAttribute.values, valueRenames, selectedCaseAttribute.key) : [];
@@ -2156,6 +2164,13 @@ export function Filters({
   // said that a choice at its top waits for a button at its end.
   const [unapplied, setUnapplied] = useState(false);
   useEffect(() => { if (mining) setUnapplied(false); }, [mining]);
+  // Round LM-C85: left open, it pushed every view opened next a whole screen down.
+  const lastView = useRef(view);
+  useEffect(() => {
+    if (lastView.current === view) return;
+    lastView.current = view;
+    if (!unapplied) setOpen(false);
+  }, [view, unapplied]);
   // A reopened log's filters fill the form, so Apply starts from them; those
   // the form cannot show are carried along unchanged (and listed in the form).
   const [carried, setCarried] = useState<FilterOptions & MinerOptions>({});
@@ -2443,6 +2458,7 @@ export function Filters({
   };
 
   const dirty =
+    conditions.length > 0 ||
     topVariants !== "" ||
     maxActivities !== "" ||
     topActivitiesAttributeKey !== "" ||
@@ -2737,6 +2753,74 @@ export function Filters({
 
           {timeMode === "events" && (timeFrom || timeTo) && <small className="filters-hint">A case that runs over the ends of the window loses its events outside it, and reads shorter than it was. To see cases whole, keep the <button type="button" className="link-button" onClick={() => setTimeMode("traces_starting")}>cases started in it</button>.</small>}
 
+          {(columns.length > 0 || numericListed.length > 0 || conditions.length > 0) && <div className="filters-subhead">Columns</div>}
+          <ColumnValueFilter columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }} />
+          <ConditionFilterList conditions={conditions} onChange={setConditions} />
+          {numericListed.length > 0 && (
+            <div className="filters-row">
+              <label className="filters-field">
+                <span>Column of numbers</span>
+                <select
+                  value={numericAttributeKey}
+                  onChange={(e) => setNumericAttributeKey(e.target.value)}
+                >
+                  <option value="">off</option>
+                  {numericListed.map((key) => (
+                    <option key={key} value={key}>
+                      {key}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {numericAttributeKey && <label className="filters-field">
+                <span>The range applies to</span>
+                <select
+                  value={numericAttributeMode}
+                  onChange={(e) =>
+                    setNumericAttributeMode(e.target.value as AttributeFilterMode)
+                  }
+                >
+                  <option value="events">matching events</option>
+                  <option value="traces">whole cases with a match</option>
+                </select>
+              </label>}
+              {numericAttributeKey && <label className="filters-field">
+                <span>Numbers to keep</span>
+                <select
+                  value={numericAttributePositive ? "keep" : "remove"}
+                  onChange={(e) => setNumericAttributePositive(e.target.value === "keep")}
+                >
+                  <option value="keep">those in the range</option>
+                  <option value="remove">those outside it</option>
+                </select>
+              </label>}
+            </div>
+          )}
+          {numericAttributeKey && (
+            <div className="filters-row">
+              <label className="filters-field">
+                <span>From</span>
+                <input
+                  type="number"
+                  step="any"
+                  placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (lowest ${numericChoice.min})` : `unbounded (e.g. ${numericChoice.min})` : "unbounded"}
+                  value={numericAttributeMin}
+                  onChange={(e) => setNumericAttributeMin(e.target.value)}
+                />
+              </label>
+              <label className="filters-field">
+                <span>To</span>
+                <input
+                  type="number"
+                  step="any"
+                  placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (highest ${numericChoice.max})` : `unbounded (e.g. ${numericChoice.max})` : "unbounded"}
+                  value={numericAttributeMax}
+                  onChange={(e) => setNumericAttributeMax(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+
           <div className="filters-subhead">Case length</div>
           {startColumn && <small className="filters-hint start-column-hint">The duration counts from each case's first step start (“{startColumn}”) to its last end, as Timing measures it.</small>}
           <div className="filters-row">
@@ -2884,7 +2968,7 @@ export function Filters({
             </label>
           </div>
 
-          <div className="filters-subhead">Activities, people and attributes</div>
+          <div className="filters-subhead">Activities and people</div>
           <div className="filters-activities">
             <div className="filters-chip-head">
               <span className="filters-field-label">Activities</span>
@@ -2921,8 +3005,6 @@ export function Filters({
           <ValueRenameList renames={valueRenames} onChange={setValueRenames} />
 
           <HandoverFilterList kept={keptHandovers} left={leftHandovers} onChange={(kept, left) => { setKeptHandovers(kept); setLeftHandovers(left); }} />
-
-          <ConditionFilterList conditions={conditions} onChange={setConditions} />
 
           {lifecycles.length > 0 && (
             <div className="filters-activities">
@@ -2963,6 +3045,9 @@ export function Filters({
             </div>
           )}
 
+          <Advanced className="filters-more" title="More log filters" hint="Drop events by attribute, variant shares, activity frequency, case samples, trace patterns, rework, cuts, splits, segments, paths and LTL">
+          <div className="filters-more-body">
+          {(attributes.length > 0 || caseAttributes.length > 0) && <div className="filters-subhead">Drop by attribute</div>}
           {attributes.length > 0 && (
             <>
               <div className="filters-row">
@@ -3037,71 +3122,6 @@ export function Filters({
             </>
           )}
 
-          {numericListed.length > 0 && (
-            <div className="filters-row">
-              <label className="filters-field">
-                <span>Numeric attribute</span>
-                <select
-                  value={numericAttributeKey}
-                  onChange={(e) => setNumericAttributeKey(e.target.value)}
-                >
-                  <option value="">off</option>
-                  {numericListed.map((key) => (
-                    <option key={key} value={key}>
-                      {key}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {numericAttributeKey && <label className="filters-field">
-                <span>Numeric range applies to</span>
-                <select
-                  value={numericAttributeMode}
-                  onChange={(e) =>
-                    setNumericAttributeMode(e.target.value as AttributeFilterMode)
-                  }
-                >
-                  <option value="events">matching events</option>
-                  <option value="traces">whole cases with a match</option>
-                </select>
-              </label>}
-              {numericAttributeKey && <label className="filters-field">
-                <span>Numbers to keep</span>
-                <select
-                  value={numericAttributePositive ? "keep" : "remove"}
-                  onChange={(e) => setNumericAttributePositive(e.target.value === "keep")}
-                >
-                  <option value="keep">those in the range</option>
-                  <option value="remove">those outside it</option>
-                </select>
-              </label>}
-            </div>
-          )}
-          {numericAttributeKey && (
-            <div className="filters-row">
-              <label className="filters-field">
-                <span>Numeric minimum</span>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (lowest ${numericChoice.min})` : `unbounded (e.g. ${numericChoice.min})` : "unbounded"}
-                  value={numericAttributeMin}
-                  onChange={(e) => setNumericAttributeMin(e.target.value)}
-                />
-              </label>
-              <label className="filters-field">
-                <span>Numeric maximum</span>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (highest ${numericChoice.max})` : `unbounded (e.g. ${numericChoice.max})` : "unbounded"}
-                  value={numericAttributeMax}
-                  onChange={(e) => setNumericAttributeMax(e.target.value)}
-                />
-              </label>
-            </div>
-          )}
-
           {caseAttributes.length > 0 && (
             <>
               <div className="filters-row">
@@ -3162,8 +3182,6 @@ export function Filters({
             </>
           )}
 
-          <Advanced className="filters-more" title="More log filters" hint="Variant shares, activity frequency, case samples, trace patterns, rework, cuts, splits, segments, paths and LTL">
-          <div className="filters-more-body">
           <div className="filters-subhead">Variant shares</div>
           <div className="filters-row">
             <label className="filters-field">

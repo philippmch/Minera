@@ -60,7 +60,7 @@ describe("the applied filters in words", () => {
   it("names durations in the largest fitting unit", () => {
     expect(plainDuration(86400)).toBe("1 day");
     expect(plainDuration(5400)).toBe("1.5 hours");
-    expect(plainDuration(1209600)).toBe("2 weeks");
+    expect(plainDuration(1209600)).toBe("14 days");
     expect(plainDuration(45)).toBe("45 seconds");
     expect(plainDuration(0)).toBe("0 seconds");
   });
