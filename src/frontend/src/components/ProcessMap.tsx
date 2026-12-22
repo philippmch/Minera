@@ -8,6 +8,8 @@ import { placeMapLabels } from "../edge-labels";
 import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
 import type { SpanMeasure } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
+import { amountShort, amountText } from "../case-amounts";
+import type { MapAmount } from "./MapAmounts";
 import { EndingWhy, PathWhy, StepCounts, StepSpanFromStep, StepStayLine, StepWhy, type MapCases } from "./PathWhy";
 
 interface Highlight {
@@ -15,7 +17,7 @@ interface Highlight {
   nodes: Set<number>;
 }
 
-export type MapMode = "frequency" | "performance";
+export type MapMode = "frequency" | "performance" | "amount";
 
 /** Round LM-C9: the performance view in working hours, measured on the cases in the browser. */
 export interface MapWorking {
@@ -76,11 +78,12 @@ const share = (part: number, whole: number) => whole > 0 ? ` (${part / whole >= 
 /** The succession filter takes "a -> b" pairs joined by commas, so names holding either cannot be sent. */
 const pathFilterable = (from: string, to: string) => ![from, to].some((name) => name.includes(",") || name.includes("->"));
 
-export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours, measure, starts }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number;
+export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours, measure, starts, amount }: { picked: Picked; /** Round LM-C95: what the cases there are worth, on the map by amounts. */ amount?: MapAmount; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number;
   /** Round LM-C25: how the waits shown are counted (working hours), for the reasons a path waits. */ measure?: SpanMeasure;
   /** Round LM-C41: the waits shown run to the next step's start (a start column); its Keep goes by the cases' ids. */
   starts?: { source: StartSource } }) {
   const filter = source.onFilter;
+  const worthLine = (value: number | undefined) => amount?.worth && value !== undefined && <><dt>{amount.label}</dt><dd>{amountText(value)}{share(value, amount.worth.total)}</dd></>;
   if (picked.kind === "node") {
     const info = source.activity(picked.id);
     return (
@@ -90,6 +93,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
         <dl>
           {info.service && source.cases ? <StepCounts cases={source.cases} step={info.name} events={info.events} part="happens" /> : <><dt>Happens</dt><dd>{numberFormat.format(info.events)} times</dd></>}
           {info.cases !== null && <><dt>In cases</dt><dd>{numberFormat.format(info.cases)} of {numberFormat.format(info.totalCases)}{share(info.cases, info.totalCases)}</dd></>}
+          {worthLine(amount?.worth?.nodes.get(info.id))}
           {info.starts > 0 && <><dt>Starts</dt><dd>{numberFormat.format(info.starts)} cases</dd></>}
           {info.ends > 0 && <><dt>Ends</dt><dd>{numberFormat.format(info.ends)} cases</dd></>}
           {/* Round LM-C28: with step starts recorded as events the map counts events; the repeats are counted in steps. */}
@@ -121,6 +125,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
       <dl>
         <dt>Taken</dt><dd>{numberFormat.format(info.times)} times</dd>
         {info.cases !== null && <><dt>In cases</dt><dd>{numberFormat.format(info.cases)} of {numberFormat.format(info.totalCases)}{share(info.cases, info.totalCases)}</dd></>}
+        {worthLine(amount?.worth?.edges.get(edgeKey(picked.source, picked.target)))}
         {info.wait && <><dt>Wait</dt><dd>{format(info.wait.median)} typically, {format(info.wait.mean)} on average, at most {format(info.wait.max)}</dd></>}
       </dl>
       {!info.direct && <p className="map-details-note">Drawn through hidden activities: in the log, other steps happen between these two.</p>}
@@ -193,7 +198,9 @@ interface ProcessMapProps {
   details?: MapDetailsSource;
   /** Round LM-C9: working hours in the performance view. */
   working?: MapWorking;
-  /** Told when the view switches between frequency and performance. */
+  /** Round LM-C95: the view by what the cases are worth; absent for a log without amounts. */
+  amount?: MapAmount;
+  /** Told when the view switches between frequency, performance and amounts. */
   onModeChange?: (mode: MapMode) => void;
   /** Round LM-C52: a person's or group's work lit on the map: what it stands for, and their events of each lit step. */
   focus?: { note: ReactNode; counts: ReadonlyMap<number, number> | null; edgeCounts?: ReadonlyMap<string, number> | null; edgeWaits?: ReadonlyMap<string, number> | null };
@@ -211,6 +218,7 @@ export function ProcessMap({
   activities,
   details,
   working,
+  amount,
   onModeChange,
   focus,
 }: ProcessMapProps) {
@@ -238,6 +246,10 @@ export function ProcessMap({
   // The time view is only meaningful when the log carried timestamps.
   const hasPerformance = (caseDuration?.count ?? 0) > 0;
   const showTime = mode === "performance" && hasPerformance;
+  // Round LM-C95: by amounts, each path is as wide as the cases on it are worth.
+  const worth = mode === "amount" ? amount?.worth ?? null : null;
+  const mostWorth = useMemo(() => worth ? layout.edges.reduce((most, edge) => Math.max(most, worth.edges.get(edge.key) ?? 0), 0) : 0, [worth, layout]);
+  const worthShare = (edge: GraphLayout["edges"][number]) => mostWorth > 0 ? Math.max(0, worth!.edges.get(edge.key) ?? 0) / mostWorth : 0;
   // Performance mode colours each edge by its wait and labels the slow ones, also on maps too dense to label every edge.
   // Round LM-C9: in working hours, each path's wait comes from the cases (paths through hidden activities too).
   const waits = showTime ? working?.waits ?? null : null;
@@ -252,7 +264,7 @@ export function ProcessMap({
   const shownCaseDuration = waits ? working?.caseDuration : working?.startCaseDuration ?? caseDuration;
 
   // Round LM-C52: a lit path counts the times it led into or out of the lit person's or group's steps.
-  const labelText = (edge: GraphLayout["edges"][number]) => showTime ? formatTime(durationOf(edge) ?? NaN) : numberFormat.format(focus?.edgeCounts?.get(edge.key) ?? edge.count);
+  const labelText = (edge: GraphLayout["edges"][number]) => worth ? amountShort(worth.edges.get(edge.key) ?? 0) : showTime ? formatTime(durationOf(edge) ?? NaN) : numberFormat.format(focus?.edgeCounts?.get(edge.key) ?? edge.count);
   const labelShown = (edge: GraphLayout["edges"][number]) => edge.count >= threshold && Boolean(heat ? heat.get(edge.key)?.label && durationOf(edge) !== undefined : layout.showLabels);
   // Labels moved apart where paths run side by side.
   const labelSpots = useMemo(() => {
@@ -260,7 +272,7 @@ export function ProcessMap({
     return placeMapLabels(layout, drawn, (key) => texts.get(key) ?? null);
   },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [layout, heat, showTime, threshold, waits, focus?.edgeCounts, focusWaits]);
+  [layout, heat, showTime, threshold, waits, focus?.edgeCounts, focusWaits, worth]);
 
   // A long map opens on its start at a readable size; Fit shows all of it.
   useLayoutEffect(() => {
@@ -342,6 +354,7 @@ export function ProcessMap({
 
   // Round LM-C52: a lit step names how many of its events were theirs ("412 of 1,200" where it fits, else "412").
   const focusCount = (node: GraphLayout["nodes"][number]) => {
+    if (worth) return amountShort(worth.nodes.get(node.id) ?? 0);
     const theirs = focus?.counts?.get(node.id);
     if (theirs === undefined) return numberFormat.format(node.count);
     const full = `${numberFormat.format(theirs)} of ${numberFormat.format(node.count)}`;
@@ -358,7 +371,7 @@ export function ProcessMap({
       <div className="panel-head">
         <h2>Process map</h2>
         <div className="map-controls">
-          {hasPerformance && (
+          {(hasPerformance || amount) && (
             <div className="map-mode" role="group" aria-label="Map metric">
               <button
                 className={mode === "frequency" ? "mode-btn active" : "mode-btn"}
@@ -367,13 +380,21 @@ export function ProcessMap({
               >
                 Frequency
               </button>
-              <button
+              {hasPerformance && <button
                 className={mode === "performance" ? "mode-btn active" : "mode-btn"}
                 onClick={() => setMode("performance")}
                 aria-pressed={mode === "performance"}
               >
                 Performance
-              </button>
+              </button>}
+              {amount && <button
+                className={mode === "amount" ? "mode-btn active" : "mode-btn"}
+                onClick={() => setMode("amount")}
+                aria-pressed={mode === "amount"}
+                title="What the cases on each path are worth, in place of how many they are"
+              >
+                Amounts
+              </button>}
             </div>
           )}
           {showTime && shownCaseDuration && (
@@ -436,7 +457,9 @@ export function ProcessMap({
         </div>
       </div>
       {showTime && working && <div className="map-working">{working.control}{working.note && <span className="map-stat">{working.note}</span>}</div>}
+      {mode === "amount" && amount && <div className="map-working">{amount.control}{amount.note && <span className="map-stat" role="status">{amount.note}</span>}</div>}
       {focus?.note}
+      {focus?.note && worth && <p className="map-focus-aside">The amounts are those of all cases; the lit numbers in Frequency count theirs only.</p>}
       {focus?.note && showTime && waits && <p className="map-focus-aside">The waits on the paths are those of all cases, in working hours; the lit numbers in Frequency count theirs only.</p>}
       <div className="map-wrap">
         <svg
@@ -486,8 +509,8 @@ export function ProcessMap({
                   <path
                     className="edge-path"
                     d={edge.path}
-                    strokeWidth={edge.width.toFixed(2)}
-                    strokeOpacity={edge.opacity.toFixed(3)}
+                    strokeWidth={(worth ? 1 + 4.5 * Math.sqrt(worthShare(edge)) : edge.width).toFixed(2)}
+                    strokeOpacity={(worth ? 0.3 + 0.65 * worthShare(edge) : edge.opacity).toFixed(3)}
                   />
                   <polygon className="edge-head" points={edge.headPoints} />
                   {labelShown(edge) && (
@@ -568,6 +591,7 @@ export function ProcessMap({
           const {wait: _calendar, ...rest} = info;
           return from === START || to === END || !wait ? rest : {...rest, wait};
         }} : details} format={formatTime} workingDayHours={waits && working?.measure ? working.dayHours : undefined} measure={waits && working ? working.measure : undefined}
+          amount={mode === "amount" ? amount : undefined}
           starts={waits && working?.starts ? { source: working.starts } : undefined} onClose={() => setPicked(null)} />}
       </div>
     </section>

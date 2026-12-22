@@ -13,6 +13,7 @@ import type { StartSource } from "./step-durations";
 import { timeLike, type LogClock } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetColumn, type SheetTable } from "./sheet-export";
 import { attributeCell } from "./log-csv";
+import { amountCell } from "./amount-text";
 
 export type CaseEnding = "end" | "start" | "stopped";
 
@@ -42,6 +43,8 @@ export interface CaseTableOptions {
    * time the case reached the first step to the first time it reached the second after it.
    */
   spans?: ReadonlyArray<readonly [string, string]>;
+  /** Round LM-C95: what each case is worth, where the amount changes on the way or is added up: no column of its own then. */
+  amount?: { header: string; of: ReadonlyMap<unknown, number> } | null;
 }
 
 /** Round LM-C55: the header of the column of the time between two steps. */
@@ -141,6 +144,7 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
     ...spans.map(([from, to]) => ({ header: spanHeader(from, to, !!measure), kind: "hours" as const })),
     ...(hasResource ? [{ header: "Resources" }] : []),
     ...(hasEndings ? [{ header: "Cut short" }] : []),
+    ...(options.amount ? [{ header: options.amount.header }] : []),
     ...ownKeys.map((header) => ({ header })), ...eventKeys.map((header) => ({ header })),
   ];
   const hidden = options.hidden;
@@ -186,6 +190,7 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
         row.push([...who].join(", ") || null);
       }
       if (hasEndings) { const ending = endings!.get(trace.case_id); row.push(ending ? CASE_ENDING_TEXT[ending] : null); }
+      if (options.amount) row.push(amountCell(options.amount.of.get(trace) ?? NaN));
       for (const key of ownKeys) row.push(attributeCell(trace.attributes?.[key]));
       for (const key of eventKeys) row.push(attributeCell(firstValue(trace, key)));
       yield allKept ? row : row.filter((_, index) => kept[index]);

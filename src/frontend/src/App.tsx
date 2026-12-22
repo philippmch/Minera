@@ -77,6 +77,7 @@ import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEar
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
+import { useMapAmount } from "./components/MapAmounts";
 import { useMapWorking } from "./components/MapWorkingHours";
 import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-drop";
 import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
@@ -85,7 +86,7 @@ import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory } from "./f
 import { withNumberedColumns } from "./csv-headerless";
 import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-log";
 import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, eventsOnlyFile, standInFiles, type CombinedLog } from "./combined-log";
-import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
+import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest, type MapMode } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
 import { hl7Note, hl7NoteText } from "./hl7-log";
@@ -1596,8 +1597,10 @@ export default function App() {
   } : undefined, [data, mapActivities, Boolean(source), mining, source?.span]);
   const mapPaths = useMemo(() => mapActivities ? pathsAtDetail(mapActivities.data, mapDetail, selection?.edges) : null, [mapActivities, mapDetail, selection]);
   // Round LM-C9: the performance view in working hours (the cases load only when that is asked for).
-  const [mapPerformance, setMapPerformance] = useState(false);
-  const mapWorking = useMapWorking(data, mapActivities?.hidden, mapPerformance);
+  const [mapMode, setMapMode] = useState<MapMode>("frequency");
+  const mapWorking = useMapWorking(data, mapActivities?.hidden, mapMode === "performance");
+  // Round LM-C95: and the map by what the cases are worth.
+  const mapAmount = useMapAmount(data, mapActivities?.hidden, mapMode === "amount");
 
   const renderActiveSource = () => <main className="layout-log active-mining-source-workspace">{error&&<div className="error-banner" role="alert">{error}</div>}{exactInspection&&<details><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}<ActiveMiningSource source={source} initialFile={pendingSourceFile} data={data} outcome={sourceOutcome} available={sourceAvailable} mining={mining} onOpen={(file,options)=>{loadFile(file,undefined,undefined,options);setTool("active-source");}} onOpenLog={(file,options)=>loadFile(file,undefined,undefined,options)} onCancel={cancelSourceLoad}/>{source&&<QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source.source_id} dataset={source.file.name} sourceOptions={{miningInputShape:source.shape,miningSelectors:source.selectors}} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>loadFile(file,undefined,undefined,options)}/>}</main>;
   const closeTool = () => setTool(null);
@@ -2439,7 +2442,8 @@ export default function App() {
             caseDuration={data.performance?.case_duration}
             caseArrival={data.performance?.case_arrival}
             working={mapWorking}
-            onModeChange={mode => setMapPerformance(mode === "performance")}
+            amount={mapAmount}
+            onModeChange={setMapMode}
           />
           <div className="variants-side">
             <VariantList data={data} selected={selectedVariant} onSelect={(variant) => { setSelectedVariant(variant); if (variant !== null) setMapFocus(null); }} onFilter={source ? filterVariant : undefined} busy={mining} fileBase={tableFileBase} />

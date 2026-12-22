@@ -12,6 +12,9 @@ import { known, SLICED_EVENTS } from "../slices";
 import { FarDatesLine, useNearDates } from "./FarDatesNote";
 import { LookalikeStepsNote } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
+import { amountCell, amountShort, amountsOfLogSlices, amountText } from "../case-amounts";
+import { worthOverTime, type WorthOverTime } from "../case-worth";
+import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { TableExport } from "./TableExport";
 import { useSliced, useSlicedKept } from "./useSliced";
 import type { SheetTable } from "../sheet-export";
@@ -21,16 +24,28 @@ import type { TimeFilterMode } from "../api";
 const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
 const WIDTH = 1000, LEFT = 56, RIGHT = 10, TOP = 8, HEIGHT = 100, AXIS = 22;
 
-export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK, split?: WorkSplitColumns | null): string {
+export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK, split?: WorkSplitColumns | null, worth?: WorthColumns | null): string {
   const day = (time: number) => new Date(time).toISOString().slice(0, 10);
   const quote = (text: string) => /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-  const extra = split ? splitHeaders(split).map((header) => `,${quote(header)}`).join("") : "";
+  const extra = [...(worth ? worthHeaders(worth) : []), ...(split ? splitHeaders(split) : []), ...(split && worth ? splitWorthHeaders(split, worth) : [])].map((header) => `,${quote(header)}`).join("");
   return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started,cases finished,cases open at the end${extra}\n` +
-    work.buckets.map((bucket, i) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started},${bucket.finished},${bucket.open - bucket.finished}${split ? splitCells(split, i).map((n) => `,${n}`).join("") : ""}`).join("\n") + "\n";
+    work.buckets.map((bucket, i) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started},${bucket.finished},${bucket.open - bucket.finished}${[...(worth ? worthCells(worth, i) : []), ...(split ? splitCells(split, i) : []), ...(split && worth ? splitWorthCells(split, worth, i) : [])].map((n) => `,${n}`).join("")}`).join("\n") + "\n";
 }
 
 /** Round LM-C49: a split and the column it splits by, for the downloads ("Events · Team West"). */
 export interface WorkSplitColumns { split: WorkSplit; label: string; }
+
+/** Round LM-C95: what the cases of each period are worth, for the downloads. */
+export interface WorthColumns { worth: WorthOverTime; label: string; }
+const worthHeaders = ({ label }: WorthColumns) => [`${label} of the cases started`, `${label} of the cases finished`, `${label} of the cases in progress`, `${label} of the cases open at the end`];
+const worthCells = ({ worth: { started, finished, open } }: WorthColumns, i: number) => [started[i], finished[i], open[i], left(open[i], finished[i])].map(amountCell);
+/** What stays in progress once those finished are gone; adding and taking away leaves 0.0000000003 where nothing does. */
+const left = (open: number, finished: number) => Math.abs(open - finished) < 1e-9 * Math.max(Math.abs(open), Math.abs(finished)) ? 0 : open - finished;
+/** With a split as well, each part's amounts ("Amount of the cases started · Team West"). */
+const splitWorthHeaders = (split: WorkSplitColumns, { worth, label }: WorthColumns) => worth.parts
+  ? ["started", "in progress"].flatMap((which) => splitNames(split).map((name) => `${label} of the cases ${which} · ${name}`)) : [];
+const splitWorthCells = ({ split: { parts } }: WorkSplitColumns, { worth }: WorthColumns, i: number) => worth.parts
+  ? [worth.parts.started, worth.parts.open].flatMap((cells) => Array.from({ length: parts }, (_, part) => amountCell(cells[i * parts + part]))) : [];
 
 /** A part's name: the value, "no Team" for events without one, "4 other values". */
 export function splitPartName(split: WorkSplit, part: number, column: string): string {
@@ -39,8 +54,10 @@ export function splitPartName(split: WorkSplit, part: number, column: string): s
   return label === WORK_SPLIT_NONE ? `no ${column}` : label;
 }
 
-function splitHeaders({ split, label }: WorkSplitColumns): string[] {
-  const names = Array.from({ length: split.parts }, (_, part) => `${label} ${splitPartName(split, part, label)}`);
+const splitNames = ({ split, label }: WorkSplitColumns) => Array.from({ length: split.parts }, (_, part) => `${label} ${splitPartName(split, part, label)}`);
+
+function splitHeaders(columns: WorkSplitColumns): string[] {
+  const { split } = columns, names = splitNames(columns);
   return [...names.map((name) => `Events · ${name}`), ...(split.open ? names.map((name) => `Cases in progress · ${name}`) : [])];
 }
 
@@ -56,7 +73,7 @@ function splitCells({ split }: WorkSplitColumns, bucket: number): number[] {
  * by name and by its first day, then events, cases in progress, started and
  * finished, so a monthly report needs no retyping.
  */
-export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOCK, split?: WorkSplitColumns | null): SheetTable {
+export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOCK, split?: WorkSplitColumns | null, worth?: WorthColumns | null): SheetTable {
   const per = work.period[0].toUpperCase() + work.period.slice(1);
   return {
     name: `Work per ${work.period}`,
@@ -66,10 +83,12 @@ export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOC
       { header: "Cases started", kind: "count" }, { header: "Cases finished", kind: "count" },
       // Round LM-C16: the backlog a monthly report quotes: cases still open when the period ends.
       { header: "Cases open at the end", kind: "count" },
+      ...(worth ? worthHeaders(worth).map((header) => ({ header })) : []),
       // Round LM-C49: split by a column, each part's events (and cases in progress) per period.
       ...(split ? splitHeaders(split).map((header) => ({ header, kind: "count" as const })) : []),
+      ...(split && worth ? splitWorthHeaders(split, worth).map((header) => ({ header })) : []),
     ],
-    rows: work.buckets.map((bucket, i) => [periodLabel(bucket.start, work.period), { date: bucket.start }, bucket.events, bucket.open, bucket.started, bucket.finished, bucket.open - bucket.finished, ...(split ? splitCells(split, i) : [])]),
+    rows: work.buckets.map((bucket, i) => [periodLabel(bucket.start, work.period), { date: bucket.start }, bucket.events, bucket.open, bucket.started, bucket.finished, bucket.open - bucket.finished, ...(worth ? worthCells(worth, i) : []), ...(split ? splitCells(split, i) : []), ...(split && worth ? splitWorthCells(split, worth, i) : [])]),
   };
 }
 
@@ -77,7 +96,11 @@ export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOC
 const MOST_PERIODS = 2_000;
 
 /** One of the two small charts: bars (events) or a filled line (cases in progress), on a shared time axis. */
-function Strip({ work, value, kind, label, hover, onHover, selected, onPick, stack, color }: {
+function Strip({ work, value, kind, label, hover, onHover, selected, onPick, stack, color, format = (value) => numberFormat.format(value), tick = format }: {
+  /** Round LM-C95: how the figures are written (amounts are no whole numbers). */
+  format?: (value: number) => string;
+  /** The same on the axis, where long amounts have no room. */
+  tick?: (value: number) => string;
   work: WorkOverTime; value: (index: number) => number; kind: "bars" | "area"; label: string;
   /** Round LM-C49: the period's value in parts (split by a column), stacked from the bottom; `value` is their sum. */
   stack?: { parts: number; value: (index: number, part: number) => number; color: (part: number) => string };
@@ -107,7 +130,7 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
       {selected && <rect className="work-selection" x={x(Math.min(...selected))} y={TOP / 2}
         width={(Math.abs(selected[1] - selected[0]) + 1) * step} height={y(0) - TOP / 2} />}
       <line x1={LEFT} x2={WIDTH - RIGHT} y1={y(0)} y2={y(0)} className="work-axis" />
-      <text x={LEFT - 8} y={y(most) + 4} textAnchor="end" className="work-tick">{numberFormat.format(most)}</text>
+      <text x={LEFT - 8} y={y(most) + 4} textAnchor="end" className="work-tick">{tick(most)}</text>
       <text x={LEFT - 8} y={y(0) + 4} textAnchor="end" className="work-tick">0</text>
       {kind === "bars" && stack
         ? work.buckets.map((_, i) => value(i) > 0 && (
@@ -139,7 +162,7 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
         <rect key={i} x={x(i)} y={0} width={step} height={HEIGHT} className={onPick ? "work-hit work-hit-pick" : "work-hit"}
           onMouseEnter={() => { onHover(i); onPick?.(i, "over"); }}
           onPointerDown={onPick ? (event) => { event.preventDefault(); onPick(i, "down"); } : undefined}>
-          <title>{`${periodLabel(bucket.start, work.period)}: ${numberFormat.format(value(i))} ${label.toLowerCase()}${onPick ? " (press and drag to pick a time frame)" : ""}`}</title>
+          <title>{`${periodLabel(bucket.start, work.period)}: ${format(value(i))} ${label.charAt(0).toLowerCase()}${label.slice(1)}${onPick ? " (press and drag to pick a time frame)" : ""}`}</title>
         </rect>
       ))}
       <text x={LEFT} y={HEIGHT + AXIS - 4} className="work-tick">{periodLabel(work.buckets[0].start, work.period)}</text>
@@ -241,6 +264,9 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data]);
   // Round MM: a big log is split in slices (the bars stay unsplit for that moment).
   const split = useSliced(() => work && column ? workSplitSlices(traces, work, column.by, activityNames, clock, pinned, within) : known(null), [traces, work, column, activityNames, clock, pinned, within], small);
+  // Round LM-C95: what the cases that started in each period, and those in progress in it, are worth.
+  const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces) : known(null), [load.status, traces], small), amount = useChosenAmount(amounts);
+  const worth = useMemo(() => work && amount ? worthOverTime(work, amount.values, split) : null, [work, amount?.values, split]);
   const [focus, setFocus] = useState<number | null>(null);
   // Round LM-C50: the value a split asked for from Cases by attribute shows alone once the split is drawn.
   const wantFocus = useRef<string | null>(null);
@@ -313,6 +339,11 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const openOf = (i: number) => one !== null && split!.open ? split!.open[i * split!.parts + one] : buckets[i].open;
   const eventStack = split && one === null ? { parts: split.parts, value: (i: number, part: number) => split.events[i * split.parts + part], color: (part: number) => splitColor(split, part) } : undefined;
   const openStack = split?.open && one === null ? { parts: split.parts, value: (i: number, part: number) => split.open![i * split.parts + part], color: (part: number) => splitColor(split, part) } : undefined;
+  // The amounts follow the picked part where each case has one value of the column; else they stay those of all cases.
+  const worthOf = (cells: "started" | "open", i: number) => one !== null && worth?.parts ? worth.parts[cells][i * split!.parts + one] : worth![cells][i];
+  const worthStack = (cells: "started" | "open") => split && worth?.parts && one === null ? { parts: split.parts, value: (i: number, part: number) => Math.max(0, worth.parts![cells][i * split.parts + part]), color: (part: number) => splitColor(split, part) } : undefined;
+  const worthTint = one !== null && worth?.parts ? splitColor(split!, one) : undefined, worthPart = worthTint ? ` · ${splitPartName(split!, one!, columnLabel)}` : "";
+  const worthColumns = worth && amount ? { worth, label: amount.label } : null;
   const partName = (part: number) => split ? splitPartName(split, part, columnLabel) : "";
   const partsText = (cells: Int32Array, i: number) => split ? Array.from({ length: split.parts }, (_, part) => [part, cells[i * split.parts + part]] as const)
     .filter(([, n]) => n > 0).map(([part, n]) => `${partName(part)} ${numberFormat.format(n)}`).join(" · ") : "";
@@ -365,6 +396,13 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       <Strip work={work} value={eventsOf} kind="bars" label="Events" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={eventStack} color={one !== null ? splitColor(split!, one) : undefined} />
       <h3 className="work-title">Cases in progress{one !== null && split?.open ? <> · {partName(one)}</> : null}</h3>
       <Strip work={work} value={openOf} kind="area" label="Cases in progress" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={openStack} color={one !== null && split?.open ? splitColor(split, one) : undefined} />
+      <AmountSelect amounts={amounts} amount={amount} />
+      {worth && amount && <>
+        <h3 className="work-title">{amount.label} of the cases started per {per}{worthPart}</h3>
+        <Strip work={work} value={(i) => worthOf("started", i)} kind="bars" label={`${amount.label} of the cases started`} format={amountText} tick={amountShort} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={worthStack("started")} color={worthTint} />
+        <h3 className="work-title">{amount.label} of the cases in progress{worthPart}</h3>
+        <Strip work={work} value={(i) => worthOf("open", i)} kind="area" label={`${amount.label} of the cases in progress`} format={amountText} tick={amountShort} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={worthStack("open")} color={worthTint} />
+      </>}
       {column && !split && <p className="work-readout" role="status">Splitting by {columnLabel}…</p>}
       {split && !split.open && <p className="work-readout">Cases in progress are not split: a case's {columnLabel} changes along it.</p>}
       {split && (
@@ -386,7 +424,9 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
             ? one !== null
               ? <>{periodLabel(shown.start, period)}, {partName(one)}: {counted(eventsOf(hover), "event")}{split.open ? <>, {counted(openOf(hover), "case")} in progress</> : null} (of {numberFormat.format(shown.events)} events{split.open ? ` and ${numberFormat.format(shown.open)} cases` : ""}).</>
               : <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")} ({partsText(split.events, hover) || "none"}), {counted(shown.open, "case")} in progress{split.open && shown.open ? <> ({partsText(split.open, hover)})</> : null}.</>
-            : <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished, {numberFormat.format(shown.open - shown.finished)} still open at its end.</>
+            : <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished, {numberFormat.format(shown.open - shown.finished)} still open at its end.</> : null}
+        {shown && worth && amount && hover !== null ? <> {amount.label}{worthPart}: {amountText(worthOf("started", hover))} started, {amountText(worthOf("open", hover))} in progress.</> : null}
+        {shown ? null
           : <>Point at a {per} to read its figures{onKeep ? <>; press and drag across {per}s to keep only that time</> : null}.</>}
       </p>
       {split && by && (
@@ -413,8 +453,8 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       )}
       {selected && onKeep && <PeriodPick work={work} selected={selected} clock={clock} per={per} busy={busy} onKeep={onKeep} onClear={() => setSelected(null)} />}
       <div className="query-actions">
-        <TableExport tables={() => [workOverTimeTable(work, clock, splitColumns)]} file={fileBase} label={`the events and cases per ${per}${split ? ` by ${columnLabel}` : ""}`} />
-        <button className="btn-ghost" onClick={() => downloadQueryBlob(csvBlob([workOverTimeCsv(work, clock, splitColumns)]), `${fileBase}.csv`)}>Download as CSV</button>
+        <TableExport tables={() => [workOverTimeTable(work, clock, splitColumns, worthColumns)]} file={fileBase} label={`the events and cases per ${per}${split ? ` by ${columnLabel}` : ""}`} />
+        <button className="btn-ghost" onClick={() => downloadQueryBlob(csvBlob([workOverTimeCsv(work, clock, splitColumns, worthColumns)]), `${fileBase}.csv`)}>Download as CSV</button>
       </div>
     </section>
   );

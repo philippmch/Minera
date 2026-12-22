@@ -123,6 +123,8 @@ const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
 // Round LM-C67: "Time Out", "outtime", "Departure", "Date exited" beside when it was entered.
 // Round LM-C39: "Bis" ("Von;Bis" of a timesheet), "until", "erledigt": the earlier "Von" had become the timestamp.
+// Round LM-C95: when a row was last changed ("Last Modified" of Salesforce's opportunity history, beside "Close Date").
+const CHANGED_HINT = /(^|[^a-z])(modified|changed|edited|geandert|modifie|modificado|modificato|gewijzigd)([^a-z]|$)/;
 const END_HINT = /end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)/;
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
@@ -168,6 +170,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const often = Math.max(0, ...dates.map(column => column.filled)) * 0.2;
     const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) ||
       Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
+      Number(hinted(b.name, CHANGED_HINT)) - Number(hinted(a.name, CHANGED_HINT)) ||
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
     // Round LM-C67: a day beside the moment itself ("event_date" and "event_timestamp" in microseconds, Google
     // Analytics' export): the moment.
@@ -268,6 +271,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Nothing but people or free text beside a step column that never changes: that column after all.
     guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : ordered[0]?.name ?? codes()?.name ?? notDates()[0]?.name;
   }
+  // Round LM-C95: "Completed" on nearly every row says how it went, beside the kind of booking (PayPal's "Type").
+  if (guess.activityColumn && guess.caseColumn) guess.activityColumn = kindBeside(names, rows, names.indexOf(guess.activityColumn), names.indexOf(guess.caseColumn)) ?? guess.activityColumn;
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && personNamed(column.name));
@@ -380,6 +385,27 @@ export function peopleColumn(names: readonly string[], rows: readonly string[][]
  * Whether a column says no step though its name does: the same in each of ten rows or more or, given the case column,
  * the same all through every case (Round LM-C69).
  */
+const STATUS_NAME = /^(?:\W|payment|transaction|zahlungs?)*(?:status|state|estado|etat|statut|stato)\W*$/, KIND_NAME = /^(?:\W|payment|transaction|booking|buchungs?|transaktions?|zahlungs?)*(?:type|typ|art|kind|tipo|soort|description|beschreibung)\W*$/;
+/**
+ * Round LM-C95: the column of kinds ("Payment", "Refund", "Withdrawal") beside a status that says the same on three rows
+ * in four, where the kinds change within the cases more often than the status does. A ticket's "Type" stays the same
+ * through it and is no step.
+ */
+export function kindBeside(names: readonly string[], rows: readonly string[][], status: number, caseIndex: number): string | undefined {
+  if (rows.length < 10 || caseIndex < 0 || !STATUS_NAME.test(folded(names[status] ?? ""))) return undefined;
+  const counts = new Map<string, number>();
+  for (const row of rows) { const value = (row[status] ?? "").trim(); counts.set(value, (counts.get(value) ?? 0) + 1); }
+  if (Math.max(...counts.values()) < 0.75 * rows.length) return undefined;
+  const moves = (index: number) => {
+    const held = new Map<string, string>();
+    let changed = 0;
+    for (const row of rows) { const id = row[caseIndex] ?? "", value = (row[index] ?? "").trim(), before = held.get(id); if (before !== undefined && before !== value) changed++; held.set(id, value); }
+    return changed;
+  };
+  const own = moves(status);
+  return names.find((name, index) => index !== status && index !== caseIndex && KIND_NAME.test(folded(name)) && new Set(rows.map(row => row[index] ?? "")).size <= rows.length * 0.5 && moves(index) > 2 * own);
+}
+
 export function neverMoves(rows: readonly string[][], index: number, caseIndex = -1): boolean {
   const first = (rows[0]?.[index] ?? "").trim();
   return rows.length >= 10 && (first !== "" && rows.every(row => (row[index] ?? "").trim() === first) || caseIndex >= 0 && caseIndex !== index && caseLevelDate(rows, caseIndex, index));

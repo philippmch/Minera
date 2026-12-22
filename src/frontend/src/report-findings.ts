@@ -2,7 +2,8 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
-import { amountFigures, amountReading, chosenAmount, type CaseAmounts } from "./case-amounts";
+import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
+import { amountFigures, amountReading, amountShort, chosenAmount, type CaseAmounts } from "./case-amounts";
 import { caseTargets, countTarget, MISSED, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
@@ -97,6 +98,8 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amount!.how === "added" ? allOf.added ?? allOf.last : allOf.last) : null;
+  const standing = yield* standingSlices(cases.table, cases.running, cases.end, measure, amount), tied = yield* tiedUpSlices(cases.table, amount);
+  const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
@@ -104,7 +107,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   }
   return {
     data, clock, dateOnly, duration, fromStarts, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && all.cases > figures.cases ? all : null } } : {}),
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
@@ -115,6 +118,8 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
       { title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) },
+      ...(worth ? [{ title: `${amount!.label} of the cases started per ${work.period}`, picture: workPicture(work, "events", `${amount!.label} of the cases started per ${work.period}`, { values: worth.started, words: amountShort }) },
+        { title: `${amount!.label} of the cases in progress`, picture: workPicture(work, "open", `${amount!.label} of the cases in progress per ${work.period}`, { values: worth.open, words: amountShort }) }] : []),
     ] : [],
     workNote,
   };
@@ -141,6 +146,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   const schedule = workingSchedule(request.working, findings.clock), measure: Measure = schedule?.measure ?? calendarSeconds, working = schedule !== null;
   const source = findStartSource(traces), column = source?.kind === "column" ? source : null;
   const inUnit = (table: SheetTable) => working ? inWorkingHours(table) : table;
+  const tied = findings.tied && findings.amount ? { label: findings.amount.label, tied: findings.tied } : undefined;
   if (sections.has("steps")) tables.push(activityTable(data));
   if (sections.has("map")) tables.push(working || column
     ? pathTable(data, column ? startPathWaits(traces, column, measure) : pathWaits(traces, measure), column ? `${working ? "working hours" : "hours"}, to the next step's start` : undefined)
@@ -149,13 +155,14 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   if (sections.has("durations")) {
     const durations = (by: Measure) => column ? caseDurationsWithStarts(traces, column, by) : caseDurations(traces, by);
     tables.push(caseDurationTable(traces, durations(measure), working ? durations(calendarSeconds) : null, caseEndWords(traces, activities, findings.endings), source, findings.targetColumns));
+    if (findings.standing?.length) tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working));
   }
   if (sections.has("waits")) {
     const timing = source ? stepTiming(data, traces, source, Infinity, measure) : null;
     if (timing?.durations.length) tables.push(stepDurationTable(timing.durations, working));
-    if (findings.stays?.length) tables.push(stepStayTable(stepStays(activities, traces, measure), working));
+    if (findings.stays?.length) tables.push(stepStayTable(stepStays(activities, traces, measure), working, tied));
     const waits = timing ? timing.waits : working ? traceWaits(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
-    if (waits.length) tables.push(waitTable(waits, working));
+    if (waits.length) tables.push(waitTable(waits, working, undefined, tied));
   }
   if (sections.has("differences")) {
     if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));
@@ -165,7 +172,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   }
   if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
   else if (sections.has("comparison") && findings.overview) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Side by side" ? table : { ...table, name: "Time by group" }));
-  if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock));
+  if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock, null, findings.worth && findings.amount ? { worth: findings.worth, label: findings.amount.label } : null));
   if (sections.has("resources")) tables.push(resourceTable(data, findings.resourceWork));
   return tables;
 }

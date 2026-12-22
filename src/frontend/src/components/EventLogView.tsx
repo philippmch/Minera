@@ -10,7 +10,9 @@ import type { FilterOptions, TimeFilterMode } from "../api";
 import { farDateSlices } from "../far-dates";
 import { describeFilters } from "../filter-summary";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
-import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
+import { amountFigures, amountReading, amountsOfLogSlices, amountText } from "../case-amounts";
+import { useChosenAmount } from "./AmountSelect";
+import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { dataClock, sentenceTime, timeLike, type LogClock } from "../log-clock";
 import { caseEndingSlices, mostStop } from "../open-cases";
@@ -99,7 +101,10 @@ function CaseRow({
   startSource,
   clock,
   initiallyOpen = false,
+  worth,
 }: {
+  /** Round LM-C95: what the case is worth, and what that is ("Order value"). */
+  worth?: { value: number | null; label: string };
   trace: Trace;
   data: MineraExport;
   showResource: boolean;
@@ -137,6 +142,7 @@ function CaseRow({
         <span className="case-events">
           {numberFormat.format(trace.events.length)} {trace.events.length === 1 ? "event" : "events"}
         </span>
+        {worth && <span className="case-worth" title={worth.label}>{worth.value === null ? "" : amountText(worth.value)}</span>}
         <span className="case-span">
           {spanTime(first, last, dateOnly, wholeMinutes)}
           {last && last !== first ? ` → ${spanTime(last, first, dateOnly, wholeMinutes)}` : ""}
@@ -512,19 +518,21 @@ function fileSafe(text: string): string {
  * Round LM-C53: above the case list, the cases it shows as a table (Copy / Excel, one row per case), and with a
  * search, Keep the cases it found or Leave them out.
  */
-function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilter, picker, lasting }: {
+function CaseTableLine({ shown, total, query, order, orders, worth, busy, tables, file, onFilter, picker, lasting }: {
   shown: readonly unknown[]; total: number; query: string; order: CaseOrder; busy: boolean;
+  /** Round LM-C95: the orders the list offers, and what the cases a search found are worth, in words. */
+  orders: ReadonlyArray<{ value: CaseOrder; label: string }>; worth?: string | null;
   tables: () => SheetTable[]; file: string; onFilter?: (keep: boolean) => void; picker?: ReactNode;
   /** Round LM-C55: the filter Keep / Leave out set, in words, when the search is one the filters say themselves. */
   lasting?: { keep: string | null; leave: string | null };
 }) {
   const how = (phrase: string | null | undefined) => phrase ? `the filter “${phrase}”, which you can change in Filters, save, or use on another log` : "a filter of these cases by their ID, which you can remove";
   const count = shown.length, all = !query || count === total;
-  const ordered = order === "log" ? "" : ` (${CASE_ORDERS.find((entry) => entry.value === order)?.label.toLowerCase()})`;
+  const ordered = order === "log" ? "" : ` (${(orders.find((entry) => entry.value === order)?.label ?? "").replace(/^\p{L}/u, (letter) => letter.toLowerCase())})`;
   const what = all ? `${count === 1 ? "The case" : `The ${numberFormat.format(count)} cases`}` : `${count === 1 ? "The case" : `The ${numberFormat.format(count)} cases`} found`;
   return (
     <div className="case-table-line">
-      <span title="One row per case: start, end, duration, events, first and last step, path, resources and the columns with one value per case">{what}{ordered}, one row each:</span>
+      <span title="One row per case: start, end, duration, events, first and last step, path, resources and the columns with one value per case">{what}{ordered}{!all && worth ? `, ${worth}` : ""}, one row each:</span>
       <TableExport tables={tables} file={file} label={`${all ? "the cases" : `the ${numberFormat.format(count)} cases found`}, one row per case`}
         names={{ copy: "Copy cases", excel: "Cases as Excel" }} />
       {picker}
@@ -759,18 +767,26 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     const phrase = (filters: FilterOptions | null) => filters ? describeFilters(filters).filter((text) => !before.has(text)).join(", ") || null : null;
     return { keep: phrase(searchFilterFor(true)), leave: phrase(searchFilterFor(false)) };
   }, [onApplyFilters, deferredQuery, load.status, appliedFilters, searchFilterFor]);
+  // Round LM-C95: what each case is worth, on its row, to sort by and in the table (the amount Cases by attribute adds up).
+  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces) : known(null), [load.status, traces], small), amount = useChosenAmount(amounts);
+  const amountValues = amount?.values ?? null;
+  const worths = useMemo(() => amountValues && new Map<unknown, number>(traces.map((trace, place) => [trace, amountValues[place]])), [amountValues, traces]);
+  const orders = amount ? [...CASE_ORDERS, ...amountOrders(amount.label)] : CASE_ORDERS;
+  const amountRead = amounts && amount ? amountReading(amounts, amount) : "";
+  const tableAmount = useMemo(() => amountRead && worths ? { header: `${amount!.label} (${amountRead})`, of: worths } : null, [amountRead, worths, amount?.label]);
   // Round LM-C54: the case table's columns and step times, as chosen last.
   const [tableChoice, setTableChoice] = useState(readCaseTableChoice);
   const chooseTable = (choice: CaseTableChoice) => { setTableChoice(choice); writeStored(CASE_TABLE_KEY, JSON.stringify(choice)); };
   const tableHeaders = useCallback(() => caseTable(traces, { activities: activityNames, clock, startSource, measure: working?.schedule.measure,
-    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans }).columns.map((column) => column.header), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans]);
-  const ordered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource), [found, order, working, startSource]);
+    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount }).columns.map((column) => column.header), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans, tableAmount]);
+  const ordered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource, worths), [found, order, working, startSource, worths]);
+  const foundWorth = useMemo(() => worths && deferredQuery.trim() ? amountFigures(found.map((row) => worths.get(row.trace) ?? NaN)) : null, [worths, found, deferredQuery]);
   const pinnedRows = useMemo(() => pinned ? index.filter((row) => row.trace.case_id === pinned.id) : null, [pinned, index]);
   const filtered = pinnedRows ?? ordered;
   // Round LM-C23: the cases the log's time frame cuts short (still running at its end, already running at its start).
   // Round LM-C24: and the cases that stop early, at a step most cases go on from, long before the end.
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
-  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, working?.schedule.measure) : known(null), [load.status, traces, activityNames, logSpan, working], small);
   // Round LM-C65: dates years away from all the others, said first: they stretch everything below.
   const far = useSliced(() => load.status === "ready" ? farDateSlices(traces) : known(null), [load.status, traces], small);
@@ -860,9 +876,9 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
             setLimit(PAGE_SIZE);
           }}
         />
-        <select className="case-order" aria-label="Order of the cases" value={order}
+        <select className="case-order" aria-label="Order of the cases" value={orders.some((entry) => entry.value === order) ? order : "log"}
           onChange={(event) => { setOrder(event.target.value as CaseOrder); setLimit(PAGE_SIZE); }}>
-          {CASE_ORDERS.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+          {orders.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
         </select>
       </div>
       {waiting && <TraceLoadNote load={load} cases={data.trace_count} />}
@@ -877,9 +893,10 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
       )}
       {/* Round LM-C53: the cases shown as a table (one row per case), and Keep / Leave out the cases a search found. */}
       {load.status === "ready" && !pinned && filtered.length > 0 && (
-        <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={order} busy={busy}
+        <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={orders.some((entry) => entry.value === order) ? order : "log"} orders={orders} busy={busy}
+          worth={foundWorth && foundWorth.cases ? `${amount!.label} ${amountText(foundWorth.total)} in all` : null}
           tables={() => [caseTable(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
-            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans })]}
+            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount })]}
           picker={<CaseColumnsPicker headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}
           file={`${fileBase ?? exportBaseName(data.dataset, logFiltered)} - cases${deferredQuery.trim() ? ` with ${fileSafe(deferredQuery.trim())}` : ""}`}
           lasting={lasting}
@@ -917,6 +934,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
             startSource={startSource}
             clock={clock}
             initiallyOpen={pinned !== null}
+            worth={worths ? { value: Number.isNaN(worths.get(trace) ?? NaN) ? null : worths.get(trace)!, label: `${amount!.label}${amountRead && `, ${amountRead}`}` } : undefined}
           />
         ))}
       </ol>

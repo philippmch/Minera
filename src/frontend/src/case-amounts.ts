@@ -7,7 +7,7 @@
 // name says it is an amount, or the one picked.
 
 import { useSyncExternalStore } from "react";
-export { amountCell, amountText } from "./amount-text";
+export { amountCell, amountShort, amountText } from "./amount-text";
 import { restatesDuration } from "./attribute-breakdown";
 import { inChunks, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
@@ -47,15 +47,17 @@ const SAMPLED = 400, COLUMNS = 8;
 
 /** "paymentAmount", "NET_VALUE", "Order value (EUR)" as words. */
 const wordsOf = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}%]+/u).filter(Boolean);
-const MONEY = /^(?:amounts?|amt|costs?|prices?|revenues?|sales|turnover|totals?|subtotal|sum|fees?|expenses?|payments?|paid|budget|worth|charges?|premium|salary|spend|cash|fines?|(?:\p{L}*(?:betrag|betrags|preis|preise|kosten|summe|umsatz|umsätze|erlös|erlöse|gebühr|gebühren|honorar|warenwert|auftragswert|bestellwert|nettowert|bruttowert|rechnungswert|gesamtwert|schadenshöhe))|montants?|co[uû]ts?|prix|importes?|precio|costes?|costos?|valor|bedrag|bedragen|kosten|prijs|importo|prezzo|costo|kwota|wartość|cena|belopp|beløb|beløp)$/u;
+const MONEY = /^(?:amounts?|amt|costs?|prices?|revenues?|sales|turnover|totals?|subtotal|sum|fees?|expenses?|payments?|paid|budget|worth|charges?|premium|salary|spend|cash|fines?|debit|credit|金額|金额|сумма|стоимость|tutar|částka|összeg|summa|suma|(?:\p{L}*(?:betrag|betrags|preis|preise|kosten|summe|umsatz|umsätze|erlös|erlöse|gebühr|gebühren|honorar|warenwert|auftragswert|bestellwert|nettowert|bruttowert|rechnungswert|gesamtwert|schadenshöhe))|montants?|co[uû]ts?|prix|importes?|precio|costes?|costos?|valor|bedrag|bedragen|kosten|prijs|importo|prezzo|costo|kwota|wartość|cena|belopp|beløb|beløp)$/u;
 /** "Value" may be a sensor's: only beside a word that says of what ("Order value", "Net value"). */
-const VALUE = /^(?:value|wert)$/u, VALUE_OF = /^(?:net|gross|order|invoice|contract|purchase|deal|claim|case|item|total|po|document|transaction|asset|goods|netto|brutto|eur|usd|gbp|chf)$/u;
+const VALUE = /^(?:value|wert)$/u, VALUE_OF = /^(?:net|gross|order|invoice|contract|purchase|deal|claim|case|item|total|po|document|transaction|asset|goods|estimated|expected|opportunity|project|insured|loan|policy|repair|quote|offer|shipment|customer|netto|brutto|eur|usd|gbp|chf)$/u;
+/** Round LM-C95: "Brutto", "Net" as a column of its own (PayPal, payroll); beside another word ("Gross weight") that one tells. */
+const ALONE = /^(?:gross|net|brutto|netto|bruto|neto|brut|soll|haben)$/u;
 const QUANTITY = /^(?:quantity|quantities|qty|units|pieces|pcs|weight|volume|hours|effort|\p{L}*(?:menge|stückzahl|gewicht|stunden|aufwand)|anzahl|quantité|cantidad|aantal|quantità)$/u;
 /** Adding these up says nothing: one unit's price, a share, an average, a limit, a number that names something. */
 const NO_SUM = /^(?:hourly|daily|weekly|monthly|per|pro|each|unit|rate|rates|ratio|percent|percentage|pct|%|prozent|avg|average|mean|median|score|rating|min|max|minimum|maximum|limit|threshold|target|exchange|discount|interest|tax|vat|mwst|ust|steuersatz|index|factor|einzelpreis|stückpreis|einheitspreis|durchschnitt\p{L}*)$/u;
 const NAMES = /^(?:id|ids|no|nr|num|number|nummer|numéro|numero|code|codes|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|latitude|longitude|lat|lon|lng|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|step|status|flag|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
 /** Amounts that come one by one, each on its own event. */
-const FLOWS = /^(?:costs?|fees?|expenses?|payments?|paid|charges?|\p{L}*(?:kosten|gebühr|gebühren|zahlung|zahlungen)|co[uû]ts?|costes?|costos?|costo|hours|stunden|effort|aufwand)$/u;
+const FLOWS = /^(?:costs?|fees?|expenses?|payments?|paid|charges?|debit|credit|soll|haben|\p{L}*(?:kosten|gebühr|gebühren|zahlung|zahlungen)|co[uû]ts?|costes?|costos?|costo|hours|stunden|effort|aufwand)$/u;
 /** Amounts that already are the sum so far, or what is left. */
 const STANDING = /^(?:totals?|cumulative|cumulated|accumulated|balance|open|outstanding|remaining|saldo|offen|kumuliert|gesamt\p{L}*|restbetrag|requested|approved)$/u;
 const CURRENCY_NAME = /^(?:currency|curr|waers|währung|waehrung|devise|moneda|valuta|divisa)$/u;
@@ -68,6 +70,7 @@ export function amountKind(label: string): Kind | null {
   // "Cost code" and "Payment no", but "Line total": the last word, before any unit in brackets, is what the column is.
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
   if (NAMES.test(end)) return null;
+  if (own.length === 1 && ALONE.test(end)) return 2;
   if (words.some((word) => MONEY.test(word)) || (words.some((word) => VALUE.test(word)) && words.some((word) => VALUE_OF.test(word)))) return 2;
   if (words.some((word) => QUANTITY.test(word))) return 1;
   return words.some((word) => NAMES.test(word)) ? null : 0;

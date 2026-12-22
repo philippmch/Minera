@@ -1,0 +1,200 @@
+// Round LM-C95: where the money is. The amounts of the cases (case-amounts.ts)
+// were added up by value and by group; the questions a purchase or claims
+// desk asks next are where they stand: which steps the unfinished cases are
+// at and what those are worth, how much waits between two steps on an average
+// day, how much came in each month, and which paths the large ones take.
+
+import type { SpanMeasure } from "./attribute-breakdown";
+import { amountCell, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
+import { STOPPED } from "./case-target";
+import { flatSpan, type FlatCases } from "./flat-cases";
+import { edgeKey } from "./layout";
+import { hours, type SheetTable } from "./sheet-export";
+import { inChunks, type Slices } from "./slices";
+import { middleOf } from "./timing-overview";
+import { END, START, type Trace } from "./types";
+import type { WorkOverTime, WorkSplit } from "./work-over-time";
+
+/** The unfinished cases that got as far as one step. */
+export interface StepStanding {
+  activity: string;
+  /** Their places in the table, those there longest first. */
+  cases: number[];
+  /** How long each has been there when the log ends (seconds). */
+  since: number[];
+  /** Those there longer than nearly all cases that went on from it needed: probably stuck, or given up. */
+  long: number;
+  /** Typically, and the longest. */
+  median: number;
+  max: number;
+  worth: AmountFigures | null;
+}
+
+/** Where fewer than this share of the cases get to an end, there is none to stand short of (as open-cases.ts has it). */
+const FEWEST_FINISHED = 0.01;
+
+/**
+ * The step each unfinished case is at when the log ends: one most cases go on from (`running`, runningCaseSlices).
+ * The steps with the most money first, or with the most cases; empty for a log whose cases have no end to get to.
+ */
+export function* standingSlices(table: FlatCases, running: Uint8Array, end: number, measure: SpanMeasure, amount: ChosenAmount | null): Slices<StepStanding[]> {
+  const size = table.ids.length, { offsets, ends, steps } = table, since = new Float64Array(size).fill(NaN), at = new Map<number, number[]>();
+  let timed = 0, unfinished = 0;
+  yield* inChunks(size, (from, to) => {
+    for (let index = from; index < to; index++) {
+      let last = -1;
+      for (let place = offsets[index]; place < offsets[index + 1]; place++) if (!Number.isNaN(ends[place]) && (last < 0 || ends[place] >= ends[last])) last = place;
+      if (last < 0) continue;
+      timed++;
+      if (!running[index]) continue;
+      unfinished++;
+      since[index] = end > ends[last] ? measure(ends[last], end) : 0;
+      const own = at.get(steps[last]);
+      if (own) own.push(index); else at.set(steps[last], [index]);
+    }
+  });
+  if (timed - unfinished < FEWEST_FINISHED * timed) return [];
+  const rows: StepStanding[] = [];
+  for (const [step, cases] of at) {
+    yield;
+    cases.sort((a, b) => since[b] - since[a] || a - b);
+    const worth = amount && amountFigures(cases.map((index) => amount.values[index]));
+    rows.push({ activity: table.names[step], cases, since: cases.map((index) => since[index]), long: cases.reduce((sum, index) => sum + (running[index] === STOPPED ? 1 : 0), 0), median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
+  }
+  const total = (row: StepStanding) => row.worth?.total ?? 0;
+  return rows.sort((a, b) => total(b) - total(a) || b.cases.length - a.cases.length || a.activity.localeCompare(b.activity));
+}
+
+/** All of them together: the cases, and what they are worth. */
+export function standingTotal(rows: readonly StepStanding[]): { cases: number; long: number; worth: number; carrying: number } {
+  return rows.reduce((sum, row) => ({ cases: sum.cases + row.cases.length, long: sum.long + row.long, worth: sum.worth + (row.worth?.total ?? 0), carrying: sum.carrying + (row.worth?.cases ?? 0) }), { cases: 0, long: 0, worth: 0, carrying: 0 });
+}
+
+export function standingTable(rows: readonly StepStanding[], amount: string | null, working: boolean): SheetTable {
+  const unit = working ? "working hours" : "hours";
+  return {
+    name: "Unfinished cases",
+    columns: [{ header: "Step they are at" }, { header: "Cases", kind: "count" }, { header: "Longer than usual", kind: "count" }, { header: `Median time there (${unit})`, kind: "hours" }, { header: `Longest there (${unit})`, kind: "hours" }, ...(amount ? [{ header: `${amount}, total` }] : [])],
+    rows: rows.map((row) => [row.activity, row.cases.length, row.long, hours(row.median), hours(row.max), ...(amount ? [row.worth?.cases ? amountCell(row.worth.total) : null] : [])]),
+  };
+}
+
+/** What the cases waiting at a step, or between two, are worth on an average day of the log. */
+export interface TiedUp {
+  /** What the cases in progress on an average day are worth. */
+  all: number;
+  /** By step: from reaching it to the case's next step. */
+  steps: ReadonlyMap<string, number>;
+  /** By "from\u0000to": from the end of one to the start (without step starts: the end) of the next. */
+  waits: ReadonlyMap<string, number>;
+}
+
+/** The column of a sheet of waits, or of stays, that says it. */
+export interface TiedColumn { label: string; tied: TiedUp; }
+export const tiedHeader = (label: string) => `${label} waiting there on an average day`;
+
+/**
+ * Each case's amount for as long as it waits, over the length of the log: 10,000 waiting for 3 days in a log of 30 is
+ * 1,000 on an average day. On the calendar, whatever hours the page counts: the money waits at night too.
+ */
+export function* tiedUpSlices(table: FlatCases, amount: ChosenAmount | null): Slices<TiedUp | null> {
+  const span = flatSpan(table);
+  if (!amount || !span || span[1] <= span[0]) return null;
+  const { offsets, ends, steps, starts, names, ids } = table, { values } = amount, length = span[1] - span[0], count = names.length;
+  const byStep = new Float64Array(count), byPair = new Map<number, number>();
+  let all = 0;
+  yield* inChunks(ids.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const worth = values[index];
+      if (Number.isNaN(worth)) continue;
+      let before = -1, first = Infinity, last = -Infinity;
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+        if (Number.isNaN(ends[at])) continue;
+        const start = starts && starts[at] <= ends[at] ? starts[at] : ends[at];
+        if (start < first) first = start;
+        if (ends[at] > last) last = ends[at];
+        if (before >= 0 && start > ends[before]) {
+          const held = worth * (start - ends[before]) / length, pair = steps[before] * count + steps[at];
+          byStep[steps[before]] += held;
+          byPair.set(pair, (byPair.get(pair) ?? 0) + held);
+        }
+        before = at;
+      }
+      if (last > first) all += worth * (last - first) / length;
+    }
+  });
+  return { all, steps: new Map(names.map((name, step) => [name, byStep[step]])), waits: new Map([...byPair].map(([pair, held]) => [`${names[Math.floor(pair / count)]}\u0000${names[pair % count]}`, held])) };
+}
+
+/** What the cases on each path and at each step of the Process map are worth, a case once however often it takes the path. */
+export interface MapWorth { edges: ReadonlyMap<string, number>; nodes: ReadonlyMap<number, number>; total: number; }
+
+/** `hidden`: activities the map leaves off, its paths running through them. */
+export function* mapWorthSlices(traces: readonly Trace[], values: Float64Array, hidden?: ReadonlySet<number>): Slices<MapWorth> {
+  const edges = new Map<string, number>(), nodes = new Map<number, number>(), key = new Map<number, string>();
+  let total = 0, most = 0;
+  for (const trace of traces) for (const event of trace.events) if (event.activity > most) most = event.activity;
+  yield;
+  const wide = most + 3, own = (step: number) => step === START ? most + 1 : step === END ? most + 2 : step;
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const worth = values[index];
+      if (Number.isNaN(worth)) continue;
+      total += worth;
+      const paths = new Set<number>(), steps = new Set<number>();
+      let before: number = START;
+      const go = (step: number) => {
+        const path = own(before) * wide + own(step);
+        if (!paths.has(path)) {
+          paths.add(path);
+          let name = key.get(path);
+          if (name === undefined) key.set(path, name = edgeKey(before, step));
+          edges.set(name, (edges.get(name) ?? 0) + worth);
+        }
+        before = step;
+      };
+      for (const { activity } of traces[index].events) {
+        if (hidden?.has(activity)) continue;
+        go(activity);
+        if (!steps.has(activity)) { steps.add(activity); nodes.set(activity, (nodes.get(activity) ?? 0) + worth); }
+      }
+      go(END);
+    }
+  });
+  return { edges, nodes, total };
+}
+
+/** What the cases of each period of Work over time are worth, in all and (`parts`) by the value it is split by. */
+export interface WorthOverTime {
+  /** Those started, those finished in the period, and those in progress at some time of it. */
+  started: Float64Array;
+  finished: Float64Array;
+  open: Float64Array;
+  /** By period and part, flat as WorkSplit's events; null where a case's value changes along it, or without a split. */
+  parts: { started: Float64Array; open: Float64Array } | null;
+}
+
+export function worthOverTime(work: WorkOverTime, values: Float64Array, split?: WorkSplit | null): WorthOverTime {
+  const size = work.buckets.length, count = split?.caseParts ? split.parts : 0;
+  const started = new Float64Array(size), finished = new Float64Array(size), change = new Float64Array(size + 1);
+  const own = new Float64Array(size * count), changes = new Float64Array((size + 1) * count);
+  for (let at = 0; at < work.caseOf.length; at++) {
+    const worth = values[work.caseOf[at]], from = work.caseRanges[2 * at], to = work.caseRanges[2 * at + 1];
+    if (Number.isNaN(worth)) continue;
+    started[from] += worth; finished[to] += worth; change[from] += worth; change[to + 1] -= worth;
+    if (!count) continue;
+    const part = split!.caseParts![at];
+    own[from * count + part] += worth; changes[from * count + part] += worth; changes[(to + 1) * count + part] -= worth;
+  }
+  const summed = (cells: Float64Array, wide: number) => {
+    const sums = new Float64Array(size * wide), largest = new Float64Array(wide);
+    for (let at = 0; at < sums.length; at++) {
+      const part = at % wide, sum = (at >= wide ? sums[at - wide] : 0) + cells[at];
+      largest[part] = Math.max(largest[part], Math.abs(sum));
+      // Adding and taking away again leaves 0.000000003 where nothing is.
+      sums[at] = Math.abs(sum) < 1e-9 * largest[part] ? 0 : sum;
+    }
+    return sums;
+  };
+  return { started, finished, open: summed(change, 1), parts: count ? { started: own, open: summed(changes, count) } : null };
+}

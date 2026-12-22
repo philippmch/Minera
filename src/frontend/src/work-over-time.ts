@@ -32,6 +32,8 @@ export interface WorkOverTime {
   cases: number;
   /** Round LM-C5: each timed case's first and last period (bucket indices), flat: [from0, to0, from1, to1, ...]. */
   caseRanges: Int32Array;
+  /** Round LM-C95: the place of each of them in the log. */
+  caseOf: Int32Array;
   /** Round LM-C14: the first and last event time (on the log's clock), to size another period. */
   first: number;
   last: number;
@@ -83,7 +85,7 @@ export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, cloc
 
 /** Round MM: `workOverTime` in slices, so a big log's charts over time do not hold the page as they open. */
 export function* workOverTimeSlices(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: readonly [number, number] | null): Slices<WorkOverTime | null> {
-  const spans: [number, number][] = [];
+  const spans: [number, number][] = [], places: number[] = [];
   const times: number[] = [];
   yield* inChunks(traces.length, (chunkFrom, chunkTo) => {
     for (let at = chunkFrom; at < chunkTo; at++) {
@@ -96,7 +98,7 @@ export function* workOverTimeSlices(traces: readonly Trace[], period?: WorkPerio
         if (time < first) first = time;
         if (time > last) last = time;
       }
-      if (first !== Infinity) spans.push([first, last]);
+      if (first !== Infinity) { spans.push([first, last]); places.push(at); }
     }
   });
   if (!times.length) return null;
@@ -132,7 +134,7 @@ export function* workOverTimeSlices(traces: readonly Trace[], period?: WorkPerio
     if (bucket.events > buckets[busiest].events) busiest = i;
     if (bucket.open > buckets[mostOpen].open) mostOpen = i;
   });
-  return { period: unit, buckets, busiest, mostOpen, cases: spans.length, caseRanges, first: min, last: max };
+  return { period: unit, buckets, busiest, mostOpen, cases: spans.length, caseRanges, caseOf: Int32Array.from(places), first: min, last: max };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -203,6 +205,8 @@ export interface WorkSplit {
   events: Int32Array;
   /** Cases in progress per period and part, flat as events; null when a case's value changes along it. */
   open: Int32Array | null;
+  /** Round LM-C95: each timed case's part, in the order of WorkOverTime's `caseOf`; null as `open`. */
+  caseParts: Int32Array | null;
   /** Each part's events and the cases with at least one of its events (a case attribute: the cases holding it). */
   totals: { events: number; cases: number }[];
   /** The step id of each shown label when split by step (to keep a step's cases), else empty. */
@@ -311,7 +315,7 @@ export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTi
       for (let part = 0; part < parts; part++) { running[part] += change[bucket * parts + part]; open[bucket * parts + part] = running[part]; }
   }
   return {
-    labels: shown.map((key) => values[key]), others, parts, events, open, totals,
+    labels: shown.map((key) => values[key]), others, parts, events, open, totals, caseParts: oneValue ? Int32Array.from(caseKey, (key) => partOf[key]) : null,
     steps: by.kind === "step" ? shown.map((key) => activities.indexOf(values[key])) : [],
     values: ranked.filter((key) => values[key] !== SPLIT_NONE).map((key) => ({ name: values[key], events: counts[key], cases: valueCases[key] })),
   };

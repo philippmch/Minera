@@ -17848,6 +17848,33 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C95, the import/filter/statistics/export line after LM-C94: where the money is. Frontend only.
+
+- **Where the unfinished cases are** (`case-worth.ts`, `StandingCases.tsx`; Timing, report, Excel): the cases that have got
+  no further than a step most cases go on from, by step: how many, how many have been there longer than nearly all others
+  needed, how long, and what they are worth. "Cases" lists them, the longest there or the largest first, with a link to
+  each; "Keep" filters to them. Works without amounts as well.
+- **Tied up** (Timing, report): beside each stay and each wait, what waits there on an average day of the log (each case's
+  amount for as long as it waits). It counts calendar time, also where working hours are set.
+- **Process map, "Amounts"** (`MapAmounts.tsx`): the third way to read the map beside how often and how long: the paths and
+  steps by what their cases are worth. A case counts once however often it takes a path.
+- **Work over time**: two more strips, the amount of the cases started and of those in progress, split by a column where
+  each case has one value of it, also in the CSV and Excel files and the report.
+- **Case list**: each case's amount, and "Largest first" / "Smallest first"; the amount is a column of the case table where
+  it changes within a case.
+- **Column guesses**: "Last Modified" is taken for the time before "Close Date" (Salesforce's opportunity history), the kind
+  of booking for the step before a status that says the same on nearly every row (PayPal in German and English), and more
+  amounts are known by their names (debit and credit, estimated, insured, offered; seven more languages).
+
+Tests: `usability-lmc95.test.ts`. On a purchasing log cut off at the end of September (1,625 orders) the unfinished cases by
+step, the amounts tied up, on the map and per month equal the file added up in Python. Seven more exports (PayPal, claims,
+opportunities, Swiss loans, Indian purchase orders, receivables, project budgets) were walked in the browser. On 150,000
+cases the figures take under 0.2 s, no piece longer than 26 ms. No C++ change, so no native tests and no fixture replay.
+
+LM-C96 ideas: amounts written "1.2k" or "2.5M" are read as text; a payment export with money in and out (PayPal) has no
+amount to add up; the list of cases on the map's card could say what they are worth; gathered lines (LM-C91) as steps or
+cases of their own; views in SQL dumps; one house's or one machine's whole log as a single XES case.
+
 Round LM-C94, the import/filter/statistics/export line after LM-C93: what the cases are worth, and logs split at
 their pauses once open. Frontend only.
 

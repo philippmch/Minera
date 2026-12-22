@@ -1,0 +1,68 @@
+import { Fragment, useState } from "react";
+import { amountText, type CaseAmounts, type ChosenAmount } from "../case-amounts";
+import { standingTable, standingTotal, type StepStanding } from "../case-worth";
+import type { LogCases } from "../over-time";
+import { shareText } from "../share-words";
+import { AmountSelect } from "./AmountSelect";
+import { CaseLink } from "./CaseLink";
+import { TableExport } from "./TableExport";
+
+const count = (value: number) => value.toLocaleString("en-US");
+const SHOWN = 8, LISTED = 15;
+
+/**
+ * Round LM-C95: the unfinished cases by the step they are at when the log ends: how many, how long they have been
+ * there and what they are worth, with the cases themselves a click away. "Which orders are stuck, and how much is in
+ * them" took a filter for each step before.
+ */
+export function StandingCases({ rows, cases, amounts, amount, inProgress, duration, working, endText, onFilterCases, busy, fileBase }: {
+  rows: readonly StepStanding[]; cases: LogCases;
+  amounts: CaseAmounts | undefined; amount: ChosenAmount | null;
+  /** What the cases in progress on an average day are worth. */
+  inProgress: number | null;
+  duration: (seconds: number) => string; working: boolean;
+  /** When the log ends, as its times are written. */
+  endText: string;
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean; fileBase?: string;
+}) {
+  const [all, setAll] = useState(false), [open, setOpen] = useState<string | null>(null);
+  if (!rows.length) return null;
+  const { table } = cases, total = standingTotal(rows), columns = 6 + (amount ? 1 : 0);
+  const idsAt = (row: StepStanding) => row.cases.map((index) => table.ids[index]);
+  return <>
+    <div className="timing-table-head"><h3>Where the unfinished cases are</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - unfinished`} label="the unfinished cases by the step they are at" tables={() => [standingTable(rows, amount?.label ?? null, working)]} />}</div>
+    <p className="query-intro">
+      <strong>{count(total.cases)} {total.cases === 1 ? "case" : "cases"}</strong> ({shareText(total.cases, table.ids.length)}) {total.cases === 1 ? "has" : "have"} got no further than a step most cases go on from when the log ends ({endText})
+      .{amount && total.carrying > 0 && <> Their {amount.label} comes to <strong>{amountText(total.worth)}</strong>.</>}
+      {total.long > 0 && <> {total.long === total.cases ? "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on: stuck, given up or closed elsewhere.</>}
+      {amount && inProgress !== null && inProgress > 0 && <> On an average day of the log, that of the cases in progress comes to {amountText(inProgress)}.</>}
+    </p>
+    <AmountSelect amounts={amounts} amount={amount} />
+    <div className="query-table-wrap"><table className="activity-table timing-standing"><thead><tr><th>Step they are at</th><th>Cases</th><th title="There longer than 95% of the cases that went on from the step needed">Longer than usual</th><th>There for</th><th>Longest</th>{amount && <th>{amount.label}</th>}<th><span className="visually-hidden">Its cases</span></th></tr></thead>
+      <tbody>{(all ? rows : rows.slice(0, SHOWN)).map((row) => <Fragment key={row.activity}>
+        <tr><td>{row.activity}</td><td>{count(row.cases.length)}</td><td>{row.long ? count(row.long) : "–"}</td><td title="Half of them have been there longer">{duration(row.median)}</td><td>{duration(row.max)}</td>
+          {amount && <td>{row.worth?.cases ? amountText(row.worth.total) : "–"}</td>}
+          <td><button type="button" className="btn-ghost" aria-expanded={open === row.activity} aria-label={`${open === row.activity ? "Hide" : "Show"} the cases at “${row.activity}”`} onClick={() => setOpen(open === row.activity ? null : row.activity)}>{open === row.activity ? "Hide" : "Cases"}</button>
+            {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Keep only the ${count(row.cases.length)} unfinished cases at “${row.activity}”`} aria-label={`Keep the unfinished cases at “${row.activity}”`}
+              onClick={() => onFilterCases(idsAt(row), true, `unfinished cases at “${row.activity}”`)}>Keep</button>}</td></tr>
+        {open === row.activity && <tr className="timing-why-row"><td colSpan={columns}><StandingList row={row} cases={cases} amount={amount} duration={duration} /></td></tr>}
+      </Fragment>)}</tbody></table></div>
+    {rows.length > SHOWN && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? `Show the first ${SHOWN}` : `Show all ${count(rows.length)} steps`}</button>}
+  </>;
+}
+
+/** The cases at one step, those worth most or those there longest first. */
+function StandingList({ row, cases, amount, duration }: { row: StepStanding; cases: LogCases; amount: ChosenAmount | null; duration: (seconds: number) => string }) {
+  const [largest, setLargest] = useState(false);
+  const worth = (place: number) => { const value = amount?.values[row.cases[place]] ?? NaN; return Number.isNaN(value) ? -Infinity : value; };
+  const places = row.cases.map((_, place) => place);
+  const shown = (largest && amount ? places.sort((a, b) => worth(b) - worth(a) || a - b) : places).slice(0, LISTED);
+  return <div className="timing-standing-cases">
+    {amount && row.worth!.cases > 0 && row.cases.length > 1 && <div className="step-span-order" role="group" aria-label="Order of the cases">
+      <button type="button" className={largest ? "btn-ghost" : "btn-ghost work-period-on"} aria-pressed={!largest} onClick={() => setLargest(false)}>Longest there first</button>
+      <button type="button" className={largest ? "btn-ghost work-period-on" : "btn-ghost"} aria-pressed={largest} onClick={() => setLargest(true)}>Largest {amount.label} first</button>
+    </div>}
+    <ul>{shown.map((place) => <li key={row.cases[place]}><CaseLink id={cases.table.ids[row.cases[place]]} from={`the unfinished cases at “${row.activity}”`} />: {duration(row.since[place])}{amount && worth(place) > -Infinity && <>, {amountText(worth(place))}</>}</li>)}</ul>
+    {row.cases.length > shown.length && <p className="map-details-note">and {count(row.cases.length - shown.length)} more</p>}
+  </div>;
+}

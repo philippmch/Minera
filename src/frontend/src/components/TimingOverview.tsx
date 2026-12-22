@@ -33,6 +33,10 @@ import { pathWaitReasonSlices, startWaitReasonSlices, stepDurationReasonSlices, 
 const WHY_LARGE_LOG = 300_000;
 import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-tables";
 import { stepStaySlices, stepStayTable } from "../step-stays";
+import { amountText } from "../case-amounts";
+import { standingSlices, standingTable, tiedUpSlices } from "../case-worth";
+import { useChosenAmount } from "./AmountSelect";
+import { StandingCases } from "./StandingCases";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep[] = [];
@@ -96,6 +100,12 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     for (const result of results) found.push({ why: yield* lateWhySlices(cases.table, result, measure), bands: lateBands(result, cases.table) });
     return found;
   }, [cases, results, measure], small);
+  // Round LM-C95: where the unfinished cases are and what they are worth, and how much waits where on an average day.
+  const amount = useChosenAmount(cases?.table.amounts);
+  const standing = useSliced(() => cases ? standingSlices(cases.table, cases.running, cases.end, measure, amount) : known(null), [cases, measure, amount?.values], small);
+  const tied = useSliced(() => cases ? tiedUpSlices(cases.table, amount) : known(null), [cases, amount?.values], small);
+  const tiedHead = tied && amount && <th title={`On an average day of the log, cases worth this much (${amount.label}) wait here: each case's own for as long as it waits`}>Tied up</th>;
+  const tiedColumn = tied && amount ? { label: amount.label, tied } : undefined;
   const periods = useSliced(() => cases ? periodOverviewSlices(cases, clock, measure) : known(null), [cases, clock, measure], small);
   const changed = periods && changeSentence(periods, shown);
   const spanTarget = (from: string, to: string) => { const next = withSpanTarget(targetSettings, from, to); return next === targetSettings ? undefined : () => setTargets(next); };
@@ -152,8 +162,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     return [
       yield* caseDurationTableSlices(traces, durations, calendar, ends, startSource, cases && results ? targetColumns(cases.table.ids, results) : undefined),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
-      ...(stays?.length ? [stepStayTable(stays, Boolean(schedule))] : []),
-      waitTable(waitRows, Boolean(schedule), waitWhy),
+      ...(stays?.length ? [stepStayTable(stays, Boolean(schedule), tiedColumn)] : []),
+      waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
+      ...(standing?.length ? [standingTable(standing, amount?.label ?? null, Boolean(schedule))] : []),
     ];
   };
   const workingControl = <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />;
@@ -183,6 +194,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     </>}
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dateOnly={dateOnly}
       shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} />}
+    {standing && cases && <StandingCases rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
+      endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>
@@ -202,19 +215,19 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     {stays && stays.length > 0 && <>
       <h3>How long cases stay at each step</h3>
       <p className="query-intro">The log records each step as a moment, so this is the time from reaching a step to the case's next step (the time in status), ranked by the time all cases together stay there{schedule ? ", in working hours" : ""}. A case's last step has no next one and is counted apart.</p>
-      <div className="query-table-wrap"><table className="activity-table timing-step-stays"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Longest</th><th>Share of the time</th>{stays.some((stay) => stay.last > 0) && <th title="Cases whose last step it is (still there, or the case ended there)">Last step of</th>}</tr></thead>
+      <div className="query-table-wrap"><table className="activity-table timing-step-stays"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Longest</th><th>Share of the time</th>{tiedHead}{stays.some((stay) => stay.last > 0) && <th title="Cases whose last step it is (still there, or the case ended there)">Last step of</th>}</tr></thead>
         <tbody>{(allStays ? stays : stays.slice(0, 8)).map((stay) => <tr key={stay.activity}><td>{stay.activity}</td><td>{count(stay.count)}</td><td title={`${Math.round(stay.median)} s`}>{shown(stay.median)}</td><td title={`${Math.round(stay.mean)} s`}>{shown(stay.mean)}</td>
-          <td title={`${Math.round(stay.max)} s`}>{shown(stay.max)}</td><td>{Math.round(stay.share * 100)}%</td>{stays.some((other) => other.last > 0) && <td>{stay.last ? `${count(stay.last)} ${stay.last === 1 ? "case" : "cases"}${stay.soFar === undefined ? "" : `, there for ${shown(stay.soFar)} when last seen`}` : "–"}</td>}</tr>)}</tbody></table></div>
+          <td title={`${Math.round(stay.max)} s`}>{shown(stay.max)}</td><td>{Math.round(stay.share * 100)}%</td>{tiedHead && <td>{amountText(tied!.steps.get(stay.activity) ?? 0)}</td>}{stays.some((other) => other.last > 0) && <td>{stay.last ? `${count(stay.last)} ${stay.last === 1 ? "case" : "cases"}${stay.soFar === undefined ? "" : `, there for ${shown(stay.soFar)} when last seen`}` : "–"}</td>}</tr>)}</tbody></table></div>
       {stays.length > 8 && <button type="button" className="link-button" onClick={() => setAllStays(!allStays)}>{allStays ? "Show the first 8" : `Show all ${count(stays.length)} steps`}</button>}
     </>}
     {waits.length > 0 && <>
-      <div className="timing-table-head"><h3>Where cases wait longest</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - waits`} label="every wait between two steps" tables={() => [waitTable(allWaits(), Boolean(schedule))]} />}</div>
+      <div className="timing-table-head"><h3>Where cases wait longest</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - waits`} label="every wait between two steps" tables={() => [waitTable(allWaits(), Boolean(schedule), undefined, tiedColumn)]} />}</div>
       <p className="query-intro">{steps ? "Steps that follow each other, ranked by the time all cases together spend from the end of one to the start of the next." : "Steps that follow each other directly, ranked by the time all cases together spend between them."}</p>
-      <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Average wait</th><th>Share of all waiting</th>{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
+      <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Average wait</th><th>Share of all waiting</th>{tiedHead}{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
         <tbody>{waits.map(w => { const key = `${w.from}\u0000${w.to}`; return <Fragment key={key}>
-          <tr><td>{w.from}</td><td>{w.to}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{shown(w.median)}</td><td title={`${Math.round(w.mean)} s`}>{shown(w.mean)}</td><td>{Math.round(w.share * 100)}%</td>
+          <tr><td>{w.from}</td><td>{w.to}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{shown(w.median)}</td><td title={`${Math.round(w.mean)} s`}>{shown(w.mean)}</td><td>{Math.round(w.share * 100)}%</td>{tiedHead && <td>{amountText(tied!.waits.get(key) ?? 0)}</td>}
             {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button></td>}</tr>
-          {canWhy && why === key && <tr className="timing-why-row"><td colSpan={7}><PathWhy cases={{ data, logSpan }} from={w.from} to={w.to} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy} starts={steps?.source}
+          {canWhy && why === key && <tr className="timing-why-row"><td colSpan={tiedHead ? 8 : 7}><PathWhy cases={{ data, logSpan }} from={w.from} to={w.to} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy} starts={steps?.source}
             emptyText={`Nothing stands out: the wait from “${w.from}” to “${w.to}” is about as long whichever steps came before, whoever did “${w.from}” and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></div>
     </>}

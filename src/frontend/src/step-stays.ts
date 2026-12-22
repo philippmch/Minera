@@ -12,6 +12,8 @@ import { eventTimes } from "./attribute-breakdown";
 import { calendarSeconds, type Measure } from "./timing-overview";
 import { hours, type SheetTable } from "./sheet-export";
 import { dayFirstColumn, parseStartTime, SEEN_UNTIL } from "./step-durations";
+import { amountCell } from "./amount-text";
+import { tiedHeader, type TiedColumn } from "./case-worth";
 import { inChunks, wholly, type Slices } from "./slices";
 
 export interface StepStay {
@@ -84,12 +86,12 @@ export function stepStay(activities: readonly string[], traces: readonly Trace[]
 }
 
 /** The stays as a sheet (Timing's download). */
-export function stepStayTable(stays: readonly StepStay[], working: boolean): SheetTable {
+export function stepStayTable(stays: readonly StepStay[], working: boolean, amount?: TiedColumn): SheetTable {
   const unit = working ? "working hours" : "hours", soFar = stays.some((stay) => stay.soFar !== undefined);
   return {
     name: "Time at each step",
     columns: [{ header: "Step" }, { header: "Times moved on", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" },
-      { header: `Longest (${unit})`, kind: "hours" }, { header: "Share of all time at steps", kind: "percent" }, { header: "Cases ending there", kind: "count" }, ...(soFar ? [{ header: `Their median there when last seen (${unit})`, kind: "hours" as const }] : [])],
-    rows: stays.map((stay) => [stay.activity, stay.count, hours(stay.median), hours(stay.mean), hours(stay.max), stay.share, stay.last, ...(soFar ? [stay.soFar === undefined ? null : hours(stay.soFar)] : [])]),
+      { header: `Longest (${unit})`, kind: "hours" }, { header: "Share of all time at steps", kind: "percent" }, ...(amount ? [{ header: tiedHeader(amount.label) }] : []), { header: "Cases ending there", kind: "count" }, ...(soFar ? [{ header: `Their median there when last seen (${unit})`, kind: "hours" as const }] : [])],
+    rows: stays.map((stay) => [stay.activity, stay.count, hours(stay.median), hours(stay.mean), hours(stay.max), stay.share, ...(amount ? [amountCell(amount.tied.steps.get(stay.activity) ?? 0)] : []), stay.last, ...(soFar ? [stay.soFar === undefined ? null : hours(stay.soFar)] : [])]),
   };
 }

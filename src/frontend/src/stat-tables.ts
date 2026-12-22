@@ -11,6 +11,8 @@ import type { CaseDuration, WaitingStep } from "./timing-overview";
 import type { StartSource, StepDuration } from "./step-durations";
 import { caseSpan, eventTimes } from "./attribute-breakdown";
 import { edgeKey } from "./layout";
+import { amountCell } from "./amount-text";
+import { tiedHeader, type TiedColumn } from "./case-worth";
 
 const name = (data: MineraExport, id: number) => data.activities[id]?.name ?? "?";
 
@@ -231,12 +233,12 @@ export function stepDurationTable(steps: readonly StepDuration[], working: boole
 export interface SheetWhy { rows: number; text: (index: number) => string; }
 
 /** The waits between steps, as "Where cases wait longest" lists them (every pair, not only the first eight). */
-export function waitTable(waits: readonly WaitingStep[], working: boolean, why?: SheetWhy): SheetTable {
+export function waitTable(waits: readonly WaitingStep[], working: boolean, why?: SheetWhy, amount?: TiedColumn): SheetTable {
   const unit = working ? "working hours" : "hours";
   return {
     name: "Waits",
-    columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }, { header: `Median wait (${unit})`, kind: "hours" }, { header: `Mean wait (${unit})`, kind: "hours" }, { header: "Share of all waiting", kind: "percent" },
+    columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }, { header: `Median wait (${unit})`, kind: "hours" }, { header: `Mean wait (${unit})`, kind: "hours" }, { header: "Share of all waiting", kind: "percent" }, ...(amount ? [{ header: tiedHeader(amount.label) }] : []),
       ...(why ? [{ header: why.rows >= waits.length ? "What it depends on" : `What it depends on (the first ${why.rows} waits)` }] : [])],
-    rows: waits.map((wait, index) => [wait.from, wait.to, wait.count, hours(wait.median), hours(wait.mean), wait.share, ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
+    rows: waits.map((wait, index) => [wait.from, wait.to, wait.count, hours(wait.median), hours(wait.mean), wait.share, ...(amount ? [amountCell(amount.tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : []), ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
   };
 }

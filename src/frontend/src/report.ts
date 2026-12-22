@@ -24,6 +24,7 @@ import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
+import { standingTotal, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
 import { periodsPicture, type ReportPicture } from "./report-pictures";
 
 export { shareText };
@@ -112,6 +113,11 @@ export interface ReportFindings {
     lateAmount?: AmountFigures }[];
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null };
+  /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
+  standing?: readonly StepStanding[];
+  tied?: TiedUp | null;
+  /** And what the cases of each period of `work` are worth. */
+  worth?: WorthOverTime | null;
   /** Of the figures' list of cases: how each did against each target. */
   targetColumns?: readonly TargetColumn[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
@@ -289,6 +295,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...(f.bucketsPicture ? [{ kind: "picture" as const, ...f.bucketsPicture }] : []),
     ...targetBlocks(f),
     ...periodBlocks(f),
+    ...standingBlocks(f),
   ]);
 
   const waits: ReportBlock[] = [];
@@ -303,10 +310,13 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     { kind: "text", small: true, text: ["From reaching a step to the case's next step, the longest in all first."] },
     { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Share of the time", right: true }],
       rows: f.stays.slice(0, ROWS).map((stay) => [stay.activity, count(stay.count), duration(stay.median), duration(stay.mean), shareCell(stay.share, 1)]) });
+  // Round LM-C95: and what the cases waiting there on an average day are worth.
+  const tied = f.amount && f.tied;
   if (f.waits.length) waits.push(
     { kind: "subheading", text: "Where cases wait longest" },
-    { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }],
-      rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1)]) });
+    ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the ${f.amount!.label} of the cases in progress comes to ${amountText(tied.all)}; the last column says how much of it waits where.`] }] : []),
+    { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
+      rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
   if (waits.length && measured) waits.unshift({ kind: "text", small: true, text: [measured.trim()] });
   add("waits", waits);
 
@@ -412,6 +422,21 @@ function targetBlocks(f: ReportFindings): ReportBlock[] {
         ...(told.length ? [{ kind: "list" as const, items: told }] : []), ...(bands ? [{ kind: "picture" as const, ...bands }] : []),
       ] : [];
     })] : [];
+}
+
+/** Round LM-C95: the unfinished cases by the step they are at. */
+function standingBlocks({ standing, amount, duration, data }: ReportFindings): ReportBlock[] {
+  if (!standing?.length) return [];
+  const total = standingTotal(standing), rows = standing.slice(0, ROWS), one = total.cases === 1;
+  return [
+    { kind: "subheading", text: "Where the unfinished cases are" },
+    { kind: "text", text: [{ b: counted(total.cases, "case") }, ` (${shareText(total.cases, data.trace_count)}) ${one ? "has" : "have"} got no further than a step most cases go on from when the log ends.`,
+      ...(amount && total.carrying ? [` Their ${amount.label} comes to `, { b: amountText(total.worth) }, "."] : []),
+      ...(total.long ? [` ${total.long === total.cases ? one ? "It has" : "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on.`] : [])] },
+    { kind: "table", columns: [{ header: "Step they are at" }, { header: "Cases", right: true }, { header: "Longer than usual", right: true }, { header: "There for", right: true }, ...(amount ? [{ header: amount.label, right: true }] : [])],
+      rows: rows.map((row) => [row.activity, count(row.cases.length), row.long ? count(row.long) : "–", duration(row.median), ...(amount ? [row.worth?.cases ? amountText(row.worth.total) : "–"] : [])]) },
+    ...(standing.length > rows.length ? [{ kind: "text" as const, small: true, text: [`The first ${rows.length} of ${count(standing.length)} steps.`] }] : []),
+  ];
 }
 
 /** Round LM-C69: the periods as a picture when cases take longer or shorter from one of them on, unless the comparison shows them. */

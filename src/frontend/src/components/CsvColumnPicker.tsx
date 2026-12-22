@@ -2,7 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {codeNameColumn, guessCsvRoles, looksLikeDate, neverMoves, tellsResults, peopleColumn, surelyStep} from "../csv-column-guess";
+import {codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, neverMoves, tellsResults, peopleColumn, surelyStep} from "../csv-column-guess";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
@@ -127,7 +127,7 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   // Round LM-C68: a step column by its name that never changes ("Action": "updateCard") gives way to one that does.
   // Round LM-C92: so does one of results ("Access Granted" beside the door).
   const activityAt = named.activityColumn === undefined ? -1 : names.indexOf(named.activityColumn);
-  if (activityAt >= 0 && guessed.activityColumn && guessed.activityColumn !== named.activityColumn && (tellsResults(rows, activityAt) || neverMoves(rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1))) picked.activityColumn = guessed.activityColumn;
+  if (activityAt >= 0 && guessed.activityColumn && guessed.activityColumn !== named.activityColumn && (tellsResults(rows, activityAt) || kindBeside(names, rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1) !== undefined || neverMoves(rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1))) picked.activityColumn = guessed.activityColumn;
   // Round LM-C66: steps written as codes go by the column that names them.
   picked.activityColumn = codeNameColumn(names, rows, picked.activityColumn, [...used]) ?? picked.activityColumn;
   if (picked.activityColumn === undefined) delete picked.activityColumn;
