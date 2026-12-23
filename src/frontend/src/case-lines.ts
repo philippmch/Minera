@@ -22,7 +22,7 @@ const MOST_LISTED = 20;
 const words = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
 
 /** "olist_order_items_dataset.csv": "olist order items". */
-const said = (name: string) => name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?$/i, "").replace(/^.*[/.]/, "").replace(/[\s_-]+(dataset|data|table|export)$/i, "").replace(/[\s_-]+/g, " ").trim();
+const said = (name: string) => name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?$/i, "").replace(/^.*[/.]/, "").replace(/[\s_-]+(dataset|data|table|export)$/i, "").replace(/[\s_-]+/g, " ").trim();
 
 /** Whether a table holds lines of cases: nothing in it says what happened, nor when. */
 export const holdsLines = (table: ParsedTable): boolean => !table.records && table.rows.length > 0 && suggestCsvColumns(table.names).activityColumn === undefined

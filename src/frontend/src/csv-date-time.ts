@@ -16,7 +16,9 @@ const COMPACT_CLOCK = /^([01]\d|2[0-3])([0-5]\d)([0-5]\d)$/;
 // Round LM-C89: a month by name, as Excel shows a date by itself in English ("5-May-25") and carriers write it: the time
 // beside it was taken for the whole timestamp, so no step had a date.
 const NAMED_MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
-const DATE_ONLY = [new RegExp(`^\\d{1,2}[-/ ]${NAMED_MONTH}[-/ ,]+\\d{2,4}$`, "i"), new RegExp(`^${NAMED_MONTH} \\d{1,2},? \\d{4}$`, "i"), /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/, /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/, COMPACT_DATE];
+const DATE_ONLY = [new RegExp(`^\\d{1,2}[-/ ]${NAMED_MONTH}[-/ ,]+\\d{2,4}$`, "i"), new RegExp(`^${NAMED_MONTH} \\d{1,2},? \\d{4}$`, "i"), /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/, /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/, COMPACT_DATE,
+  // Round LM-C122: "3. 3. 2025" as Czechs space it, "2025. 3. 3." and "2025年3月3日", beside a column with the time of day.
+  /^\d{1,2}\. \d{1,2}\. ?\d{4}$/, /^\d{4}\. ?\d{1,2}\. ?\d{1,2}\.$/, /^\d{4}[年년] ?\d{1,2}[月월] ?\d{1,2}[日일]$/];
 // Round LM-C105: a time of day in words ("14h05", "14 h 05", "14:05 Uhr", "14h"). "1h30" says as well how
 // long something took, so those with an "h" count only under "Heure" or "Hora" (not "Heures", "Horas" worked).
 const WORDED_CLOCK = /^([01]?\d|2[0-3])(?:\s?h\s?([0-5]\d)?(?:\s?m(?:in)?)?|:([0-5]\d)\s?(?:uhr|h|hrs?))$/i;
@@ -44,7 +46,7 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Round LM-C114: and "MTTRTM" beside "MTTRDT", "RGTM" beside "RGDT", as Infor M3 names its columns.
 const DATE_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))dt$|dat$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|(?<!up)date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
-const TIME_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))tm$|tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|godz(?:ina)?|(?:^|[^a-z])(?:tm|ora)(?:[^a-z]|$)/g;
+const TIME_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))tm$|tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|godz(?:ina)?|(?:^|[^a-z])(?:tm|ora|cas|saat)(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
 // Round LM-C100: and "Iststart Durchf.", "IstStart Uhrz." of SAP's order information system.
 const PAIR_START = /isd[dz]|(?:^|[^a-z])(?:ist)?(?:start|begin|anfang|inicio|inizio|debut|aanvang|rozpocz)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;

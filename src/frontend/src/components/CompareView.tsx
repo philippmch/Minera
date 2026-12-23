@@ -59,7 +59,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
   const choose = (next: Partial<CompareChoice>) => setCompareChoice({ ...choice, ...next });
   // Several values are first shown side by side; one of them is then compared with the others.
   const pickBy = (by: string) => { const item = by === LOGS ? logs : groupings?.find((entry) => entry.id === by); const first = by === RULES ? item?.groups[0]?.id : undefined;
-    setCompareChoice({ by, a: first ?? (item && manyGroups(item) && (item.column || by === "resource" || by === LOGS) ? EVERY : null), b: first ? besideAtFirst(first) : OTHERS, since: choice.since }); };
+    setCompareChoice({ by, a: first ?? (item && manyGroups(item) && (item.column || by === "resource" || by === "end" || by === LOGS) ? EVERY : null), b: first ? besideAtFirst(first) : OTHERS, since: choice.since }); };
   const openOther = (files: File[]) => {
     if (!files.length || !onOpenOther) return;
     // The cases shown are what the other log is compared with; the whole of this one is kept by itself.
@@ -114,9 +114,9 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
         <ul>{together.map((log, index) => <li key={index}><strong>{log.name}</strong>{log.span ? `: ${log.span}` : ""}{log.only.length ? `. Only here: ${listed(log.only)}` : ""}</li>)}</ul>
         <SameSteps asked={sameStepQuestions(together)} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />
       </section>}
-      {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} changes={state.stepChanges}
+      {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} byEnd={picked?.grouping.id === "end"} changes={state.stepChanges}
           duration={duration} working={state.schedule !== null} onPick={(id) => choose({ ...now, a: id, b: OTHERS })} onPart={(day) => choose({ ...now, a: "since", b: "before", since: day })} />
-        : result ? <Findings compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
+        : result ? <Findings compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}
     </>
@@ -158,11 +158,11 @@ function JoinedNote({ names, joined, same, onSame }: {
   );
 }
 
-function Findings({ compared, rulesLeft, names, both, given, byDuration, byStart, duration, working }: {
-  compared: Comparison; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
+function Findings({ compared, rulesLeft, names, both, given, byDuration, byEnd, byStart, duration, working }: {
+  compared: Comparison; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byEnd: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
 }) {
   const [a, b] = compared.groups, steps = compared.names, { ends } = compared;
-  const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration }), [compared, names, duration, given, byDuration]);
+  const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd }), [compared, names, duration, given, byDuration, byEnd]);
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds), spent = (seconds: number) => seconds < 1 ? "0" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0);
   const figures: [string, string, string][] = [

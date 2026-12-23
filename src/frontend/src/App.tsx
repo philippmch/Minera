@@ -218,6 +218,8 @@ import { ReadingNotes } from "./components/ReadingNotes";
 import { LongNote } from "./components/LongNote";
 import { fileWithChangesOnly } from "./csv-snapshots";
 import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
+import { RowLooksNotice } from "./components/RowLooksNotice";
+import { fileWithoutLook, HIDDEN, STRUCK } from "./row-looks";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
@@ -2365,6 +2367,9 @@ export default function App() {
       )}
       {source && !mining && !columnChoice && !filtersActive && canReadTogether && !joinedFileChoice(source.picked) && ["log", "dfg"].includes(shownTab) && (
         <WrongColumnsNotice key={`columns${cacheGeneration.current}`} data={data} columns={sourceHeader ?? []} onRead={readColumnAs} onChoose={() => chooseColumnsAgain(logColumnRoles(sourceHeader ?? [], source.options))} />
+      )}
+      {source && !mining && !filtersActive && canReadTogether && (sourceHeader ?? []).some((name) => name === STRUCK || name === HIDDEN) && ["log", "dfg"].includes(shownTab) && (
+        <RowLooksNotice key={`looks${cacheGeneration.current}`} data={data} onApply={(column) => { void readRewritten((file, delimiter, _column, apart) => fileWithoutLook(file, delimiter, column, apart)); }} />
       )}
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
         <DoubledRowsNotice key={`rows${cacheGeneration.current}`} data={data} file={source.file} onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} />

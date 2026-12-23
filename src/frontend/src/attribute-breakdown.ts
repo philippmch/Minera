@@ -2784,6 +2784,35 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       return told < SAME_STEP_CASES * others;
     }));
   }
+  /**
+   * Whether cases through a step end otherwise than the rest, most of which never came to it; and those that did come past
+   * it on another way: through a step that follows it, where both are taken, and that no case ends with.
+   */
+  function* cameFurther(step: number, members: readonly number[]): Slices<{ further: boolean; past: number[] }> {
+    const having = new Uint8Array(traces.length), size = activities.length, ends = [new Float64Array(size), new Float64Array(size)], after = new Float64Array(size), both = new Float64Array(size), last = new Float64Array(size), times = new Float64Array(size), at = new Int32Array(size).fill(-1);
+    for (const index of members) having[index] = 1;
+    yield* inChunks(timed.length, (from, to) => {
+      for (let place = from; place < to; place++) {
+        const index = timed[place], { events } = traces[index], end = events[events.length - 1].activity;
+        let first = -1;
+        ends[having[index]][end]++;
+        last[end]++;
+        for (let event = 0; event < events.length; event++) {
+          const { activity } = events[event];
+          if (activity === step && first < 0) first = event;
+          if (at[activity] === index) continue;
+          at[activity] = index;
+          times[activity]++;
+          if (having[index]) { both[activity]++; if (first >= 0) after[activity]++; }
+        }
+      }
+    });
+    let alike = 0;
+    for (let end = 0; end < size; end++) alike += Math.min(ends[1][end] / members.length, ends[0][end] / (timed.length - members.length));
+    if (alike >= 0.5) return { further: false, past: [] };
+    const later = Array.from(after, (count, other) => other !== step && count >= DURATION_CASES && count >= 0.9 * both[other] && last[other] < 0.5 * times[other]);
+    return { further: true, past: later.includes(true) ? timed.filter((index) => !having[index] && traces[index].events.some((event) => later[event.activity])) : [] };
+  }
   // Of two steps splitting the cases alike (collected or paid), the one with fewer cases leads: the rarer step tells more.
   found.sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || a.cases - b.cases || (a.label < b.label ? -1 : 1));
   const kept: Found[] = [];
@@ -2811,7 +2840,21 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       const again2 = apart(rest, part) ? compareMedians(rest, part, false) : null;
       if (!again2 || Math.sign(again2.median - again2.othersMedian) !== Math.sign(gap(item))) { echo = true; break; }
     }
-    if (!echo) kept.push(item);
+    if (echo) continue;
+    // Round LM-C122: of applications, "through “Hired”", "“Offer made”", "“Onsite interview”" and "“Phone interview”" were four lines
+    // that said one thing: whoever comes further takes longer.
+    if (item.kind === "through" && gap(item) > 0) {
+      const { further, past } = yield* cameFurther(item.step, item.members);
+      const onTheWay = () => kept.some((lead) => { if (lead.kind !== "through" || gap(lead) <= 0) return false; marks.fill(0); for (const index of item.members) marks[index] = 1; return lead.members.reduce((sum, index) => sum + marks[index], 0) >= SAME_STEP_CASES * lead.members.length; });
+      if (further && past.length >= DURATION_CASES) {
+        const part = sortedOf(item.members), fair = Float64Array.from([...item.members, ...past], (index) => durations[index]!).sort(), compared = apart(fair, part) ? compareMedians(fair, part, false) : null;
+        if (!compared || compared.median <= compared.othersMedian) continue;
+        kept.push({ ...item, ...compared, among: "that came as far" });
+        continue;
+      }
+      if (further && onTheWay()) continue;
+    }
+    kept.push(item);
   }
   return kept
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(gap(b)) - Math.abs(gap(a)))

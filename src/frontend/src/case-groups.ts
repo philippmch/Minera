@@ -6,8 +6,8 @@
 import { requestTest, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
-import { countTarget, MET, MISSED, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
-import type { CaseSides, GroupName, Pair } from "./compare";
+import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
+import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
 import { clockDay, clockText, type LogClock } from "./log-clock";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
@@ -55,7 +55,7 @@ export const brokenGroup = (rule: CaseRule): string => `broken:${ruleKey(rule)}`
 export const HANDS = "hands";
 /** What a group of cases is set beside at first: those that break a rule beside those that keep it, any other beside all the other cases. */
 export const besideAtFirst = (id: string): string => id.startsWith("broken:") ? `kept:${id.slice(7)}` : OTHERS;
-/** "filter", LOGS, RULES, HANDS, "duration", "start", "step", "resource", or a column ("case:region", "event:Team"). */
+/** "filter", LOGS, RULES, HANDS, "duration", "start", "step", "end", "resource", or a column ("case:region", "event:Team"). */
 export type GroupingId = string;
 
 /** What is compared: a grouping and two of its groups (null: not picked yet, the first one; OTHERS for the rest). */
@@ -253,6 +253,33 @@ function stepGrouping(cases: FlatCases): Grouping | null {
   } } : null;
 }
 
+/**
+ * Round LM-C122: cases by the step they end with, the most common end first, and those that probably still run. "What do
+ * the declined ones have in common" was only to be had of the cases that go through a step, not of those that end there.
+ */
+export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: Uint8Array): Grouping | null {
+  const size = ids.length, end = new Int32Array(size).fill(-1), counts = new Int32Array(names.length);
+  let open = 0;
+  for (let index = 0; index < size; index++) {
+    if (running[index] === RUNNING) { open++; continue; }
+    if (offsets[index + 1] > offsets[index]) counts[end[index] = steps[offsets[index + 1] - 1]]++;
+  }
+  // Cases that stop somewhere on the way, a few at each step, are one group.
+  const ended = size - open, all = names.map((_, step) => step).filter((step) => counts[step] > 0 && counts[step] < size).sort((a, b) => counts[b] - counts[a] || a - b), common = all.filter((step) => counts[step] >= AN_END * ended), listed = all.length - common.length > 1 ? common : all.slice(0, LISTED);
+  const groups = listed.map((step): CaseGroup => ({ id: `ends:${names[step]}`, cases: counts[step], given: step, holds: (index) => end[index] === step, name: { short: names[step], words: `cases that end with “${names[step]}”` } }));
+  if (!groups.length) return null;
+  const placed = new Int32Array(names.length).fill(-1);
+  if (all.length > listed.length) {
+    all.forEach((step) => { placed[step] = groups.length; });
+    const rest = all.slice(listed.length);
+    groups.push({ id: "\u0000elsewhere", cases: rest.reduce((sum, step) => sum + counts[step], 0), holds: (index) => end[index] >= 0 && !listed.includes(end[index]), name: { short: "Another step", words: "cases that end with another step" } });
+  }
+  listed.forEach((step, place) => { placed[step] = place; });
+  const still = groups.length;
+  if (open) groups.push({ id: "\u0000running", cases: open, holds: (index) => running[index] === RUNNING, name: { short: "Probably still running", words: "cases that probably still run" } });
+  return { id: "end", label: "How they end", column: false, groups, placesOf: (index, into) => { const place = running[index] === RUNNING ? open ? still : -1 : end[index] < 0 ? -1 : placed[end[index]]; if (place >= 0) into(place); } };
+}
+
 /** Cases by who worked on them. */
 function resourceGrouping(traces: readonly Trace[]): Grouping | null {
   const counts = new Map<string, number>();
@@ -320,13 +347,15 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
   rules?: readonly RuleResult[];
   /** Round LM-C112: whether people worked on them (system-work.ts). */
   hands?: Grouping | null;
+  /** Round LM-C122: which cases still run (case-target.ts), to tell them apart by how they end. */
+  running?: Uint8Array | null;
 }): Slices<Grouping[]> {
   const spans = yield* caseSpanSlices(cases, options.measure);
   const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.targets ?? []), ruleGrouping(options.rules ?? [], cases.names)];
   yield;
   found.push(yield* startGroupingSlices(spans, options.clock, options.since));
   yield;
-  found.push(stepGrouping(cases));
+  found.push(stepGrouping(cases), options.running ? endGrouping(cases, options.running) : null);
   yield;
   found.push(resourceGrouping(traces), options.hands ?? null);
   yield;

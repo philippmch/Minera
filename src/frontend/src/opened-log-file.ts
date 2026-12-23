@@ -9,7 +9,8 @@ import { keepEveryEvent, keepsEveryEvent } from "./csv-step-marks";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { blankTableFile } from "./blank-table";
-import { isProgramLogName, keepProgramLogNote, programLogFile, programLogNote } from "./program-log";
+import { isCalendarName, isMailName } from "./message-lines";
+import { isProgramLogName, keepProgramLogNote, messageFileLog, programLogFile, programLogNote } from "./program-log";
 import { requestOpenableOcel } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
 import { partText, rowsCsvSlices, sheetsTableSlices, workbookAbout, workbookParts, workbookSheets, type WorkbookSheet } from "./xlsx-table";
@@ -147,14 +148,14 @@ export function isOcelCsvHeader(head: string): boolean {
 
 /** Why a file cannot be opened as a log, for files people often try (spreadsheets, models, documents); null otherwise. */
 export function unsupportedLogFileMessage(name: string): string | null {
-  if (/\.(xlsb|numbers)$/i.test(name))
-    return "this spreadsheet format cannot be opened directly (.xlsx, .xls and .ods can). Save the sheet as .xlsx or as CSV (UTF-8) and open that file.";
+  if (/\.numbers$/i.test(name))
+    return "a Numbers spreadsheet cannot be opened directly. In Numbers choose File, Export To, Excel (or CSV) and open that file.";
   if (/\.(pnml|bpmn|ptml|dfg)$/i.test(name))
     return "this is a process model, not an event log. Open an event log first; Conformance can then check it against this model, and the Models tools below open models on their own.";
   if (/\.(mdb|accdb|bak|mdf|frm|ibd|dmp|dump)$/i.test(name))
     return "this database file cannot be opened directly (SQLite files and .sql dumps can). Export the table with the log as CSV, or the database as an .sql dump, and open that file.";
-  if (/\.(ics|ical|vcs|mbox|eml|pst|ost)$/i.test(name))
-    return "this is a calendar or a mailbox, not an event log: it does not say which entries belong to one case. Export the appointments or tickets behind it as CSV or Excel, with a column for the case and one for the step.";
+  if (/\.(pst|ost|msg)$/i.test(name))
+    return "Outlook's own files cannot be opened directly. In Outlook choose File, Open & Export, Import/Export, and export the folder as comma separated values, or save the calendar as .ics, and open that file.";
   if (/\.(feather|arrow|orc|avro|pkl|pickle|rds|rda|rdata|sav|dta|sas7bdat|h5|hdf5?|dbf)$/i.test(name))
     return "this kind of data file cannot be opened directly (CSV, Excel, Parquet, JSON and SQLite can). Write the table as CSV or Parquet with the program that made it, in Python as df.to_csv(\"log.csv\", index=False), and open that file.";
   if (/\.pdf$/i.test(name))
@@ -319,7 +320,7 @@ export function utf16Order(head: Uint8Array): "utf-16le" | "utf-16be" | null {
 }
 
 /** Round LM-C63: files read as a workbook, told by their name; what they hold is told by their first bytes. */
-const WORKBOOK_NAME = /\.(xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml)$/i;
+const WORKBOOK_NAME = /\.(xlsx|xlsm|xlsb|xls|xlt|ods|html?|mht|mhtml)$/i;
 const isZipHead = (head: Uint8Array) => head[0] === 0x50 && head[1] === 0x4b && head[2] === 3 && head[3] === 4;
 const isWorkbookBytes = (head: Uint8Array) => isZipHead(head) || isCompoundHead(head);
 
@@ -329,9 +330,8 @@ const csvFile = async (pieces: readonly string[], name: string, signal?: AbortSi
 async function sheetsOf(file: File, signal?: AbortSignal): Promise<{ sheets: WorkbookSheet[]; page: boolean } | null> {
   if (isZipHead(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
     const parts = await workbookParts(file), content = parts.get("content.xml");
-    if (parts.has("xl/workbook.bin")) throw new Error("this spreadsheet format (Excel binary, .xlsb) cannot be opened directly. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.");
     keepOpenedDownload(await workbookAbout(file, parts));
-    return { sheets: content && !parts.has("xl/workbook.xml") ? openDocumentSheets(await partText(file, content, signal)) : await workbookSheets(file, signal, parts), page: false };
+    return { sheets: content && !parts.has("xl/workbook.xml") && !parts.has("xl/workbook.bin") ? openDocumentSheets(await partText(file, content, signal)) : await workbookSheets(file, signal, parts), page: false };
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (isCompoundHead(bytes)) return { sheets: xlsSheets(bytes), page: false };
@@ -453,6 +453,8 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     const table = await hl7LogFile(await utf8TableFile(file), signal);
     if (table) return table;
   }
+  // Round LM-C122: mails and appointments that name an order.
+  if (isMailName(file.name) || isCalendarName(file.name)) return messageFileLog(await utf8TableFile(file), signal, file);
   if (isHl7Name(file.name)) throw new Error("this file holds no HL7 version 2 messages (“MSH|^~\\&|…”). Open the messages as text, or a CSV, XES or OCEL file.");
   // Round LM-C121: a table or a printed report under a name of its program's own ("history.prn", "export.dat", "result.rpt").
   if (/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text)$/i.test(file.name) && !(await file.slice(0, 1 << 12).text()).includes("\0"))
@@ -474,7 +476,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   // OCEL files under the extensions other tools give them: a classic log would open empty (".xml") or fail
   // on a missing case column (".db" read as CSV).
   if (route === "as_is" && /\.xml$/i.test(file.name) && isOcelXmlHead(await file.slice(0, 1 << 16).text())) route = "ocel_xml";
-  if (route === "as_is" && !/\.(csv|tsv|txt|xes|json|xlsx|xlsm|gz)$/i.test(file.name) &&
+  if (route === "as_is" && !/\.(csv|tsv|txt|xes|json|xlsx|xlsm|xlsb|gz)$/i.test(file.name) &&
       !WORKBOOK_NAME.test(file.name) && isSqliteHead(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) route = "ocel_sqlite";
   if (route === "ocel_sqlite") {
     if (file.size > SQLITE_LIMIT) throw new Error("this database is larger than the browser can read (1 GB). Export the table with the log as CSV and open that file.");
@@ -734,7 +736,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xls|xlt|ods|docx|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|msg|er7)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text)\.txt$/i, ".$1");
+export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text)\.txt$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }

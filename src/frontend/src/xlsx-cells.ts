@@ -5,6 +5,7 @@
 // "had no header row and data". The rows are now read from the bytes as they
 // are inflated, a few thousand at a time, with turns for the page in between.
 
+import { LookTally, type CellLook } from "./row-looks";
 import { turnTaker } from "./slices";
 
 /** What a cell's number stands for by its format: a day (with a time or not), a time of day, an amount of time ("[h]:mm"), or false for a number. */
@@ -126,8 +127,9 @@ export class SheetReader extends ElementReader {
   private value: string | undefined;
   private phonetic = false;
   private inline = "";
+  private readonly shape = new LookTally();
 
-  constructor(private readonly shared: readonly string[], private readonly dates: readonly NumberShown[], private readonly shownNumber: (serial: number, shown: Exclude<NumberShown, false>) => string) { super(ROW); }
+  constructor(private readonly shared: readonly string[], private readonly dates: readonly NumberShown[], private readonly shownNumber: (serial: number, shown: Exclude<NumberShown, false>) => string, private readonly looks: readonly (CellLook | null)[] | null = null) { super(ROW); }
 
   /** Every row, those without a value at the end left out. */
   end(): string[][] {
@@ -150,13 +152,14 @@ export class SheetReader extends ElementReader {
       this.row = [];
       this.rows.push(this.row);
       this.next = 0;
+      this.shape.begin(this.hiddenRow(at, end));
       if (empty) this.row = null;
     }
   }
 
   protected closed(name: number): void {
     if (name === CELL && this.inCell) { this.inCell = false; this.keep(this.type === "inlineStr" ? this.inline : this.value ?? ""); }
-    else if (name === ROW) this.row = null;
+    else if (name === ROW) { if (this.row) this.shape.keep(this.row); this.row = null; }
     else if (name === DATA) this.done = true;
     else if (name === PHONETIC) this.phonetic = false;
   }
@@ -165,6 +168,14 @@ export class SheetReader extends ElementReader {
     const row = this.row!;
     while (row.length < this.index) row.push("");
     row[this.index] = text;
+    if (text !== "") this.shape.cell(this.looks?.[this.style]);
+  }
+
+  /** Whether a row's tag says hidden="1", as a filter left on in the workbook leaves it. */
+  private hiddenRow(at: number, end: number): boolean {
+    const { bytes } = this;
+    for (at += 4; at + 8 < end; at++) if (bytes[at] === 0x68 && isBlank(bytes[at - 1]) && bytes[at + 1] === 0x69 && bytes[at + 5] === 0x6e && bytes[at + 6] === EQUALS) return bytes[at + 8] === 0x31 || bytes[at + 8] === 0x74; // hidden="1" or "true"
+    return false;
   }
 
   /** Where the cell stands (its reference "AB12", or behind the last one), its style and its type. */

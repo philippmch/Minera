@@ -18404,6 +18404,35 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C122, the import/filter/statistics/export line after LM-C121: Excel's own marks count, messages, mails and appointments open as logs, and Compare tells the cases apart by how they
+end. 22 files as people and programs hand them over (60 orders each, the truth printed by the generator) were opened: 15 were right, all 22 are now; five workbooks with crossed-out, hidden
+or coloured rows, and .xlsb. The mortgages and the wind farm of LM-C121 and 7,000 applications to an American hospital group (28,343 events; planted: offers made late are declined, the
+background check slow in Texas since June 2025, referrals hired far more often) were looked at as their managers would: each planted effect is told. Frontend only.
+
+- **How a workbook's rows look** (`row-looks.ts`, read by `xlsx-cells.ts`, told in `RowLooksNotice.tsx`): rows that are struck through, hidden (a filter left on in Excel) or coloured one by
+  one have that in a column of their own ("Struck through", "Hidden in the workbook", "Row colour"). They still count; the Event log says "30 of 240 steps are struck through in the workbook"
+  and offers to leave them out. Stripes for the eye, a colour a case and what holds for every row are left alone.
+- **.xlsb workbooks** (`xlsb-cells.ts`) open as .xlsx does. A .numbers file is refused with the way to export it.
+- **"How they end" as a grouping on Compare** (`endGrouping` in `case-groups.ts`): the groups side by side at first; steps under 2 % of the cases end with are one group, "Another step"; those still
+  running are one too. Side by side, any groups have a table "How they end" (screen, Excel "Ends by group", report). For a group picked by its end nothing is told that only follows from it
+  ("0 % of them go through …"); instead where they waited longer ("They typically spend 22 days between “Appraisal ordered” and “Appraisal received”, the other cases 12 days").
+- **Coming further is no finding** (`cameFurther` in `attribute-breakdown.ts`): of applications, "through “Hired”", "“Offer made”", "“Second interview”", "“Onsite interview”" and "“Phone interview”:
+  longer" were five lines that said one thing. Where the cases through a step end otherwise than the rest, the end is named and not each step on the way to it; a step some skip is held
+  against the others "that came as far".
+- **Messages, mails and appointments** (`message-lines.ts`): what is copied out of Teams or Slack (pasted or as a text), a mailbox (.mbox, .eml, several .eml at once or in a zip) by its subjects, and
+  a calendar (.ics) by its titles. What names no order is left out and counted; where nothing does, the message says so. .pst, .ost and .msg are refused with the way to export them.
+- **Reports of accounting programs** (`titlesApart` in `sheet-layout.ts`): QuickBooks' "Transaction List" with the customer or order alone before its rows and "Total for …" under them could not be
+  opened. **A sheet Google saved as a web page** had the letters A, B, C for its names.
+- **Other countries' lists**: "3. 3. 2025" beside "Čas" is one time, and "Čas" (which reads as the French "cas") no longer the case; "Číslo", "Numer", "Broj" name an id; "2025年3月3日 8時15分", "令和7年"
+  and a weekday in brackets are read.
+
+Tests: `usability-lmc122.test.ts` (24); full vitest 12,781 of 12,781 (three shards; one after a correction). No C++ change, so no native tests and no fixture replay. What opens of 435 older samples (columns, steps, notes) is the
+same. Compare, the Event log and the report fit a phone.
+
+LM-C123 ideas: how long an appointment lasts (its end is not read) and an appointment that repeats; a mail's order in its text where the subject names none; Slack and Teams exports as JSON; the
+default of Compare for logs whose cases end in several ways ("How they end" says more there than the slowest quarter); how the cases end by the month (Timing tells the steps they go
+through); a chat's replies that name no order but answer one that does; Cerner's event table, Mambu's transactions and checkmk's states (rare).
+
 Round LM-C121, the import/filter/statistics/export line after LM-C120: chats, journals, Word documents and printed reports open right, and Compare says what comes of the cases
 of each group. 26 files as people keep them (60 cases each, the truth printed by the generator) were opened: 15 of them wrongly or not at all; now all but two, an appointment
 calendar that is refused in words and a sheet whose struck-through rows count. An American lender's loan applications (6,000 cases, 54,107 events; planted: refinances wait twice as long

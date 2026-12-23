@@ -59,7 +59,7 @@ describe("Excel workbooks open as logs", () => {
     const opened = await openableLogFile(new File([sheetBytes()], "orders.xlsx"));
     expect(opened.name).toBe("orders.xlsx.csv");
     expect((await opened.text()).startsWith("Case ID,Activity,Timestamp")).toBe(true);
-    await expect(openableLogFile(new File(["x"], "orders.numbers"))).rejects.toThrow(/\.xlsx, \.xls and \.ods can/);
+    await expect(openableLogFile(new File(["x"], "orders.numbers"))).rejects.toThrow(/Export To, Excel/);
   });
   it("reads cell kinds, gaps and date formats", () => {
     expect(isDateFormat("dd.mm.yyyy hh:mm")).toBe(true);

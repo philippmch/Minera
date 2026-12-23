@@ -13,7 +13,8 @@
 import { csvHeaderNames } from "./app-logic";
 import { jsonPick, jsonPickFile } from "./json-table";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
-import { notedText, SIGNED, type NotedText } from "./text-notes";
+import { calendarEntries, copiedChat, isCalendarName, isMailName, mailReader, messageOf, messageText } from "./message-lines";
+import { notedText, SIGNED, type NotedLine, type NotedText } from "./text-notes";
 
 const NAME = /\.(log|out|err|trace|syslog)(\.gz)?$|\.log[._-][\w.-]*?(\.gz)?$|^(syslog|messages|catalina\.out|access_log|error_log)([._-][\w.-]*)?$/i;
 /** A name programs give their logs: "shop.log", rotated "shop.log.2.gz" and "shop.log-20250303", "access_log". */
@@ -301,13 +302,15 @@ export const programLogBy = (source: File, by: string | null): File => jsonPickF
 const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
 /** What a case is called: “order id”, or “ORD-…” for ids nothing in the log names. */
 export const caseWord = (by: string) => /^[A-Z]{1,8}$/.test(by) ? `${by}-…` : by.replace(/_/g, " ");
+/** What a chat, a mailbox and a calendar are made of. */
+const ENTRY: Partial<Record<string, string>> = { chat: "message", mailbox: "mail", calendar: "appointment" };
 export function programLogNoteText(note: ProgramLogNote): string {
   const how = note.by === null
     ? `This web server log was read as visits: the ${count(note.cases, "case")} are the pages one visitor opened without a pause of half an hour, and a step is a page.`
-    : `${note.noted === "chat" ? "This chat was read message by message, with who wrote it as who did the step" : note.noted === "journal" ? "This journal was read line by line, each with the day over it" : "This log was read line by line"}: a case is all lines with the same “${caseWord(note.by)}” (${note.cases.toLocaleString("en-US")} of them), and a step is what a line says without its numbers and ids.`;
+    : `${note.noted === "chat" ? "This chat was read message by message, with who wrote it as who did the step" : note.noted === "journal" ? "This journal was read line by line, each with the day over it" : note.noted === "mailbox" ? "This mailbox was read by the subjects of its mails, with who sent one as who did the step" : note.noted === "calendar" ? "This calendar was read by the titles of its appointments, at the time each begins" : "This log was read line by line"}: a case is all ${ENTRY[note.noted!] ?? "line"}s with the same “${caseWord(note.by)}” (${note.cases.toLocaleString("en-US")} of them), and a step is what ${note.noted === "calendar" ? "an" : "a"} ${ENTRY[note.noted!] ?? "line"} says without its numbers and ids.`;
   const through = note.through?.length ? ` Lines that name only a ${note.through.map((name) => `“${caseWord(name)}”`).join(" or ")} are put with the “${caseWord(note.by!)}” it is about.` : "";
   const out = [
-    note.without ? `${count(note.without, note.noted === "chat" ? "message" : "line")} without ${note.by === null ? "a visitor" : `“${caseWord(note.by)}”`}` : "",
+    note.without ? `${count(note.without, ENTRY[note.noted!] ?? "line")} without ${note.by === null ? "a visitor" : `“${caseWord(note.by)}”`}` : "",
     note.aside ? `${count(note.aside, "request")} for pictures and scripts or by robots` : "",
     note.continued && note.noted !== "journal" ? `${count(note.continued, "line")} without a time${note.noted ? "" : " (such as error details)"}` : "",
   ].filter(Boolean);
@@ -516,6 +519,24 @@ const notedReader = ({ read }: NotedText, known: ReadonlyMap<string, string>): R
   return entry;
 };
 
+/** Round LM-C122: messages that name no order: what they are, and what to do. */
+const NO_ORDERS = (what: string) => `${what} name no order, request or other number they are about, so they cannot be put together into cases. Open the list the process is kept in as CSV or Excel, with a column for the case and one for the step.`;
+/** Round LM-C122: a mailbox, a calendar or messages copied out of a chat, a line for each; null for any other text. */
+async function messagesLog(file: File, messages: readonly NotedLine[], kind: NotedText["kind"], signal: AbortSignal | undefined, source: File): Promise<File | null> {
+  const text = messageText(messages), known = new Map<string, string>();
+  return linesTable(new File([text], file.name, { type: "text/plain", lastModified: file.lastModified }), text.split("\n").slice(0, 2000), notedReader({ kind, read: messageOf }, known), known, false, signal, source, kind);
+}
+/** Round LM-C122: the log in a mailbox (.mbox, .eml) or a calendar (.ics). */
+export async function messageFileLog(file: File, signal?: AbortSignal, source = file): Promise<File> {
+  const mail = isMailName(file.name), reader = mailReader();
+  if (mail) await forEachLine(file, reader.take, signal);
+  const messages = mail ? reader.end() : isCalendarName(file.name) ? calendarEntries(await file.text()) : [];
+  if (!messages.length) throw new Error(mail ? "this file holds no mails Minera can read (.mbox and .eml do). Open a CSV, Excel, XES or OCEL file." : "this calendar holds no appointments. Open a CSV, Excel, XES or OCEL file.");
+  const log = await messagesLog(file, messages, mail ? "mailbox" : "calendar", signal, source);
+  if (!log) throw new Error(NO_ORDERS(mail ? "the subjects of these mails" : "the titles of these appointments"));
+  return log;
+}
+
 const NO_CASE = "its lines share no order, request or other id, so they cannot be put together into cases. Open a log whose lines name what they are about (“order=4711”, “for order 4711”), or a CSV with a column for it.";
 
 /**
@@ -539,11 +560,15 @@ export async function programLogFile(file: File, sure: boolean, signal?: AbortSi
     await forEachLine(file, (line) => { const record = jsonOf(line); if (record === null) return; written += `${record}\n`; if (written.length > 1 << 22) { parts.push(written); written = ""; } }, signal);
     return new File([...parts, written], `${file.name}.jsonl`, { type: "application/json", lastModified: file.lastModified });
   }
+  const copied = sure || noted || file.size > SAMPLE_BYTES * 64 || !copiedChat(filled.slice(0, 2000), file.lastModified) ? null : copiedChat((await file.text()).split(/\r?\n/), file.lastModified);
+  if (copied) { const log = await messagesLog(file, copied, "chat", signal, source); if (log) return log; }
   if (!noted && isTabular(filled) && !ACCESS.test(filled[0])) return sure ? new File([file], `${file.name}.csv`, { type: "text/csv", lastModified: file.lastModified }) : null;
   if (!read) { if (sure) throw new Error("this file is not an event log Minera can read: its lines have no date and time. Open a CSV, XES or OCEL file, or a program's log whose lines begin with their time."); return null; }
   return linesTable(file, filled, read, known, sure, signal, source, noted?.kind);
 }
 
+/** A message's words alone: "O-12 received!" says no more than its order and its step. */
+const bare = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** The table of a log whose lines `read` understands; null (or, for one that is `sure` a log, an error) where nothing says which belong together. */
 async function linesTable(file: File, filled: readonly string[], read: Reader, known: Map<string, string>, sure: boolean, signal: AbortSignal | undefined, source: File, noted?: NotedText["kind"]): Promise<File | null> {
   const sampled = () => filled.map(read).filter((entry): entry is Entry => entry !== null && entry !== "aside");
@@ -575,7 +600,7 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
   const resource = [...often.keys()].find((name) => RESOURCE_WORD.test(idName(name)));
   const columns = [...often].filter(([name, times]) => name !== resource && varied.has(name) && times >= Math.max(2, entries.length * 0.02)).sort((a, b) => b[1] - a[1]).slice(0, COLUMNS).map(([name]) => name);
   const step = mergedSteps(entries.map((entry) => entry.step)), who = resource !== undefined || entries.some((entry) => step(entry.step).by);
-  const levels = new Set(entries.map((entry) => entry.level)).size > 1, sources = new Set(entries.map((entry) => entry.source)).size > 1, texts = entries.some((entry) => entry.text && entry.text !== entry.step);
+  const levels = new Set(entries.map((entry) => entry.level)).size > 1, sources = new Set(entries.map((entry) => entry.source)).size > 1, texts = entries.some((entry) => entry.text && entry.text !== entry.step && !(noted && by && bare(entry.text.replace(entry.fields.get(by) ?? "", "")) === bare(entry.step)));
   const taken = new Set(["case_id", "activity", "timestamp", "resource", "level", "source", "text"]), header = ["case_id", "activity", "timestamp", ...who ? ["resource"] : [], ...levels ? ["level"] : [], ...sources ? ["source"] : [], ...columns.map((name) => { let own = name; while (taken.has(own.toLowerCase())) own = `${own}_value`; taken.add(own.toLowerCase()); return own; }), ...texts ? ["text"] : []];
   const parts: string[] = [], cases = new Set<string>(), visitors = new Map<string, { last: number; visit: string }>(), named = new Map<string, number>();
   /** The case each request (or other id by which lines are linked) is about; null where it is about several. */

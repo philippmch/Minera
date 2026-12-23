@@ -16,6 +16,7 @@ import { fileWithStepsDown, keepStepsAcross } from "./csv-across";
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
 import { gunzipFile, openableLogFile } from "./opened-log-file";
 import { isHl7Name } from "./hl7-log";
+import { isMailName, joinedMails } from "./message-lines";
 import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
 import { nameJsonSource } from "./json-table";
 import { fileCasesText, markFileCases, ownParts, tablesByFile } from "./csv-file-cases";
@@ -35,7 +36,7 @@ export interface CombinedLog {
   duplicates: number;
   /** XES: cases found in more than one file, joined into one. */
   joinedCases: number;
-  kind: "table" | "xes" | "lines" | "messages";
+  kind: "table" | "xes" | "lines" | "messages" | "mails";
   /** Round LM-C29: the tables whose columns were added to the events by an id. */
   lookups?: LookupInfo;
   /** Round LM-C30: the event table's own files (one, or the parts of one export), to open without the added columns. */
@@ -155,6 +156,12 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
   if (ordered.every(file => isHl7Name(file.name))) {
     const joined = await openableLogFile(new File(ordered.flatMap(file => [file, "\r"]), `${ordered[0].name.replace(/\.hl7$/i, "")} and ${ordered.length - 1} more.hl7`, {type: "text/plain"}), signal);
     combined.set(joined, {files: ordered.map(file => ({name: file.name, rows: 0})), duplicates: 0, joinedCases: 0, kind: "messages"});
+    return joined;
+  }
+  // Round LM-C122: mails saved one by one.
+  if (ordered.every(file => isMailName(file.name))) {
+    const joined = await openableLogFile(joinedMails(ordered, `${ordered[0].name.replace(/\.\w+$/, "")} and ${ordered.length - 1} more.mbox`), signal);
+    combined.set(joined, {files: ordered.map(file => ({name: file.name, rows: 0})), duplicates: 0, joinedCases: 0, kind: "mails"});
     return joined;
   }
   // Round LM-C81: JSON in many files (an event, an hour, a page of an API each) is read record by record: their fields differ.
@@ -483,7 +490,7 @@ export function combinedNotice(log: CombinedLog, left: readonly string[] = []): 
   const out = new Set(left);
   const lookups = log.lookups && out.size ? {...log.lookups, added: log.lookups.added.map(table => ({...table, columns: table.columns.filter(name => !out.has(name))}))} : log.lookups;
   const added = lookups ? ` ${lookupNoticeText(lookups)}` : "";
-  if (log.kind === "lines" || log.kind === "messages") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : "messages"}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
+  if (log.kind === "lines" || log.kind === "messages" || log.kind === "mails") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : log.kind}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
   return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${log.fileCases ? ` ${log.fileCases}` : ""}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;

@@ -18,12 +18,14 @@ const ROWS = 15;
 const Runs = ({ text }: { text: readonly ComparisonText[] }) => <>{text.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</>;
 
 /** Round LM-C67: every group of a grouping side by side: how long its cases take and what that time is made up of. */
-export function GroupOverviewPanel({ overview, label, byStart, changes, duration, working, onPick, onPart }: {
+export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, changes, duration, working, onPick, onPart }: {
   overview: GroupOverview;
   /** What the groups tell apart ("Region"). */
   label: string;
   /** The groups are the periods in which cases started, in order. */
   byStart: boolean;
+  /** Round LM-C122: they are the steps the cases end with. */
+  byEnd?: boolean;
   /** Round LM-C103: of periods, the steps cases go through more or less often since one of them. */
   changes?: readonly ShareChange[] | null;
   duration: (seconds: number) => string;
@@ -47,7 +49,7 @@ export function GroupOverviewPanel({ overview, label, byStart, changes, duration
   return (
     <>
       <section className="panel compare-short reveal" aria-label="Side by side">
-        <div className="panel-head"><h2>Side by side</h2><span className="panel-meta">{count(rows.length)} groups by {byStart ? "when they started" : label}</span></div>
+        <div className="panel-head"><h2>Side by side</h2><span className="panel-meta">{count(rows.length)} groups by {byStart ? "when they started" : byEnd ? "how they end" : label}</span></div>
         <ul className="compare-sentences">{sentences.map((text, index) => <li key={index}><Runs text={text} /></li>)}</ul>
         {overview.more > 0 && <p className="filters-hint">The {count(rows.length)} with the most cases; {count(overview.more)} more are left out.</p>}
         {overview.overlap && <p className="filters-hint">A case can be in several of the groups.</p>}
@@ -57,7 +59,7 @@ export function GroupOverviewPanel({ overview, label, byStart, changes, duration
         <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>
         {byStart && rows.length > 1 && <PeriodChart overview={overview} duration={duration} onPick={onPick} />}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>What an average case's time is made up of</th></tr></thead>
+          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>What an average case's time is made up of</th></tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}>
             <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{shareCell(row.running, row.cases)} still running</small>}</td>
             <td className="num">{count(row.cases)}</td><td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}{worth(row)}
@@ -73,7 +75,7 @@ export function GroupOverviewPanel({ overview, label, byStart, changes, duration
         <div className="panel-head"><h2>How they keep the rules</h2><span className="panel-meta">share of the cases that break each</span></div>
         <p className="filters-hint">Of the cases each rule is for. Marked: more or less often than the other cases, beyond what chance would have.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started" : label}</th>{overview.rules.map((rule) => <th key={ruleKey(rule)} className="num compare-time">{ruleWords(rule)}</th>)}</tr></thead>
+          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th>{overview.rules.map((rule) => <th key={ruleKey(rule)} className="num compare-time">{ruleWords(rule)}</th>)}</tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}><td className="compare-label">{row.name.short}</td>{row.rules.map(({ met, missed, apart }, place) => {
             const others = overview.all.rules[place], more = missed / (met + missed) > (others.missed - missed) / (others.met + others.missed - met - missed);
             return <td key={place} className={apart ? more ? "num compare-more" : "num compare-less" : "num"} title={`${count(missed)} of ${count(met + missed)} cases`}>{met + missed ? smallShare(missed, met + missed) : "–"}</td>; })}</tr>)}
@@ -81,11 +83,24 @@ export function GroupOverviewPanel({ overview, label, byStart, changes, duration
           </tbody></table></div>
         {more}
       </section>}
+      {/* Round LM-C122: what comes of the cases of each group, or of each month's. */}
+      {overview.ends.length > 0 && <section className="panel compare-table reveal" aria-label="How they end">
+        <div className="panel-head"><h2>How they end</h2><span className="panel-meta">share of the cases that are over</span></div>
+        <p className="filters-hint">By the step the cases end with{overview.all.running > 0 ? `; the ${count(overview.all.running)} that probably still run are not counted` : ""}. Marked: more or less often than the other cases, beyond what chance would have.</p>
+        <div className="activity-table-scroll"><table className="activity-table compare-every">
+          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th>{overview.ends.map((step) => <th key={step} className="num compare-time">{names[step]}</th>)}<th className="num compare-time">Still running</th></tr></thead>
+          <tbody>{shown.map((row) => <tr key={row.id} className={row.unfinished ? "period-unfinished" : undefined}><td className="compare-label">{row.name.short}</td>{row.ends.cases.map((own, place) => {
+            const { cases, over } = overview.all.ends, more = own / row.ends.over > (cases[place] - own) / (over - row.ends.over);
+            return <td key={place} className={row.ends.apart[place] ? more ? "num compare-more" : "num compare-less" : "num"} title={`${count(own)} of ${count(row.ends.over)} cases`}>{row.ends.over ? shareCell(own, row.ends.over) : "–"}</td>; })}<td className="num">{row.running ? shareCell(row.running, row.cases) : "–"}</td></tr>)}
+            <tr className="compare-total"><td>All cases</td>{overview.all.ends.cases.map((own, place) => <td key={place} className="num" title={`${count(own)} of ${count(overview.all.ends.over)} cases`}>{shareCell(own, overview.all.ends.over)}</td>)}<td className="num">{overview.all.running ? shareCell(overview.all.running, overview.all.cases) : "–"}</td></tr>
+          </tbody></table></div>
+        {more}
+      </section>}
       {told.length > 0 && <section className="panel compare-table reveal" aria-label="Where the time goes">
         <div className="panel-head"><h2>Where the time goes</h2><span className="panel-meta">time of an average case</span></div>
         <p className="filters-hint">The {told.length === 1 ? "time" : `${told.length} times`} the groups differ most at{working ? ", in working hours" : ""}. Marked: more or less than the other cases by more than chance would have it, and by how much.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started" : label}</th>{words.map((text, index) => <th key={index} className="num compare-time">{text}</th>)}{others && <th className="num">Everything else</th>}</tr></thead>
+          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th>{words.map((text, index) => <th key={index} className="num compare-time">{text}</th>)}{others && <th className="num">Everything else</th>}</tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id} title={rowReasons(overview, row).map((index) => reasonWords(overview, row, index, duration)).join(", ") || undefined}>
             <td className="compare-label">{row.name.short}</td>
             {told.map((_, index) => { const marked = row.notable[index] && Math.abs(row.gaps[index]) >= Math.max(60, 0.02 * overview.all.mean); return <td key={index} className={marked ? row.gaps[index] > 0 ? "num compare-more" : "num compare-less" : "num"}>{time(row.perCase[index])}{marked && <small>{signed(row.gaps[index])}</small>}</td>; })}

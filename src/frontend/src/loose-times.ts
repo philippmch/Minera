@@ -129,7 +129,7 @@ function looseTime(value: string): LooseTime | null {
   text = text.replace(/( ?[+-]\d{2}:?\d{2}) (?:[A-Z]{3,5}|[+-]\d{2,4})(?: m=[+-][\d.]+)?$/, "$1");
   // Round LM-C99: "2025.09.01. 10:48" and "2025. 9. 1. 오전 10:48" (Hungary, Korea), a dot after the day too; and the
   // halves of the day where they are written before the hour. "1. 9. 2025 10:48", as Czechs and Croats space it.
-  text = text.replace(/^(\d{4})\. ?(\d{1,2})\. ?(\d{1,2})\.(?= |$)/, "$1-$2-$3").replace(/^(\d{4})\. (\d{1,2})\. (\d{1,2})$/, "$1-$2-$3").replace(/^(\d{1,2})\. (\d{1,2})\. ?(\d{4})\.?(?= |$)/, "$1.$2.$3").replace(/^(\d{4}) ?[年년] ?(\d{1,2}) ?[月월] ?(\d{1,2}) ?[日일](?= |$|\d)/, "$1-$2-$3 ").trim()
+  text = text.replace(/^(\d{4})\. ?(\d{1,2})\. ?(\d{1,2})\.(?= |$)/, "$1-$2-$3").replace(/^(\d{4})\. (\d{1,2})\. (\d{1,2})$/, "$1-$2-$3").replace(/^(\d{1,2})\. (\d{1,2})\. ?(\d{4})\.?(?= |$)/, "$1.$2.$3").replace(/^令和 ?(\d{1,2}|元) ?年/, (_, year: string) => `${2018 + (year === "元" ? 1 : Number(year))}年`).replace(/^(\d{4}) ?[年년] ?(\d{1,2}) ?[月월] ?(\d{1,2}) ?[日일](?:\s?[(（][月火水木金土日一二三四五六월화수목금토일][)）])?(?= |$|\d|[上下午오])/, "$1-$2-$3 ").replace(/^([^时時시]* ?)(\d{1,2}) ?[时時시] ?(?:(\d{1,2}) ?[分분] ?(?:(\d{1,2}) ?[秒초])?)?$/, (_, day: string, hour: string, minute = "00", second = "") => `${day}${hour}:${minute.padStart(2, "0")}${second ? `:${second.padStart(2, "0")}` : ""}`).trim()
     .replace(/ (오전|오후|上午|下午|午前|午後) ?(\d{1,2}:\d{2}(?::\d{2})?)$/, (_, half: string, clock: string) => ` ${clock} ${/오전|上午|午前/.test(half) ? "AM" : "PM"}`).replace(/  +/g, " ");
   // Round LM-C82: a week ("2025-W07", "KW 7/2025", "CW07 2025") is its Monday.
   const week = weekStart(text);

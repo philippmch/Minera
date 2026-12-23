@@ -106,7 +106,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
             {mining ? "Mining event log…" : "Drop an event log here"}
           </span>
           <span className="landing-drop-sub">
-            or click to browse · CSV, Excel, .ods, Parquet, XES, MXML, JSON, databases (SQLite, .sql dumps), program and web server logs, OCEL, or a .zip of them · several exports of one log (a file a month, say) open as one
+            or click to browse · CSV, Excel, .ods, Parquet, XES, MXML, JSON, databases (SQLite, .sql dumps), program and web server logs, mailboxes (.mbox) and calendars (.ics), OCEL, or a .zip of them · several exports of one log (a file a month, say) open as one
           </span>
         </label>
         {!mining && (onOpenFolder || onPasteText) && <div className="landing-other-ways">
@@ -227,7 +227,7 @@ function PasteButton({ onText }: { onText: (text: string) => void }) {
   return (
     <span className="landing-paste reveal">
       <button type="button" className="link-button" onClick={() => void paste()}>or paste a table</button>{" "}
-      <span className="landing-folder-hint" role={refused ? "status" : undefined}>{refused ? `The browser does not hand over the clipboard: press ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘V" : "Ctrl+V"} here instead.` : "(rows copied in Excel or Google Sheets)"}</span>
+      <span className="landing-folder-hint" role={refused ? "status" : undefined}>{refused ? `The browser does not hand over the clipboard: press ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘V" : "Ctrl+V"} here instead.` : "(rows copied in Excel or Google Sheets, or a chat's messages)"}</span>
     </span>
   );
 }

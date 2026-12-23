@@ -24,6 +24,7 @@ import { acrossPlan, namesPeriods } from "./csv-across";
 import { looksLikeDateOnly } from "./csv-date-time";
 import { idsAcross } from "./csv-file-cases";
 import { looseTimeText, monthOf } from "./loose-times";
+import { COLOUR, likeRow } from "./row-looks";
 
 type Rows = readonly string[][];
 
@@ -38,6 +39,8 @@ export interface SheetLayoutNote {
   tables?: number;
   /** Round LM-C120: the columns made of what a form says over its table ("Order no.: O-12"). */
   form?: string[];
+  /** Round LM-C122: the columns made of how the rows look in the workbook (row-looks.ts). */
+  looks?: string[];
   /** Round LM-C120: the column made of the sheets' names, and those names. */
   tabs?: { column: string; names: string[]; /** They are files, not sheets. */ files?: boolean };
 }
@@ -196,7 +199,7 @@ function blockTable(rows: Rows): { rows: string[][]; blocks?: SheetLayoutNote["b
   const key = columns.values.map((values) => values.join("\0"));
   if (new Set(key).size < full.length * 0.8) return null;
   const taken = new Set(header.map((name) => name.trim().toLowerCase())), names = columns.names.map((name) => taken.has(name.toLowerCase()) ? `${name} (title)` : name);
-  const made = full.flatMap((block, index) => block.rows.filter((row) => !TOTAL.test(text(row, filledAt(row)[0]))).map((row) => [...columns.values[index], ...row]));
+  const made = full.flatMap((block, index) => block.rows.filter((row) => !TOTAL.test(text(row, filledAt(row)[0]))).map((row) => likeRow(row, [...columns.values[index], ...row])));
   return { rows: [...above, [...names, ...header], ...made], blocks: { columns: names, count: full.length } };
 }
 
@@ -219,12 +222,28 @@ function formTable(rows: Rows): { rows: string[][]; form: string[] } | null {
   const header = rows[head].map((cell) => cell.trim()), body = rows.slice(head + 1).filter((row) => filledAt(row).length > 1 && titlesOf(row) === null);
   if (header.some((name) => name && (caseNamed(name) || subjectNamed(name))) || !body.some((row) => row.some((cell) => looksLikeDate(cell.trim())))) return null;
   const own = [...new Map(said.map((pair) => [pair.label.replace(/\s*:$/, "").trim(), pair.value]))].filter(([name]) => !header.some((other) => other.toLowerCase() === name.toLowerCase()));
-  return own.length ? { rows: [[...own.map(([name]) => name), ...header], ...body.map((row) => [...own.map(([, value]) => value), ...row])], form: own.map(([name]) => name) } : null;
+  return own.length ? { rows: [[...own.map(([name]) => name), ...header], ...body.map((row) => likeRow(row, [...own.map(([, value]) => value), ...row]))], form: own.map(([name]) => name) } : null;
+}
+
+/**
+ * Round LM-C122: a report of an accounting program: each customer or order alone in a column of its own before those with a name,
+ * its rows below, "Total for O-12" under them. As titles over blocks, in the table's first column. Null for any other sheet.
+ */
+function titlesApart(rows: Rows): Rows | null {
+  const head = rows.slice(0, 20).findIndex((row) => { const at = filledAt(row); return at.length >= 3 && at[0] > 0 && at.every((column) => isName(text(row, column))); });
+  if (head < 0) return null;
+  const first = filledAt(rows[head])[0], under = rows.slice(head + 1), before = under.filter((row) => { const at = filledAt(row); return at.length > 0 && at[0] < first; });
+  if (before.length < 3 || !before.every((row) => { const at = filledAt(row); return at.length === 1 || TOTAL.test(text(row, at[0])) || at[1] >= first && isName(text(row, at[0])); })) return null;
+  const alone = before.filter((row) => filledAt(row).length === 1).length;
+  if (alone < 3 || under.filter((row) => filledAt(row)[0] >= first).length < alone) return null;
+  return rows.map((row) => { const at = filledAt(row)[0]; return likeRow(row, at < first ? [row[at], ...row.slice(first + 1)] : row.slice(first)); });
 }
 
 function laidOut(rows: Rows): { rows: string[][]; note: SheetLayoutNote } | null {
+  const apart = titlesApart(rows), blocks = apart && blockTable(apart);
+  if (blocks) return { rows: blocks.rows, note: { beside: [], ...(blocks.blocks ? { blocks: blocks.blocks } : {}), ...(blocks.monthDays ? { monthDays: blocks.monthDays } : {}) } };
   const found = tableColumns(rows);
-  const inner = found ? rows.map((row) => found.columns.map((column) => row[column] ?? "")) : rows;
+  const inner = found ? rows.map((row) => likeRow(row, found.columns.map((column) => row[column] ?? ""))) : rows;
   const made = blockTable(inner);
   const form = made ? null : formTable(inner);
   if (form) return { rows: form.rows, note: { beside: found?.beside ?? [], form: form.form } };
@@ -266,7 +285,7 @@ export function tablesOfSheet(rows: Rows): string[][][] | null {
       let end = starts[index + 1] ?? rows.length;
       // The line above the next header is that table's title.
       if (starts[index + 1] !== undefined && full[end - 1] && filledAt(rows[end - 1]).length === 1) end--;
-      return [...(index ? [] : rows.slice(0, start)), ...rows.slice(start, end)].map((row) => [...row]);
+      return [...(index ? [] : rows.slice(0, start)), ...rows.slice(start, end)].map((row) => likeRow(row, [...row]));
     });
   }
   // Side by side, an empty column between them and a name both have.
@@ -387,6 +406,8 @@ export function sheetLayoutText(file: File | null | undefined): string {
   if (note.tables) told.push(`There are ${note.tables} tables here, each with columns of its own. They are read as if each stood on a sheet of its own.`);
   if (note.form) told.push(`What is written over the table (${note.form.slice(0, 4).map((name) => `“${name}”`).join(", ")}${note.form.length > 4 ? ", …" : ""}) is in columns of its own, on each of its rows.`);
   if (note.tabs) told.push(`The ${note.tabs.files ? "files" : "sheets"} have the same columns and are read as one table; which ${note.tabs.files ? "file" : "sheet"} each row is from (${note.tabs.names.slice(0, 3).map((name) => `“${name}”`).join(", ")}${note.tabs.names.length > 3 ? ", …" : ""}) is in the column “${note.tabs.column}”.`);
+  const colour = note.looks?.find((name) => name.startsWith(COLOUR));
+  if (colour) told.push(`The colours of the rows are in a column of their own, “${colour}”.`);
   if (note.beside.length) {
     const shown = note.beside.slice(0, 2).map((remark) => `“${remark.length > 60 ? `${remark.slice(0, 57)}…` : remark}”`).join(", ");
     told.push(`${note.beside.length === 1 ? "One cell" : `${note.beside.length.toLocaleString("en-US")} cells`} beside the table ${note.beside.length === 1 ? "was" : "were"} left out: ${shown}${note.beside.length > 2 ? " and others" : ""}.`);

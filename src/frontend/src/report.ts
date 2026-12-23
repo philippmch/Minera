@@ -159,7 +159,7 @@ export interface ReportFindings {
   overview?: { value: GroupOverview; label: string } | null;
 }
 
-export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: number | null; byDuration: boolean; }
+export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: number | null; byDuration: boolean; byEnd?: boolean; }
 
 const ROWS = 10;
 const count = (value: number) => value.toLocaleString("en-US");
@@ -456,7 +456,7 @@ function systemBlocks(f: ReportFindings): ReportBlock[] {
 }
 
 /** Two groups of cases side by side: the sentences and figures of the Compare view, and its first rows. */
-function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuration }: ReportComparison): ReportBlock[] {
+function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuration, byEnd }: ReportComparison): ReportBlock[] {
   const { duration } = f, [a, b] = compared.groups, steps = compared.names, time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0), spent = (seconds: number) => seconds < 1 ? "0" : duration(seconds);
   const heads: ReportColumn[] = names.map((name) => ({ header: name.short, right: true }));
@@ -466,7 +466,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   const next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
-    { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration }) },
+    { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd }) },
     { kind: "table", columns: [{ header: "" }, ...heads], rows: [
       ["Cases", count(a.cases), count(b.cases)],
       ...(timed ? [["Half finish within", time(a.median), time(b.median)], ["Nine in ten finish within", time(a.p90), time(b.p90)], ["Average duration", time(a.mean), time(b.mean)]] : []),
@@ -582,7 +582,7 @@ function changeBlocks({ changes, periods, data, duration }: ReportFindings): Rep
 const keptCell = (kept: TargetCount) => kept.met + kept.missed ? shareCell(kept.met, kept.met + kept.missed) : "–";
 
 /** What Minera reads from every log, not a column's name (case-groups.ts). */
-const OWN_GROUPS: ReadonlySet<string> = new Set(["When they started", "The steps they take", "Who worked on them"]);
+const OWN_GROUPS: ReadonlySet<string> = new Set(["When they started", "The steps they take", "How they end", "Who worked on them"]);
 /** Groups in the report's tables, and the times beside them. */
 const OVERVIEW_ROWS = 20, OVERVIEW_TIMES = 4;
 
@@ -605,6 +605,12 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
       { kind: "text" as const, small: true, text: ["The share of the cases a rule is for that break it."] },
       { kind: "table" as const, columns: [{ header: label }, ...value.rules.slice(0, OVERVIEW_TIMES).map((rule) => ({ header: ruleWords(rule), right: true }))],
         rows: [...rows.map((row) => [row.name.short, ...row.rules.slice(0, OVERVIEW_TIMES).map(({ met, missed }) => met + missed ? smallShare(missed, met + missed) : "–")]), ["All cases", ...value.all.rules.slice(0, OVERVIEW_TIMES).map(({ met, missed }) => smallShare(missed, met + missed))]] },
+    ] : []),
+    ...(value.ends.length && rows.some((row) => row.ends.apart.some(Boolean)) ? [
+      { kind: "subheading" as const, text: "How they end" },
+      { kind: "text" as const, small: true, text: [`The share of the cases that are over, by the step they end with${value.all.running ? `; ${count(value.all.running)} probably still run` : ""}.`] },
+      { kind: "table" as const, columns: [{ header: label }, ...value.ends.slice(0, OVERVIEW_TIMES).map((step) => ({ header: value.names[step], right: true }))],
+        rows: [...rows.map((row) => [row.name.short, ...row.ends.cases.slice(0, OVERVIEW_TIMES).map((own) => row.ends.over ? shareCell(own, row.ends.over) : "–")]), ["All cases", ...value.all.ends.cases.slice(0, OVERVIEW_TIMES).map((own) => shareCell(own, value.all.ends.over))]] },
     ] : []),
     ...(times.length ? [
       { kind: "subheading" as const, text: "Where their time goes" },

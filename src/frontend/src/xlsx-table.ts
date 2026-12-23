@@ -1,4 +1,4 @@
-// Excel workbooks (.xlsx, .xlsm) open as logs: the sheet with the log is
+// Excel workbooks (.xlsx, .xlsm, .xlsb) open as logs: the sheet with the log is
 // read in the browser and handed on as a CSV, so a sheet exported from an ERP
 // or ticket system needs no "Save as CSV" step first (round KX). An .xlsx is a
 // zip of XML parts; the cells (xlsx-cells.ts), shared strings and date formats are all this
@@ -9,6 +9,8 @@ import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { guessCsvRoles } from "./csv-column-guess";
 import { rowsUnderHeader } from "./csv-preamble";
+import { cellLooks, likeRow, lookColumns, themeColours } from "./row-looks";
+import { BinarySheetReader, BinaryStringReader, BinaryStyleReader, BinaryWorkbookReader } from "./xlsb-cells";
 import { ABOUT, CUSTOM_PROPERTIES } from "./sheet-export";
 import { inSlices, wholly, type Slices } from "./slices";
 import { readThrough, SharedStringReader, SheetReader, xmlText, type NumberShown } from "./xlsx-cells";
@@ -239,27 +241,47 @@ export async function workbookAbout(data: ArrayBuffer | Blob, known?: WorkbookPa
 /** The names of elements without a prefix: libraries for .NET write "x:sheet", "x:row". */
 const unprefixed = (xml: string) => /<x:/.test(xml) ? xml.replace(/<(\/?)x:/g, "<$1") : xml;
 
-/** Every worksheet of a workbook, in workbook order. */
-export async function workbookSheets(data: ArrayBuffer | Blob, signal?: AbortSignal, known?: WorkbookParts): Promise<WorkbookSheet[]> {
-  const file = data instanceof Blob ? data : new Blob([data]), parts = known ?? await workbookParts(file);
-  const read = async (path: string) => unprefixed(await partText(file, partOf(parts, path), signal));
-  const workbook = await read("xl/workbook.xml");
-  if (!workbook) throw new Error(NOT_WORKBOOK);
-  const date1904 = /<workbookPr\b[^>]*\sdate1904="(1|true)"/.test(workbook);
-  const rels = await read("xl/_rels/workbook.xml.rels");
+/** The part each relation of the workbook names. */
+function sheetTargets(rels: string): Map<string, string> {
   const targets = new Map<string, string>();
   for (const match of rels.matchAll(/<Relationship\s[^>]*>/g)) {
     const id = attribute(match[0], "Id"), target = attribute(match[0], "Target");
     if (id && target) targets.set(id, target.startsWith("/") ? target.slice(1) : `xl/${target}`);
   }
+  return targets;
+}
+
+/** Round LM-C122: the worksheets of a binary workbook (.xlsb). */
+async function binarySheets(file: Blob, parts: WorkbookParts, signal?: AbortSignal): Promise<WorkbookSheet[]> {
+  const through = async <T extends { push(piece: Uint8Array): void }>(path: string, reader: T): Promise<T> => { const entry = partOf(parts, path); if (entry) await readPart(file, entry, reader, signal); return reader; };
+  const workbook = await through("xl/workbook.bin", new BinaryWorkbookReader()), targets = sheetTargets(await partText(file, partOf(parts, "xl/_rels/workbook.bin.rels"), signal));
+  const { texts } = await through("xl/sharedStrings.bin", new BinaryStringReader()), palette = themeColours(await partText(file, partOf(parts, "xl/theme/theme1.xml"), signal));
+  const styles = await through("xl/styles.bin", new BinaryStyleReader(numberShown, palette)), sheets: WorkbookSheet[] = [];
+  for (const { name, relation, hidden } of workbook.sheets) {
+    const path = targets.get(relation);
+    if (!path || !/worksheets\//i.test(path) || !partOf(parts, path)) continue;
+    sheets.push({ name, hidden, rows: (await through(path, new BinarySheetReader(texts, styles.dates, (serial, shown) => shownNumber(serial, shown, workbook.date1904), styles.cellLooks))).end() });
+  }
+  return sheets;
+}
+
+/** Every worksheet of a workbook, in workbook order. */
+export async function workbookSheets(data: ArrayBuffer | Blob, signal?: AbortSignal, known?: WorkbookParts): Promise<WorkbookSheet[]> {
+  const file = data instanceof Blob ? data : new Blob([data]), parts = known ?? await workbookParts(file);
+  if (partOf(parts, "xl/workbook.bin")) return binarySheets(file, parts, signal);
+  const read = async (path: string) => unprefixed(await partText(file, partOf(parts, path), signal));
+  const workbook = await read("xl/workbook.xml");
+  if (!workbook) throw new Error(NOT_WORKBOOK);
+  const date1904 = /<workbookPr\b[^>]*\sdate1904="(1|true)"/.test(workbook);
+  const targets = sheetTargets(await read("xl/_rels/workbook.xml.rels"));
   const strings = new SharedStringReader(), texts = partOf(parts, "xl/sharedStrings.xml");
   if (texts) await readPart(file, texts, strings, signal);
-  const shared = strings.end(), dates = dateStyles(await read("xl/styles.xml"));
+  const shared = strings.end(), styles = await read("xl/styles.xml"), dates = dateStyles(styles), looks = cellLooks(styles, await read("xl/theme/theme1.xml"));
   const sheets: WorkbookSheet[] = [];
   for (const match of workbook.matchAll(/<sheet\s[^>]*>/g)) {
     const entry = partOf(parts, targets.get(attribute(match[0], "r:id") ?? "") ?? "");
     if (!entry) continue;
-    const state = attribute(match[0], "state"), reader = new SheetReader(shared, dates, (serial, shown) => shownNumber(serial, shown, date1904));
+    const state = attribute(match[0], "state"), reader = new SheetReader(shared, dates, (serial, shown) => shownNumber(serial, shown, date1904), looks);
     await readPart(file, entry, reader, signal);
     sheets.push({ name: attribute(match[0], "name") ?? entry.path, hidden: state === "hidden" || state === "veryHidden", rows: reader.end() });
   }
@@ -302,9 +324,9 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
   const found = [...read.opened.flatMap((name) => layouts.get(name) ?? []), ...(read.layout ? [read.layout] : [])];
   if (weeks && read.opened.includes(weeks.name)) read.opened = weeks.names;
   if (!found.length) return read;
-  const days = found.find((note) => note.monthDays)?.monthDays, tables = found.find((note) => note.tables)?.tables, tabs = found.find((note) => note.tabs)?.tabs;
+  const days = found.find((note) => note.monthDays)?.monthDays, tables = found.find((note) => note.tables)?.tables, tabs = found.find((note) => note.tabs)?.tabs, looks = found.find((note) => note.looks)?.looks;
   const blocks = found.flatMap((note) => note.blocks ?? []), form = [...new Set(found.flatMap((note) => note.form ?? []))];
-  return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(tables ? { tables } : {}), ...(days ? { monthDays: days } : {}), ...(tabs ? { tabs } : {}), ...(form.length ? { form } : {}), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
+  return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(tables ? { tables } : {}), ...(days ? { monthDays: days } : {}), ...(tabs ? { tabs } : {}), ...(looks ? { looks } : {}), ...(form.length ? { form } : {}), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
 }
 const monthsOf = (header: string[], sheets: readonly WorkbookSheet[]) => monthDays(header, sheets.map((part) => ({ title: part.name, rows: headerAndBody(part.rows).body })));
 function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefined, kind: "sheet" | "table"): Slices<WorkbookTable> {
@@ -332,7 +354,10 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
   let header = headerAndBody(chosen[0].rows).header;
   // Round LM-C121: a sheet a month whose rows have only the number of the day.
   const dated = kind === "sheet" ? monthsOf(header, chosen) : null;
-  let body = besideClocks(dated ? dated.rows.flat() : chosen.flatMap((part) => headerAndBody(part.rows).body));
+  // The header of a sheet with a title over it is further down.
+  const written = chosen.flatMap((part) => headerAndBody(part.rows).body), under = chosen.length === 1 && chosen[0].rows.length < 200_000 ? rowsUnderHeader(filled(chosen[0].rows)) : null;
+  const above = under ? Math.max(0, written.length + 1 - under.length) : 0, looked = lookColumns(above ? written[above - 1] : header, written.slice(above));
+  let body = besideClocks(dated ? dated.rows.flat() : written);
   // Round LM-C99: a sheet a case (a checklist an order): the sheet's name is the case of its rows.
   const parts = chosen.length > 1 && kind === "sheet" ? chosen.map((part) => ({ name: part.name, rows: headerAndBody(part.rows).body })) : [];
   const byFile = parts.length && eachFileACase(header, parts.map((part) => ({ name: part.name, rows: part.rows.slice(0, 500) }))) ? fileColumnName(header, "Sheet") : undefined;
@@ -348,7 +373,13 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
     header = [...Array.from({ length: width }, (_, at) => header[at] ?? ""), tab];
     body = body.map((row, at) => [...Array.from({ length: width }, (_, index) => row[index] ?? ""), of[at]]);
   }
-  const opened = new Set(chosen.map((part) => part.name)), told = { ...(union && opened.size > 1 ? { union } : {}), ...(tab !== null || dated ? { layout: { beside: [], ...(tab !== null ? { tabs: { column: tab, names: parts.map((part) => part.name.trim()) } } : {}), ...(dated ? { monthDays: { column: dated.column, sheets: true } } : {}) } } : {}) };
+  // Round LM-C122: rows crossed out, hidden or coloured say so in columns of their own.
+  if (looked) {
+    const width = body.reduce((most, row) => Math.max(most, row.length), header.length), wide = (row: readonly string[], more: readonly string[]) => [...Array.from({ length: width }, (_, at) => row[at] ?? ""), ...more];
+    if (!above) header = wide(header, looked.names);
+    body = body.map((row, at) => at < above - 1 ? row : wide(row, at === above - 1 ? looked.names : looked.values.map((values) => values[at - above])));
+  }
+  const opened = new Set(chosen.map((part) => part.name)), told = { ...(union && opened.size > 1 ? { union } : {}), ...(tab !== null || dated || looked ? { layout: { beside: [], ...(looked ? { looks: looked.names } : {}), ...(tab !== null ? { tabs: { column: tab, names: parts.map((part) => part.name.trim()) } } : {}), ...(dated ? { monthDays: { column: dated.column, sheets: true } } : {}) } } : {}) };
   let others = withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name));
   // Round LM-C29: a sheet with a row per case (or customer, product) beside the events adds its columns to them,
   // unless one sheet was asked for.
@@ -373,7 +404,7 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
   }
   const titled = chosen.length === 1 && !dated ? full.find((sheet) => sheet.name === chosen[0].name) : undefined, entire = titled && titled.rows !== chosen[0].rows ? headerAndBody(titled.rows) : null;
   return {
-    parts: yield* rowsCsvSlices(entire ? [entire.header, ...besideClocks(entire.body)] : [header, ...body]),
+    parts: yield* rowsCsvSlices(entire && looked ? [...filled(titled!.rows).slice(0, filled(titled!.rows).length - written.length - 1), header, ...body] : entire ? [entire.header, ...besideClocks(entire.body)] : [header, ...body]),
     opened: chosen.map((part) => part.name),
     rows: body.length,
     others: others.map(sheetRowsOf),
@@ -397,7 +428,7 @@ function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: Workb
   }
   const held = new Map<string, number>(), written = [...sheets];
   for (const { index, from } of plan.members) {
-    const rows = read[index].body.map((row) => from.map((at) => at < 0 ? "" : row[at] ?? ""));
+    const rows = read[index].body.map((row) => likeRow(row, from.map((at) => at < 0 ? "" : row[at] ?? "")));
     const keys = rows.map((row) => JSON.stringify(plan.common.map((at) => row[at])));
     // Sheets of the same columns are taken as they are, as before.
     const again = keys.filter((key) => held.has(key) && held.get(key) !== index).length;

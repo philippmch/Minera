@@ -141,7 +141,7 @@ describe("round LM-C101: columns", () => {
 
 describe("round LM-C101: files that are no log", () => {
   it("says of a calendar and of a data file what to do", async () => {
-    await expect(openableLogFile(file("BEGIN:VCALENDAR\nEND:VCALENDAR\n", "plan.ics"))).rejects.toThrow(/calendar or a mailbox/);
+    await expect(openableLogFile(file("BEGIN:VCALENDAR\nEND:VCALENDAR\n", "plan.ics"))).rejects.toThrow(/calendar holds no appointments/);
     await expect(openableLogFile(file("ARROW1", "log.feather"))).rejects.toThrow(/CSV or Parquet/);
   });
 });

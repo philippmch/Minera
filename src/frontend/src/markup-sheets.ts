@@ -77,7 +77,15 @@ export function htmlSheets(html: string): WorkbookSheet[] {
   }
   while (open.length) { const table = open.pop()!; endRow(table); done.push(table); }
   const kept = done.filter((table) => table.rows.some((row) => row.some((text) => text !== "")));
-  return kept.map((table, index) => ({ name: table.name || `Table ${index + 1}`, hidden: false, rows: trimmedRows(table.rows) }));
+  return kept.map((table, index) => ({ name: table.name || `Table ${index + 1}`, hidden: false, rows: trimmedRows(withoutGrid(table.rows)) }));
+}
+
+/** Round LM-C122: Google Sheets saves a sheet as a page with the letters over its columns and the numbers beside its rows. */
+function withoutGrid(rows: string[][]): string[][] {
+  const [letters, ...rest] = rows;
+  if (rest.length < 2 || letters.length < 3 || letters[0] !== "" || !letters.slice(1).every((name, at) => name === (at < 26 ? "" : String.fromCharCode(64 + Math.floor(at / 26))) + String.fromCharCode(65 + at % 26))) return rows;
+  const filled = rest.filter((row) => row.some((cell) => cell !== "")), numbered = filled.filter((row) => /^\d+$/.test(row[0] ?? ""));
+  return numbered.length < filled.length * 0.9 || !numbered.every((row, at) => !at || Number(row[0]) > Number(numbered[at - 1][0])) ? rows : numbered.map((row) => row.slice(1));
 }
 
 /** Excel 2003's XML ("XML Spreadsheet"): its worksheets. */

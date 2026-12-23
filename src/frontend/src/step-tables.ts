@@ -84,7 +84,7 @@ const NUMBER = /^-?\d+(\.\d+)?$/;
 
 /** What a row of the table is: "sales_orders_2024.csv" -> "Sales order", "Deliveries" -> "Delivery". */
 export function tableNoun(name: string): string {
-  const file = name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?/gi, "").replace(/^.*[/\\.]/, "");
+  const file = name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?/gi, "").replace(/^.*[/\\.]/, "");
   const sap = sapDocument(file);
   if (sap) return sap;
   const words = file.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_\-.()]+/).filter((word) => word && !FILE_WORD.test(plain(word)));

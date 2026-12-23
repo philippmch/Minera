@@ -116,7 +116,9 @@ describe("opened log files with pm4py extensions", () => {
   it("explains spreadsheets, models and documents instead of mining them as CSV", async () => {
     expect(unsupportedLogFileMessage("orders.xlsx")).toBeNull();
     expect(unsupportedLogFileMessage("orders.xls")).toBeNull();
-    expect(unsupportedLogFileMessage("Orders.XLSB")).toMatch(/spreadsheet format.*\.ods can/);
+    expect(unsupportedLogFileMessage("Orders.XLSB")).toBeNull();
+    expect(unsupportedLogFileMessage("Orders.numbers")).toMatch(/Numbers choose File, Export To, Excel/);
+    expect(unsupportedLogFileMessage("Archive.pst")).toMatch(/Outlook choose File/);
     expect(unsupportedLogFileMessage("model.pnml")).toMatch(/process model, not an event log/);
     expect(unsupportedLogFileMessage("diagram.bpmn")).toMatch(/process model/);
     expect(unsupportedLogFileMessage("report.pdf")).toMatch(/PDF cannot be opened directly.*paste it here/);

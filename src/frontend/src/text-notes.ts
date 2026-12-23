@@ -18,18 +18,18 @@ type Reader = (line: string) => NotedLine | null;
 
 const two = (value: number) => String(value).padStart(2, "0");
 /** A day as people write it, "2025-03-03"; null for any other text. */
-function dayText(day: string, dayFirst: boolean): string | null {
+export function dayText(day: string, dayFirst: boolean): string | null {
   const whole = day.replace(/^(\d{1,2}[./-]\d{1,2}[./-])(\d\d)$/, (_, before: string, year: string) => `${before}20${year}`), at = new Date(parseStartTime(`${whole} 00:00:00`, dayFirst));
   return Number.isNaN(at.getTime()) ? null : `${at.getUTCFullYear()}-${two(at.getUTCMonth() + 1)}-${two(at.getUTCDate())}`;
 }
-function clockText(hour: string, minute: string, second = "00", half = ""): string | null {
+export function clockText(hour: string, minute: string, second = "00", half = ""): string | null {
   const at = half ? Number(hour) % 12 + (/^p/i.test(half) ? 12 : 0) : Number(hour);
   return at > 23 || Number(minute) > 59 ? null : `${two(at)}:${minute}:${second}`;
 }
 
 /** Marks a phone writes around names and media, which nobody sees. */
-const UNSEEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
-const SPACES = /[\u00a0\u2007\u2009\u202f]/g;
+export const UNSEEN = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+export const SPACES = /[\u00a0\u2007\u2009\u202f]/g;
 /** WhatsApp's lines on an iPhone ("[03.03.25, 08:15:10] Ann: …") and on Android ("03/03/2025, 08:15 - Ann: …"), Signal's and Telegram's copies of them. */
 const SAID = /^\[?(\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d\d)|\d{4}-\d\d-\d\d),? (?:um )?(\d{1,2})[:.](\d\d)(?:[:.](\d\d))?(?: ?([ap])\.? ?m\b\.?)?(?:\] ?| [-–] )(?:([^:]{1,60}?): )?(.*)$/i;
 
@@ -77,7 +77,7 @@ function journalReader(lines: readonly string[]): Reader | null {
   };
 }
 
-export interface NotedText { kind: "chat" | "journal"; read: Reader }
+export interface NotedText { kind: "chat" | "journal" | "mailbox" | "calendar"; read: Reader }
 /** What a text's lines are: a chat's, a journal's, or null for any others. The reader of a journal is given every line in order. */
 export function notedText(lines: readonly string[]): NotedText | null {
   const chat = chatReader(lines), journal = chat ? null : journalReader(lines);

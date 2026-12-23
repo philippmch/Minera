@@ -5,6 +5,7 @@
 import { csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { blankTable } from "./blank-table";
 import { combinedStandIn } from "./combined-log";
+import { copiedChat } from "./message-lines";
 import { notedText } from "./text-notes";
 
 export const PASTE_HELP = "The clipboard holds no table. Copy the rows of the log with their column names (in Excel, Google Sheets or a web page), then paste them here.";
@@ -21,7 +22,7 @@ export function pastedLogFile(text: string): File | null {
   if (tabs) return new File([text], "Pasted table.tsv", { type: "text/tab-separated-values" });
   // Round LM-C121: a list copied out of a PDF or a printed report, a chat, a journal: read as the text file they would be saved in.
   const lines = head.split(/\r?\n/).filter((line) => line.trim());
-  if (notedText(lines.slice(0, 2000)) || blankTable(head, text.length > head.length)) return new File([text], "Pasted text.txt", { type: "text/plain" });
+  if (notedText(lines.slice(0, 2000)) || copiedChat(lines.slice(0, 2000), Date.now()) || blankTable(head, text.length > head.length)) return new File([text], "Pasted text.txt", { type: "text/plain" });
   const delimiter = delimiterForHeader("pasted.csv", records[0], records.slice(1)) ?? ",", width = csvHeaderNames(records[0], delimiter).length;
   // Lines of prose have commas too, but not the same number in each.
   if (width < 2 || records.slice(1).filter((record) => csvHeaderNames(record, delimiter).length === width).length < (records.length - 1) * 0.8) return null;

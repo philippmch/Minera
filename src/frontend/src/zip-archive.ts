@@ -8,6 +8,7 @@
 // one log; otherwise the largest opens and the others are one click away.
 
 import { isHl7Name } from "./hl7-log";
+import { isCalendarName, isMailName } from "./message-lines";
 import { isJsonPartName, keepPath } from "./json-parts";
 import { isProgramLogName } from "./program-log";
 import { LOOKUP_STREAM_LIMIT, lookupOpen } from "./lookup-join";
@@ -129,7 +130,7 @@ interface Named { path: string; name: string; size: number; }
 const isClutter = (entry: Named) =>
   /(^|\/)__MACOSX\//.test(entry.path) || entry.name.startsWith(".") || /^(thumbs\.db|desktop\.ini)$/i.test(entry.name);
 
-const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|xls|ods|parquet|xes|xes\.gz|mxml|mxml\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz|hl7)$/i;
+const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet|xes|xes\.gz|mxml|mxml\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz|hl7)$/i;
 /** Names that may hold a log, but just as often a read-me, metadata or a model: taken only when nothing else is a log. */
 const MAYBE_LOG = /\.(txt|json|xml|db|db3|sql|gz|html?|mht|mhtml)$/i;
 const MODEL = /\.(pnml|bpmn|ptml)$/i;
@@ -210,9 +211,9 @@ export function archivePickFile(archive: File, paths: readonly string[]): File {
 
 /** Round LM-C29: a table log (CSV, TSV, Excel, Parquet), as opposed to XES or object-centric. */
 export const isTableLogName = (name: string): boolean => kindOf(name) === "table";
-const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xls|ods|parquet)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : isProgramLogName(name) ? "lines" : isHl7Name(name) ? "messages" : "other";
+const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : isProgramLogName(name) ? "lines" : isHl7Name(name) ? "messages" : isMailName(name) ? "mails" : isCalendarName(name) ? "calendar" : "other";
 /** "orders_2024-01.csv" and "orders_2024-02.csv": parts of one export, told by the same name apart from numbers. */
-const partKey = (name: string) => isHl7Name(name) ? "messages" : (isProgramLogName(name) ? name.replace(/\.gz$/i, "").replace(/([._-]\d[\d._-]*)+$/, "") : name).toLowerCase().replace(/\d+/g, "#");
+const partKey = (name: string) => isHl7Name(name) ? "messages" : /\.eml$/i.test(name) ? "mails" : (isProgramLogName(name) ? name.replace(/\.gz$/i, "").replace(/([._-]\d[\d._-]*)+$/, "") : name).toLowerCase().replace(/\d+/g, "#");
 /** Logs all of one kind (tables or XES), which open together as one log. */
 export function joinableLogs(logs: readonly Named[]): boolean {
   const kinds = new Set(logs.map((entry) => kindOf(entry.name)));

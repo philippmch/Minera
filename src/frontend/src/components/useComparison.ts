@@ -49,7 +49,7 @@ export interface ComparisonState {
   /** The cases shown as arrays, once read. */
   flat: FlatCases | null;
   /** The two groups compared, null while they are read (or when one is empty). */
-  result: { compared: Comparison; names: Pair<GroupName>; ids: () => string[]; both: number; given: number | null; byDuration: boolean } | null;
+  result: { compared: Comparison; names: Pair<GroupName>; ids: () => string[]; both: number; given: number | null; byDuration: boolean; byEnd: boolean } | null;
   /** Still working it out. */
   pending: boolean;
 }
@@ -108,8 +108,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   // Round LM-C112: the cases that went through without a person.
   const [marks] = useSystemMarks(name), resources = useMemo(() => (data.resources?.resources ?? []).map((resource) => resource.name), [data.resources]), systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), outsiders = useMemo(() => outsideAmong(resources, marks), [resources, marks]);
   const hands = useSliced(function* () { const work = flat && running && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running ? { grouping: work && handsGrouping(work, activities) } : null; }, [flat, running, systems, outsiders, marks, clock, measure, activities], small);
-  const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since, targets: results, rules: ruleResults, hands: hands.grouping }) : known(null),
-    [traces, flat, breakdowns, results, ruleResults, hands, measure, clock, duration, choice.since], small);
+  const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands && running ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since, targets: results, rules: ruleResults, hands: hands.grouping, running }) : known(null),
+    [traces, flat, breakdowns, results, ruleResults, hands, running, measure, clock, duration, choice.since], small);
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
   const picked = useMemo(() => {
     if (byFilter) return null;
@@ -154,7 +154,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const overview = useSliced(function* () {
     if (byLog && picked?.every) return together && { value: together.value && { value: together.value, label: "Log" } };
     if (!picked?.every || !flat || !results || !ruleResults) return null;
-    const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start", { running, targets: results, rules: ruleResults, amount: chosenAmount(flat.amounts, amountPicks) });
+    const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start", { running, targets: results, rules: ruleResults, amount: chosenAmount(flat.amounts, amountPicks), byEnd: picked.grouping.id === "end" });
     return { value: value && { value, label: picked.grouping.label } };
   }, [byLog, together, picked, flat, measure, running, results, ruleResults, amountPicks], small);
   const byStart = !byLog && picked?.every === true && picked.grouping.id === "start";
@@ -171,7 +171,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
     ids: () => table.ids.filter((_, index) => sides.sides[index] === 1),
-    given: byFilter ? null : picked!.a.given ?? null, byDuration: picked?.grouping.id === "duration",
+    given: byFilter ? null : picked!.a.given ?? null, byDuration: picked?.grouping.id === "duration", byEnd: picked?.grouping.id === "end" && picked.a.given !== undefined,
   } : null, [compared, table, sides, byFilter, picked]);
   return {
     clock, schedule, duration, targetSettings, setTargets, groupings, rulesLeft: aside && rules.some((rule) => !inTables(rule)), canFilter: rest !== null, byFilter, picked, result, logs, flat,
