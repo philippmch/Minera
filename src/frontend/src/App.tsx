@@ -1920,6 +1920,14 @@ export default function App() {
       {dropveil}
     </div>
   );
+  // Round MW: what a big table's picker had read ahead (readAhead below) is let go with the picker. Above the returns
+  // that follow, as every hook: behind them, a tool opened beside a log closed the log (round MY).
+  const aheadSerial = useRef(0);
+  useEffect(() => {
+    if (columnChoice && !mining) return;
+    aheadSerial.current += 1;
+    if (!mining) void dropMineAhead();
+  }, [columnChoice, mining]);
   const ocelWorkspace = !data && ocelResult ? { title: "Object-centric workspace", active: tool === null, onSelect: closeTool } : undefined;
 
   if (tool) {
@@ -2042,7 +2050,6 @@ export default function App() {
   ) : null;
   // Round MW: a big table is read and mined while its columns are being checked, as "Open" would (see loadFile): the
   // backend keeps the log aside, and the open that asks for the same one finds it done or under way.
-  const aheadSerial = useRef(0);
   const readAhead = async (choice: NonNullable<typeof columnChoice>, prepare: () => Promise<PreparedTable>) => {
     const serial = ++aheadSerial.current, live = () => aheadSerial.current === serial;
     try {
@@ -2054,11 +2061,6 @@ export default function App() {
       if (table && live()) await startMineAhead(table.file, table.options);
     } catch {/* the open meets it itself, and says so */}
   };
-  useEffect(() => {
-    if (columnChoice && !mining) return;
-    aheadSerial.current += 1;
-    if (!mining) void dropMineAhead();
-  }, [columnChoice, mining]);
   const columnPicker = columnChoice && !mining ? <CsvColumnPicker onAhead={prepare => void readAhead(columnChoice, prepare)} key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined); if (chosen.tab) reopenTab.current = chosen.tab;}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
