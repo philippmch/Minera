@@ -17559,7 +17559,7 @@ Tests: `minera_review_na_tests`, `usability-na.test.ts` (views asking at the sam
 time get the same object; where cases take longer against a plain count). On the
 code joined with LM-C127 and the recheck (2dedaf51): 891 of 891 backend tests, vitest
 12,878 of 12,878, replay 2,673 unchanged; the new backend test is clean under
-ThreadSanitizer. After cd475ee5 (frontend only) tsc and the 14 test files near it.
+ThreadSanitizer. After cd475eed (frontend only) tsc and the 14 test files near it.
 Harness: `round-na.tgz` (`walk.sh` walks views, `bench/` runs the findings of a log
 in node, old source against new, `tsf/` and `csvf/` the random logs, nets and
 tables, `perf_open.sh` with `tl.py` says what each thread does second by second).
