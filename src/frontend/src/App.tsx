@@ -1,7 +1,7 @@
 import { keptUpload } from "./kept-uploads";
 import { readiedTable, readyTableAhead } from "./readied-table";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
-import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
+import {fileWithFilledDown, dittosText, filledDownColumns, filledDownText} from "./csv-filled-down";
 import {fileWithSignedDates, signedDatesText} from "./csv-signed-dates";
 import {fileWithHandTimes, handTimesText, markHeading} from "./csv-hand-times";
 import {fileOfSheetTable, sheetLayoutText} from "./sheet-layout";
@@ -2230,6 +2230,9 @@ export default function App() {
         )}
         {datePartsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{datePartsText(source.file)}</p></div>
+        )}
+        {dittosText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{dittosText(source.file)}</p></div>
         )}
         {plainDigitsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{plainDigitsText(source.file)}</p></div>

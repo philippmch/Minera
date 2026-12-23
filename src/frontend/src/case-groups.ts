@@ -151,7 +151,7 @@ const madeUpLog = (first: string, last: string) => isMadeUp(Date.parse(`${first}
  * Months, quarters or years; round LM-C100: of a log of one month its weeks, of two weeks its days, and of a day its
  * hours, which had no periods to look at.
  */
-function startPeriods(first: string, last: string): StartPeriods {
+function startPeriods(first: string, last: string, byMonth = false): StartPeriods {
   const at = (day: string) => Date.parse(`${day.slice(0, 10)}T00:00:00Z`), dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
   const monthOf = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
   const days = Math.round((at(last) - at(first)) / DAY) + 1, months = monthOf(last) - monthOf(first) + 1;
@@ -171,7 +171,8 @@ function startPeriods(first: string, last: string): StartPeriods {
     const date = new Date(at(week)), words = `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
     return { short: `Week of ${words}`, words: `cases started in the week of ${dayWords(week)}`, since: `the week of ${words}` };
   } };
-  const size = months <= 24 ? 1 : months <= 72 ? 3 : 12, monthText = (month: number) => `${String(Math.floor(month / 12)).padStart(4, "0")}-${String(month % 12 + 1).padStart(2, "0")}-01`;
+  // Round LM-C131: three years by their months: a winter, a new form in September are gone in quarters.
+  const size = months <= (byMonth ? 120 : 36) ? 1 : months <= 72 ? 3 : 12, monthText = (month: number) => `${String(Math.floor(month / 12)).padStart(4, "0")}-${String(month % 12 + 1).padStart(2, "0")}-01`;
   return { of: (time) => monthText(Math.floor(monthOf(time) / size) * size), from: (month) => month, name: (month) => {
     const year = Number(month.slice(0, 4)), place = Number(month.slice(5, 7)) - 1;
     const short = size === 1 ? `${MONTHS[place]} ${year}` : size === 3 ? `Q${Math.floor(place / 3) + 1} ${year}` : String(year);
@@ -183,13 +184,14 @@ function startPeriods(first: string, last: string): StartPeriods {
 export const startGrouping = (spans: CaseSpans, clock: LogClock, since: string | null): Grouping | null => wholly(startGroupingSlices(spans, clock, since));
 
 /** Round MV: `startGrouping` in slices, and each case's period read once: asking every period of a year whether it holds a case wrote out the case's month again for each. */
-export function startGroupingSlices(spans: CaseSpans, clock: LogClock, since: string | null): Slices<Grouping | null> {
+/** `byMonth`: months for logs of up to ten years, where quarters or years would be shown. */
+export function startGroupingSlices(spans: CaseSpans, clock: LogClock, since: string | null, byMonth = false): Slices<Grouping | null> {
   // Round NA: worked out once for the views that ask for it.
-  return groupByStartOf(spans, [clock, since], () => groupByStart(spans, clock, since));
+  return groupByStartOf(spans, [clock, since, byMonth], () => groupByStart(spans, clock, since, byMonth));
 }
 const groupByStartOf = sharedSlices<Grouping | null>();
 
-function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null): Slices<Grouping | null> {
+function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null, byMonth: boolean): Slices<Grouping | null> {
   const size = spans.first.length, times: string[] = new Array<string>(size).fill("");
   let first = "", last = "", cases = 0;
   yield* inChunks(size, (from, to) => {
@@ -202,7 +204,7 @@ function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null):
     }
   });
   if (!cases) return null;
-  const periods = startPeriods(first, last);
+  const periods = startPeriods(first, last, byMonth);
   // A day's cases are parted at an hour, longer logs at a day.
   const oneDay = first.slice(0, 10) === last.slice(0, 10), moment = oneDay ? periods.of : (time: string) => time.slice(0, 10);
   if (moment(first) === moment(last)) return null;

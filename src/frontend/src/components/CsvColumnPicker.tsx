@@ -10,7 +10,7 @@ import {amountsText, readAmounts} from "../csv-amounts";
 import {closingText} from "../csv-closing";
 import {mendedNote, mendedText} from "../csv-mended";
 import {TextEncodingNotice} from "./TextEncodingNotice";
-import {filledDownColumns, filledDownText} from "../csv-filled-down";
+import {dittosText, filledDownColumns, filledDownText} from "../csv-filled-down";
 import {signedDatesText} from "../csv-signed-dates";
 import {sheetLayoutText} from "../sheet-layout";
 import {handTimesText} from "../csv-hand-times";
@@ -559,6 +559,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {runNumbersText(file) && <p className="filters-hint">{runNumbersText(file)}</p>}
     {relativeTimesText(file) && <p className="filters-hint">{relativeTimesText(file)}</p>}
     {datePartsText(file) && <p className="filters-hint">{datePartsText(file)}</p>}
+    {dittosText(file) && <p className="filters-hint">{dittosText(file)}</p>}
     {plainDigitsText(file) && <p className="filters-hint">{plainDigitsText(file)}</p>}
     {timeRangesText(file) && <p className="filters-hint">{timeRangesText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}

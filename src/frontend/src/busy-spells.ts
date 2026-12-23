@@ -5,7 +5,8 @@
 // anyway is read from the log itself: where each does, no month is told.
 import { errorsAmong } from "./chance";
 import type { ComparisonText } from "./compare";
-import { FEWEST, type CasePeriods } from "./log-parts";
+import { FEWEST, type CasePeriods, type LogPart } from "./log-parts";
+import type { CaseGroup } from "./case-groups";
 import { inChunks, type Slices } from "./slices";
 import { clearestRun, joinedYears, over, passes, runsOf, whenWords, type Figures, type Run } from "./spells";
 
@@ -21,8 +22,13 @@ export interface BusySpell {
   cases: readonly [number, number];
   periods: readonly { name: string; cases: number; mean: number; usable: boolean; within: boolean }[];
   behind: Int32Array;
+  within: readonly number[];
+  /** Round LM-C131: the kind most of the additional cases are of, and how many of it start a period, before and after and within. */
+  kind?: { group: CaseGroup; mean: readonly [number, number] };
 }
 
+/** Of the additional cases so many are of one kind, and it is so much more common among all cases then, for it to be named. */
+const MOST = 0.5, MORE_COMMON = 1.4;
 /** Standard errors, how many times as many at least, and findings at most. */
 const ERRORS = 4, TIMES = 1.5, TOLD = 2;
 
@@ -37,7 +43,7 @@ function closed(from: string, until: string, off: ReadonlySet<string>): number {
 }
 
 /** `daysOff`: the days nobody worked though their weekday is a working day (work-calendar.ts). */
-export function* busySpellSlices({ periods, of }: CasePeriods, daysOff: () => Slices<readonly string[]> = function* () { return []; }): Slices<BusySpell[]> {
+export function* busySpellSlices({ periods, of }: CasePeriods, daysOff: () => Slices<readonly string[]> = function* () { return []; }, kinds: readonly LogPart[] = []): Slices<BusySpell[]> {
   if (!passes(periods)) return [];
   const counts = periods.map(() => 0);
   yield* inChunks(of.length, (from, to) => { for (let index = from; index < to; index++) if (of[index] >= 0) counts[of[index]]++; });
@@ -60,9 +66,17 @@ export function* busySpellSlices({ periods, of }: CasePeriods, daysOff: () => Sl
     }
     found.push({ part: null, run });
   }
-  return joinedYears(found, periods).slice(0, TOLD).map(({ within, around }) => {
+  const alike = (at: number, { mean: [usual, then] }: Run) => at > 0 && at < periods.length - 1 && (then > usual ? counts[at] >= TIMES * usual : TIMES * counts[at] <= usual);
+  return joinedYears(found, periods, alike).slice(0, TOLD).map(({ within, around }) => {
     const inside = new Set(within), beside = over(own, around), spell = over(own, within);
+    const more = kinds.flatMap(({ group, cases }) => {
+      const each = periods.map(() => 0);
+      for (const index of cases) if (of[index] >= 0) each[of[index]]++;
+      const mean = [around, within].map((places) => places.reduce((sum, at) => sum + each[at], 0) / places.length) as [number, number], part = (mean[1] - mean[0]) / (spell.mean - beside.mean);
+      return spell.mean > beside.mean && part >= MOST && mean[1] / spell.mean >= MORE_COMMON * mean[0] / beside.mean ? [{ group, mean, part }] : [];
+    }).sort((a, b) => b.part - a.part)[0];
     return {
+      within, ...(more ? { kind: { group: more.group, mean: more.mean } } : {}),
       when: whenWords(within, periods), from: periods[within[0]].from!, unit, mean: [beside.mean, spell.mean], cases: [beside.sum, spell.sum],
       periods: periods.map(({ name }, at) => ({ name: name.short, cases: counts[at], mean: counts[at], usable: usable.includes(at), within: inside.has(at) })),
       behind: Int32Array.from(Array.from(of.keys()).filter((index) => inside.has(of[index]))),
@@ -71,12 +85,13 @@ export function* busySpellSlices({ periods, of }: CasePeriods, daysOff: () => Sl
 }
 
 /** "In Jun 2025 2.9 times as many cases started as before and after: 505, not 174 a month." */
-export function busySpellSentence({ when, unit, mean: [usual, now], periods }: BusySpell): ComparisonText[] {
+export function busySpellSentence({ when, unit, mean: [usual, now], periods, kind }: BusySpell): ComparisonText[] {
   const count = (value: number) => Math.round(value).toLocaleString("en-US"), each = periods.filter(({ within }) => within).length > 1 ? ` a ${unit}` : "";
+  const of: ComparisonText[] = kind ? [" Most of the additional ones were ", { b: kind.group.name.words.replace(/^cases /, "") }, `: ${count(kind.mean[1])}${each}, not ${count(kind.mean[0])}.`] : [];
   // Of next to none before and after how many times as many says nothing.
-  if (now > 20 * usual) return [`In ${when} `, { b: `${count(now)} cases started${each}` }, `, hardly any before and after.`];
+  if (now > 20 * usual) return [`In ${when} `, { b: `${count(now)} cases started${each}` }, `, hardly any before and after.`, ...of];
   return now > usual
-    ? [`In ${when} `, { b: `${(now / usual).toFixed(1).replace(/\.0$/, "")} times as many cases started` }, ` as before and after: ${count(now)}${each}, not ${count(usual)}${each || ` a ${unit}`}.`]
+    ? [`In ${when} `, { b: `${(now / usual).toFixed(1).replace(/\.0$/, "")} times as many cases started` }, ` as before and after: ${count(now)}${each}, not ${count(usual)}${each || ` a ${unit}`}.`, ...of]
     : [`In ${when} `, { b: `only ${count(now)} cases started${each}` }, `, not ${count(usual)}${each ? "" : ` a ${unit}`} as before and after.`];
 }
 

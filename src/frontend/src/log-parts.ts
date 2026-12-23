@@ -27,14 +27,15 @@ export interface CasePeriods {
 }
 
 /** The periods (months, weeks, hours...) the cases started in, null where there are too few to tell a change by. */
-export function casePeriodSlices(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null): Slices<CasePeriods | null> {
+/** `byMonth`: months where a long log is shown by quarters. */
+export function casePeriodSlices(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null, byMonth = false): Slices<CasePeriods | null> {
   // Round NA: worked out once for the views that ask for it.
-  return findPeriodsOf(table, [clock, measure, later], () => findPeriods(table, clock, measure, later));
+  return findPeriodsOf(table, [clock, measure, later, byMonth], () => findPeriods(table, clock, measure, later, byMonth));
 }
 const findPeriodsOf = sharedSlices<CasePeriods | null>();
 
-function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null): Slices<CasePeriods | null> {
-  const spans = yield* caseSpanSlices(table, measure), grouping = yield* startGroupingSlices(spans, clock, null), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
+function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null, byMonth: boolean): Slices<CasePeriods | null> {
+  const spans = yield* caseSpanSlices(table, measure), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
   if (periods.length < 4 || size < 4 * FEWEST) return null;
   const of = new Int16Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });

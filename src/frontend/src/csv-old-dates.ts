@@ -5,13 +5,15 @@
 // year 1 on, Epic leaves the colon out of "9/28/2025 1431", and in Thailand the year is 2568. None of these columns was
 // known as a time, or the log opened in the year 2568; the columns are now written as dates before anything else reads them.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
+import { looksLikeDate } from "./csv-column-guess";
 import { fileRewrittenInPieces, looksLikeDateOnly } from "./csv-date-time";
 import { midnightDay } from "./csv-day-clocks";
 import { spanName } from "./csv-durations";
-import { monthOf } from "./loose-times";
+import { localDates, persianDate, type LocalDates } from "./local-dates";
+import { looksLikeLooseTime, monthOf } from "./loose-times";
 
-export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock";
-export interface OldDateColumn { at: number; kind: OldDate }
+export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock" | "persian" | "local";
+export interface OldDateColumn { at: number; kind: OldDate; /** Round LM-C131: of "local", the language and how it is read. */ local?: LocalDates }
 
 const DATE_NAME = /dat(?:e|um|a)?s?(?:[^a-z]|$)|date|datum|fecha|dato(?:[^a-z]|$)|(?:^|[^a-z])(?:dt|day|tag)(?:[^a-z]|$)|(?:upmj|trdj|dgj|drqj|addj|ivd)$/i;
 const TIME_NAME = /time|tim$|uhrzeit|zeit(?:[^a-z]|$)|hora|heure|tijd|(?:^|[^a-z])tm(?:[^a-z]|$)|(?:tday|upmt)$|^(?:[a-z]{2})?(?:rg|tr|lm|ch)tm$/i;
@@ -27,7 +29,7 @@ const day = (year: number, month: number, date: number): string | null => {
 /** Ticks of 100 ns since the epoch, as a date and a time. */
 const moment = (ticks: bigint): string => new Date(Number(ticks / 10_000n)).toISOString().replace("T", " ").replace(/(?:\.000)?Z$/, "");
 
-const READ: Record<OldDate, (value: string) => string | null> = {
+const READ: Record<Exclude<OldDate, "local">, (value: string) => string | null> = {
   century: (value) => { const found = /^([01])(\d\d)(\d\d)(\d\d)(?:\.0+)?$/.exec(value); return found && day(1900 + 100 * Number(found[1]) + Number(found[2]), Number(found[3]), Number(found[4])); },
   julian: (value) => {
     const found = /^(1\d\d)([0-3]\d\d)(?:\.0+)?$/.exec(value), of = Number(found?.[2]);
@@ -51,6 +53,7 @@ const READ: Record<OldDate, (value: string) => string | null> = {
     const found = last ?? first, date = last ? day(Number(last[4]) - 543, Number(last[3]), Number(last[1])) : first && day(Number(first[1]) - 543, Number(first[3]), Number(first[4]));
     return found && date ? date + value.slice(found[0].length).replace(/^,/, "").replace(/ *(?:น\.?)$/, "") : null;
   },
+  persian: persianDate,
   clock: (value) => {
     if (!/^\d{1,6}(?:\.0+)?$/.test(value)) return null;
     const digits = value.replace(/\..*/, "").padStart(6, "0"), hour = Number(digits.slice(0, 2));
@@ -61,8 +64,9 @@ const READ: Record<OldDate, (value: string) => string | null> = {
 const EMPTY = /^0+(?:\.0+)?$/;
 
 /** The value as any other table would write it; an unset date is empty, and a value of another kind stays. */
-export const oldDate = (value: string, kind: OldDate): string => {
+export const oldDate = (value: string, kind: OldDate, local?: LocalDates): string => {
   const text = value.trim();
+  if (kind === "local") return local?.read(text) ?? value;
   return kind !== "clock" && EMPTY.test(text) ? "" : READ[kind](text) ?? value;
 };
 
@@ -72,9 +76,13 @@ export function oldDateColumns(names: readonly string[], rows: readonly (readonl
   const cells = names.map((_, at) => rows.map((row) => (row[at] ?? "").trim()).filter(Boolean));
   const most = (values: readonly string[], is: (value: string) => boolean) => values.length >= 3 && values.filter(is).length >= values.length * 0.98;
   const all = names.flatMap((name, at): OldDateColumn[] => {
-    const values = cells[at].filter((value) => !EMPTY.test(value)), reads = (kind: OldDate) => most(values, (value) => READ[kind](value) !== null);
+    const values = cells[at].filter((value) => !EMPTY.test(value)), reads = (kind: Exclude<OldDate, "local">) => most(values, (value) => READ[kind](value) !== null);
     if (reads("buddhist")) return [{ at, kind: "buddhist" }];
     if (reads("no-colon")) return [{ at, kind: "no-colon" }];
+    if (reads("persian")) return [{ at, kind: "persian" }];
+    // Round LM-C131: "3 мар. 2025 г., 08:12", where the readers of the western languages leave some or all of a column.
+    const readable = values.filter((value) => looksLikeDate(value) || looksLikeLooseTime(value)).length, local = values.length >= 3 && readable < values.length ? localDates(values) : null;
+    if (local && values.filter((value) => local.read(value) !== null).length > readable) return [{ at, kind: "local", local }];
     if (MOMENT_NAME.test(name) && !ID_NAME.test(name)) for (const kind of ["filetime", "ticks"] as const) if (reads(kind)) return [{ at, kind }];
     if (!DATE_NAME.test(name) || SPAN_NAME.test(name)) return [];
     // An amount of seven digits is seldom a day of this century in every row.
@@ -95,7 +103,7 @@ export function oldDateColumns(names: readonly string[], rows: readonly (readonl
   return [...all, ...clocks];
 }
 
-const read = new WeakMap<File, { columns: string[]; kind: OldDate; example: [string, string] }>();
+const read = new WeakMap<File, { columns: string[]; kind: OldDate; example: [string, string]; language?: string }>();
 export function keepOldDates(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
 
 /** The table with such columns as dates and times, or null for one that has none. */
@@ -109,11 +117,11 @@ export async function fileWithOldDates(file: File, sample: string, truncated: bo
   const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, index) => {
     if (!index) return record;
     const values = csvHeaderNames(record, delimiter);
-    for (const { at, kind } of found) if (values[at]) values[at] = oldDate(values[at], kind);
+    for (const { at, kind, local } of found) if (values[at]) values[at] = oldDate(values[at], kind, local);
     return values.map(cell).join(delimiter);
   }).join("\n") + "\n");
-  const [{ at, kind }] = found, example = rows.map((row) => (row[at] ?? "").trim()).find((value) => value && !EMPTY.test(value))!;
-  read.set(written, { columns: found.filter((column) => column.kind === kind && !/^run_duration$/i.test(names[column.at].trim())).map((column) => names[column.at]), kind, example: [example, oldDate(example, kind)] });
+  const [{ at, kind, local }] = found, example = rows.map((row) => (row[at] ?? "").trim()).find((value) => value && !EMPTY.test(value))!;
+  read.set(written, { columns: found.filter((column) => column.kind === kind && !/^run_duration$/i.test(names[column.at].trim())).map((column) => names[column.at]), kind, example: [example, oldDate(example, kind, local)], ...(local ? { language: local.language } : {}) });
   return written;
 }
 
@@ -125,11 +133,13 @@ const HOW: Record<OldDate, string> = {
   "no-colon": "times without a colon",
   buddhist: "years of the Buddhist calendar",
   clock: "times of day without their leading zeros",
+  persian: "dates of the Persian calendar",
+  local: "dates",
 };
 /** What is said of a table read so, or null. */
 export function oldDatesText(file: File | null | undefined): string | null {
   const found = file && read.get(file);
   if (!found) return null;
   const shown = found.columns.slice(0, 4).map((name) => `“${name}”`), more = found.columns.length - shown.length;
-  return `${more ? `${shown.join(", ")} and ${more} more` : shown.join(", ").replace(/, ([^,]*)$/, " and $1")} ${found.columns.length === 1 ? "holds" : "hold"} ${HOW[found.kind]}: “${found.example[0]}” is read as ${found.example[1]}.`;
+  return `${more ? `${shown.join(", ")} and ${more} more` : shown.join(", ").replace(/, ([^,]*)$/, " and $1")} ${found.columns.length === 1 ? "holds" : "hold"} ${found.language ? `dates as they are written in ${found.language}` : HOW[found.kind]}: “${found.example[0]}” is read as ${found.example[1]}.`;
 }

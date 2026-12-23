@@ -39,12 +39,14 @@ function workNotes(value: string): DatedNote[] {
  * Round LM-C120: a history kept by hand in one cell, a line for each day: "16/04/2025: Called", "- 25.04.2025 14:30 AB: sent
  * the offer", "03.03.2025 angerufen; 05.03.2025 Angebot". The day first, then who wrote it (their initials, ended by a colon) or nobody.
  */
-const LINE_DAY = String.raw`(?:\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[-. ]?\p{L}{3,9}\.?[- ]\d{2,4})(?:,?[ T]+\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AaPp]\.?[Mm]\.?)?)?`;
+const LINE_DAY = String.raw`(?:\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[-. ]?\p{L}{3,9}\.?[- ]\d{2,4}|\p{L}{3,9}\.? \d{1,2}(?:st|nd|rd|th)?,? \d{4})(?:,?[ T]+\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AaPp]\.?[Mm]\.?)?)?`;
 const LINE_START = new RegExp(String.raw`(?:^|\r?\n|[;|,→➔»>])[ \t]*(?:[-*•–][ \t]*)?[\[(]?(${LINE_DAY})[\])]?(?=[\s:,–-])[ \t]*[:,–-]?[ \t]*(?:\(?(\p{Lu}{2,3})\)?[ \t]*:[ \t]*)?(?=[^\s\d]*\p{L}{2})`, "gu");
 /** "Received (03.03.2025) → Checked (05.03.2025) AB": what was done, then its day, the entries parted by arrows, lines or semicolons. */
 const DAY_LAST = new RegExp(String.raw`^(\p{L}.{0,58}?)[\s:,@–-]*[\[(]?\s*(?:(?:on|am|le|op)\s+)?(${LINE_DAY})\s*(?:[,;/]?\s*(\p{Lu}[\p{L}.]{1,20}))?\s*[\])]?(?:\s*[,/(–-]?\s*(\p{Lu}{2,3})\)?)?$`, "u");
 function daysLast(value: string): DatedNote[] {
-  const entries = value.split(/\s*(?:→|➔|»|=>|->|>|\r?\n|[;|])\s*/).map((entry) => entry.replace(/^[-*•–]\s*/, "").trim()).filter(Boolean);
+  // Round LM-C131: "Packed 03.03.2025 08:34, Shipped 04.03.2025 13:30", where nothing else parts them.
+  const parts = value.split(/\s*(?:→|➔|»|=>|->|>|\r?\n|[;|])\s*/);
+  const entries = (parts.length > 1 ? parts : value.split(/,\s*(?=\p{L})/u)).map((entry) => entry.replace(/^[-*•–]\s*/, "").trim()).filter(Boolean);
   if (!entries.length || !/\d$|\d\s*[\])]|\d\D{0,24}$/.test(value)) return [];
   const read = entries.map((entry) => DAY_LAST.exec(entry));
   return read.every((match) => match !== null && looksLikeDate(match[2])) ? read.map((match) => ({ date: match![2].trim(), who: match![3] ?? match![4] ?? "", text: match![1].trim() })) : [];

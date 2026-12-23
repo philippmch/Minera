@@ -1008,7 +1008,8 @@ describe("file routing", () => {
   it("adds the header names to a column-not-found message only", () => {
     expect(columnNotFoundMessage("CSV column not found: case_id", "Case ID;Activity", ";")).toBe('CSV column not found: case_id (the header has "Case ID", "Activity"). Choose the columns in Source inspector.');
     expect(columnNotFoundMessage("XML is not well-formed", "a,b", undefined)).toBe("XML is not well-formed");
-    expect(columnNotFoundMessage("CSV column not found: case_id", null, undefined)).toBe("CSV column not found: case_id");
+    expect(columnNotFoundMessage("CSV column not found: case_id", null, undefined)).toBe("Minera cannot read this kind of file. Export the log as CSV, Excel, JSON or XES and open that.");
+    expect(columnNotFoundMessage("CSV column not found: Order", null, undefined)).toBe("CSV column not found: Order");
   });
 
   it("recognizes classic and standard object-centric JSON envelopes", () => {

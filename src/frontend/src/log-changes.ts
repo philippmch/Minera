@@ -86,7 +86,9 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
-  yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), when, clock, measure, cutAtStart);
+  // Round LM-C131: a log of four years is shown by its quarters; what a bad March was is only seen by month.
+  const months = /^cases started in (?:Q\d )?\d{4}$/.test(when.periods[0].name.words) ? yield* casePeriodSlices(cases.table, clock, measure, cases.later, true) : null;
+  yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), months ?? when, clock, measure, cutAtStart);
   if (only) found.only = only;
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
@@ -99,7 +101,7 @@ function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPa
   const passed = yield* shareSpellSlices(cases, columns, kinds, when, new Set(cutAtStart), [...found.steps, ...found.ends ?? [], ...found.kinds]), slow = yield* slowSpellSlices(cases, columns, when, measure);
   let calendar: WorkCalendar | null = null;
   const daysOff = function* (): Slices<readonly string[]> { return (calendar ??= yield* workCalendarSlices(cases.table, clock)).daysOff; };
-  const busy = yield* busySpellSlices(when, daysOff);
+  const busy = yield* busySpellSlices(when, daysOff, kinds);
   const spells: SlowSpell[] = [];
   for (const spell of slow) {
     // In working hours the days off are left out already.
@@ -113,7 +115,9 @@ function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPa
   }
   if (spells.length) found.spells = spells;
   if (busy.length) found.busy = busy;
-  if (passed.length) found.passed = passed;
+  // Which cases the additional ones were is said with how many came.
+  const left = passed.filter(({ deed, group, within }) => group || deed.kind !== "of" || !busy.some((spell) => spell.kind?.group === deed.group && within.some((at) => spell.within.includes(at))));
+  if (left.length) found.passed = left;
 }
 
 /** One finding of months that passed: its sentence, its cases as the filters name them, and its periods. */

@@ -530,6 +530,8 @@ export function suggestCsvColumns(names: readonly string[]): CsvRoleColumns {
 
 /** A column-not-found message with the header names that were read, so a mismatch is visible. */
 export function columnNotFoundMessage(message: string, header: string | null, delimiter: string | undefined): string {
+  // Round LM-C131: a file of a kind nobody knows (.yaml, .edi) was read for the columns of a table it does not hold.
+  if (header === null && message === "CSV column not found: case_id") return "Minera cannot read this kind of file. Export the log as CSV, Excel, JSON or XES and open that.";
   if (header === null || !/^CSV column not found:/.test(message)) return message;
   const names = csvHeaderNames(header, delimiter ?? ",").map(name => JSON.stringify(name)).join(", ");
   return `${message} (the header has ${names}). Choose the columns in Source inspector.`;

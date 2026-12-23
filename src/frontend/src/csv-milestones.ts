@@ -533,6 +533,8 @@ export function stepUnits(steps: readonly string[], apart = false): StepUnit[] {
 
 /** Who opened or created a case ("Reporter", "Creator", "Ersteller"): the person of its first step. */
 const OPENER_STEM = /^(created?|opened?|raised|submitted|reported|logged|erstellt|angelegt|eroffnet|gemeldet)$/;
+/** Round LM-C131: a date by its column's name the first of its case ("Angelegt am", "Order date", "Créé le"), wherever the column stands. */
+const FIRST_NAME = /^(?:(?:date|datum|fecha|data) (?:de |di |der |du |d )?)?(?:created?|creation|opened|submitted|registered|ordered|order date|received|reported|erstellt|erstellung|angelegt|anlage|eroffnet|gemeldet|bestellt|bestelldatum|eingang|eingegangen|erfasst|cree|creee|ouvert|ouverte|recu|recue|commande|creado|creada|creacion|abierto|recibido|pedido|creato|creata|creazione|aperto|ricevuto|criado|criada|criacao|aberto|recebido|aangemaakt|besteld|ontvangen)(?: (?:date|datum|on|at|am|le|el|il|em|op))?$/;
 const OPENER_NAME = /^(creator|author|reporter|requester|submitter|ersteller|erfasser|melder|angelegt von|erstellt von)$/;
 /** Two stems for the same act: "approval" and "approved", "ship" and "shipped", "freigabe" and "freigegeben". */
 function sameAct(a: string, b: string): boolean {
@@ -692,6 +694,8 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const dayAt = plan.days?.map((name) => name === null ? -1 : header.indexOf(name)), caseDayAt = plan.caseDay ? header.indexOf(plan.caseDay) : -1;
   const lines = [[...kept.map((index) => header[index]), ...(plan.caseName ? [plan.caseName] : []), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
   const named = plan.names ?? plan.steps, dayOnly = new Set(plan.dayOnly?.map((name) => plan.steps.indexOf(name)));
+  // Round LM-C131: the day a case was created on goes before the steps of that day, also from the last column.
+  const place = plan.steps.map((name, order) => dayOnly.has(order) && FIRST_NAME.test(nameWords(name).join(" ")) ? order - plan.steps.length : order);
   const said = new Set(plan.said?.map((name) => plan.steps.indexOf(name)));
   const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
   const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? text; };
@@ -746,7 +750,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       const day = times.map((time) => Math.floor(time / DAY)), timed = filled.flatMap((item, at) => dayOnly.has(item.order) || item.start ? [] : [at]);
       filled.forEach((item, at) => {
         if (!dayOnly.has(item.order) || item.start || item.note) return;
-        const same = timed.filter((other) => day[other] === day[at]), before = same.filter((other) => filled[other].order < item.order);
+        const same = timed.filter((other) => day[other] === day[at]), before = same.filter((other) => place[filled[other].order] < place[item.order]);
         const to = before.length ? before.reduce((a, b) => times[b] > times[a] ? b : a) : same.length ? same.reduce((a, b) => times[b] < times[a] ? b : a) : -1;
         if (to >= 0) { item.text = written[to]; times[at] = times[to]; }
       });
@@ -754,7 +758,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
     const ordered = times.every(Number.isFinite)
       ? filled.map((item, at) => ({ ...item, time: times[at], as: written[at] }))
         // Round LM-C62: at the same time, a step that ended then goes before a moment (HubSpot's close date is the end of its last stage).
-        .sort((a, b) => a.time - b.time || Number(b.start !== undefined) - Number(a.start !== undefined) || a.order - b.order)
+        .sort((a, b) => a.time - b.time || Number(b.start !== undefined) - Number(a.start !== undefined) || place[a.order] - place[b.order])
       : filled.map((item) => ({ ...item, as: item.text }));
     for (const item of ordered) {
       const key = `${id}\u0000${item.order}\u0000${item.as}${item.start ? `\u0000${item.start}` : ""}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;

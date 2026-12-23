@@ -48,13 +48,27 @@ export function clearestRun(own: Sums, usable: readonly number[], apart: (a: Fig
   return best;
 }
 
-/** The same months of several years as one finding of `part`, where they differ the same way: August, and July and August a year later. */
-export function joinedYears<Part>(all: readonly { part: Part; run: Run }[], periods: readonly CaseGroup[]): { part: Part; within: number[]; around: number[]; run: Run }[] {
+/**
+ * The same months of several years as one finding of `part`, where they differ the same way: August, and July and August a year later.
+ * `like`: whether a period differs so too (round LM-C131): the last winter of a log has no months after it to be held against.
+ */
+export function joinedYears<Part>(all: readonly { part: Part; run: Run }[], periods: readonly CaseGroup[], like?: (at: number, run: Run) => boolean): { part: Part; within: number[]; around: number[]; run: Run }[] {
   const joined: { part: Part; within: number[]; around: number[]; run: Run; sign: number; months: string[] }[] = [];
   for (const { part, run } of all) {
     const sign = Math.sign(run.mean[1] - run.mean[0]), months = run.within.map((at) => periods[at].from!.slice(5)), last = joined.find((other) => other.part === part && other.sign === sign && other.months.some((month) => months.includes(month)));
     if (last) { last.within = [...last.within, ...run.within].sort((a, b) => a - b); last.around = [...new Set([...last.around, ...run.around])].filter((at) => !last.within.includes(at)).sort((a, b) => a - b); }
     else joined.push({ part, within: [...run.within], around: [...run.around], run, sign, months });
+  }
+  if (like) for (const found of joined) {
+    const wanted = new Set(found.within.map((at) => periods[at].from!.slice(5))), years = new Set(found.within.map((at) => periods[at].from!.slice(0, 4)));
+    if (years.size < 2) continue;
+    // All of a year's months in a row, or none of them.
+    for (let at = 0; at < periods.length; at++) {
+      const run: number[] = [];
+      while (at + run.length < periods.length && wanted.has(periods[at + run.length].from!.slice(5))) run.push(at + run.length);
+      if (run.length === wanted.size && !run.some((place) => found.within.includes(place) || found.around.includes(place)) && run.every((place) => like(place, found.run))) found.within = [...found.within, ...run].sort((a, b) => a - b);
+      at += run.length;
+    }
   }
   return joined;
 }
@@ -64,5 +78,9 @@ export function whenWords(within: readonly number[], periods: readonly CaseGroup
   const runs: number[][] = [], name = (at: number) => periods[at].name.words.replace("cases started in ", "");
   for (const at of within) if (runs.at(-1)?.at(-1) === at - 1) runs.at(-1)!.push(at); else runs.push([at]);
   const words = (run: readonly number[]) => { const first = name(run[0]), last = name(run.at(-1)!), year = / \d{4}$/.exec(last)?.[0]; return run.length === 1 ? first : `${year && first.endsWith(year) ? first.slice(0, -year.length) : first} to ${last}`; };
+  // Round LM-C131: "Dec to Jan of each year", where the log has no other of them.
+  const months = runs.map((run) => run.map((at) => periods[at].from!.slice(5)).join()), short = (run: readonly number[]) => words(run).replace(/ \d{4}/g, "");
+  if (runs.length > 2 && months.every((each) => each === months[0]) && /^\p{L}+ \d{4}$/u.test(name(within[0]))
+    && !periods.some(({ from }, at) => !within.includes(at) && months[0].split(",").includes(from!.slice(5)))) return `${short(runs[0])} of each year`;
   return runs.map(words).join(", ").replace(/, ([^,]*)$/, " and $1");
 }

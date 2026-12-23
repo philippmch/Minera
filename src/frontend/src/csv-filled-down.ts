@@ -99,10 +99,36 @@ export function withFilledDown(text: string, delimiter: string, count: number, a
   }).join("\n") + "\n";
 }
 
+/** Round LM-C131: "the same as above", as people write it: ", 〃, -"-, do., dto., idem. */
+const DITTO = /^(?:[-–—\s]*(?:["“”„″〃]{1,2}|'{2}|’’|,,)[-–—\s]*|(?:do|dto|dito|ditto|idem|id|ibid|s\. ?o|same(?: as above)?|wie oben|siehe oben|↓)\.?)$/i;
+/** The columns in which such marks stand for the value above. */
+export function dittoColumns(names: readonly string[], rows: readonly (readonly string[])[]): number[] {
+  const holding = (fewest: number) => names.flatMap((_, at) => {
+    const values = rows.map((row) => (row[at] ?? "").trim()), marks = values.filter((value) => DITTO.test(value)).length, first = values.find(Boolean);
+    return marks >= fewest && first !== undefined && !DITTO.test(first) ? [at] : [];
+  });
+  // Where they stand in one column, a single one in another says the same.
+  return holding(Math.max(2, rows.length * 0.05)).length ? holding(1) : [];
+}
+/** The CSV text with each mark read as the last value above it in its column; `above` carries on to the next piece. */
+export function withoutDittos(text: string, delimiter: string, columns: readonly number[], above: string[] = []): string {
+  return csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, index) => {
+    if (index === 0) return record;
+    const values = Array.from(csvHeaderNames(record, delimiter));
+    let read = false;
+    for (const at of columns) {
+      const value = (values[at] ?? "").trim();
+      if (DITTO.test(value)) { if (above[at] !== undefined) { values[at] = above[at]; read = true; } } else if (value) above[at] = values[at];
+    }
+    return read ? values.map((value) => cell(value, delimiter)).join(delimiter) : record;
+  }).join("\n") + "\n";
+}
+
+const dittoNames = new WeakMap<File, string[]>();
 const filledNames = new WeakMap<File, string[]>();
 /** The columns of an opened file whose empty cells were read as the value above. */
 export const filledDownColumns = (file: File | null | undefined): string[] => (file && filledNames.get(file)) ?? [];
-export function keepFilledDown(from: File, to: File): void { const names = filledNames.get(from); if (names) filledNames.set(to, names); }
+export function keepFilledDown(from: File, to: File): void { const names = filledNames.get(from); if (names) filledNames.set(to, names); const marked = dittoNames.get(from); if (marked) dittoNames.set(to, marked); }
 
 /** The file with its cases written on each of their rows, or null for a table that has them already. */
 export async function fileWithFilledDown(file: File, sample: string, truncated: boolean): Promise<File | null> {
@@ -112,6 +138,12 @@ export async function fileWithFilledDown(file: File, sample: string, truncated: 
   const delimiter = delimiterForHeader(file.name, header, rowsText.slice(0, 200)) ?? ",";
   const names = csvHeaderNames(header, delimiter);
   const rows = rowsText.map((row) => csvHeaderNames(row, delimiter)).filter((row) => row.some((value) => value.trim()));
+  const marked = dittoColumns(names, rows);
+  if (marked.length) {
+    const last: string[] = [], written = await fileRewrittenInPieces(file, (text) => withoutDittos(text, delimiter, marked, last)), then = await fileWithFilledDown(written, await written.slice(0, 1 << 16).text(), written.size > 1 << 16) ?? written;
+    dittoNames.set(then, marked.map((at) => names[at].trim() || `column ${at + 1}`));
+    return then;
+  }
   const count = groupedColumns(names, rows), above: string[] = [];
   if (!count) {
     const day = dayOnceColumn(names, rows);
@@ -130,4 +162,12 @@ export function filledDownText(names: readonly string[]): string {
   const quoted = names.map((name) => `“${name}”`);
   const words = quoted.length < 2 ? quoted.join("") : `${quoted.slice(0, -1).join(", ")} and ${quoted[quoted.length - 1]}`;
   return `${words} ${names.length === 1 ? "is" : "are"} written only on the first row of each group in this file; the empty cells below are read as the value above them.`;
+}
+
+/** "The marks in “Order” and “Date” that say “the same” are read as the value above them.", or null. */
+export function dittosText(file: File | null | undefined): string | null {
+  const names = file && dittoNames.get(file);
+  if (!names) return null;
+  const quoted = names.map((name) => `“${name}”`);
+  return `The ditto marks in ${quoted.length < 2 ? quoted.join("") : `${quoted.slice(0, -1).join(", ")} and ${quoted[quoted.length - 1]}`} are read as the value above them.`;
 }

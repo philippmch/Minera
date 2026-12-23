@@ -14,6 +14,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { looksLikeDate } from "./csv-column-guess";
 import { forEachPieceOf, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
+import { areDatedNotes } from "./csv-notes";
 import { monthOf } from "./loose-times";
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -34,7 +35,8 @@ const real = (month: number, day: number) => month >= 1 && month <= 12 && day >=
 
 /** A day and a month without a year ("22.05.", "12-Mar", "Mar 12", "3/14"), or null. */
 export function yearlessDate(text: string): Yearless | null {
-  const value = text.trim().replace(WEEKDAY, "");
+  // Round LM-C131: "Mar 3" is a day in March, not a Tuesday ("mardi").
+  const own = text.trim(), value = monthOf(MONTH_DAY.exec(own)?.[1] ?? "") ? own : own.replace(WEEKDAY, "");
   let match = DOTS.exec(value);
   if (match) return real(Number(match[2]), Number(match[1])) ? { month: Number(match[2]), day: Number(match[1]), clock: match[4] ?? "", sure: match[3] === "." } : null;
   if (match = SLASHES.exec(value)) {
@@ -114,7 +116,9 @@ export function withYears(rows: readonly string[][], columns: readonly number[],
   let on = 0, turns = 0;
   for (let at = 1; at < order.length; at++) { const gap = place(first[order[at]]!) - place(first[order[at - 1]]!); if (gap < -TURN) turns++; else if (gap >= 0) on++; }
   const running = order.length > 1 && on + turns >= (order.length - 1) * 0.95 && turns <= 5, savedYear = new Date(saved).getUTCFullYear();
-  let current = year ?? savedYear - (running ? turns : 0), before: number | null = null;
+  // Round LM-C131: a list of last autumn, saved in January, ends in the year before.
+  const ahead = running && order.length > 0 && Date.UTC(savedYear, first[order[order.length - 1]]!.month - 1, first[order[order.length - 1]]!.day) > saved + DAY;
+  let current = year ?? savedYear - (running ? turns : 0) - (ahead ? 1 : 0), before: number | null = null;
   return rows.map((row, index) => {
     const start = first[index];
     if (!start) return row;
@@ -132,6 +136,38 @@ export function withYears(rows: readonly string[][], columns: readonly number[],
       written[at] = `${of}-${two(date.month)}-${two(date.day)}${date.clock ? ` ${date.clock.padStart(date.clock.indexOf(":") === 1 ? date.clock.length + 1 : date.clock.length, "0")}` : ""}`;
     });
     return written;
+  });
+}
+
+// Round LM-C131: "Gepackt 03.03. 08:34, Verschickt 04.03. 13:30": the steps of a case in one cell, their days without a year.
+const DAYS_WITHIN = [/(?<![\d.])\d{1,2}\.\d{1,2}\.(?![\d.])/g, /(?<![\p{L}\d.:])\d{1,2}[ -]\p{L}{3,9}\b(?!\.?[ ,-]*\d{4})/gu, /(?<![\p{L}\d])\p{L}{3,9} \d{1,2}\b(?![:.]?\d|,? *\d{4})/gu];
+interface DayWithin { index: number; text: string }
+function daysWithin(text: string): DayWithin[] {
+  const found = DAYS_WITHIN.flatMap((form) => [...text.matchAll(form)].map((match) => ({ index: match.index, text: match[0] }))).filter((day) => yearlessDate(day.text)?.sure).sort((a, b) => a.index - b.index);
+  return found.filter((day, at) => !at || day.index >= found[at - 1].index + found[at - 1].text.length);
+}
+const withDays = (text: string, written: (day: DayWithin) => string): string => {
+  let result = "", from = 0;
+  for (const day of daysWithin(text)) { result += text.slice(from, day.index) + written(day); from = day.index + day.text.length; }
+  return result + text.slice(from);
+};
+/** The columns whose cells tell several steps, each with its day, and no year. */
+export function yearlessNotes(names: readonly string[], rows: readonly (readonly string[])[]): number[] {
+  return rows.length < 3 ? [] : names.flatMap((_, at) => {
+    const values = rows.map((row) => (row[at] ?? "").trim()).filter(Boolean);
+    if (values.length < 3 || values.filter((value) => daysWithin(value).length > 1).length < values.length * 0.3 || areDatedNotes(values)) return [];
+    return areDatedNotes(values.map((value) => withDays(value, () => "2024-02-01"))) ? [at] : [];
+  });
+}
+/** The rows with a year at each of those days. */
+export function withNoteYears(rows: readonly string[][], columns: readonly number[], year: number | null, saved: number): string[][] {
+  if (!columns.length) return rows as string[][];
+  const days = rows.map((row) => columns.flatMap((at) => daysWithin(row[at] ?? "").map((day) => day.text))), most = days.reduce((max, each) => Math.max(max, each.length), 0);
+  const width = rows.reduce((max, row) => Math.max(max, row.length), 0), pad = (row: readonly string[], length: number) => [...row, ...Array<string>(length - row.length).fill("")];
+  const dated = withYears(rows.map((row, index) => [...pad(row, width), ...pad(days[index], most)]), Array.from({ length: most }, (_, at) => width + at), false, year, saved);
+  return rows.map((row, index) => {
+    let next = 0;
+    return row.map((value, at) => columns.includes(at) ? withDays(value, () => dated[index][width + next++]) : value);
   });
 }
 
@@ -153,20 +189,23 @@ export async function fileWithHandTimes(file: File, sample: string, truncated: b
   const names = csvHeaderNames(header, delimiter), first = lines.map((row) => [...csvHeaderNames(row, delimiter)]), ticked = tickedColumns(names, first);
   const unticked = (row: string[]) => { for (const at of ticked) row[at] = withoutTick(row[at] ?? ""); return row; };
   const times = handTimes(names, ticked.length ? first.map(unticked) : first), found = times ?? { yearless: [], dayFirst: false, clocks: [], weekdays: [] };
-  if (!times && !ticked.length) return null;
+  const noted = yearlessNotes(names, first);
+  if (!times && !ticked.length && !noted.length) return null;
   let rows: string[][] = [];
   await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) rows.push(unticked([...csvHeaderNames(record, delimiter)])); });
   const titled = yearIn(headings.get(file) ?? []), named = titled ?? yearIn([file.name]), saved = file.lastModified || Date.now();
   for (const row of rows) for (const at of [...found.yearless, ...found.clocks, ...found.weekdays]) if (NO_DAY.test((row[at] ?? "").trim())) row[at] = "";
   if (found.yearless.length) rows = withYears(rows, found.yearless, found.dayFirst, named, saved);
+  rows = withNoteYears(rows, noted, named, saved);
   for (const row of rows) {
     for (const at of found.clocks) if (row[at]) row[at] = dottedClock(row[at]) ?? row[at];
     for (const at of found.weekdays) if (row[at]) row[at] = row[at].trim().replace(WEEKDAY, "");
   }
   const cell = (value: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
   const written = new File([[names, ...rows].map((row) => row.map(cell).join(delimiter)).join("\n"), "\n"], file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
+  const ownYear = noted.length > 0 && !found.yearless.length && first.every((row) => row.some((value, at) => !noted.includes(at) && /(?<!\d)20[0-4]\d(?!\d)/.test(value) && looksLikeDate(value)));
   const by = titled !== null ? "the one in the title" : named !== null ? "the one in the file's name" : "the one the file was last saved in";
-  read.set(written, { yearless: found.yearless.map((at) => names[at].trim()), year: `${named ?? new Date(saved).getUTCFullYear()} is taken, ${by}`, clocks: found.clocks.map((at) => names[at].trim()), ...(ticked.length ? { ticked: ticked.map((at) => names[at].trim()) } : {}) });
+  read.set(written, { yearless: [...found.yearless, ...noted].map((at) => names[at].trim()), year: ownYear ? "the one of the other date in the row is taken" : `${named ?? new Date(saved).getUTCFullYear()} is taken, ${by}`, clocks: found.clocks.map((at) => names[at].trim()), ...(ticked.length ? { ticked: ticked.map((at) => names[at].trim()) } : {}) });
   return written;
 }
 

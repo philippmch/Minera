@@ -36,7 +36,9 @@ export type WrittenChanges =
   /** OTRS's "%%new%%open%%" beside its kind of entry. */
   | { kind: "percent"; field: number; change: number; column: string };
 
-const within = (text: string) => { const match = NAMED_ARROW.exec(text) ?? IN_WORDS.exec(text); return match && { field: match[1].trim(), old: match[2].trim(), now: match[3].trim() }; };
+/** Round LM-C131: "Stock levels reduced: Mug (#11) 45→44" (WooCommerce) counts pieces; no field had the value "Mug (#11) 45". */
+const counts = (old: string, now: string) => /^\d+$/.test(now.trim()) && /\s\d+$/.test(old.trim()) && /\p{L}/u.test(old);
+const within = (text: string) => { const match = NAMED_ARROW.exec(text) ?? IN_WORDS.exec(text); return match && !counts(match[2], match[3]) && { field: match[1].trim(), old: match[2].trim(), now: match[3].trim() } || null; };
 
 /** How a table writes its changes, or null for one that has them in columns, or none. */
 export function writtenChanges(names: readonly string[], rows: readonly string[][]): WrittenChanges | null {

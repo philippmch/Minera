@@ -54,10 +54,10 @@ describe("months that passed (round LM-C130)", () => {
   it("tells a rush of cases, of which kind they were, and that more were declined", () => {
     const { told, spells } = read((own) => [[0, 0], [1, 1 + part(own.i, 71)], [part(own.i, 29) < (own.month === "2025-06" ? 0.25 : 0.08) ? 3 : 4, 2 + part(own.i, 37)]],
       { more: (month) => month === "2025-06" ? 20 : 8, kindOf: (i, month) => part(i, 53) < (month === "2025-06" ? 0.7 : 0.2) ? "Hail" : "Water" });
-    expect(told).toHaveLength(3);
-    expect(told[0]).toMatch(/^In Jun 2025 2\.4 times as many cases started as before and after: 600, not 24\d a month\.$/);
-    expect(told[1]).toMatch(/^(69|7\d)% of the cases started in Jun 2025 were ones with Cover “Hail”, (19|2\d)% of those before and after\.$/);
-    expect(told[2]).toMatch(/^2\d% of the cases started in Jun 2025 went through “Declined”, \d+% of those before and after\.$/);
+    // Round LM-C131: which cases the additional ones were is one sentence with how many came.
+    expect(told).toHaveLength(2);
+    expect(told[0]).toMatch(/^In Jun 2025 2\.4 times as many cases started as before and after: 600, not 24\d a month\. Most of the additional ones were with Cover “Hail”: 4\d\d, not \d\d\.$/);
+    expect(told[1]).toMatch(/^2\d% of the cases started in Jun 2025 went through “Declined”, \d+% of those before and after\.$/);
     expect(spells[0].behind).toHaveLength(600);
     expect(busySpellCases({ when: "Jun 2025" } as Parameters<typeof busySpellCases>[0])).toBe("cases started in Jun 2025");
   });

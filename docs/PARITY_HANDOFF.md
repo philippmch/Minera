@@ -18613,6 +18613,29 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C131, the import/filter/statistics/export line after LM-C130: dates as people write them in about 60 languages, sheets kept by hand, seasons that come each year, and logs of three years and more.
+Looked at as their owners would: 6,126 applications for social aid in French (planted: three times as many each December and January, for heating; a new form since September 2025 that asks for papers less often), 3,781
+referrals to a radiology practice (planted: ultrasound slow in July and August 2025), incidents in Spanish with nothing planted, a log of five years (planted: March 2023 slow), and 27 export files and sheets (Zoho, Airtable,
+GLPI, Notion, HubSpot, DocuSign, WooCommerce, Magento, TOPdesk, Celonis, Korean, Russian, Ukrainian and Persian lists, sheets with ditto marks, steps and their days in one cell). Frontend only.
+
+- **Dates as they are written in other languages** (`local-dates.ts`, `csv-old-dates.ts`): "3 мар. 2025 г., 08:12", "2025. 3. 3. 오전 8:12" and the like, from the browser's own names of months, weekdays and halves of the day. Of
+  the dates of 73 locales in five styles, 70 or more of each are read, 15 to 54 before. Only used where the readers from before read fewer of the values. Dates of the **Persian calendar** ("1403/12/13") are read as well.
+  Left: the long forms of Welsh and Swahili, Basque numbers in brackets, Argentina's 12 hours without a half of the day (they can be read two ways).
+- **Ditto marks** (`csv-filled-down.ts`): a quotation mark or "do." under a value stands for the value above it.
+- **Steps with their days in one cell** (`csv-hand-times.ts`, `csv-notes.ts`): "Gepackt 03.03. 08:34, Etikettiert 03.03. 11:03" without a year takes it from the other date in the row; "Mar 3" is March and no Tuesday.
+- **The day a case was created on** (`csv-milestones.ts`) goes before the steps of that day, also from the last column; it stood after them, so a third of such cases seemed to end with it.
+- **Seasons** (`spells.ts`, `busy-spells.ts`): "In Dec to Jan of each year 3.1 times as many cases started as before and after: 450 a month, not 146 a month. Most of the additional ones were with Type d'aide “Aide au
+  chauffage”: 309 a month, not 12." One sentence, where there were three; the last season counts though no month after it is over.
+- **Logs of three years and more** (`case-groups.ts`, `log-changes.ts`): bars by month up to 36 months (24 before), and single months that were slow or busy are looked for also where quarters or years are shown.
+- A file of a kind Minera cannot read (.yaml, .edi) says so and what to export instead; it said "CSV column not found: case_id".
+
+Compared with main on 28 older logs: only one other changed, the storm's month and its kind of claim now in one sentence. 300 logs made by dealing the months of each of the three new ones out anew: no findings.
+Tests: `usability-lmc131.test.ts` (4), `import-local-dates.test.ts` (42); full vitest 12,981 of 12,981 (four shards). No C++ change, so no native tests and no fixture replay.
+
+LM-C132 ideas: Veeva's audit trail names the document with its version ("SOP-70421 (v0.1)"), so each version is a case and "Event Description" is taken for the case instead; nagios.log ("[1740992262] SERVICE ALERT: web5;HTTP;...")
+is not read; WooCommerce's notes leave "(Charge )" in a step's name; n8n's executions open with one case each; the days off drawn on the timeline; the same value told on two steps, once would do; the ends of a target on the
+board; the week coloured by how long is waited; a target in working days that is met or missed only because of holidays; that cases with a step done again take longer is no news where the step is a missed appointment.
+
 Round LM-C130, the import/filter/statistics/export line after LM-C129: what the months that passed were like (more cases, another kind of case, another way through, days nobody worked), and files whose times or rows stand in one cell.
 Looked at as their owners would: 4,206 claims of an insurer in German (planted: a hailstorm in June 2025, the office closed from Christmas to New Year), a help desk's tickets (planted: a bad release in March 2025, one
 category escalated more every September), a laboratory's samples with nothing planted, and 26 export files of other programs (Debezium, CloudEvents, Okta, Keycloak, JXES, Jaeger, PostgreSQL's audit table and history
