@@ -24,5 +24,15 @@ export function keptXesFile(blob: Blob, name: string): File {
 
 export function forgetKeptUpload(file: Blob): void {kept.delete(file);}
 
+// Round MW: a file the app sent, and the backend keeps with the log mined from it: a filter names it instead of sending
+// it again (97 MB for half a million events). Kept apart from the names above, whose files the backend wrote itself and
+// the app opens without looking through them.
+const sent = new WeakMap<Blob, SentUpload>();
+export interface SentUpload {id: string; /** The name the backend read the file under. */ name: string}
+
+export function rememberSentUpload(file: Blob, name: string, id: string | null | undefined): void {if (id) sent.set(file, {id, name});}
+export function sentUpload(file: Blob): SentUpload | undefined {return sent.get(file);}
+export function forgetSentUpload(file: Blob): void {sent.delete(file);}
+
 /** The backend no longer has the kept file. */
 export class KeptUploadGoneError extends Error {}

@@ -1,7 +1,8 @@
 import { keptUpload } from "./kept-uploads";
+import { readiedTable, readyTableAhead } from "./readied-table";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
-import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
+import {hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
 import {fileWithoutUnknownMarks, unknownMarksText} from "./csv-unknown-marks";
 import {dayClocksText, fileWithDayClocks} from "./csv-day-clocks";
@@ -26,8 +27,7 @@ import { stoppedCasesFiltered } from "./open-cases";
 import { withoutOwnFilters, type CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
 import { csvNeedsColumnChoice, guessLifecycleColumn, resourceBeside } from "./csv-column-guess";
-import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
-import { dateOrderOf, dateOrderText, fileWithDatesRead, fileWithDatesTurned } from "./csv-date-order";
+import {dateOrderOf, dateOrderText, fileWithDatesTurned} from "./csv-date-order";
 import { withoutPreamble } from "./csv-preamble";
 import { incompleteRowsText, untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
@@ -36,7 +36,7 @@ import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type Narrowe
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { TextEncodingNotice } from "./components/TextEncodingNotice";
-import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole } from "./components/CsvColumnPicker";
+import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole, type PreparedTable } from "./components/CsvColumnPicker";
 import { joinedFileChoice, rememberJoinedFile, type JoinedFileChoice } from "./csv-activity-join";
 import { chosenColumns, columnsChosenBefore, forgetChosenColumns, forgetLogSetup, isDownload, keepLogSetup, logsLike, pickBefore, setupColumns, setupLike, type ChosenColumns } from "./log-setups";
 import { ownColumnCount } from "./lookup-join";
@@ -212,14 +212,13 @@ import { LongNote } from "./components/LongNote";
 import { fileWithChangesOnly } from "./csv-snapshots";
 import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
-import { fileOldestFirst } from "./csv-newest-first";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
 import { xesWithPauses } from "./log-pauses";
 import { findStartSource } from "./step-durations";
 import { StepsApartNotice, StepsTogetherNotice } from "./components/StepsTogetherNotice";
-import { fileWithLivedSteps, stepMoment, tellsWholeLives, wholeLifecycle, xesWithLivedSteps } from "./step-lifecycle";
-import { fileWithStepMarks, fileWithStepsTogether, keepEveryEvent, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether } from "./csv-step-marks";
+import {fileWithLivedSteps, stepMoment, wholeLifecycle, xesWithLivedSteps} from "./step-lifecycle";
+import {fileWithStepsTogether, keepEveryEvent, keepsEveryEvent, keepStepsTogether, stepsReadTogether} from "./csv-step-marks";
 import {
   alignModel,
   alignDfg,
@@ -256,6 +255,8 @@ import {
   type MineOptions,
   type OcelDiscoveryOptions,
   MAX_UPLOAD_BYTES,
+  dropMineAhead,
+  startMineAhead,
 } from "./api";
 import {
   LiveSourceHandback,
@@ -944,58 +945,12 @@ export default function App() {
           if (lifecycle) options = {...options, lifecycleColumn: lifecycle};
         }
       }
-      // Round LM-C5: times written with a zone name ("10:00:00 CET") or as Unix seconds/milliseconds are text or
-      // numbers to the CSV reader, so the log opened without durations (zone names only through the "Read the times as
-      // dates" offer); they are written as ISO times with their offsets before the first open instead (the same
-      // instants).
-      if (csvHeader !== null && options.miningInputFormat !== "table") {
-        const names = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
-        const column = options.timestampColumn ?? ["time:timestamp", "timestamp"].find(name => names.includes(name));
-        const rows = csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ","));
-        const rewrite = column ? timeColumnRewrite(rows, names.indexOf(column)) : null;
-        if (column && rewrite) {
-          file = opened = keepLeftOutColumns(file, await fileWithReadableTimes(file, usedDelimiter ?? ",", column, rewrite.convert));
-          if (!accepts()) return;
-        }
-        const byName = logColumnRoles(names, options);
-        if (column && names.includes(column)) {
-          // Round LM-C107: "03.09.2025" and "03/09/2025" where no date of the file says which number is the day.
-          const dated = await fileWithDatesRead(file, usedDelimiter ?? ",", {id: byName.caseColumn, time: column});
-          if (!accepts()) return;
-          if (dated !== file) file = opened = keepLeftOutColumns(file, dated);
-        }
-        // Round LM-C78: a step's "started" and "completed" (Beginn, Ende…) are written as the start and complete the readers know.
-        const roles = byName, {caseColumn: id, activityColumn: step, lifecycleColumn: lifecycle} = roles;
-        const words = id && step && lifecycle ? lifecycleWords(names, rows, {id, step, lifecycle}) : null;
-        if (words) {
-          file = opened = keepLeftOutColumns(file, await fileWithStepMarks(file, usedDelimiter ?? ",", lifecycle!, words));
-          if (!accepts()) return;
-        }
-        // Round LM-C80: a table with its latest rows on top is turned over, so steps at the same time keep their order.
-        const time = column && names.includes(column) ? column : roles.timestampColumn;
-        if (id && step && time) {
-          // Round LM-C88: unless a column of the table says itself which step comes first ("_SORTING", "Step no").
-          const placed = await fileInTieOrder(file, usedDelimiter ?? ",", {id, step, time}) ?? await fileOldestFirst(file, usedDelimiter ?? ",", {id, step, time});
-          if (!accepts()) return;
-          if (placed) file = opened = keepLeftOutColumns(file, placed);
-        }
-        // Round LM-C91: a step's start and end on two rows are read as one step as the log opens, with a way back to every row.
-        if (!restored && !sampling && !narrowing && id && step && time && lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)
-          && (words || startsAndEnds(names, rows, {id, step, lifecycle}) || tellsWholeLives(rows.map(row => ({id: row[names.indexOf(id)] ?? "", step: row[names.indexOf(step)] ?? "", value: row[names.indexOf(lifecycle)] ?? ""}))))) {
-          // Round LM-C92: or by its whole life ("schedule", "suspend", "withdraw"), which may show only far down.
-          const together = await fileWithStepsTogether(file, usedDelimiter ?? ",", {id, step, time, lifecycle}, picked, true) ?? await fileWithLivedSteps(file, usedDelimiter ?? ",", {id, step, time, lifecycle}, picked);
-          if (!accepts()) return;
-          if (together) {
-            // What the log was opened from is told by the file as picked; the log itself is the one read together.
-            const choice = joinedFileChoice(picked), without = (from: MineOptions | undefined) => ({...Object.fromEntries(Object.entries(from ?? {}).filter(([key]) => key !== "lifecycleColumn")), caseColumn: id, activityColumn: step, timestampColumn: time, ...(roles.resourceColumn ? {resourceColumn: roles.resourceColumn} : {})}) as MineOptions;
-            asPicked = picked;
-            keepStepsTogether(together, {...stepsReadTogether(together)!, ...(miningOptions?.caseColumn ? {roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))} : {})});
-            picked = file = opened = keepLeftOutColumns(file, together);
-            if (choice) rememberJoinedFile(picked, choice);
-            options = without(options);
-            miningOptions = without(miningOptions);
-          }
-        }
+      if (csvHeader !== null && sample !== null) {
+        const table = await readiedTable({file, picked, options, miningOptions, header: csvHeader, sample, delimiter: usedDelimiter ?? ",", joinSteps: !restored && !sampling && !narrowing}, accepts);
+        if (!table || !accepts()) return;
+        ({file, options, miningOptions} = table);
+        opened = file;
+        if (table.asPicked) {asPicked = table.asPicked; picked = table.picked;}
       }
       if ((isObjectCentricFile(file) || isJsonExport(file.name)) && options.miningInputFormat !== "table") {
         const classified: MiningJsonClassification = isObjectCentricFile(file) ? {kind: "ocel"} : classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));
@@ -2068,7 +2023,26 @@ export default function App() {
       ))}<button type="button" className="btn-ghost" onClick={() => setLogChoice(null)}>Cancel</button></div>
     </div>
   ) : null;
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined); if (chosen.tab) reopenTab.current = chosen.tab;}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
+  // Round MW: a big table is read and mined while its columns are being checked, as "Open" would (see loadFile): the
+  // backend keeps the log aside, and the open that asks for the same one finds it done or under way.
+  const aheadSerial = useRef(0);
+  const readAhead = async (choice: NonNullable<typeof columnChoice>, prepare: () => Promise<PreparedTable>) => {
+    const serial = ++aheadSerial.current, live = () => aheadSerial.current === serial;
+    try {
+      const {file, options: columns} = await prepare(), sample = await file.slice(0, 1 << 16).text(), header = csvHeaderLine(sample);
+      if (header === null || !live()) return;
+      const miningOptions = {...choice.miningOptions, ...columns};
+      const options: MineOptions = {...choice.xesOptions, delimiter: delimiterForHeader(file.name, header, csvDataRows(sample, file.size > 1 << 16)), xesActivityAttribute: choice.xesActivityAttribute, ...miningOptions};
+      const table = await readyTableAhead({file, picked: file === choice.file ? choice.picked : file, options, miningOptions, header, sample, delimiter: options.delimiter ?? ",", joinSteps: true}, live);
+      if (table && live()) await startMineAhead(table.file, table.options);
+    } catch {/* the open meets it itself, and says so */}
+  };
+  useEffect(() => {
+    if (columnChoice && !mining) return;
+    aheadSerial.current += 1;
+    if (!mining) void dropMineAhead();
+  }, [columnChoice, mining]);
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker onAhead={prepare => void readAhead(columnChoice, prepare)} key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined); if (chosen.tab) reopenTab.current = chosen.tab;}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   // Round LM-C94: with `split`, only the pause that starts a new case is another one, and the log opens without asking.

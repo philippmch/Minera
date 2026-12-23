@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "json_record_list.hpp"
+#include "parallel_parts.hpp"
 #include "minera/version.hpp"
 #include "minera/csv_untimed_rows.hpp"
 
@@ -479,23 +480,26 @@ void validate_log_skeleton_conformance(
     throw std::invalid_argument(
         "log skeleton conformance must contain one result per trace");
   }
-  for (const auto& result : conformance) {
-    for (const auto& deviation : result.deviations) {
-      if (deviation.constraint == "activ_freq") {
-        if (!graph.activity_id(deviation.activity)) {
+  detail::in_parallel_parts(conformance.size(), 8192, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t at = begin; at < end; ++at) {
+      const auto& result = conformance[at];
+      for (const auto& deviation : result.deviations) {
+        if (deviation.constraint == "activ_freq") {
+          if (!graph.activity_id(deviation.activity)) {
+            throw std::invalid_argument(
+                "log skeleton activity is not registered: " +
+                deviation.activity);
+          }
+        } else if (is_log_skeleton_pair_constraint(deviation.constraint)) {
+          validate_log_skeleton_pair(deviation.relation, graph);
+        } else {
           throw std::invalid_argument(
-              "log skeleton activity is not registered: " +
-              deviation.activity);
+              "unknown log skeleton deviation constraint: " +
+              deviation.constraint);
         }
-      } else if (is_log_skeleton_pair_constraint(deviation.constraint)) {
-        validate_log_skeleton_pair(deviation.relation, graph);
-      } else {
-        throw std::invalid_argument(
-            "unknown log skeleton deviation constraint: " +
-            deviation.constraint);
       }
     }
-  }
+  });
 }
 
 constexpr std::string_view kDeclareFamilies[] = {
@@ -551,31 +555,35 @@ void validate_declare_conformance(
     throw std::invalid_argument(
         "Declare conformance must contain one result per trace");
   }
-  for (const auto& result : conformance) {
-    if (!std::isfinite(result.dev_fitness)) {
-      throw std::invalid_argument("Declare conformance fitness must be finite");
-    }
-    for (const auto& deviation : result.deviations) {
-      if (!declare_family_known(deviation.template_name)) {
-        throw std::invalid_argument("unknown Declare deviation template: " +
-                                    deviation.template_name);
+  // Round MW: a part of the cases per thread (0.25 s of an open of 80,000).
+  detail::in_parallel_parts(conformance.size(), 8192, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t at = begin; at < end; ++at) {
+      const auto& result = conformance[at];
+      if (!std::isfinite(result.dev_fitness)) {
+        throw std::invalid_argument("Declare conformance fitness must be finite");
       }
-      const bool unary = declare_family_is_unary(deviation.template_name);
-      if (!graph.activity_id(deviation.first)) {
-        throw std::invalid_argument(
-            "Declare deviation activity is not registered");
-      }
-      if (unary) {
-        if (deviation.binary) {
-          throw std::invalid_argument(
-              "Declare unary deviation has binary fields");
+      for (const auto& deviation : result.deviations) {
+        if (!declare_family_known(deviation.template_name)) {
+          throw std::invalid_argument("unknown Declare deviation template: " +
+                                      deviation.template_name);
         }
-      } else if (!deviation.binary || !graph.activity_id(deviation.second)) {
-        throw std::invalid_argument(
-            "Declare binary deviation has invalid activity fields");
+        const bool unary = declare_family_is_unary(deviation.template_name);
+        if (!graph.activity_id(deviation.first)) {
+          throw std::invalid_argument(
+              "Declare deviation activity is not registered");
+        }
+        if (unary) {
+          if (deviation.binary) {
+            throw std::invalid_argument(
+                "Declare unary deviation has binary fields");
+          }
+        } else if (!deviation.binary || !graph.activity_id(deviation.second)) {
+          throw std::invalid_argument(
+              "Declare binary deviation has invalid activity fields");
+        }
       }
     }
-  }
+  });
 }
 
 void write_declare_model(std::ostream& out, const DeclareModel& model,
@@ -2509,13 +2517,27 @@ void write_attribute_stats(std::ostream& out,
 // field: per key, how many events carry it and its values by frequency.
 void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
   std::map<std::string, AttributeKeyStats> keys;  // ordered, stable export
+  // Round MW: events mostly list the same keys in the same places, often with
+  // the value of the event before: each place remembers both.
+  struct Place {
+    std::pair<const std::string, AttributeKeyStats>* key = nullptr;
+    std::pair<const std::string, std::uint64_t>* value = nullptr;
+  };
+  std::vector<Place> places;
   for (const auto& trace : log.traces) {
     for (const auto& event : trace.events) {
+      std::size_t at = 0;
       for (const auto& attribute : event.attributes) {
+        if (at == places.size()) places.emplace_back();
+        auto& place = places[at++];
         if (attribute.is_null) continue;
-        auto& stats = keys[attribute.key];
+        if (!place.key || attribute.key != place.key->first)
+          place = {&*keys.try_emplace(attribute.key).first, nullptr};
+        auto& stats = place.key->second;
         ++stats.carriers;
-        ++stats.value_counts[attribute.value];
+        if (!place.value || attribute.value != place.value->first)
+          place.value = &*stats.value_counts.try_emplace(attribute.value, 0).first;
+        ++place.value->second;
       }
     }
   }
@@ -3470,15 +3492,13 @@ void write_resources(std::ostream& out, const ResourceNetwork& resources) {
     out << ", \"event_count\": " << resources.event_counts[i] << '}'
         << (i + 1 < resources.resources.size() ? ", " : "");
   }
-  out << "], \"handovers\": [";
-  const auto& handovers = resources.handovers;
-  for (std::size_t i = 0; i < handovers.size(); ++i) {
-    out << "{\"source\": " << handovers[i].source
-        << ", \"target\": " << handovers[i].target
-        << ", \"count\": " << handovers[i].count << '}'
-        << (i + 1 < handovers.size() ? ", " : "");
-  }
-  out << "]}";
+  out << "], \"handovers\": ";
+  // Round MW: 620 people hand over to one another in 263,000 pairs, 10 MB of
+  // a 17 MB answer by rows.
+  detail::JsonRecordList list(out, lists_by_columns(), resources.handovers.size(), {"source", "target", "count"});
+  for (const auto& handover : resources.handovers) list.row(handover.source, handover.target, handover.count);
+  list.finish();
+  out << '}';
 }
 
 struct ResolvedTemporalProfileEntry {
@@ -4946,7 +4966,8 @@ void write_trace_summary_clock(std::ostream& out, const EventLog& log) {
 // What a client needs from the traces without loading them: their count,
 // the longest case, how many cases have a timestamped event (the dotted
 // chart rows) and the distinct lifecycle transitions in first-seen order.
-void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
+// `untimed` is the asking thread's active_csv_untimed_rows_scope().
+void write_analysis_trace_summary(std::ostream& out, const EventLog& log, const CsvUntimedRowsScope* untimed) {
   std::size_t max_length = 0, timestamped = 0, events = 0;
   std::vector<std::string> lifecycles;
   std::unordered_set<std::string> seen;
@@ -4995,8 +5016,7 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
   write_trace_summary_clock(out, log);
   // Round LM-C5: the rows the CSV import left out for their time, when the
   // app's open asked to hear of them (csv_untimed_rows.hpp).
-  if (const auto* untimed = active_csv_untimed_rows_scope();
-      untimed && (untimed->rows().missing || untimed->rows().unreadable)) {
+  if (untimed && (untimed->rows().missing || untimed->rows().unreadable)) {
     const auto& rows = untimed->rows();
     out << ", \"untimed_rows\": {\"missing\": " << rows.missing << ", \"unreadable\": " << rows.unreadable;
     if (rows.unreadable) {
@@ -5016,10 +5036,9 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
     out << '}';
   }
   // Round LM-C84: and those that name no case or no activity.
-  if (const auto* gaps = active_csv_untimed_rows_scope();
-      gaps && (gaps->rows().without_case || gaps->rows().without_activity))
-    out << ", \"incomplete_rows\": {\"without_case\": " << gaps->rows().without_case
-        << ", \"without_activity\": " << gaps->rows().without_activity << '}';
+  if (untimed && (untimed->rows().without_case || untimed->rows().without_activity))
+    out << ", \"incomplete_rows\": {\"without_case\": " << untimed->rows().without_case
+        << ", \"without_activity\": " << untimed->rows().without_activity << '}';
   // The server run these traces live in: GET /api/traces refuses another.
   if (!g_analysis_trace_run_id.empty()) {
     out << ", \"run_id\": ";
@@ -5440,7 +5459,24 @@ void write_analysis_json(std::ostream& out,
                                      log_skeleton_conformance->size() == log.traces.size();
   const bool declare_by_reference = by_reference && declare_conformance != nullptr &&
                                     declare_conformance->size() == log.traces.size();
-  std::optional<AnswerSection> declare_section, conformance_section;
+  std::optional<AnswerSection> declare_section, conformance_section, summary_section, attributes_section,
+      resources_section;
+  // Round MW: so are what is counted over every event and the handovers.
+  if (t_omit_analysis_traces)
+    summary_section.emplace(out, beside, [&log, untimed = active_csv_untimed_rows_scope()](std::ostream& text) {
+      text << "  \"trace_summary\": ";
+      write_analysis_trace_summary(text, log, untimed);
+      text << ",\n";
+    });
+  attributes_section.emplace(out, beside, [&log](std::ostream& text) {
+    write_event_attribute_stats(text, log);
+    write_case_attribute_stats(text, log);
+  });
+  if (resources != nullptr)
+    resources_section.emplace(out, beside, [resources](std::ostream& text) {
+      text << ",\n  \"resources\": ";
+      write_resources(text, *resources);
+    });
   if (declare_conformance != nullptr)
     declare_section.emplace(out, beside, [&](std::ostream& text) {
       // Compactly, each case names the rules it breaks by their position in
@@ -5513,9 +5549,7 @@ void write_analysis_json(std::ostream& out,
   } else {
     // The traces are served on demand (GET /api/traces); the summary keeps
     // what a client needs to decide which log views to offer.
-    out << "  \"trace_summary\": ";
-    write_analysis_trace_summary(out, log);
-    out << ",\n";
+    summary_section->splice(out);
   }
 
   out << "  \"activities\": ";
@@ -5572,8 +5606,7 @@ void write_analysis_json(std::ostream& out,
     write_transition_system(out, *transition_system, resolved_transition_system, graph);
   }
 
-  write_event_attribute_stats(out, log);
-  write_case_attribute_stats(out, log);
+  attributes_section->splice(out);
 
   if (tree != nullptr) {
     out << ",\n  \"process_tree\": ";
@@ -5657,10 +5690,7 @@ void write_analysis_json(std::ostream& out,
     out << ",\n  \"performance\": ";
     write_performance(out, *performance);
   }
-  if (resources != nullptr) {
-    out << ",\n  \"resources\": ";
-    write_resources(out, *resources);
-  }
+  if (resources_section) resources_section->splice(out);
   if (eventually_follows != nullptr) {
     out << ",\n  \"eventually_follows\": ";
     detail::JsonRecordList list(out, lists_by_columns(), eventually_follows->size(),

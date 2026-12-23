@@ -17502,6 +17502,73 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round MW, the sixty-ninth usability round: a big table is read while its columns
+are still being checked, a filter no longer sends the file again, and the server
+opens and filters half a million events sooner (big logs/speed/memory line,
+beside LM-C113 to LM-C115). MV's CI run 51278529761: green on Linux and Windows,
+macOS cancelled without a runner.
+
+A made-up purchasing log of 523,856 events and 14 columns (CSV), four cores:
+
+| | before | now |
+|---|---|---|
+| "Open" after 9 s with the columns, until the log shows | 5.2 s | 0.1-1 s |
+| server: open | 7.4 s | 7.0 s |
+| server: a filter (top 100 variants) | 4.5 s | 2.9 s |
+| the answer: open, filter | 16.7, 11.5 MB | 7.8, 4.0 MB |
+| sent for a filter | the whole file | its fields |
+
+("Open" pressed at once takes as long as before.)
+
+Reading ahead (`mine_ahead`, `mined_ahead`; fields only the app sends):
+- The column picker of a table from 4 MB on starts the mine once its choices
+  have stood for 0.6 s. `/api/mine` with `mine_ahead=true` keeps session and
+  answer aside; the open log stays as it is. `mined_ahead=<request id>` makes it
+  the open log, waiting while it is still being mined; 410 when there is none,
+  and the app sends the file. Another mine, a cancel or ten minutes let it go;
+  a mine of someone else finds it canceled rather than busy.
+- The page takes it only for the same bytes with the same fields (`mineKey` in
+  `api.ts`). `readied-table.ts` holds what `loadFile` did to a table before its
+  mine (times, date order, step marks, ties, steps together), so both ways send
+  the same file. Changed columns or a closed picker drop it.
+
+A filter names the file (`keep_upload=true`, then `kept_upload=<id>`, round MN's
+way for files the backend wrote): `kept-uploads.ts` remembers the id per file,
+and a 410 sends it again. The reader's source keeps the bytes anyway, so this
+costs no memory. The size estimate of an upload is kept with its session.
+
+The server:
+- The Inductive miner's replay and nets read the prepared log where it stands
+  for the prepared copy (`detail::inductive_event_log_activity_source`).
+- Alpha and heuristics nets, resources and eventually-follows have threads of
+  their own; Declare and log-skeleton checks, variant keys and the comparison of
+  kept events with the source go in parallel parts.
+- `referenced` keys of a filter no longer copy and hash the whole upload.
+- `resources.handovers` is written by columns when the app asks for compact
+  lists (`case_results_by_reference=true`).
+
+Same answers, old server against new, with nine other requests after every mine:
+receipt (CSV and XES), running example, reviewing, road traffic (100 cases) and
+intervals, whole, by variant filters, with the lifecycle in the activity and with
+the cases in the answer; and the plain open of helpdesk, BPIC 2012, reviewing and
+10,000 road traffic fines as XES and of 20,000 purchase orders as CSV. Compact
+answers differ in `resources.handovers` only, the same rows by columns.
+
+Checks: `minera_review_mw_tests`, `minera_server_review_mw_tests`,
+`usability-mw.test.ts` (12). Full build, ctest 885 of 885
+(`minera_server_mine_progress_tests` measures seconds: it failed once beside
+other tests, as the old server does under that load, and passes alone), vitest
+12,636 of 12,636 before LM-C115 came in and 67 files after it, replay 2,673
+unchanged. Harness: `round-mw.tgz`.
+
+Next round (MX): what is left of the server's time is spread out: reading 0.75 s,
+performance 0.7 s, temporal profile 0.65 s, Declare 0.4 s. XES files and tables
+that open without the picker are not read ahead. `/api/traces` takes 1.2-1.5 s
+right after an open (the views with cases wait for it). MV's leads stand:
+Resources of a full sheet waits 3.5 s for `/api/organizational-sna`, big .ods and
+.xls are read in one go, the CSV of flows between activities of order5 holds the
+page for 3.7 s. So do MS's.
+
 Round MV, the sixty-eighth usability round: big Excel, JSON, Parquet and SQLite
 files open without holding the page, a full Excel sheet opens at all, and the
 Report of a big log takes half the time (big logs/speed/memory line, beside

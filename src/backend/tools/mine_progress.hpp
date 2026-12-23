@@ -76,6 +76,12 @@ void mine_progress_stage(std::string_view name) {
   g_mine_progress.stage_started = std::chrono::steady_clock::now();
 }
 
+// The running mine `from` is asked for as `to` from here on (a log mined ahead).
+void take_mine_progress(const std::string& from, const std::string& to) {
+  std::lock_guard<std::mutex> lock(g_mine_progress_mutex);
+  if (g_mine_progress.running && g_mine_progress.request_id == from) g_mine_progress.request_id = to;
+}
+
 // The running mine's stage count: 0 when it is not known up front.
 void mine_progress_total(std::size_t stages_total) {
   std::lock_guard<std::mutex> lock(g_mine_progress_mutex);
@@ -85,7 +91,7 @@ void mine_progress_total(std::size_t stages_total) {
 std::function<bool()> mining_cancel_hook(const std::shared_ptr<ActiveMiningTicket>& ticket,
                                          std::function<bool()> disconnected) {
   return [ticket, disconnected = std::move(disconnected)] {
-    return ticket->canceled.load() || ticket->generation != g_active_mining_generation.load() ||
+    return ticket->canceled.load() || mining_ticket_replaced(*ticket) ||
            (disconnected && disconnected());
   };
 }
@@ -93,7 +99,7 @@ std::function<bool()> mining_cancel_hook(const std::shared_ptr<ActiveMiningTicke
 // Whether a mine that stopped with an exception stopped because it was
 // canceled or replaced (rather than for a client disconnect or an error).
 bool mining_ticket_canceled(const std::shared_ptr<ActiveMiningTicket>& ticket) {
-  return ticket && (ticket->canceled.load() || ticket->generation != g_active_mining_generation.load());
+  return ticket && (ticket->canceled.load() || mining_ticket_replaced(*ticket));
 }
 
 // GET /api/mine-progress[?request_id=UUID]
@@ -129,7 +135,7 @@ void handle_mine_progress(const httplib::Request& request, httplib::Response& re
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
     if (const auto running = g_running_mine_ticket.lock())
-      canceling = running->canceled.load() || running->generation != g_active_mining_generation.load();
+      canceling = running->canceled.load() || mining_ticket_replaced(*running);
   }
   const auto now = std::chrono::steady_clock::now();
   const auto seconds = [&](std::chrono::steady_clock::time_point since) {

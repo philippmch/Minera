@@ -4,6 +4,7 @@
 #include "minera/dataframe_columns.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -551,21 +552,33 @@ std::optional<std::vector<ProjectedOccurrence>> unchanged_occurrences(
       if (const auto row = source.representatives[trace][event]; row && *row < rows_count)
         origin[*row] = {static_cast<std::uint32_t>(trace), static_cast<std::uint32_t>(event)};
   }
-  std::vector<ProjectedOccurrence> occurrences;
-  occurrences.reserve(log.event_count());
-  for (std::size_t trace = 0; trace < log.traces.size(); ++trace) {
-    const auto& filtered = log.traces[trace];
-    if (representatives[trace].size() != filtered.events.size() || !case_id_present(filtered)) return std::nullopt;
-    for (std::size_t event = 0; event < filtered.events.size(); ++event) {
-      const auto row = representatives[trace][event];
-      if (!row || *row >= rows_count || origin[*row].first == kNone) return std::nullopt;
-      const auto& source_trace = original.traces[origin[*row].first];
-      if (!case_id_present(source_trace) || !same_case(filtered, source_trace) ||
-          !same_event(filtered.events[event], source_trace.events[origin[*row].second]))
-        return std::nullopt;
-      occurrences.push_back({*row, {}});
+  std::vector<std::size_t> first(log.traces.size() + 1, 0);
+  for (std::size_t trace = 0; trace < log.traces.size(); ++trace)
+    first[trace + 1] = first[trace] + log.traces[trace].events.size();
+  // Round MW: the kept events are compared a part of the cases per thread
+  // (0.35 s of every filter of half a million events on one).
+  std::vector<ProjectedOccurrence> occurrences(first.back());
+  std::atomic<bool> unchanged{true};
+  in_parallel_parts(log.traces.size(), [&](std::size_t begin, std::size_t end) {
+    const auto differs = [&] { unchanged.store(false, std::memory_order_relaxed); };
+    for (std::size_t trace = begin; trace < end && unchanged.load(std::memory_order_relaxed); ++trace) {
+      const auto& filtered = log.traces[trace];
+      if (representatives[trace].size() != filtered.events.size() || !case_id_present(filtered)) return differs();
+      const Trace* compared_case = nullptr;
+      for (std::size_t event = 0; event < filtered.events.size(); ++event) {
+        const auto row = representatives[trace][event];
+        if (!row || *row >= rows_count || origin[*row].first == kNone) return differs();
+        const auto& source_trace = original.traces[origin[*row].first];
+        if (&source_trace != compared_case) {
+          if (!case_id_present(source_trace) || !same_case(filtered, source_trace)) return differs();
+          compared_case = &source_trace;
+        }
+        if (!same_event(filtered.events[event], source_trace.events[origin[*row].second])) return differs();
+        occurrences[first[trace] + event].source_row = *row;
+      }
     }
-  }
+  }, std::max<std::size_t>(1, 16384 * std::max<std::size_t>(1, log.traces.size()) / std::max<std::size_t>(1, first.back())));
+  if (!unchanged.load()) return std::nullopt;
   return occurrences;
 }
 
@@ -583,13 +596,14 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
                                     ? "active source: original table is unavailable"
                                     : source.table_error);
   bool transformed = false;
-  std::set<std::size_t> seen;
+  std::vector<char> seen(source.table->rows.size(), 0);
+  const auto seen_before = [&seen](std::size_t row) { return std::exchange(seen[row], char{1}) != 0; };
   auto fast = unchanged_occurrences(source, log, representatives);
   std::vector<ProjectedOccurrence> occurrences;
   if (fast) {
     occurrences = std::move(*fast);
     for (const auto& occurrence : occurrences)
-      if (!seen.insert(occurrence.source_row).second) {transformed = true; break;}
+      if (seen_before(occurrence.source_row)) {transformed = true; break;}
   } else {
   const auto flat = canonical_stream(log, source.options);
   const auto& source_rows = native_rows(source);
@@ -602,7 +616,7 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
         throw std::invalid_argument(
             "active source: filtered event has no source-row representative; checked flat projection is unavailable");
       auto mutations = record_changes(*source_rows[*row], flat.events.at(encounter));
-      transformed = transformed || !mutations.empty() || !seen.insert(*row).second;
+      transformed = transformed || !mutations.empty() || seen_before(*row);
       occurrences.push_back({*row, std::move(mutations)});
       ++encounter;
     }

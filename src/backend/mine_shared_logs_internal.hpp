@@ -6,6 +6,9 @@
 // the log on its canonical keys, so the opening mine shares the log instead
 // of copying it (and the Inductive miner prepares once, not twice).
 
+#include <optional>
+#include <string>
+
 #include "minera/alpha_miner.hpp"
 #include "minera/event_log.hpp"
 #include "minera/inductive_miner.hpp"
@@ -26,6 +29,15 @@ namespace minera::detail {
 // else, including a log the preparation raises on: the caller then
 // prepares, and compares, as before.
 [[nodiscard]] bool inductive_event_log_is_prepared(const EventLog& log, const InductiveMinerOptions& options);
+
+// The key the log's activities were read from, when a reader of that key on
+// the log meets what a reader of options.activity_key meets on the prepared
+// copy, so the log can stand for the copy (round MW: a CSV whose activity
+// column has another name than concept:name, as nearly every spreadsheet's,
+// was copied whole for the name alone on every open and filter). Null where
+// the copy differs in more than that name.
+[[nodiscard]] std::optional<std::string> inductive_event_log_activity_source(const EventLog& log,
+                                                                             const InductiveMinerOptions& options);
 
 // discover_process_tree(event_log, options) when `prepared` is
 // prepare_inductive_event_log(event_log, options) (or the log itself where

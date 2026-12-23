@@ -482,14 +482,34 @@ struct MineLimitError : std::runtime_error {
 // The whole upload is imported and kept as the source (a sampling or filter
 // control trims only the mined view), so the estimate is for every event.
 // Returns the estimate (known false when the input is not pre-scanned).
-MineSizeEstimate check_mine_size_limit(const httplib::Request& request, const std::string& bytes,
-                                       const std::string& dataset, const minera::MineParams& params) {
-  if (active_source_field(request, "mining_input_format") == "table") return {};  // JSON tables are not pre-scanned
-  const bool xes = looks_like_xes(dataset, bytes);
+// What an upload's estimate depends on besides its bytes.
+std::string mine_size_key(const std::string& dataset, const minera::MineParams& params) {
+  std::string key;
+  const auto add = [&](std::string_view part) {
+    key += std::to_string(part.size());
+    key += ':';
+    key += part;
+  };
   const auto& x = params.xes;
   const auto& c = params.csv;
-  const auto estimate =
-      xes ? scan_xes_mine_size(bytes, x.max_decompressed_bytes, x.max_traces,
+  add(dataset);
+  add(std::to_string(x.max_decompressed_bytes)); add(std::to_string(x.max_traces));
+  for (const auto* name : {&x.activity_attribute, &x.timestamp_attribute, &x.resource_attribute, &x.lifecycle_attribute,
+                           &c.case_id_column, &c.activity_column, &c.timestamp_column, &c.resource_column}) add(*name);
+  key += c.delimiter;
+  return key;
+}
+
+// `known` is the estimate of an earlier mine of the same bytes under the same
+// mine_size_key, checked again (the room may have changed) instead of counted.
+MineSizeEstimate check_mine_size_limit(const httplib::Request& request, const std::string& bytes,
+                                       const std::string& dataset, const minera::MineParams& params,
+                                       const MineSizeEstimate* known = nullptr) {
+  if (active_source_field(request, "mining_input_format") == "table") return {};  // JSON tables are not pre-scanned
+  const auto& x = params.xes;
+  const auto& c = params.csv;
+  const auto estimate = known ? *known
+      : looks_like_xes(dataset, bytes) ? scan_xes_mine_size(bytes, x.max_decompressed_bytes, x.max_traces,
                                {x.activity_attribute, x.timestamp_attribute, x.resource_attribute, x.lifecycle_attribute})
           : scan_csv_mine_size(bytes, c.delimiter,
                                {c.case_id_column, c.activity_column, c.timestamp_column, c.resource_column});
@@ -551,8 +571,11 @@ void answer_mine_busy(httplib::Response& response) {
   bool canceling = false;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    if (const auto running = g_running_mine_ticket.lock())
-      canceling = running->canceled.load() || running->generation != g_active_mining_generation.load();
+    if (const auto running = g_running_mine_ticket.lock()) {
+      // A log mined ahead that nobody asked for yet makes way.
+      if (running->ahead && !running->claimed) running->canceled = true;
+      canceling = running->canceled.load() || mining_ticket_replaced(*running);
+    }
   }
   const int retry = canceling ? 1 : 5;
   response.status = 503;

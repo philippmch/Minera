@@ -545,7 +545,11 @@ minera::ActiveEventSource prepare_active_event_source(
     if (params.ltl) {referenced.push_back(params.ltl->attribute_key); referenced.push_back(params.ltl->resource_key);}
     // Conservatively reserve every submitted selector string, including keys
     // used by composed segment/path/LTL filters, outside the provenance field.
-    for (const auto& [key, value] : request.files) {referenced.push_back(key); referenced.push_back(value.content);}
+    // (not the upload itself: every filter copied and hashed the whole file).
+    for (const auto& [key, value] : request.files) {
+      referenced.push_back(key);
+      if (key != "log") referenced.push_back(value.content);
+    }
     for (const auto& [key, value] : request.params) {referenced.push_back(key); referenced.push_back(value);}
     // Round MH: the variant filters decided on the cases before they are
     // copied (the pipeline then runs without them on the cases kept).
@@ -998,6 +1002,12 @@ struct ActiveMiningTicket {
   // When the identity entered g_active_mining_requests (a sequence number,
   // under g_session_mutex): a full table forgets its oldest finished entry.
   std::uint64_t recorded = 0;
+  // Round MW: a log mined while the app still asks for its columns
+  // (mine_ahead=true): its session is kept aside, so the open log stays as it
+  // is, until a request takes it (mined_ahead) or a cancel, another mine or
+  // kMinedAheadWindow lets it go. No newer request replaces it by itself.
+  bool ahead = false;
+  bool claimed = false;  // a request waits for it (under g_session_mutex)
 };
 // The mine holding the /api/mine slot (see mine_limits.hpp), for its 503.
 std::weak_ptr<ActiveMiningTicket> g_running_mine_ticket;  // under g_session_mutex
@@ -1008,6 +1018,16 @@ std::map<std::string, std::shared_ptr<ActiveMiningTicket>> g_active_mining_reque
 // The one ticket that may still hold a rollback session (each new mining
 // request drops every older rollback).
 std::shared_ptr<ActiveMiningTicket> g_rollback_mining_ticket;
+// The log mined ahead, kept aside with its answer (under g_session_mutex).
+struct MinedAhead {
+  std::shared_ptr<ActiveMiningTicket> ticket;
+  std::shared_ptr<MinedSession> session;
+  std::string body, content_type;
+  bool ready = false;  // the answer is here too
+};
+MinedAhead g_mined_ahead;
+// How long it is kept for a page that never comes back for it.
+constexpr std::chrono::minutes kMinedAheadWindow{10};
 // The last ActiveMiningTicket::recorded handed out (under g_session_mutex).
 std::uint64_t g_mining_ticket_records = 0;
 // The most identities g_active_mining_requests holds.
@@ -1034,7 +1054,20 @@ bool evict_mining_ticket_locked(const std::shared_ptr<ActiveMiningTicket>& keep)
   return true;
 }
 
-std::shared_ptr<ActiveMiningTicket> begin_active_mining(const httplib::Request& request) {
+// Whether a newer source request took this one's place.
+bool mining_ticket_replaced(const ActiveMiningTicket& ticket) {
+  return !ticket.ahead && ticket.generation != g_active_mining_generation.load();
+}
+
+enum class MiningStart {
+  kMine,       // mines and becomes the open log
+  kAhead,      // mines a log to keep aside
+  kTakeAhead,  // becomes the open log from the one kept aside
+};
+
+std::shared_ptr<ActiveMiningTicket> begin_active_mining(const httplib::Request& request,
+                                                        MiningStart start = MiningStart::kMine) {
+  MinedAhead dropped;  // destroyed after the lock is released
   auto ticket = std::make_shared<ActiveMiningTicket>();
   ticket->id = active_source_field(request, "mining_request_id");
   if (!ticket->id.empty()) {
@@ -1050,9 +1083,22 @@ std::shared_ptr<ActiveMiningTicket> begin_active_mining(const httplib::Request& 
   if (existing != g_active_mining_requests.end() && existing->second->generation != 0)
     throw std::invalid_argument("mining request identity was already used");
   if (existing != g_active_mining_requests.end()) ticket->canceled = existing->second->canceled.load();
-  ticket->generation = ++g_active_mining_generation;
-  g_running_mine_ticket = ticket;
+  if (start != MiningStart::kTakeAhead) {
+    g_running_mine_ticket = ticket;
+    dropped = std::exchange(g_mined_ahead, {});
+  }
   ticket->previous = g_session; ticket->previous_clustering = g_clustering_analysis;
+  if (start == MiningStart::kAhead) {
+    if (ticket->id.empty()) throw std::invalid_argument("mine_ahead requires a mining_request_id");
+    ticket->ahead = true;
+    ticket->generation = std::numeric_limits<std::uint64_t>::max();
+    ticket->recorded = ++g_mining_ticket_records;
+    g_active_mining_requests[ticket->id] = ticket;
+    while (g_active_mining_requests.size() > kMaxMiningRequestIdentities &&
+           evict_mining_ticket_locked(ticket)) {}
+    return ticket;
+  }
+  ticket->generation = ++g_active_mining_generation;
   for (auto& [id, previous] : g_active_mining_requests) {
     (void)id;
     previous->previous.reset(); previous->previous_clustering.reset(); previous->published.reset();
@@ -1084,26 +1130,43 @@ void abort_if_mining_canceled(const std::shared_ptr<ActiveMiningTicket>& ticket)
     return text && end != text && *end == '\0' && value > 0 && value <= 60000 ? value : 0L;
   }();
   if (pause > 0) std::this_thread::sleep_for(std::chrono::milliseconds(pause));
-  if (ticket->canceled.load() || ticket->generation != g_active_mining_generation.load())
+  if (ticket->canceled.load() || mining_ticket_replaced(*ticket))
     throw std::invalid_argument("mining request was canceled or replaced by a newer source request");
 }
 
 void publish_active_mining(const std::shared_ptr<ActiveMiningTicket>& ticket,
     const std::shared_ptr<MinedSession>& session) {
   std::lock_guard<std::mutex> lock(g_session_mutex);
-  if (ticket->canceled || ticket->generation != g_active_mining_generation)
+  if (ticket->canceled || mining_ticket_replaced(*ticket))
     throw std::invalid_argument("mining request was canceled or replaced by a newer source request");
   session->mining_request_id = ticket->id;
   session->active_source_native_dispatch = ticket->native_source_dispatch;
+  t_published_mining_ticket = ticket;
+  if (ticket->ahead) {
+    // Its answer joins it in deliver_published_mining.
+    ticket->previous.reset(); ticket->previous_clustering.reset();
+    g_mined_ahead = {ticket, session, {}, {}, false};
+    return;
+  }
   g_session = session; g_clustering_analysis.reset(); ticket->published = session;
   g_kept_upload = {};
   g_rollback_mining_ticket = ticket;
-  t_published_mining_ticket = ticket;
 }
 
 void release_mining_rollback(const std::shared_ptr<ActiveMiningTicket>& ticket) {
   std::shared_ptr<const MinedSession> previous, published;
   std::shared_ptr<const ClusteringAnalysis> previous_clustering;
+  if (ticket->ahead) {
+    MinedAhead dropped;
+    {
+      std::lock_guard<std::mutex> lock(g_session_mutex);
+      if (ticket->claimed || g_mined_ahead.ticket != ticket) return;
+      dropped = std::exchange(g_mined_ahead, {});
+    }
+    dropped = {};
+    minera_release_free_memory();
+    return;
+  }
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
     if (ticket->canceled || ticket->released) return;
@@ -1207,12 +1270,13 @@ MiningRollbackReaper& mining_rollback_reaper() {
 // released at once, giving up the cancel window rather than leaking it.
 void schedule_mining_rollback_release(const std::shared_ptr<ActiveMiningTicket>& ticket) noexcept {
   try {
+    const auto window = ticket->ahead ? std::chrono::milliseconds(kMinedAheadWindow) : mining_rollback_window();
     // A request without an identity can never be canceled.
-    if (ticket->id.empty() || mining_rollback_window().count() == 0) {release_mining_rollback(ticket); return;}
+    if (ticket->id.empty() || window.count() == 0) {release_mining_rollback(ticket); return;}
     auto& reaper = mining_rollback_reaper();
     {
       std::lock_guard<std::mutex> lock(reaper.mutex);
-      reaper.due.emplace_back(std::chrono::steady_clock::now() + mining_rollback_window(), ticket);
+      reaper.due.emplace_back(std::chrono::steady_clock::now() + window, ticket);
     }
     reaper.wake.notify_one();
   } catch (...) {
@@ -1298,6 +1362,25 @@ void deliver_published_mining(const httplib::Request& request, httplib::Response
   auto ticket = std::move(t_published_mining_ticket);
   t_published_mining_ticket.reset();
   if (!ticket) return;
+  if (ticket->ahead) {
+    MinedAhead failed;
+    {
+      std::lock_guard<std::mutex> lock(g_session_mutex);
+      if (g_mined_ahead.ticket == ticket && response.status >= 400) {
+        failed = std::exchange(g_mined_ahead, {});
+      } else if (g_mined_ahead.ticket == ticket) {
+        g_mined_ahead.content_type = response.get_header_value("Content-Type");
+        g_mined_ahead.body = std::move(response.body);
+        g_mined_ahead.ready = true;
+      }
+    }
+    if (failed.ticket) return;
+    response.headers.erase("X-Minera-Kept-Upload");
+    response.set_content("{\"family\":\"MINED_AHEAD\",\"request_id\":" + active_source_quote(ticket->id) + "}",
+                         "application/json");
+    schedule_mining_rollback_release(ticket);
+    return;
+  }
   if (response.body.empty()) {schedule_mining_rollback_release(ticket); return;}
   // If wrapping the body fails (allocation), the ticket must still start its
   // rollback window, or the previous session stays pinned until the next mine.
@@ -1338,6 +1421,90 @@ void deliver_published_mining(const httplib::Request& request, httplib::Response
   }
 }
 
+void take_mine_progress(const std::string& from, const std::string& to);  // mine_progress.hpp
+
+// POST /api/mine with mined_ahead=<request id>: the log mined ahead under that
+// id becomes the open one and its answer is this request's, waiting for it
+// while it is still being mined. 410 when there is none (it failed, was let
+// go, or another log was mined since): the app then sends the file.
+void take_mined_ahead(const httplib::Request& request, httplib::Response& response) {
+  try {
+    for (const auto& [name, file] : request.files) {
+      (void)file;
+      if (name != "log" && name != "mining_request_id" && name != "mined_ahead")
+        throw std::invalid_argument("mined_ahead takes no other form field than mining_request_id");
+    }
+    const auto gone = [&] {
+      response.status = 410;
+      response.set_content(error_json("no log was mined ahead under this request; send it in the form field log"),
+                           "application/json");
+    };
+    std::shared_ptr<ActiveMiningTicket> ahead;
+    {
+      std::lock_guard<std::mutex> lock(g_session_mutex);
+      const auto found = g_active_mining_requests.find(active_source_field(request, "mined_ahead"));
+      if (found != g_active_mining_requests.end() && found->second->ahead && !found->second->canceled &&
+          !found->second->claimed && (!found->second->ended || g_mined_ahead.ticket == found->second)) {
+        ahead = found->second;
+        ahead->claimed = true;
+      }
+    }
+    if (!ahead) return gone();
+    const auto stop_ahead = [&] {
+      MinedAhead dropped;
+      std::lock_guard<std::mutex> lock(g_session_mutex);
+      ahead->canceled = true;
+      if (g_mined_ahead.ticket == ahead) std::swap(dropped, g_mined_ahead);
+    };
+    std::shared_ptr<ActiveMiningTicket> ticket;
+    try {
+      ticket = begin_active_mining(request, MiningStart::kTakeAhead);
+    } catch (...) {
+      stop_ahead();
+      throw;
+    }
+    // GET /api/mine-progress tells its stages under the asking request.
+    take_mine_progress(ahead->id, ticket->id);
+    const auto disconnected = connection_cancel_hook(request);
+    MinedAhead mined;
+    for (;;) {
+      if (ticket->canceled || mining_ticket_replaced(*ticket) || disconnected()) {
+        stop_ahead();
+        {
+          std::lock_guard<std::mutex> lock(g_session_mutex);
+          ticket->ended = true;
+        }
+        throw std::invalid_argument("mining request was canceled or replaced by a newer source request");
+      }
+      {
+        std::lock_guard<std::mutex> lock(g_session_mutex);
+        if (g_mined_ahead.ticket == ahead) {
+          if (g_mined_ahead.ready) {
+            mined = std::exchange(g_mined_ahead, {});
+            break;
+          }
+        } else if (ahead->ended) {
+          ticket->ended = true;
+          return gone();
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ticket->native_source_dispatch = ahead->native_source_dispatch;
+    publish_active_mining(ticket, mined.session);
+    {
+      std::lock_guard<std::mutex> lock(g_session_mutex);
+      ticket->ended = true;
+    }
+    if (!mined.session->kept_upload_id.empty())
+      response.set_header("X-Minera-Kept-Upload", mined.session->kept_upload_id);
+    response.set_content(std::move(mined.body), mined.content_type);
+  } catch (const std::exception& error) {
+    response.status = 400;
+    response.set_content(error_json(error.what()), "application/json");
+  }
+}
+
 // The client applied the mining response: its rollback session is released.
 void handle_mine_ack(const httplib::Request& request, httplib::Response& response) {
   try {
@@ -1362,6 +1529,7 @@ void handle_cancel_mine(const httplib::Request& request, httplib::Response& resp
       throw std::invalid_argument("cancel-mine requires a request UUID and an empty body");
     // A rolled-back session is destroyed after the lock is released.
     std::shared_ptr<const MinedSession> replaced;
+    MinedAhead dropped;
     std::string held;
     // true only when this cancel stops or undoes something: the first cancel
     // of an id not seen yet (it is recorded, so its upload is refused when it
@@ -1385,10 +1553,15 @@ void handle_cancel_mine(const httplib::Request& request, httplib::Response& resp
       ticket->recorded = ++g_mining_ticket_records;
     }
     const bool already = ticket->canceled.load();
-    const bool current = ticket->generation == g_active_mining_generation;
+    const bool current = ticket->generation != 0 && !mining_ticket_replaced(*ticket);
     if (ticket->generation == 0) canceled = !already;  // its POST has not arrived
     else if (!ticket->ended && !ticket->published) canceled = !already && current;  // still running
     ticket->canceled = true;
+    if (g_mined_ahead.ticket == ticket) {
+      canceled = !already;
+      dropped = std::exchange(g_mined_ahead, {});
+      replaced = std::move(dropped.session);
+    }
     if (ticket->published && !ticket->released && g_session == ticket->published && current) {
       canceled = true;
       replaced = std::move(g_session);

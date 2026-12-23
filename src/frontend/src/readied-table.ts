@@ -1,0 +1,119 @@
+// The last steps between a table whose columns are known and its upload: what its times, lifecycle words and row order
+// need before the backend reads them. Taken out of the open (round MW), so a table can be readied, and mined, while its
+// columns are still being checked.
+
+import type {MineOptions} from "./api";
+import {csvDataRows, csvHeaderNames} from "./app-logic";
+import {logColumnRoles} from "./components/LogColumnsLine";
+import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
+import {fileWithDatesRead} from "./csv-date-order";
+import {fileWithReadableTimes, timeColumnRewrite} from "./csv-date-time";
+import {fileOldestFirst} from "./csv-newest-first";
+import {fileInTieOrder} from "./csv-row-order";
+import {fileWithStepMarks, fileWithStepsTogether, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether} from "./csv-step-marks";
+import {keepLeftOutColumns} from "./opened-log-file";
+import {fileWithLivedSteps, tellsWholeLives} from "./step-lifecycle";
+
+export interface TableToOpen {
+  file: File;
+  /** The file it came from, as the user picked it. */
+  picked: File;
+  /** What the upload is mined with, and the part of it the user chose. */
+  options: MineOptions;
+  miningOptions: MineOptions | undefined;
+  /** The header line, the file's first 64 KiB and its delimiter. */
+  header: string;
+  sample: string;
+  delimiter: string;
+  /** Whether a step's start and end on two rows may be read as one step. */
+  joinSteps: boolean;
+}
+
+export interface ReadiedTable {
+  file: File;
+  picked: File;
+  options: MineOptions;
+  miningOptions: MineOptions | undefined;
+  /** The file as picked, where its steps were put together. */
+  asPicked: File | null;
+}
+
+// A table readied ahead, for the one open that comes for it: what the user says of a file later may change how it is read.
+const readied = new WeakMap<File, {picked: File; key: string; table: ReadiedTable}>();
+
+const readiedKey = ({options, miningOptions, joinSteps}: TableToOpen) => {
+  const {miningRequestId: _request, ...read} = options;
+  return JSON.stringify([Object.entries(read).filter(([, value]) => value !== undefined).sort(([a], [b]) => a < b ? -1 : 1), miningOptions?.lifecycleColumn, joinSteps]);
+};
+
+/** The table as it is uploaded; null once `live` says that nobody waits for it any more. */
+export async function readiedTable(table: TableToOpen, live: () => boolean = () => true): Promise<ReadiedTable | null> {
+  const before = readied.get(table.file);
+  readied.delete(table.file);
+  return before && before.picked === table.picked && before.key === readiedKey(table) ? before.table : readyTable(table, live);
+}
+
+/** The same, kept for the open that follows. */
+export async function readyTableAhead(table: TableToOpen, live: () => boolean): Promise<ReadiedTable | null> {
+  const result = await readyTable(table, live);
+  if (result) readied.set(table.file, {picked: table.picked, key: readiedKey(table), table: result});
+  return result;
+}
+
+async function readyTable(table: TableToOpen, live: () => boolean): Promise<ReadiedTable | null> {
+  const {header, sample, delimiter, joinSteps} = table;
+  let {file, picked, options, miningOptions} = table, asPicked: File | null = null;
+  if (options.miningInputFormat === "table") return {file, picked, options, miningOptions, asPicked};
+  // Round LM-C5: times written with a zone name ("10:00:00 CET") or as Unix seconds/milliseconds are text or
+  // numbers to the CSV reader, so the log opened without durations (zone names only through the "Read the times as
+  // dates" offer); they are written as ISO times with their offsets before the first open instead (the same
+  // instants).
+  const names = csvHeaderNames(header, delimiter);
+  const column = options.timestampColumn ?? ["time:timestamp", "timestamp"].find(name => names.includes(name));
+  const rows = csvDataRows(sample, file.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter));
+  const rewrite = column ? timeColumnRewrite(rows, names.indexOf(column)) : null;
+  if (column && rewrite) {
+    file = keepLeftOutColumns(file, await fileWithReadableTimes(file, delimiter, column, rewrite.convert));
+    if (!live()) return null;
+  }
+  const byName = logColumnRoles(names, options);
+  if (column && names.includes(column)) {
+    // Round LM-C107: "03.09.2025" and "03/09/2025" where no date of the file says which number is the day.
+    const dated = await fileWithDatesRead(file, delimiter, {id: byName.caseColumn, time: column});
+    if (!live()) return null;
+    if (dated !== file) file = keepLeftOutColumns(file, dated);
+  }
+  // Round LM-C78: a step's "started" and "completed" (Beginn, Ende…) are written as the start and complete the readers know.
+  const roles = byName, {caseColumn: id, activityColumn: step, lifecycleColumn: lifecycle} = roles;
+  const words = id && step && lifecycle ? lifecycleWords(names, rows, {id, step, lifecycle}) : null;
+  if (words) {
+    file = keepLeftOutColumns(file, await fileWithStepMarks(file, delimiter, lifecycle!, words));
+    if (!live()) return null;
+  }
+  // Round LM-C80: a table with its latest rows on top is turned over, so steps at the same time keep their order.
+  const time = column && names.includes(column) ? column : roles.timestampColumn;
+  if (id && step && time) {
+    // Round LM-C88: unless a column of the table says itself which step comes first ("_SORTING", "Step no").
+    const placed = await fileInTieOrder(file, delimiter, {id, step, time}) ?? await fileOldestFirst(file, delimiter, {id, step, time});
+    if (!live()) return null;
+    if (placed) file = keepLeftOutColumns(file, placed);
+  }
+  // Round LM-C91: a step's start and end on two rows are read as one step as the log opens, with a way back to every row.
+  if (joinSteps && id && step && time && lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)
+    && (words || startsAndEnds(names, rows, {id, step, lifecycle}) || tellsWholeLives(rows.map(row => ({id: row[names.indexOf(id)] ?? "", step: row[names.indexOf(step)] ?? "", value: row[names.indexOf(lifecycle)] ?? ""}))))) {
+    // Round LM-C92: or by its whole life ("schedule", "suspend", "withdraw"), which may show only far down.
+    const together = await fileWithStepsTogether(file, delimiter, {id, step, time, lifecycle}, picked, true) ?? await fileWithLivedSteps(file, delimiter, {id, step, time, lifecycle}, picked);
+    if (!live()) return null;
+    if (together) {
+      // What the log was opened from is told by the file as picked; the log itself is the one read together.
+      const choice = joinedFileChoice(picked), without = (from: MineOptions | undefined) => ({...Object.fromEntries(Object.entries(from ?? {}).filter(([key]) => key !== "lifecycleColumn")), caseColumn: id, activityColumn: step, timestampColumn: time, ...(roles.resourceColumn ? {resourceColumn: roles.resourceColumn} : {})}) as MineOptions;
+      asPicked = picked;
+      keepStepsTogether(together, {...stepsReadTogether(together)!, ...(miningOptions?.caseColumn ? {roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))} : {})});
+      picked = file = keepLeftOutColumns(file, together);
+      if (choice) rememberJoinedFile(picked, choice);
+      options = without(options);
+      miningOptions = without(miningOptions);
+    }
+  }
+  return {file, picked, options, miningOptions, asPicked};
+}

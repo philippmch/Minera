@@ -3381,20 +3381,26 @@ EventLog prepare_inductive_event_log(const EventDataView& data,
   return event_data_to_log(data, options);
 }
 
-bool detail::inductive_event_log_is_prepared(const EventLog& event_log, const InductiveMinerOptions& options) {
+namespace {
+
+// The key the log's activities were read from when prepare_inductive_event_log
+// would return the log itself, save that key: its copy names every activity's
+// source by the option's key. Null where the copy differs in anything else.
+std::optional<std::string> inductive_copy_activity_source(const EventLog& event_log,
+                                                          const InductiveMinerOptions& options) {
   // Only the log's own case grouping and time key: a custom one projects.
-  if (options.case_id_key != "case:concept:name" || options.timestamp_key != "time:timestamp") return false;
+  if (options.case_id_key != "case:concept:name" || options.timestamp_key != "time:timestamp") return std::nullopt;
   // prepare_inductive_event_log's checks before the selection; whatever
   // they raise, the caller prepares and raises it.
   try {
     validate_options(options);
     (void)legacy_inductive_outcome(event_log, options);
     if (const auto keyed = frame_keyed_activities(event_log, options.activity_key); keyed && keyed->non_text)
-      return false;
+      return std::nullopt;
   } catch (const OperationCancelled&) {
     throw;
   } catch (const std::exception&) {
-    return false;
+    return std::nullopt;
   }
   // select_event_log_fields keeps each trace and copies each event with its
   // activity selected by the key and its trace's case, then (sorting) orders
@@ -3402,22 +3408,25 @@ bool detail::inductive_event_log_is_prepared(const EventLog& event_log, const In
   // read: the copy equals the log when every selected field already holds
   // what it would be set to and every such trace is already in order.
   const bool native_key = options.activity_key == "concept:name" || options.activity_key == "activity";
+  decltype(&event_log.traces.front().events.front().activity_source_key) source = nullptr;
   for (const auto& trace : event_log.traces) {
     for (const auto& event : trace.events) {
       if (event.case_id != trace.case_id || event.case_id_state != trace.case_id_state ||
-          event.case_id_source_key != trace.case_id_source_key || event.activity_source_key != options.activity_key)
-        return false;
+          event.case_id_source_key != trace.case_id_source_key)
+        return std::nullopt;
+      if (!source) source = &event.activity_source_key;
+      else if (*source != event.activity_source_key) return std::nullopt;
       if (native_key) {
-        if (!event.has_activity()) return false;
+        if (!event.has_activity()) return std::nullopt;
         if (event.activity_state == FirstClassAttributeState::kNull ? !event.activity.empty()
                                                                      : event.activity_state != FirstClassAttributeState::kPresent)
-          return false;
+          return std::nullopt;
       } else {
         const auto activity = selected_event_activity(event, trace, options.activity_key);
         if (!activity || event.activity != activity->value ||
             event.activity_state != (activity->is_null ? FirstClassAttributeState::kNull : FirstClassAttributeState::kPresent) ||
             !(event.activity_attribute == activity->attribute))
-          return false;
+          return std::nullopt;
       }
     }
     if (!options.sort_events_by_timestamp || trace.events.empty()) continue;
@@ -3430,14 +3439,35 @@ bool detail::inductive_event_log_is_prepared(const EventLog& event_log, const In
     std::size_t previous_order = 0;
     for (const auto& event : trace.events) {
       const auto instant = parse_timestamp(event.timestamp);
-      if (!instant) return false;
+      if (!instant) return std::nullopt;
       if (previous && (*instant < *previous || (*instant == *previous && event.input_order < previous_order)))
-        return false;
+        return std::nullopt;
       previous = instant;
       previous_order = event.input_order;
     }
   }
-  return true;
+  return source ? std::string(std::string_view(*source)) : options.activity_key;
+}
+
+}  // namespace
+
+bool detail::inductive_event_log_is_prepared(const EventLog& event_log, const InductiveMinerOptions& options) {
+  const auto source = inductive_copy_activity_source(event_log, options);
+  return source && *source == options.activity_key;
+}
+
+std::optional<std::string> detail::inductive_event_log_activity_source(const EventLog& event_log,
+                                                                       const InductiveMinerOptions& options) {
+  auto source = inductive_copy_activity_source(event_log, options);
+  if (!source || *source == options.activity_key) return source;
+  if (source->empty() || options.activity_key != "concept:name") return std::nullopt;
+  // An attribute of either name would be read in place of the activity.
+  for (const auto& trace : event_log.traces)
+    for (const auto& event : trace.events)
+      for (const auto& attribute : event.attributes)
+        for (const std::string_view name : {std::string_view("concept:name"), std::string_view(*source)})
+          if (attribute.key == name || attribute.first_class_source_key == name) return std::nullopt;
+  return source;
 }
 
 ProcessTree discover_process_tree(const EventLog& event_log,

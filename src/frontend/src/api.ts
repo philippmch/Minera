@@ -5,7 +5,7 @@ import {hasExactKnowledge,exactKnowledgeQuery,requestExactKnowledge,type ExactKn
 import {requireExactOtgEnvelope,OTG_THRESHOLD_FIELD,appendOtgThresholds,otgThresholdQueryText,validateOtgThresholdOptions,bindOtgConformanceMetadata} from "./otg-thresholds";
 import {parseNativeJson} from "./native-json";
 import {uploadableFile} from "./upload-compression";
-import {forgetKeptUpload, keptUpload, KeptUploadGoneError} from "./kept-uploads";
+import {forgetKeptUpload, forgetSentUpload, keptUpload, KeptUploadGoneError, rememberSentUpload, sentUpload} from "./kept-uploads";
 import { appendOcpnDiscoveryFlags, type OcpnDiscoveryFlags } from "./ocpn-discovery-options";
 import {discoveryStringVectorJson, type DiscoveryNativeString} from "./discovery-string-vectors";
 import {
@@ -266,7 +266,7 @@ import { nativeJson } from "./native-json";
 import { readAlignmentResponse } from "./alignment-inspection";
 import { nativeResponseFailure, readNativeResponse } from "./native-response";
 import { importedModelFetch, importedModelIdOf, setImportedModelId } from "./imported-model-binding";
-import {isActiveSourceMining, miningSourceFields, type ActiveDatasetResult, type MiningInputOptions} from "./active-mining-source";
+import {cancelMiningRequest, isActiveSourceMining, miningSourceFields, miningSourceHash, type ActiveDatasetResult, type MiningInputOptions} from "./active-mining-source";
 import {markLiveTraces} from "./mine-traces";
 import {expandCompactAnalysis} from "./compact-analysis";
 import {waitForCanceledMine} from "./mine-progress";
@@ -2008,23 +2008,123 @@ export async function mineActiveDataset(
   // Round MN: a file the backend wrote and still has is named, not sent.
   const keptId = hasExactFilters(options) ? undefined : keptUpload(original);
   if (keptId) {
-    try {return await mineActiveDatasetOnce(new File([], original.name, {type: original.type}), options, signal, keptId);}
+    try {return (await mineActiveDatasetOnce(new File([], original.name, {type: original.type}), options, signal, {keptId})).value;}
     catch (cause) {
       if (!(cause instanceof KeptUploadGoneError)) throw cause;
       forgetKeptUpload(original);
     }
   }
+  // Round MW: a log mined while its columns were being checked is taken as it is (or waited for).
+  const ahead = await takeMineAhead(original, options);
+  if (ahead) {
+    try {
+      const result = await mineActiveDatasetOnce(new File([], original.name, {type: original.type}), options, signal, {ahead: ahead.id});
+      if (result.keptId) rememberSentUpload(original, readName(original.name), result.keptId);
+      return result.value;
+    } catch (cause) {
+      if (!(cause instanceof KeptUploadGoneError)) throw cause;
+      ahead.controller.abort();
+      await cancelMiningRequest(ahead.id);
+    }
+  }
+  // Round MW: and a file sent before is named, not sent again.
+  const again = !hasExactFilters(options) && options.miningInputFormat !== "table" ? sentUpload(original) : undefined;
+  if (again) {
+    try {return (await mineActiveDatasetRaised(new File([], again.name, {type: original.type}), options, signal, again.id)).value;}
+    catch (cause) {
+      if (!(cause instanceof KeptUploadGoneError)) throw cause;
+      forgetSentUpload(original);
+    }
+  }
   // Round LM-C6: a CSV or XES log over the upload limit goes compressed ("orders.csv.gz"); the backend inflates it.
   // An exact native-control mine keeps the file as the user gave it.
   const file = hasExactFilters(options) ? original : await uploadableFile(original, MAX_UPLOAD_BYTES, signal);
+  const {value, keptId: sentId} = await mineActiveDatasetRaised(file, options, signal);
+  if (sentId) rememberSentUpload(original, readName(file.name), sentId);
+  return value;
+}
+
+/** The name the backend reads an upload under: a compressed table is inflated and read under its own (round LM-C6). */
+const readName = (name: string) => /\.xes\.gz$/i.test(name) ? name : name.replace(/\.gz$/i, "");
+
+/** A log mined, with the name the backend keeps its upload under. */
+interface MinedUpload {value: ActiveDatasetResult; keptId?: string}
+
+async function mineActiveDatasetRaised(file: File, options: MineOptions & MineResponseOptions, signal?: AbortSignal, keptId?: string): Promise<MinedUpload> {
+  const kept = keptId === undefined ? undefined : {keptId};
   const raise = /\.xes\.gz$/i.test(file.name) && options.xesMaxDecompressedBytes === undefined && !hasExactFilters(options) && options.miningInputFormat !== "table";
-  if (!raise) return mineActiveDatasetOnce(file, options, signal);
+  if (!raise) return mineActiveDatasetOnce(file, options, signal, kept);
   try {
-    return await mineActiveDatasetOnce(file, {...options, xesMaxDecompressedBytes: GZIP_XES_CEILING_BYTES}, signal);
+    return await mineActiveDatasetOnce(file, {...options, xesMaxDecompressedBytes: GZIP_XES_CEILING_BYTES}, signal, kept);
   } catch (cause) {
     if (!(cause instanceof Error && /xes_max_decompressed_bytes \d+ is above the server's ceiling/.test(cause.message)) || signal?.aborted) throw cause;
-    return mineActiveDatasetOnce(file, {...options, miningRequestId: undefined, waitForCanceledMine: false}, signal);
+    return mineActiveDatasetOnce(file, {...options, miningRequestId: undefined, waitForCanceledMine: false}, signal, kept);
   }
+}
+
+/** Files from this size on are mined while their columns are being checked; smaller ones open within a second anyway. */
+export const MINE_AHEAD_FROM = 4 * 2 ** 20;
+
+/** The log being mined before anyone asked for it (round MW), or mined and kept aside by the backend. */
+interface MineAhead {id: string; key: Promise<string>; controller: AbortController; posted: boolean}
+let mineAhead: MineAhead | null = null;
+
+/** What tells one mine from another: the file's name and bytes, and every field sent with it. */
+async function mineKey(file: File, options: MineOptions & MineResponseOptions): Promise<string> {
+  const fields = mineFields(file.name, options).filter(([name]) => name !== "mining_request_id").map(entry => JSON.stringify(entry)).sort();
+  return `${await miningSourceHash(file)} ${file.name} ${fields.join(" ")}`;
+}
+
+/**
+ * Mines a log the user will likely open, while its columns are still on screen: the backend keeps it aside, and the
+ * log already open stays as it is. The open that asks for the same file with the same fields takes it, however far it
+ * is; a failure here says nothing, as the open then sends the file and meets it itself.
+ */
+export async function startMineAhead(original: File, options: MineOptions): Promise<void> {
+  void dropMineAhead();
+  if (hasExactFilters(options) || options.miningInputFormat === "table") return;
+  const entry: MineAhead = {id: crypto.randomUUID(), key: mineKey(original, options), controller: new AbortController(), posted: false};
+  mineAhead = entry;
+  const {signal} = entry.controller;
+  try {
+    const file = await uploadableFile(original, MAX_UPLOAD_BYTES, signal);
+    await Promise.all([entry.key, waitForCanceledMine(signal, MINE_BUSY_WAIT_MS)]);
+    const form = new FormData();
+    form.append("log", file, file.name);
+    for (const [name, value] of mineFields(file.name, {...options, miningRequestId: entry.id})) form.append(name, value);
+    form.append("mine_ahead", "true");
+    signal.throwIfAborted();
+    entry.posted = true;
+    const response = await importedModelFetch("/api/mine", {method: "POST", body: form, signal});
+    await response.text();
+    if (!response.ok && mineAhead === entry) mineAhead = null;
+  } catch {
+    if (mineAhead === entry) mineAhead = null;
+  }
+}
+
+/** Lets go of the log mined ahead, if any. */
+export async function dropMineAhead(): Promise<void> {
+  const entry = mineAhead;
+  mineAhead = null;
+  if (!entry) return;
+  entry.controller.abort();
+  if (entry.posted) await cancelMiningRequest(entry.id);
+}
+
+/** The log mined ahead when it is this file read this way; any other one is let go. */
+async function takeMineAhead(file: File, options: MineOptions & MineResponseOptions): Promise<MineAhead | null> {
+  const entry = mineAhead;
+  if (!entry) return null;
+  const same = entry.posted && !hasExactFilters(options) && options.includeTraces !== true
+    && await Promise.all([entry.key, mineKey(file, options)]).then(([ahead, asked]) => ahead === asked, () => false);
+  if (!same) {
+    await dropMineAhead();
+    return null;
+  }
+  if (mineAhead !== entry) return null;
+  mineAhead = null;
+  return entry;
 }
 
 /** Whether the app's open of this file asks the server to keep XES offsets (round LM-C4). */
@@ -2042,15 +2142,8 @@ export function dropsUnreadableTimes(fileName: string, options: MineOptions & Mi
   return !/\.(json|jsonocel)$/i.test(fileName) && !hasExactFilters(options) && options.miningInputFormat !== "table";
 }
 
-async function mineActiveDatasetOnce(
-  file: File,
-  options: MineOptions & MineResponseOptions = {},
-  signal?: AbortSignal,
-  keptId?: string,
-): Promise<ActiveDatasetResult> {
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error(uploadTooLargeMessage(file.size, /\.gz$/i.test(file.name) && !hasExactFilters(options)));
-  const form = new FormData();
-  if (hasExactFilters(options)) form.append("log", file); else form.append("log", file, file.name);
+/** The form fields a mine of this file is sent with. */
+function mineFields(fileName: string, options: MineOptions & MineResponseOptions, keptId?: string): Array<[string, string]> {
   const fields = mineFormEntries({...options, miningRequestId: options.miningRequestId ?? crypto.randomUUID()});
   // The cases are left out of the response (a trace summary stands in) and
   // loaded on demand by the views that read them (mine-traces.ts). An exact
@@ -2062,9 +2155,25 @@ async function mineActiveDatasetOnce(
   // Round LM-C4: an XES log keeps each time's own offset, so a log written in
   // +01:00/+02:00 reads on its own clock (the reference reads the wall clock
   // and labels it UTC; exact native-control mines keep that).
-  if (keepsXesOffsets(file.name, options)) fields.push(["xes_keep_offsets", "true"]);
+  if (keepsXesOffsets(fileName, options)) fields.push(["xes_keep_offsets", "true"]);
   if (keptId) fields.push(["kept_upload", keptId]);
-  if (dropsUnreadableTimes(file.name, options)) fields.push(["csv_drop_unreadable_times", "true"]);
+  else if (!hasExactFilters(options) && options.miningInputFormat !== "table") fields.push(["keep_upload", "true"]);
+  if (dropsUnreadableTimes(fileName, options)) fields.push(["csv_drop_unreadable_times", "true"]);
+  return fields;
+}
+
+async function mineActiveDatasetOnce(
+  file: File,
+  options: MineOptions & MineResponseOptions = {},
+  signal?: AbortSignal,
+  /** The upload the backend has already, or the log it mined ahead, named in place of the file. */
+  has: {keptId?: string; ahead?: string} = {},
+): Promise<MinedUpload> {
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error(uploadTooLargeMessage(file.size, /\.gz$/i.test(file.name) && !hasExactFilters(options)));
+  const form = new FormData();
+  if (hasExactFilters(options)) form.append("log", file); else form.append("log", file, file.name);
+  const fields: Array<[string, string]> = has.ahead === undefined ? mineFields(file.name, options, has.keptId)
+    : [["mining_request_id", options.miningRequestId ?? crypto.randomUUID()], ["mined_ahead", has.ahead]];
   for (const [name, value] of fields) {if (hasExactFilters(options)) appendNativeMultipartField(form, name, value); else form.append(name, value);}
   appendExactFilterFiles(form, options);
 
@@ -2109,10 +2218,11 @@ async function mineActiveDatasetOnce(
     expandCompactAnalysis(parsed);
     markLiveTraces(parsed);
   }
-  if (isActiveSourceMining(parsed)) return parsed;
+  const keptId = response.headers?.get("X-Minera-Kept-Upload") ?? undefined;
+  if (isActiveSourceMining(parsed)) return {value: parsed, keptId};
   if (parsed !== null && typeof parsed === "object" && "error" in parsed) {
     if (exactRun) throw new OwnedExactFilterResult(exactRun);
-    if (keptId && response.status === 410) throw new KeptUploadGoneError(String((parsed as { error: unknown }).error));
+    if ((has.keptId || has.ahead) && response.status === 410) throw new KeptUploadGoneError(String((parsed as { error: unknown }).error));
     throw new Error(String((parsed as { error: unknown }).error));
   }
   const unreadable = parsed === null && !exactRun ? nativeResponseFailure(response) : undefined;
@@ -2125,7 +2235,7 @@ async function mineActiveDatasetOnce(
     if (exactRun) throw new OwnedExactFilterResult(exactRun);
     throw new Error("the Minera backend returned an invalid analysis");
   }
-  return parsed;
+  return {value: parsed, keptId};
 }
 /** Historical callers require an analysis; the active-source API retains independent native failures. */
 export async function mineCsv(file: File, options: MineOptions & MineResponseOptions = {}, signal?: AbortSignal): Promise<MineraExport> {const value = await mineActiveDataset(file, options, signal); if (isActiveSourceMining(value)) {if (value.analysis) return value.analysis; throw new Error(value.error?.message ?? "The source is active, but no classic analysis is available. Inspect its native family results.");} return value;}

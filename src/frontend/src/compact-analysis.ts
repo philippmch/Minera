@@ -95,6 +95,7 @@ const COLUMN_LISTS = [
   "temporal_profile", "eventually_follows", "declare_deviation_rules", "transition_system.transitions",
   "declare.*", "log_skeleton.*", "footprints.discovery.*.*", "conformance.*.footprints.*",
   "heuristics_net.*", "heuristics_net.classic_public_fields.*", "heuristics_net.plusplus_public_fields.*",
+  "resources.handovers",
 ].map((path) => path.split("."));
 
 /** Puts the lists written by columns back in place as rows; whether there were any. */

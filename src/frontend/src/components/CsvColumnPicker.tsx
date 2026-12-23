@@ -1,6 +1,6 @@
 import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
-import type {MineOptions} from "../api";
+import {MINE_AHEAD_FROM, type MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
 import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
@@ -202,7 +202,14 @@ export function stepByText(steps: ReadonlyArray<{name: string; by?: string}>, re
   return `${own.map(step => `${step.name} by ${step.by}`).join(", ")}${resource && others ? `; the other${others === 1 ? "" : "s"} by ${resource}` : ""}`;
 }
 
-export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: onOpenFile, onCancel, onReadAs, guessed = false, asBefore = false, again = true, skippedLines = [], groupTitles, repeated = [], initial, initialJoin, initialSteps, initialStepBy, initialStepsApart = false, initialTook, initialStatuses, initialPause}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+/** A table as its columns were chosen: columns joined, steps read from dates and so on written into the file. */
+export interface PreparedTable {file: File; options: MineOptions}
+/** How long the choices stand before a big table is read ahead with them. */
+const AHEAD_AFTER_MS = 600;
+
+export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: onOpenFile, onAhead, onCancel, onReadAs, guessed = false, asBefore = false, again = true, skippedLines = [], groupTitles, repeated = [], initial, initialJoin, initialSteps, initialStepBy, initialStepsApart = false, initialTook, initialStatuses, initialPause}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+  /** Round MW: a big table's choices have stood for a moment: it can be read ahead, as `prepare` gives it. */
+  onAhead?: (prepare: () => Promise<PreparedTable>) => void;
   /** Round LM-C76: the log these columns were chosen on before; `auto`: this one has the same and opens by itself. */
   before?: string; auto?: boolean;
   /** Round LM-C67: the starting columns are those of the log this one is to be compared with. */
@@ -352,6 +359,15 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     if (asked || !preview) return;
     if (openNow.current) void openNow.current(); else setAsked(true);
   }, [preview, asked]);
+  // Round MW: a big table is read while its columns are still on screen, once the choices have stood for a moment.
+  const ahead = useRef<{key: string; table: Promise<PreparedTable>} | null>(null);
+  const aheadNow = useRef<{choices: string; start: () => void} | null>(null), aheadStarted = useRef<string | null>(null);
+  useEffect(() => {
+    const next = aheadNow.current;
+    if (!onAhead || !asked || disabled || file.size < MINE_AHEAD_FROM || !next || aheadStarted.current === next.choices) return;
+    const timer = setTimeout(() => {aheadStarted.current = next.choices; next.start();}, AHEAD_AFTER_MS);
+    return () => clearTimeout(timer);
+  });
   if (!isDelimitedTextName(file.name) || !preview || preview.names.length < 2) return null;
   // Round LM-C59: each date column picked read as a step (the date of each step its time).
   const stepsFromDates = !!milestones && picked.activityColumn === MILESTONE_ACTIVITY;
@@ -447,56 +463,68 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // The date and time columns are joined in the browser into a new column, which opens as the timestamp.
   // Round LM-C72: the names typed for numbered columns go into the header of the file as it opens.
   const named = Object.entries(columnNames).some(([, name]) => name.trim() !== "");
-  const onOpen = async (opened: File, options: MineOptions) => {
-    if (!numbered || !named) {onOpenFile(keepSourceNotes(file, opened), options); return;}
+  const asIs = (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !(numbered && named);
+  const withNames = async (opened: File, options: MineOptions): Promise<PreparedTable> => {
+    if (!numbered || !named) return {file: keepSourceNotes(file, opened), options};
     const renamed = await fileWithColumnNames(opened, preview.delimiter ?? ",", columnNames);
     const roles = Object.fromEntries(CSV_PICKER_ROLES.flatMap(role => options[role.key] ? [[role.key, columnNames[options[role.key]!]?.trim() || options[role.key]]] : []));
-    onOpenFile(keepSourceNotes(file, renamed), {...options, ...roles});
+    return {file: keepSourceNotes(file, renamed), options: {...options, ...roles}};
+  };
+  // The file and options the choices made open the log with.
+  const prepare = async (outcome: {options: MineOptions}): Promise<PreparedTable> => {
+    if (asIs) return {file, options: outcome.options};
+    let opened = file, options = outcome.options;
+    if (stepsFromDates && milestones) {
+      const plan = milestonePlan(preview.names, milestones, stepColumns, picked.caseColumn, usedBy, picked.resourceColumn, apart);
+      // Round LM-C72: a numbered column named here names its step too.
+      if (named && plan.names) plan.names = plan.names.map(name => columnNames[name]?.trim() || name);
+      opened = await fileWithMilestoneSteps(file, preview.delimiter ?? ",", plan);
+      rememberJoinedFile(opened, {file, roles: picked, steps: plan.steps, stepBy: usedBy, stepsApart: apart});
+      return withNames(opened, {...options, ...(plan.caseName ? {caseColumn: plan.caseName} : {}), activityColumn: plan.stepName, timestampColumn: plan.timeName, ...(plan.resourceName ? {resourceColumn: plan.resourceName} : {})});
+    }
+    if (stepsFromStatuses && statuses && picked.timestampColumn) {
+      const plan = statusPlan(preview.names, statuses, statusColumns, picked.timestampColumn);
+      opened = await fileWithStatusSteps(file, preview.delimiter ?? ",", plan);
+      rememberJoinedFile(opened, {file, roles: picked, statuses: {columns: statusColumns, from: picked.timestampColumn}});
+      return withNames(opened, {...options, activityColumn: plan.stepName, timestampColumn: plan.timeName});
+    }
+    if (join) {opened = await fileWithJoinedActivity(opened, preview.delimiter ?? ",", join); options = {...options, activityColumn: join.name};}
+    if (picked.timestampColumn === ROW_ORDER) {const made = await fileInRowOrder(opened, preview.delimiter ?? ",", picked.caseColumn ?? "", position); opened = made.file; options = {...options, timestampColumn: made.column};}
+    if (combined && split) {opened = await fileWithDateTimeColumn(opened, preview.delimiter ?? ",", split); options = {...options, timestampColumn: split.name};}
+    if (openEnds && startColumn && picked.timestampColumn) opened = await fileWithOpenEnds(opened, preview.delimiter ?? ",", startColumn, picked.timestampColumn);
+    if (took && timeName) {
+      const names = csvHeaderNames(csvHeaderLine(await opened.slice(0, 1 << 16).text()) ?? "", preview.delimiter ?? ",");
+      const timed = await fileWithStepDurations(opened, preview.delimiter ?? ",", names, timeName, took);
+      opened = timed.file; options = {...options, timestampColumn: timed.timestampColumn};
+    }
+    if (visiting) {
+      const start = combined ? split?.start?.name : startColumn ?? undefined;
+      const parts = await fileWithVisits(opened, preview.delimiter ?? ",", {of: owner, time: options.timestampColumn!, ...(start ? {start} : {})}, pause);
+      opened = parts.file; options = {...options, caseColumn: parts.column};
+    }
+    // Round LM-C58: "Choose other columns" goes back to the file as picked, with its fields and the choices made.
+    // Round LM-C76: and a date and a time column joined, so the next export with these two is read the same way.
+    if (join || took || openEnds || visiting || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
+    return withNames(opened, options);
+  };
+  // Round MW: a table prepared while the choices stood is opened as it is.
+  const choices = JSON.stringify([outcome, picked, join, split, startColumn, openEnds, took, timeName, visiting, String(pause), owner, position, stepColumns, usedBy, apart, statusColumns, columnNames]);
+  const prepared = (outcome: {options: MineOptions}): Promise<PreparedTable> => {
+    if (ahead.current?.key !== choices) ahead.current = {key: choices, table: prepare(outcome)};
+    return ahead.current.table;
   };
   const open = async () => {
     if (!("options" in outcome) || namesProblem) return;
-    if ((!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !(numbered && named)) {onOpenFile(file, outcome.options); return;}
+    if (asIs) {onOpenFile(file, outcome.options); return;}
     setJoining(null);
     try {
-      let opened = file, options = outcome.options;
-      if (stepsFromDates && milestones) {
-        const plan = milestonePlan(preview.names, milestones, stepColumns, picked.caseColumn, usedBy, picked.resourceColumn, apart);
-        // Round LM-C72: a numbered column named here names its step too.
-        if (named && plan.names) plan.names = plan.names.map(name => columnNames[name]?.trim() || name);
-        opened = await fileWithMilestoneSteps(file, preview.delimiter ?? ",", plan);
-        rememberJoinedFile(opened, {file, roles: picked, steps: plan.steps, stepBy: usedBy, stepsApart: apart});
-        await onOpen(opened, {...options, ...(plan.caseName ? {caseColumn: plan.caseName} : {}), activityColumn: plan.stepName, timestampColumn: plan.timeName, ...(plan.resourceName ? {resourceColumn: plan.resourceName} : {})});
-        return;
-      }
-      if (stepsFromStatuses && statuses && picked.timestampColumn) {
-        const plan = statusPlan(preview.names, statuses, statusColumns, picked.timestampColumn);
-        opened = await fileWithStatusSteps(file, preview.delimiter ?? ",", plan);
-        rememberJoinedFile(opened, {file, roles: picked, statuses: {columns: statusColumns, from: picked.timestampColumn}});
-        await onOpen(opened, {...options, activityColumn: plan.stepName, timestampColumn: plan.timeName});
-        return;
-      }
-      if (join) {opened = await fileWithJoinedActivity(opened, preview.delimiter ?? ",", join); options = {...options, activityColumn: join.name};}
-      if (picked.timestampColumn === ROW_ORDER) {const made = await fileInRowOrder(opened, preview.delimiter ?? ",", picked.caseColumn ?? "", position); opened = made.file; options = {...options, timestampColumn: made.column};}
-      if (combined && split) {opened = await fileWithDateTimeColumn(opened, preview.delimiter ?? ",", split); options = {...options, timestampColumn: split.name};}
-      if (openEnds && startColumn && picked.timestampColumn) opened = await fileWithOpenEnds(opened, preview.delimiter ?? ",", startColumn, picked.timestampColumn);
-      if (took && timeName) {
-        const names = csvHeaderNames(csvHeaderLine(await opened.slice(0, 1 << 16).text()) ?? "", preview.delimiter ?? ",");
-        const timed = await fileWithStepDurations(opened, preview.delimiter ?? ",", names, timeName, took);
-        opened = timed.file; options = {...options, timestampColumn: timed.timestampColumn};
-      }
-      if (visiting) {
-        const start = combined ? split?.start?.name : startColumn ?? undefined;
-        const parts = await fileWithVisits(opened, preview.delimiter ?? ",", {of: owner, time: options.timestampColumn!, ...(start ? {start} : {})}, pause);
-        opened = parts.file; options = {...options, caseColumn: parts.column};
-      }
-      // Round LM-C58: "Choose other columns" goes back to the file as picked, with its fields and the choices made.
-      // Round LM-C76: and a date and a time column joined, so the next export with these two is read the same way.
-      if (join || took || openEnds || visiting || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
-      await onOpen(opened, options);
+      const table = await prepared(outcome);
+      onOpenFile(table.file, table.options);
     }
-    catch (cause) {setAsked(true); setJoining(cause instanceof Error ? cause.message : String(cause));}
+    catch (cause) {ahead.current = null; setAsked(true); setJoining(cause instanceof Error ? cause.message : String(cause));}
   };
   openNow.current = "options" in outcome && !namesProblem && (!initialSteps || stepColumns.every(name => preview.names.includes(name))) ? open : null;
+  aheadNow.current = "options" in outcome && !namesProblem ? {choices, start: () => onAhead?.(() => prepared(outcome))} : null;
   if (!asked) return <section className="panel csv-column-picker" role="status"><p>Opening {shownLogName(file.name)} {before ? <>with the columns chosen for {before}</> : "again"}…</p></section>;
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{shownLogName(file.name)} · {preview.names.length} columns</span></div>

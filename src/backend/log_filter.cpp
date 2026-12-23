@@ -1601,6 +1601,8 @@ class VariantNumbers {
     key.push_back(it->second);
     return key;
   }
+  // Whether `key` reads this alone, so that keys can be made on several threads.
+  bool keys_are_steps() const { return !whole_texts_; }
   // The places in text order of a list of activities.
   template <typename Each>
   std::vector<std::uint32_t> places(const Each& each) const {
@@ -1662,8 +1664,16 @@ std::vector<char> variant_pass_keeps(const std::vector<const Trace*>& traces,
   std::vector<std::uint64_t> counts;                    // by variant, first-seen order
   std::vector<const Trace*> first_case;                 // by variant
   std::vector<std::size_t> variant_of(traces.size());
+  // Round MW: a part of the cases per thread (0.15 s of every filter of half a
+  // million events).
+  std::vector<std::vector<std::uint32_t>> keys(traces.size());
+  const auto make_keys = [&](std::size_t begin, std::size_t end) {
+    for (std::size_t t = begin; t < end; ++t) keys[t] = numbers.key(events_of(*traces[t]));
+  };
+  if (numbers.keys_are_steps()) detail::in_parallel_parts(traces.size(), 4096, make_keys);
+  else make_keys(0, traces.size());
   for (std::size_t t = 0; t < traces.size(); ++t) {
-    const auto [it, fresh] = variant_ids.try_emplace(numbers.key(events_of(*traces[t])), counts.size());
+    const auto [it, fresh] = variant_ids.try_emplace(std::move(keys[t]), counts.size());
     if (fresh) {
       counts.push_back(0);
       first_case.push_back(traces[t]);
