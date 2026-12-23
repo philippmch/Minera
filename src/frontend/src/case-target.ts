@@ -17,6 +17,7 @@
 // that it also works for a log opened earlier.
 
 import { lateEntrySlices } from "./late-entries";
+import { endSteps } from "./end-marks";
 import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
@@ -146,10 +147,10 @@ export function useCaseTargets(log: string): [readonly TargetSetting[], (next: r
   return [targetsIn(kept, log) ?? NO_TARGETS, (next) => setCaseTargets(log, next)];
 }
 
-/** Adds a target for the time between two steps, unless there is one already (or too many). */
-export function withSpanTarget(targets: readonly TargetSetting[], from: string, to: string): readonly TargetSetting[] {
+/** Adds a target for the time between two steps, unless there is one already (or too many); round LM-C118: `limit`, where it is known. */
+export function withSpanTarget(targets: readonly TargetSetting[], from: string, to: string, limit: TimeLimit = { amount: "", unit: "hours" }): readonly TargetSetting[] {
   if (targets.length >= MOST_TARGETS || targets.some(({ span }) => span?.[0] === from && span[1] === to)) return targets;
-  return [...targets, { amount: "", unit: "hours", span: [from, to] }];
+  return [...targets, { ...limit, span: [from, to] }];
 }
 
 /** Round LM-C70: adds a target by a date the cases have, for `step` (null: their end). */
@@ -389,10 +390,10 @@ export function* runningCaseSlices(table: FlatCases, end: number | null = null):
     }
   });
   // Round LM-C107: a case with a late entry after its end is over.
-  yield* lateEntrySlices({ cases: size, steps: count, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep);
-  const within = new Float64Array(count).fill(NaN);
+  yield* lateEntrySlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep);
+  const within = new Float64Array(count).fill(NaN), usual = endSteps(names, ending, withStep);
   for (let step = 0; step < count; step++) {
-    if (!ending[step] || 2 * ending[step] >= withStep[step] || !waits[step].length) continue;
+    if (!ending[step] || usual[step] || !waits[step].length) continue;
     const sorted = Float64Array.from(waits[step]).sort();
     within[step] = sorted[Math.min(sorted.length - 1, Math.floor(OPEN_WAIT_SHARE * sorted.length))];
     yield;

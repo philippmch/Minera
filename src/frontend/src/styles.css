@@ -2977,6 +2977,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .lifecycle-steps-notice strong { margin-right: 4px; }
 /* Round LM-C24: bold words inside the text of a case-end note run on without a gap before their comma. */
 .open-cases-note p strong { margin-right: 0; }
+/* Round LM-C118: a step's name as the log writes it. */
+.btn-ghost.end-mark { text-transform: none; letter-spacing: 0; font-size: 12px; }
+.end-marks-note { margin: 8px 0 12px; color: var(--ink-70); font-size: 13px; }
 /* Round LM-C14: the previous log's filters, offered on the next one. */
 /* Round LM-C14: resource names in the network table as written, not upper-cased. */
 .social-network-name { text-transform: none; letter-spacing: 0; font-size: 12px; }

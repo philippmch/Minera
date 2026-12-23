@@ -15,7 +15,8 @@ import { shareText } from "./share-words";
 import { amountRows, comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
-import { outcomeShares, type OutcomeStandOut } from "./outcomes";
+import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
+import { furtherValues, outcomeShares, outcomeSteps, type OutcomeStandOut } from "./outcomes";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { isMadeUp } from "./made-up-day";
@@ -105,6 +106,8 @@ export interface ReportFindings {
   /** Round LM-C108: steps that wait for each other while others go on. */
   spans?: readonly StepSpan[];
   endings: CaseEndings | null;
+  /** Round LM-C118: the steps marked as an end of the process. */
+  endMarks?: readonly string[];
   longer: readonly DurationStandOut[];
   byStep: readonly StepStandOut[];
   waitingLonger: readonly WaitStandOut[];
@@ -112,6 +115,8 @@ export interface ReportFindings {
   stepsLonger?: readonly StepDurationStandOut[];
   /** Round LM-C117: the values whose cases go more or less often through a step, those they end with first. */
   outcomes?: readonly OutcomeStandOut[];
+  /** Round LM-C118: after how long a wait the cases go on otherwise. */
+  lateOutcomes?: readonly LateOutcome[];
   /** Events dated years away from all the others (`span` is the others'). */
   far?: FarDates | null;
   work: WorkOverTime | null;
@@ -276,8 +281,10 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   const [outcome] = f.outcomes ?? [];
   if (outcome && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
     const [share, others] = outcomeShares(outcome);
-    items.push([`${share} of the finished cases with `, { b: outcome.label }, ` go through “${f.data.activities[outcome.step]?.name}”, ${others} of the others.`]);
+    items.push([`${share} of the cases with `, { b: outcome.label }, ` go through ${outcomeSteps(outcome, activityNames)}, ${others} of the others.`]);
   }
+  const [late] = f.lateOutcomes ?? [];
+  if (late) items.push(lateOutcomeSentence(late, activityNames));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) items.push([
     step.kind === "again" ? "Cases with " : "Cases going ", { b: step.label },
@@ -291,6 +298,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
     items.push([{ b: finished && usual.length ? `${finished.toLocaleString("en-US")} of ${counted(total, "case")} (${shareText(finished, total)}) end with ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` : `Most cases (${shareText(stopped!, total)}) leave off on the way` },
       `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
   } else if (stopped) items.push([{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]);
+  if (f.endMarks?.length) items.push([`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
   return items;
 }
 
@@ -379,10 +387,11 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...f.longer.map((item) => compared(item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
-  if (f.outcomes?.length) differences.push({ kind: "text", text: ["Cases go notably more or less often through some steps with:"] }, { kind: "list", items: f.outcomes.map((item) => {
+  if (f.outcomes?.length) differences.push({ kind: "text", text: ["Cases go notably more or less often through some steps with (those still running are not counted):"] }, { kind: "list", items: f.outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
-    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "finished case")} go through “${name(item.step)}”, ${others} of the ${count(item.others)} others.`];
+    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${furtherValues(item)}.`];
   }) });
+  if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
   if (f.waitingLonger.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: f.waitingLonger.map((item) => [
     { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)}).${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}`,

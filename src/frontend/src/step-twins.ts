@@ -1,0 +1,42 @@
+// Round LM-C118: the step that decided it. A refused return is "Return refused" and then "Customer informed", in the same
+// cases: which cases go through the latter more often was told, and nobody could tell from it that they were refused.
+import type { FlatCases } from "./flat-cases";
+
+/** Of the cases with one of two such steps, the share that has both. */
+const ALIKE = 0.95;
+
+/** The first step that the same cases go through as `step`, before it; undefined where `step` is the first of them itself. */
+export function firstTwin({ names, offsets, steps }: Pick<FlatCases, "names" | "offsets" | "steps">, step: number): number | undefined {
+  const width = names.length, has = new Int32Array(width), before = new Int32Array(width), seen = new Int32Array(width);
+  let own = 0;
+  for (let index = 0; index + 1 < offsets.length; index++) {
+    let come = false;
+    const holds = steps.subarray(offsets[index], offsets[index + 1]).includes(step);
+    if (holds) own++;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      const other = steps[at];
+      if (other === step) come = true;
+      if (seen[other] === index + 1) continue;
+      seen[other] = index + 1; has[other]++;
+      if (holds && !come) before[other]++;
+    }
+  }
+  let first: number | undefined;
+  for (let other = 0; other < width; other++) {
+    if (other === step || before[other] < ALIKE * Math.max(own, has[other])) continue;
+    if (first === undefined || earlier(other, first)) first = other;
+  }
+  return first;
+
+  /** Whether `a` comes before `b` in the first case that has both. */
+  function earlier(a: number, b: number): boolean {
+    for (let index = 0; index + 1 < offsets.length; index++) {
+      const own = steps.subarray(offsets[index], offsets[index + 1]), at = own.indexOf(a), other = own.indexOf(b);
+      if (at >= 0 && other >= 0) return at < other;
+    }
+    return a < b;
+  }
+}
+
+/** "“Return refused” and “Customer informed”". */
+export const twinWords = (names: readonly string[], step: number, twin: number | undefined): string => twin === undefined ? `“${names[step]}”` : `“${names[twin]}” and “${names[step]}”`;

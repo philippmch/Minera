@@ -18295,6 +18295,37 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C118, the import/filter/statistics/export line after LM-C117: what long waits lead to, steps that are an end as well, and the case and person
+columns of French, Spanish, Italian and Dutch exports. A French web shop's returns (6,500 cases, 50,415 events, a cp1252 CSV with semicolons; planted:
+complaints four times as often where the parcel took over ten days, Lyon slower since September 2025, more refusals on the marketplace since May) and a
+British company's sales opportunities (6,000, 34,367 events; planted: proposals sent over 14 days after the demo are lost more often) were looked at as their managers would,
+and 15 exports of tools no round had tried were opened. Frontend only.
+
+- **What long waits lead to** (`late-outcomes.ts`, `LateOutcomes.tsx`; on Timing, in the report and both workbooks): "When “Colis reçu” comes more than 10 days
+  after the start, 29% of the cases go on to “Réclamation client”, otherwise 7%", with "Keep only those 658" and "Make 10 days a target". Each step is looked at by the
+  time to it from the start and from up to three usual steps before it, at round times. Late cases are held against quick ones of the same
+  kind (each column, start month, amount, steps behind), and 60 % of the difference must be left, so large orders that take longer and are cancelled
+  more often are not told. 5 false alarms in 784 searches with the times dealt anew (0.6 %); 2 findings on 109 older logs; 0.45 s at most.
+- **A step that is an end too** (`end-marks.ts`): 44 % of the returns "stopped early" at the refund, because most are restocked after it. The note on
+  cases that stop now has "“Remboursement” is an end too"; they then count as finished everywhere cases are told as finished, running or stopped
+  (`endSteps`, used by `open-cases.ts`, `case-target.ts` and `late-entries.ts`), with a line that takes it back. Kept by the log's name, carried to the next export and to a log
+  compared with it, follows a renamed step, is in a saved analysis and said in the report. `useSliced` works its answers out again when a mark changes.
+- **What comes of the cases** (`outcomes.ts`) counts cases that stopped (only those still running are left out: 45 % of the returns were missing), names steps
+  that go together once (`step-twins.ts`: "“Retour refusé” and “Client informé”"), and puts further values of a column on the line there is ("65% …; also with “Enterprise” (66%)").
+  10 false alarms in 545 shuffled searches (1.8 %).
+- **Whose column is whose** (`csv-column-guess.ts`): the returns opened with "Opérateur" as the case, 14 "cases". "N° retour", "Numéro de dossier", "Commande", "Expediente", "Pratica" and the
+  like are cases (`SUBJECT_ABROAD`); "Opérateur", "Chargé de dossier", "Préparateur", "Tramitador", "Addetto" are people (`PERSON_CALLED`, `IN_CHARGE`) and never the case where another column
+  can be; Cerner's "ACTION_PERSONNEL_ID" is who did it, checkmk's "service_description" is not a team. On 707 older samples: one more resource found, and two sales exports'
+  "Deal owner".
+
+Tests: `usability-lmc118.test.ts` (16); full vitest 12,700 of 12,700. No C++ change, so no native tests and no fixture replay. Both logs' CSV, Excel and XES downloads
+open again with the same cases and events; Event log, Timing, Compare, Resources and the report fit a phone.
+
+LM-C119 ideas: what comes of the cases on Compare and by the month ("referrals are hired less often since"); offering a step as an end on the process map too (its
+details say "most cases go on from"); an export with one row per event and two dates of it (Cerner's EVENT_ID with
+EVENT_END_DT_TM and PERFORMED_DT_TM) opens as cases of two steps each although "ENCNTR_ID" is there; Mambu's transactions, checkmk's states and Nagios' log (see LM-C117), the
+last three rare.
+
 Round LM-C117, the import/filter/statistics/export line after LM-C116: which values go with what comes of the cases, whose work is followed by
 something else than the others', and person columns in ten more languages. A Polish lift service's calls (5,200 cases, 42,901 events, an Excel workbook;
 planted: 28 % of one technician's repairs fail again, 6 % of the others', parts for goods lifts slow since June 2025, Silesia slow since September) and

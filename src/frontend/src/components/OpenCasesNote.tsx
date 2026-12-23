@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { mostStop, STOPPED_CASES_TEXT, type CutSide, type OpenCases, type StoppedCases } from "../open-cases";
 import { formatDuration, numberFormat } from "../types";
 
@@ -111,6 +112,9 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
   const text = STOPPED_CASES_TEXT;
   // Round LM-C90: a case's steps all at one time (a path in one cell beside when it began) say nothing about how long it ran.
   const durations = stopped.median !== null && stopped.finishedMedian !== null && stopped.finished > 0 && stopped.median + stopped.finishedMedian > 0;
+  // Round LM-C118: only its people know whether a case is over at such a step, all the same.
+  const end = <button type="button" className="btn-ghost end-mark" onClick={() => markEnd(steps[0].name)}
+    title={`Cases that end with “${steps[0].name}” are finished, though most go on from there: count them as finished everywhere. You can take it back here`}>“{steps[0].name}” is an end too</button>;
   // The median case duration with and without them, said when it moves by 5 % or more.
   const changes = stopped.allMedian !== null && stopped.othersMedian !== null && shown(stopped.allMedian) !== shown(stopped.othersMedian)
     && Math.abs(stopped.othersMedian - stopped.allMedian) >= 0.05 * Math.max(stopped.othersMedian, stopped.allMedian);
@@ -129,6 +133,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)} title={`Leave out the ${count} cases that leave off earlier; the filter shows among the others and can be removed`}>Keep those that end</button>
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, true, text)} title={`Keep only the ${count} cases that leave off earlier, to see where and why`}>Keep those that leave off</button>
         </>}
+        {end}
         <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
       </span>
     </div>
@@ -160,9 +165,21 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
             Keep only {one ? "it" : "these"}
           </button>
         </>}
+        {end}
         <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
       </span>
     </div>
+  );
+}
+
+/** Round LM-C118: the steps marked as an end of the process, each with the way back. */
+function EndMarksNote({ marked }: { marked: readonly string[] }) {
+  return (
+    <p className="end-marks-note" role="note" aria-label="Steps marked as an end">
+      Cases that end with {marked.map((step, index) => <span key={step}>{index === 0 ? "" : index === marked.length - 1 ? " or " : ", "}“{step}”{" "}
+        <button type="button" className="link-button" aria-label={`“${step}” is no end`} title="Tell cases that end there as stopped or still running again" onClick={() => unmarkEnd(step)}>(take back)</button></span>)}{" "}
+      count as finished, as you said.
+    </p>
   );
 }
 
@@ -176,9 +193,11 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
   onFilter?: (ids: string[], keep: boolean, text: string) => void;
   busy?: boolean;
 }) {
+  const marked = useShownEndMarks();
   return <>
     {/* A visit still going on cannot be told from one that left off, as most do. */}
     {endings.open && !mostStop(endings.stopped) && <OpenCasesNote open={endings.open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />}
     {endings.stopped && !stoppedFiltered && <StoppedCasesNote stopped={endings.stopped} duration={duration} onFilter={onFilter} busy={busy} />}
+    {marked.length > 0 && <EndMarksNote marked={marked} />}
   </>;
 }

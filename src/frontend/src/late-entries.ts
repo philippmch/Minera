@@ -4,20 +4,20 @@
 // case never got to an end: it was counted as stuck for months, among the unfinished ones. A case that has been through
 // the end of its process and then does only what usually comes before that end is finished. One that is opened again is
 // not: "Reopened" comes after an end by its nature, and most cases that go on that way come back to one.
+import { endSteps } from "./end-marks";
 import { inChunks, type Slices } from "./slices";
 
 /** A step that comes after an end no more often than this belongs before it: behind one it is a late entry. */
 const LATE = 0.2;
 
-export interface CaseSteps { cases: number; steps: number; length: (index: number) => number; step: (index: number, at: number) => number; }
+export interface CaseSteps { cases: number; names: readonly string[]; length: (index: number) => number; step: (index: number, at: number) => number; }
 
 /**
  * Moves the last step of each case with late entries (`last`) to the end it had reached, and the counts of cases that
  * end with a step (`ending`) along with it. `withStep`: the cases with each step.
  */
-export function* lateEntrySlices({ cases, steps, length, step }: CaseSteps, last: Int32Array, ending: { [step: number]: number }, withStep: ArrayLike<number>): Slices<void> {
-  const usual = new Uint8Array(steps), known = (own: number) => own >= 0 && own < steps;
-  for (let own = 0; own < steps; own++) if (ending[own] && 2 * ending[own] >= withStep[own]) usual[own] = 1;
+export function* lateEntrySlices({ cases, names, length, step }: CaseSteps, last: Int32Array, ending: Uint32Array | Int32Array, withStep: ArrayLike<number>): Slices<void> {
+  const steps = names.length, usual = endSteps(names, ending, withStep), known = (own: number) => own >= 0 && own < steps;
   if (!usual.includes(1)) return;
   // How often each step comes before and after a first end; and of each end, the cases that went on after it and those that came to one again.
   const ahead = new Uint32Array(steps), behind = new Uint32Array(steps), wentOn = new Uint32Array(steps), cameBack = new Uint32Array(steps), late: number[] = [];

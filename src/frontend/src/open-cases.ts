@@ -32,6 +32,7 @@ import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attrib
 import { lateEntrySlices } from "./late-entries";
 import type { Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
+import { endSteps, shownEndMarks } from "./end-marks";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 
 /** The share of the times a case went on from a step (came to it) within that step's usual wait. */
@@ -173,7 +174,7 @@ const YEAR = 365 * 86_400_000;
 /** Round LM-C33: `caseEndings` in slices (see slices.ts): the Event log no longer waits on it (0.7 s on a million events). */
 export function caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
   // Round MV: worked out once for the views that ask for it.
-  return endingsOf(traces, [activities.join("\u0000"), span?.[0], span?.[1], measure ?? calendarSeconds], () => endingSlices(traces, activities, span, measure));
+  return endingsOf(traces, [activities.join("\u0000"), shownEndMarks(), span?.[0], span?.[1], measure ?? calendarSeconds], () => endingSlices(traces, activities, span, measure));
 }
 const endingsOf = sharedSlices<CaseEndings>();
 
@@ -212,9 +213,11 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const start = span && Number.isFinite(span[0]) && span[0] < logStart ? span[0] : logStart;
   // Round LM-C82: a log whose every step is at one moment (a table without times) does not end anywhere.
   if (end === start) return { open: null, stopped: null };
-  const usualSteps = (counts: Uint32Array) => {
+  // A step is an end (a beginning) where at least half of the cases with it end (begin) there; an end also where it was marked as one.
+  const beginSteps = Uint8Array.from(activities, (_, step) => Number(starting[step] > 0 && 2 * starting[step] >= withStep[step]));
+  const usualSteps = (counts: Uint32Array, are: Uint8Array) => {
     const usual: Array<[string, number]> = [];
-    for (let step = 0; step < steps; step++) if (counts[step] && 2 * counts[step] >= withStep[step]) usual.push([activities[step], counts[step]]);
+    for (let step = 0; step < steps; step++) if (are[step]) usual.push([activities[step], counts[step]]);
     usual.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     return usual.map(([name]) => name);
   };
@@ -225,16 +228,17 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   };
   // Round LM-C107: a case with a late entry after its end ends at the end it reached.
   const lastSteps = Int32Array.from(lasts, ([step]) => step);
-  yield* lateEntrySlices({ cases: traces.length, steps, length: (c) => traces[c].events.length, step: (c, at) => traces[c].events[at].activity }, lastSteps, ending, withStep);
+  yield* lateEntrySlices({ cases: traces.length, names: activities, length: (c) => traces[c].events.length, step: (c, at) => traces[c].events[at].activity }, lastSteps, ending, withStep);
   for (let c = 0; c < lasts.length; c++) if (lastSteps[c] !== lasts[c][0]) lasts[c] = [lastSteps[c], lasts[c][1]];
+  const lastOnes = endSteps(activities, ending, withStep);
   // The cases stopping early (at the end side only), gathered beside those cut short.
   const early: number[] = [], earlyCount = new Uint32Array(steps);
   let earlyWithin: Float64Array | null = null;
-  const side = (edges: Array<[number, number]>, counts: Uint32Array, waits: number[][], distance: (time: number) => number, at: number, last: boolean): CutSide | null => {
+  const side = (edges: Array<[number, number]>, counts: Uint32Array, are: Uint8Array, waits: number[][], distance: (time: number) => number, at: number, last: boolean): CutSide | null => {
     // The wait within which 95 % of the cases going on from (coming to) a step do so, for the steps most cases go on from (come to).
     const within = new Float64Array(steps).fill(NaN);
     for (let step = 0; step < steps; step++)
-      if (counts[step] && 2 * counts[step] < withStep[step] && waits[step].length) within[step] = percentile(waits[step]);
+      if (counts[step] && !are[step] && waits[step].length) within[step] = percentile(waits[step]);
     const ids: string[] = [], count = new Uint32Array(steps);
     for (let c = 0; c < traces.length; c++) {
       const [step, time] = edges[c];
@@ -244,15 +248,15 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     }
     if (last) earlyWithin = within;
     if (!ids.length) return null;
-    return { ids, steps: stepsOf(count, waits, within), at, usual: usualSteps(counts) };
+    return { ids, steps: stepsOf(count, waits, within), at, usual: usualSteps(counts, are) };
   };
   yield;
-  const atEnd = side(lasts, ending, after, (time) => end - time, end, true);
+  const atEnd = side(lasts, ending, lastOnes, after, (time) => end - time, end, true);
   yield;
-  const atStart = side(firsts, starting, before, (time) => time - start, start, false);
+  const atStart = side(firsts, starting, beginSteps, before, (time) => time - start, start, false);
   yield;
   const length = measure ?? calendarSeconds;
-  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin!), usualSteps(ending), lasts, ending, withStep, length, farCases) : null;
+  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin!), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases) : null;
   yield;
   if (!atEnd && !atStart) return { open: null, stopped };
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);
@@ -273,7 +277,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   return { open: { end: atEnd, start: atStart, ids, median: median(open), othersMedian: median(others), allMedian: median(all), total }, stopped };
 }
 
-function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], usual: string[], lasts: Array<[number, number]>, ending: Uint32Array, withStep: Uint32Array,
+function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], usual: string[], lasts: Array<[number, number]>, ends: Uint8Array,
   length: (from: number, to: number) => number, farCases: ReadonlySet<string>): StoppedCases | null {
   const marked = new Uint8Array(traces.length);
   for (const c of early) marked[c] = 1;
@@ -290,7 +294,7 @@ function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], 
     if (marked[c]) { stopped.push(duration); continue; }
     others.push(duration);
     const step = lasts[c][0];
-    if (step >= 0 && step < ending.length && 2 * ending[step] >= withStep[step]) finished.push(duration);
+    if (step >= 0 && step < ends.length && ends[step]) finished.push(duration);
   }
   const finishedCount = finished.length;
   // Round LM-C94: where next to no case gets to an end (visits to a site, a machine's alarms), there is none to stop short of.

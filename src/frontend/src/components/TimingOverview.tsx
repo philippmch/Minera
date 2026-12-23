@@ -7,6 +7,9 @@ import { dataClock, sentenceTime } from "../log-clock";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { anyChange, changeTables, logChangeSlices } from "../log-changes";
 import { WhatChanged } from "./WhatChanged";
+import { LateOutcomes } from "./LateOutcomes";
+import { lateOutcomeSlices, lateOutcomeTable } from "../late-outcomes";
+import { casePeriodSlices } from "../log-parts";
 import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
 import { caseEndingSlices, caseEndWordSlices } from "../open-cases";
 import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
@@ -15,7 +18,7 @@ import { useSliced } from "./useSliced";
 import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
-import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget } from "../case-target";
+import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget, type TimeLimit } from "../case-target";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "../over-time";
 import { shownLogName } from "../opened-log-file";
 import { lateBands, lateWhySlices, type LateBand, type LateWhy } from "../target-late";
@@ -120,7 +123,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const alone = function* (cases: LogCases) { return systems.length || marks[""] ? yield* aloneChangeSlices(yield* systemWorkSlices(cases, systems, marks[""] === true, clock, measure, outsiders), cases, clock, measure) : null; };
   const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases)) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
-  const spanTarget = (from: string, to: string) => { const next = withSpanTarget(targetSettings, from, to); return next === targetSettings ? undefined : () => setTargets(next); };
+  // Round LM-C118: and what comes of the cases that waited long.
+  const lateOutcomes = useSliced(function* () { return cases ? yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure), measure, schedule?.dayHours ?? null) : null; }, [cases, clock, measure, schedule], small);
+  const firstStep = data.activities.find((activity) => activity.start_count >= 0.95 * data.trace_count)?.name ?? null;
+  const spanTarget = (from: string, to: string, limit?: TimeLimit) => { const next = withSpanTarget(targetSettings, from, to, limit); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).
   const keepLate = (target: CaseTarget, late: readonly number[]) => {
     const result = results!.find((item) => item.target === target)!;
@@ -181,6 +187,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       ...(stays?.length ? [stepStayTable(stays, Boolean(schedule), tiedColumn)] : []),
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
       ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
+      ...(lateOutcomes?.length ? [lateOutcomeTable(lateOutcomes, activityNames)] : []),
       ...(standing?.length ? [standingTable(standing, amount?.label ?? null, Boolean(schedule))] : []),
       ...(changes ? changeTables(periods, changes, activityNames, shown, Boolean(schedule)) : []),
     ];
@@ -205,6 +212,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined}
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
       {cases && <WhatChanged periods={periods} changes={changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
+      {cases && lateOutcomes && <LateOutcomes items={lateOutcomes} names={activityNames} ids={cases.table.ids} first={firstStep} busy={busy} onFilterCases={onFilterCases} onTarget={spanTarget} />}
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases {summary.instant === 1 ? "has all its" : "have all their"} events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}{summary.instant === 1 ? "." : ", often cases with a single event."}</p>}
       {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}

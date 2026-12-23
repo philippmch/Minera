@@ -112,6 +112,7 @@ import { CompareView } from "./components/CompareView";
 import { RulesView } from "./components/RulesView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
 import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./system-work";
+import { carryEndMarks, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf } from "./end-marks";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
 import { downloadBlob } from "./download";
@@ -1138,6 +1139,7 @@ export default function App() {
     if (analysis.targets.length) setCaseTargets(analysis.dataset, analysis.targets);
     if (analysis.rules?.length) setCaseRules(analysis.dataset, analysis.rules);
     if (analysis.systems && Object.keys(analysis.systems).length) setSystemMarks(analysis.dataset, analysis.systems);
+    if (analysis.ends?.length) setEndMarks(analysis.dataset, analysis.ends);
     if (analysis.workingHours) setWorkingHours(analysis.workingHours);
     if (analysis.report) keepReportWords(exportBaseName(analysis.dataset, false), analysis.report);
     // Round LM-C76: the next export of the process is offered this one's setup, on this computer too.
@@ -1152,7 +1154,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), systems: systemMarksOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1402,6 +1404,8 @@ export default function App() {
           const rules = caseRulesOf(name), targets = caseTargetsOf(name), ruled = followRules(rules, follow), held = followTargets(targets, follow);
           if (ruled !== rules) setCaseRules(name, ruled);
           if (held !== targets) setCaseTargets(name, held);
+          const ends = endMarksOf(name), named = followEndMarks(ends, follow);
+          if (named !== ends) setEndMarks(name, named);
         }
         setFilterHistory(history => filtersApplied(history, log, before, filters, step));
         clearSourceCaches(); setData(analysis); if (!analysis) setTool("active-source");
@@ -1653,7 +1657,7 @@ export default function App() {
     restoredCompare.current = null;
     setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : saved ?? NO_CHOICE);
     // Round LM-C68: and its cases are held to the same target.
-    if (compare && comparedFrom.current) { carryCaseTargets(comparedFrom.current, shownLogName(source.file.name)); carryCaseRules(comparedFrom.current, shownLogName(source.file.name)); carrySystemMarks(comparedFrom.current, shownLogName(source.file.name)); }
+    if (compare && comparedFrom.current) { carryCaseTargets(comparedFrom.current, shownLogName(source.file.name)); carryCaseRules(comparedFrom.current, shownLogName(source.file.name)); carrySystemMarks(comparedFrom.current, shownLogName(source.file.name)); carryEndMarks(comparedFrom.current, shownLogName(source.file.name)); }
     compareNext.current = false;
     if (compare) selectView("compare");
   }, [source?.file]);
@@ -1797,6 +1801,8 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onRoute);
   }, []);
   // Closing the tab or reloading drops the open data, so the browser asks first while there is some.
+  // Round LM-C118: before a view works anything out from its cases.
+  showEndMarksOf(data ? shownLogName(data.dataset) : "");
   // A log kept for the reload (last-log.ts) opens again, so it needs no warning.
   const reloadKeepsData = Boolean(data && lastLogSaved && lastLogSaved !== UNKEPT_LOG && !ocelResult);
   useEffect(() => {
@@ -2141,7 +2147,7 @@ export default function App() {
             const setup = carriedFilters.setup;
             if (setup?.targets.length) setCaseTargets(shownLogName(data.dataset), setup.targets);
             if (setup?.rules?.length) setCaseRules(shownLogName(data.dataset), setup.rules);
-            carrySystemMarks(carriedFilters.from, shownLogName(data.dataset));
+            carrySystemMarks(carriedFilters.from, shownLogName(data.dataset)); carryEndMarks(carriedFilters.from, shownLogName(data.dataset));
             if (setup?.compare) setCompareChoice(setup.compare);
             if (!hasActiveFilters(filters) && !hasActiveMinerOptions(filters)) { setCarriedFilters(null); return; }
             setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }}

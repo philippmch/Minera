@@ -1,6 +1,7 @@
 // Round LM-C65: everything a report says, worked out as the views do it, in
 // slices (slices.ts) so a big log's report does not hold the page.
 
+import { shownEndMarks } from "./end-marks";
 import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
 import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountValues, chosenAmount, otherSide, type CaseAmounts } from "./case-amounts";
@@ -15,6 +16,8 @@ import { computeLayout, edgeKey, type GraphLayout } from "./layout";
 import { dataClock, logSpan, sentenceTime } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { caseEndingSlices, caseEndWords, runningIds, unfinishedIds } from "./open-cases";
+import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
+import { casePeriodSlices } from "./log-parts";
 import { outcomeStandOutSlices, outcomeStandOutTable } from "./outcomes";
 import { stepDurationStandOutSlices, stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
@@ -105,6 +108,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   ] : null;
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const outcomes = yield* outcomeStandOutSlices(traces, cases, breakdowns);
+  const lateOutcomes = yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure), measure, schedule?.dayHours ?? null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
@@ -135,8 +139,8 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits, spans,
-    endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings,
-    longer, byStep, waitingLonger, stepsLonger, outcomes, work, resourceWork: people, resourceWaits: waitedFor, map: request.map, mapNote: request.mapNote,
+    endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
+    longer, byStep, waitingLonger, stepsLonger, outcomes, lateOutcomes, work, resourceWork: people, resourceWaits: waitedFor, map: request.map, mapNote: request.mapNote,
     bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null,
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
@@ -192,6 +196,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   if (sections.has("rules") && findings.rules?.length) tables.push(...ruleTables(findings.rules.map(({ result }) => result), traces, casesOf(traces, activities), findings.clock, findings.dateOnly ? dayDuration : longDuration, findings.amount ? chosenAmount(casesOf(traces, activities).amounts) : null));
   if (sections.has("differences")) {
     if (findings.outcomes?.length) tables.push(outcomeStandOutTable(findings.outcomes, activities));
+    if (findings.lateOutcomes?.length) tables.push(lateOutcomeTable(findings.lateOutcomes, activities));
     if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));
     if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));
     if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));

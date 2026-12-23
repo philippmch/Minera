@@ -138,9 +138,9 @@ describe("what comes of the cases by their columns", () => {
     const traces = applications(referred), data = { dataset: "applications.csv", trace_count: traces.length, event_count: 9000, activities: names.map((name, at) => ({ name, count: at < 2 ? 3000 : 500, start_count: at ? 0 : 3000, end_count: at < 2 ? 0 : 500, rework_cases: 0 })), edges: [],
       variants: [{ activities: [0, 1, 3], count: 2600 }, { activities: [0, 1, 2], count: 400 }], resources: { resources: [] }, traces } as unknown as MineraExport;
     const sections = reportSections(wholly(reportFindingSlices({ data, traces, working: { on: false, text: "" }, map: null, mapNote: null }))), text = (id: string) => JSON.stringify(sections.find((section) => section.id === id)?.blocks);
-    expect(text("differences")).toContain("Cases go notably more or less often through some steps with:");
-    expect(text("differences")).toMatch(/of the 300 finished cases go through “Hired”/);
-    expect(text("summary")).toMatch(/of the finished cases with .*Source “Referral”.* go through “Hired”/);
+    expect(text("differences")).toContain("Cases go notably more or less often through some steps with (those still running are not counted):");
+    expect(text("differences")).toMatch(/of the 300 cases go through “Hired”/);
+    expect(text("summary")).toMatch(/of the cases with .*Source “Referral”.* go through “Hired”/);
   });
 });
 
