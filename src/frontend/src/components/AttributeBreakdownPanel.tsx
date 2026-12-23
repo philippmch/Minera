@@ -7,7 +7,7 @@ import {
 } from "../attribute-breakdown";
 import { stepDurationStandOutSlices, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
-import { furtherValues, moreOften, outcomeShares, outcomeStandOutSlices, outcomeSteps, outcomeStandOutTable } from "../outcomes";
+import { furtherStep, furtherValues, moreOften, outcomeShares, outcomeStandOutSlices, outcomeSteps, outcomeStandOutTable, whereWords } from "../outcomes";
 import { logCasesSlices } from "../over-time";
 import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
@@ -385,7 +385,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                     onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{item.label}</button>
                   {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
                   {": "}<strong>{share}</strong> of the {count(item.cases)} cases go through {outcomeSteps(item, activities)}, {others} of the {count(item.others)} others{" "}
-                  <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>{furtherValues(item)}
+                  <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>{furtherValues(item)}{furtherStep(item, activities)}
+                  {item.within && <span className="attribute-breakdown-also">{`. ${whereWords(item)}`}</span>}
                   {standOutKeep(item, null)}
                 </li>
               );

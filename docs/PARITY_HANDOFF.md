@@ -18295,6 +18295,36 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C119, the import/filter/statistics/export line after LM-C118: sheets laid out for people open right, and what comes of the cases says more. A Dutch
+housing association's repairs (7,000 cases, 57,031 events, a workbook; planted: one plumbing firm must come back far more often, materials slow since April
+2025, tenants report by app since February) and an American software company's customer onboardings (4,500, 38,181 events) were looked at as their
+managers would, and nine workbooks kept by hand were opened, four of them wrongly or not at all. Frontend only.
+
+- **Sheets laid out for people** (`sheet-layout.ts`, in `sheetsTableSlices` and before the title lines are left out of a CSV up to 8 MB): a table that starts a few columns in, with
+  empty columns inside and remarks at its side, offered nothing but columns without a name; a block for each machine or order, its name over a header of its own or
+  between the rows, opened with the technician as the case. Both are the one table they hold now: the titles ("Machine M-001", "Order: 4711", "Order:" beside "4711") are columns,
+  totals below a block are left out, and the picker and the Event log say what was read and left out. A list printed with rulers is not touched.
+- **Dates signed by whoever did the step** (`csv-signed-dates.ts`): "AB 03-02-2025", "05-02-2025 (J. Smith)" are a date and a column "Checked by", read as who did it. Not
+  "Mon", "CET", "PM", "Due", nor a column with another name on every row.
+- **A checklist of people** (`subjectColumn`): "Employee, Contract signed, Signed by, Laptop ordered, Ordered by, …" opened with "Ordered by" as the case, two in all. The
+  first column is the case where each row has its own beside three dates or more, and "Signed by" beside "Contract signed" is who did that.
+- **What comes of the cases** (`outcomes.ts`): the value that differs is named, not each of those that do not; another step its cases go through more or less often is on the same line
+  ("17% … “Geannuleerd”, 6% of the others; and 51% go through “Beoordeeld”, 100% of the others"); and where the difference lies ("Above all with Soort reparatie
+  “Loodgieter”: 35%, the others there 8%; elsewhere 7% and 10%"). In Cases by attribute, its Excel and the report. No false alarm of "where" in 174 told on shuffled logs.
+- **Only other months** (`same-months.ts`): the tenants' app "waited longer for materials" only because it came with the slow months. A value is held against the others that started in the
+  same month too, and not told where less than 40 % of its difference is left there. No finding of the older logs was lost by it.
+- **Steps that say only that the others end early**: "through “Factuur betaald”: longer" is left out where the cases without it go through steps told themselves (withdrawn, cancelled); there is
+  room for "Second approval" and "Block invoice".
+- **Systems and people outside** (`system-work.ts`): Salesforce, HubSpot, "Web form", SAP are systems, "SAP Team" and "Jira Admin" are not; "Huurdersapp", "Mieterportal" are the
+  tenants'. No name of the 2,862 in older samples changed sides.
+
+Tests: `usability-lmc119.test.ts` (18); full vitest 12,718 of 12,718. No C++ change, so no native tests and no fixture replay. Column guesses on 707 older samples are the same. The
+onboardings' CSV, Excel and XES downloads open again with the same cases and events; the untidy sheets, Resources, Compare and the report fit a phone.
+
+LM-C120 ideas: "where" for what waits depend on too ("only in plumbing"); outcomes on Compare and by the month; offering a step as an end on the process map; more sheets kept by
+hand (a workbook with a sheet of totals over the blocks, two tables below each other with different headers, a week per sheet with days across, strike-through or colours that mean
+something); PDFs printed to text; Cerner's event table (two dates an event), Mambu's transactions and checkmk's states (see LM-C117 and LM-C118), the last ones rare.
+
 Round LM-C118, the import/filter/statistics/export line after LM-C117: what long waits lead to, steps that are an end as well, and the case and person
 columns of French, Spanish, Italian and Dutch exports. A French web shop's returns (6,500 cases, 50,415 events, a cp1252 CSV with semicolons; planted:
 complaints four times as often where the parcel took over ten days, Lyon slower since September 2025, more refusals on the marketplace since May) and a

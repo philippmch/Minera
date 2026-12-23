@@ -4,6 +4,7 @@
 // zip of XML parts; the cells (xlsx-cells.ts), shared strings and date formats are all this
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
+import { tableOfSheet, type SheetLayoutNote } from "./sheet-layout";
 import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { rowsUnderHeader } from "./csv-preamble";
@@ -188,6 +189,8 @@ export interface WorkbookTable {
   union?: UnionNote;
   /** Round LM-C99: the column with each row's sheet, where each sheet is a case. */
   byFile?: string;
+  /** Round LM-C119: what was left out beside the table, and the blocks read as one. */
+  layout?: SheetLayoutNote;
 }
 
 /** A sheet's rows with a value; asked for a dozen times while a table is chosen, and none of them changes the rows. */
@@ -281,6 +284,19 @@ const whole = ({ parts, ...table }: WorkbookTable): WholeTable => ({ csv: parts.
 /** Round LM-C63: the same for the sheets of any workbook (.xls, .ods, a web page's tables). */
 export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?: "sheet" | "table"): WholeTable => whole(wholly(sheetsTableSlices(all, sheet, kind)));
 export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string, kind: "sheet" | "table" = "sheet"): Slices<WorkbookTable> {
+  // Round LM-C119: a table that starts further in, with remarks beside it, or a block for each case.
+  const layouts = new Map<string, SheetLayoutNote>();
+  const read = yield* sheetTableSlices(all.map((candidate) => {
+    const table = tableOfSheet(candidate.rows);
+    if (table) layouts.set(candidate.name, table.note);
+    return table ? { ...candidate, rows: table.rows } : candidate;
+  }), sheet, kind);
+  const found = read.opened.flatMap((name) => layouts.get(name) ?? []);
+  if (!found.length) return read;
+  const blocks = found.flatMap((note) => note.blocks ?? []);
+  return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
+}
+function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefined, kind: "sheet" | "table"): Slices<WorkbookTable> {
   const full = all.filter((candidate) => filled(candidate.rows).length >= 2);
   // Round LM-C88: "Case movements 2025" over the header of a sheet kept its columns from being told, and from being joined
   // with the patients' sheet by their id. A sheet that opens alone is handed over with its titles, which the app names.

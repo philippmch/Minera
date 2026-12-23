@@ -38,6 +38,8 @@ import { keepRunNumbers } from "./csv-run-numbers";
 import { keepStepTexts } from "./csv-step-texts";
 import { keepMended } from "./csv-mended";
 import { keepFilledDown } from "./csv-filled-down";
+import { keepSignedDates } from "./csv-signed-dates";
+import { keepSheetLayout, markSheetLayout } from "./sheet-layout";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
 import { inSlices, textParts } from "./slices";
@@ -485,6 +487,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     const csv = await csvFile(table.parts, `${file.name}.csv`, signal);
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.byFile !== undefined) markFileCases(csv, table.byFile);
+    markSheetLayout(csv, table.layout);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
       workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.union ? { union: table.union } : {}), ...(table.byFile !== undefined ? { fileCases: fileCasesText(csv)! } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
     return csv;
@@ -637,6 +640,8 @@ export function keepSourceNotes(from: File, to: File): File {
   keepRelativeTimes(from, to);
   // Round LM-C90: a table whose date and time were joined in the picker lost what was said of its amounts and rows.
   keepFilledDown(from, to);
+  keepSignedDates(from, to);
+  keepSheetLayout(from, to);
   keepReadAmounts(from, to);
   keepMended(from, to);
   // Round LM-C91: gone back to every event, a table whose columns are picked again stays so.
@@ -657,6 +662,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepJsonTableNote(from, to);
   // Round LM-C63: and the columns filled down.
   keepFilledDown(from, to);
+  keepSignedDates(from, to);
+  keepSheetLayout(from, to);
   // Round LM-C82: and that it has no times.
   keepRowOrder(from, to);
   // Round LM-C82: and the numbered steps read as rows.

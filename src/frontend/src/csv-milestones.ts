@@ -156,6 +156,9 @@ function saidAgain(names: readonly string[], rows: readonly string[][], dates: M
   return common;
 }
 
+/** Round LM-C119: "Ordered by" names whoever ordered, not an order. */
+const SIGNED_BY = /[_ ](by|von|door|par|por)$/i;
+
 /**
  * The sampled rows' date columns and id-like columns. Round LM-C62: a date few rows have ("Cancelled at" of one order
  * in twenty) is a step too, where the table has others; it was not offered at all. `common` counts those a fifth of
@@ -195,7 +198,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}) }); return; }
     // Round LM-C65: or a first column of codes that never repeat, whatever its name ("Contract": C-0001, C-0002, …).
     const codes = index === 0 && new Set(values).size === values.length && values.length === rows.length && !KIND_NAME.test(plain(name));
-    if ((ID_NAME.test(plain(name)) || /[a-z\d](Id|ID)$/.test(name.trim())) && !KIND_NAME.test(plain(name)) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
+    if ((ID_NAME.test(plain(name)) && !SIGNED_BY.test(name.trim()) || /[a-z\d](Id|ID)$/.test(name.trim())) && !KIND_NAME.test(plain(name)) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
   });
   // Round LM-C70: HubSpot's "Create Date" and "Close Date" say again when a deal entered its first and its last stage:
   // each case began and ended with two steps at one moment.
@@ -383,7 +386,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const named = suggested.caseColumn;
   if (named !== undefined && ids.some((id) => id.name === named && !id.unique)) return null;
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
-  const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) : undefined);
+  const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
 }
@@ -418,6 +421,22 @@ function codeColumn(names: readonly string[], rows: readonly string[][], dates: 
     if (dates.some((date) => date.name === name)) return false;
     const codes = rows.map((row) => (row[index] ?? "").trim());
     return codes.filter((code) => (/^(?=.*\d)(?=.*[A-Z])[A-Z\d][A-Z\d_/-]{2,20}$/i.test(code) || /^\d{8,20}$/.test(code)) && !looksLikeDate(code)).length >= rows.length * 0.95 && new Set(codes).size >= rows.length * 0.95;
+  });
+}
+
+const STEP_NAMED = /milestone|meilenstein|mijlpaal|jalon|hito|phase|stage|step|schritt|stap|etape|etapa|task|activity|aufgabe|taak|tache/;
+/**
+ * Round LM-C119: a checklist kept by hand is of whoever or whatever stands in its first column ("Employee", "Supplier",
+ * "Building"), another on each row beside three dates or more. A few names can come twice.
+ */
+function subjectColumn(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): string | undefined {
+  const steps = dates.filter((date) => date.step && !date.notes && date.filled >= rows.length * 0.5);
+  // The other way round, a plan has its projects across ("P-101", "P-102") and its milestones down.
+  if (rows.length < 5 || steps.length < 3 || steps.every((step) => /\d/.test(step.name)) || STEP_NAMED.test(plain(names[0]))) return undefined;
+  return names.slice(0, 2).find((name, index) => {
+    if (!name.trim() || SIGNED_BY.test(name.trim()) || dates.some((date) => date.name === name)) return false;
+    const values = rows.map((row) => (row[index] ?? "").trim()).filter(Boolean), words = values.filter((value) => /\p{L}/u.test(value) && value.length <= 60 && !looksLikeDate(value));
+    return words.length >= rows.length * 0.95 && new Set(values).size >= rows.length * 0.95;
   });
 }
 
@@ -551,8 +570,11 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
     if (pair && found.has(pair.start === step ? pair.end : pair.start)) { found.set(step, found.get(pair.start === step ? pair.end : pair.start)!); continue; }
     const stem = pair ? nameWords(pair.name).join(" ") : stepStem(step);
     const own = [...byStem].find(([by]) => sameAct(by, stem))?.[1];
+    // Round LM-C119: "Contract signed, Signed by, Laptop ordered, Ordered by": beside its date, what was done is enough.
+    const beside = names[names.indexOf(step) + 1], act = stem.split(" ").pop()!;
+    const next = own === undefined && stem.includes(" ") ? [...byStem].find(([by, name]) => name === beside && sameAct(by, act))?.[1] : undefined;
     const opener = OPENER_STEM.test(stem) ? people.find((name) => OPENER_NAME.test(nameWords(name).join(" "))) : undefined;
-    const by = own ?? opener ?? null;
+    const by = own ?? next ?? opener ?? null;
     if (by !== null && taken.has(by)) { found.set(step, null); continue; }
     if (by !== null) taken.add(by);
     found.set(step, by);

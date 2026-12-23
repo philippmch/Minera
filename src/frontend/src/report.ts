@@ -16,7 +16,7 @@ import { amountRows, comparisonSentences, timeWords, type Comparison, type Group
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
-import { furtherValues, outcomeShares, outcomeSteps, type OutcomeStandOut } from "./outcomes";
+import { furtherStep, furtherValues, outcomeShares, outcomeSteps, whereWords, type OutcomeStandOut } from "./outcomes";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { isMadeUp } from "./made-up-day";
@@ -281,7 +281,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   const [outcome] = f.outcomes ?? [];
   if (outcome && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
     const [share, others] = outcomeShares(outcome);
-    items.push([`${share} of the cases with `, { b: outcome.label }, ` go through ${outcomeSteps(outcome, activityNames)}, ${others} of the others.`]);
+    items.push([`${share} of the cases with `, { b: outcome.label }, ` go through ${outcomeSteps(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
   }
   const [late] = f.lateOutcomes ?? [];
   if (late) items.push(lateOutcomeSentence(late, activityNames));
@@ -389,7 +389,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   ];
   if (f.outcomes?.length) differences.push({ kind: "text", text: ["Cases go notably more or less often through some steps with (those still running are not counted):"] }, { kind: "list", items: f.outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
-    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${furtherValues(item)}.`];
+    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });

@@ -16,6 +16,7 @@ import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
+import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ranks, standIns, STANDING_TIMES, type Standing } from "./stand-ins";
 import { findStartSource, HOLD_COLUMN, parseStartTime, SEEN_UNTIL, type StartSource } from "./step-durations";
@@ -2266,8 +2267,9 @@ function* withoutStandIns<T extends { key: string; level: "case" | "event"; step
   const subjects = new Map<string, T[]>();
   for (const item of found) { const { id } = subject(item); subjects.set(id, [...subjects.get(id) ?? [], item]); }
   const out = new Set<T>();
+  // Round LM-C119: and those that differ only by the months their cases came in (same-months.ts).
+  const months = startPeriods(Float64Array.from(traces, (trace) => eventTimes(trace)[0] ?? NaN));
   for (const items of subjects.values()) {
-    if (new Set(items.map((item) => item.key)).size < 2) continue;
     yield;
     const { step } = subject(items[0]);
     let positions: number[] = [], events: number[] = [];
@@ -2301,7 +2303,13 @@ function* withoutStandIns<T extends { key: string; level: "case" | "event"; step
       }
       return { column, values: read.values, value: read.of(item.row) };
     };
-    for (const item of yield* standIns(items, sampled(times), standing)) out.add(item);
+    const read = sampled(times), places = ranks(read), started = Int32Array.from(positions, (index) => months[index]);
+    for (const item of items) {
+      const own = standing(item);
+      if (own && onlyOtherMonths(places, own.values.map((value) => value < 0 ? -1 : Number(value === own.value)), started)) out.add(item);
+      yield;
+    }
+    for (const item of yield* standIns(items.filter((item) => !out.has(item)), read, standing)) out.add(item);
   }
   return found.filter((item) => !out.has(item));
 }
@@ -2712,6 +2720,23 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       return !again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item));
     };
     found.splice(0, found.length, ...found.filter((item) => !onlyUnfinished(item)));
+    // Round LM-C119: "through “Repair done”: 25 days, the other cases 1.2" said only that the withdrawn requests are short.
+    // A step most cases go through is left out where nearly all the ended cases without it go through rarer ones told themselves.
+    const rare = found.filter((item) => item.kind === "through" && 2 * item.members.length < timed.length), without = new Uint8Array(traces.length);
+    found.splice(0, found.length, ...found.filter((item) => {
+      if (item.kind !== "through" || 2 * item.members.length <= timed.length) return true;
+      without.fill(0);
+      for (const index of ended) without[index] = 1;
+      for (const index of item.members) without[index] = 0;
+      const others = without.reduce((sum, own) => sum + own, 0);
+      let told = 0;
+      for (const other of rare) if (Math.sign(gap(other)) !== Math.sign(gap(item))) {
+        const own = other.members.reduce((sum, index) => sum + without[index], 0);
+        if (own < SAME_STEP_CASES * other.members.filter((index) => !cut[index]).length) continue;
+        for (const index of other.members) if (without[index]) { without[index] = 0; told++; }
+      }
+      return told < SAME_STEP_CASES * others;
+    }));
   }
   // Of two steps splitting the cases alike (collected or paid), the one with fewer cases leads: the rarer step tells more.
   found.sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || a.cases - b.cases || (a.label < b.label ? -1 : 1));
