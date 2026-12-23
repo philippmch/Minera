@@ -17502,6 +17502,61 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round MS, the sixty-fifth usability round: "Check this model" leaves far fewer
+paths aside on models full of optional steps (OCEL/performance line, beside
+LM-C102 to LM-C104). MR's CI run 51197444522 was green on all six.
+
+Paths left aside within the app's minute, heuristics nets, four cores:
+
+| log | paths | before | now |
+|---|---|---|---|
+| BPIC 2020 travel permits | 1,478 | 478 | 221 |
+| BPIC 2019 | 11,973 | 1,042 | 456 |
+| BPIC 2017 applications | 15,930 | 503 (39 s) | 80 (62 s) |
+| Sepsis, Billing | 846, 1,020 | none, 0.35 and 0.51 s | none, 0.12 and 0.18 s |
+
+- A third search in `packed_alignment_search.cpp` (`late_search`). A silent move
+  that nothing waits for can be put off at the same cost, so only the markings
+  right after a visible move are looked at. Each step is a visible transition
+  with just the silent moves it needs, and the steps out of a marking are kept
+  for all paths. It uses the guided search's weights, and takes over after 6,000
+  guided states (after the guided search on nets too large for it).
+- The check goes over the paths twice when it may leave some aside and has a
+  time limit, as the app's does. The first time a path gets 20,000 states of
+  the late search, so that none holds up the others; what is left of the time
+  goes to those that stopped there, with five times the state limit each. It
+  ends early when 24 in a row do not settle. BPIC 2017 uses the whole minute
+  because of it.
+- Where the time ran out the app now has a button: "Search for up to 5 minutes",
+  then 30. Before, one had to find "Global timeout" under the settings below
+  the results. Those cases "were not finished" now, since most were tried.
+
+What may differ: which of several cheapest alignments a path gets, and the
+precision with it (Sepsis 0.598 -> 0.591, Billing 0.624 -> 0.618; one of the 60
+pinned models of `minera_review_mr_tests`, 0.386 -> 0.382, pin refreshed). Costs
+and fitness are the same.
+
+Same costs: every sampled path both searches settle on the travel permits and
+BPIC 2019; about 2,000 paths on 1,000 random nets, every alignment replayed.
+
+Tried without gain, not worth trying again: searching from the end or from both
+ends, putting off model moves, weights for more places in the path (16 or 40),
+bounds that keep the order of the steps or whole numbers, a solver stopped
+early, wider vector instructions. Landmark cuts would add 2 or 3 to a bound of 6
+where the true cost is 15.
+
+Checks: `minera_review_ms_tests` (late alignments against the exact cost on
+mined and random nets, the second pass; also clean under ASan and UBSan, and with
+clang). `usability-ms.test.ts` (the button). Full build; ctest 879/879; vitest
+12,390; the fixture replay (2,673 unchanged). Harness: `round-ms.tgz`.
+
+Next round (MT): the 221 travel permits left need a bound that knows about
+loops and the order of the steps. The permit log's heuristics net (5,944
+places), POWL models through `to_process_tree`, 1.6 million events and picking a
+variant on the permit log's map (0.4 s) stand from MR. On BPIC 2017 the slowest
+buttons are ILP (6.6 s) and Heuristics++ (3.5 s), on BPIC 2012 Find links
+(3.5 s).
+
 Round MR, the sixty-fourth usability round: the models of logs of hundreds of
 steps are checked in seconds, cases that deviate from them included
 (OCEL/performance line, beside LM-C98 to LM-C101). MQ's CI run 51171165547 was green (macOS

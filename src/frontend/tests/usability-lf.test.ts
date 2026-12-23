@@ -18,7 +18,7 @@ describe("alignments that run out of their time budget (round LF)", () => {
     }));
     expect(html).toContain("The time budget ran out after 664 of 1,020 cases were aligned");
     expect(html).toContain("cover those 664");
-    expect(html).toContain("264 cases were not reached");
+    expect(html).toContain("264 cases were not finished");
     expect(html).toContain("Another 92 cases could not be aligned within the state limit");
     expect(html).toContain("<strong>Global timeout</strong>");
   });

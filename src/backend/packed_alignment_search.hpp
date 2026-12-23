@@ -15,7 +15,8 @@
 // A trace that stops at the state bound there has no answer to keep, so a
 // second search (round MK) looks for its cheapest alignment with a bound on
 // what is left to pay (marking_equation_bound.hpp): a few hundred states
-// where the first one gave up after 200,000.
+// where the first one gave up after 200,000. What that one leaves goes to a
+// third (round MS) that meets only the markings right after visible moves.
 
 #include "marking_equation_bound.hpp"
 #include "minera/petri_net.hpp"
@@ -41,8 +42,12 @@ class PackedAlignmentSearch {
     // Expansions of the search that follows the marking equation once the
     // cost-ordered one stopped at `states` or `records`; 0: none.
     std::size_t guided = 0;
+    // Expansions of the search that fires silent moves as late as it can,
+    // once the guided one stopped too, or of the guided one again on a net
+    // it does not cover; 0: none.
+    std::size_t late = 0;
     // When more than `states`: the cost-ordered search's bound once the
-    // guided one has stopped too.
+    // guided ones have stopped too.
     std::size_t states_at_last = 0;
   };
   enum class StepKind : std::uint8_t { kLog, kModel, kSynchronous };
@@ -52,6 +57,7 @@ class PackedAlignmentSearch {
   };
   struct Outcome {
     bool capped = false;       // stopped by a limit; no steps then
+    bool late = false;         // that of the last search, which Limits::late sets
     std::uint32_t cost = 0;
     std::vector<Step> steps;   // silent moves included
     std::vector<std::vector<int>> markings;  // before each step, and the last

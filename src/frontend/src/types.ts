@@ -3313,6 +3313,13 @@ export const DEFAULT_ALIGNMENT_OPTIONS: Required<Pick<AlignmentOptions, "variant
  */
 export const UI_ALIGNMENT_TIME_BUDGET_SECONDS = 60;
 
+/** The seconds "Search for up to ..." asks for after a budget ran out: five minutes, then half an hour, then nothing. */
+export function longerAlignmentBudget(seconds: number | undefined): number | null {
+  const now = seconds ?? UI_ALIGNMENT_TIME_BUDGET_SECONDS;
+  if (now <= 0) return null;
+  return [300, 1800].find((longer) => longer > now) ?? null;
+}
+
 /** The options the app sends: an unset global timeout gets the app's budget; 0 still means no limit. */
 export function withAlignmentTimeBudget(options: AlignmentOptions): AlignmentOptions {
   return options.max_align_time === undefined ? { ...options, max_align_time: UI_ALIGNMENT_TIME_BUDGET_SECONDS } : options;

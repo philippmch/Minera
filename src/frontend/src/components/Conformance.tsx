@@ -19,7 +19,7 @@ import {
   type AlignmentVariant,
   type AlignmentCostProfile,
   DEFAULT_ALIGNMENT_OPTIONS,
-  UI_ALIGNMENT_TIME_BUDGET_SECONDS,
+  longerAlignmentBudget, UI_ALIGNMENT_TIME_BUDGET_SECONDS,
   type Decisions as DecisionsResult,
   type DecisionPoint,
   type MineraExport,
@@ -2196,6 +2196,15 @@ function Alignments({
     </Advanced>
   );
   const settings = settingsFor(true);
+  const longer = longerAlignmentBudget(appliedOptions.max_align_time);
+  const searchLonger = longer === null ? undefined : {
+    seconds: longer,
+    start: () => {
+      setError(null);
+      setDraftOptions((draft) => ({ ...draft, max_align_time: longer }));
+      setAppliedOptions((applied) => ({ ...applied, max_align_time: longer }));
+    },
+  };
 
   // Known up front from the mine: an unsound model can't be aligned at all.
   if (!model.sound && model.reachability_exhausted !== true) {
@@ -2238,9 +2247,10 @@ function Alignments({
     return <>{settings}<AlignmentNotice minerName={minerName} exhausted={fetched.exhausted}
       timeLimitReached={fetched.time_limit_reached}
       budgetSeconds={appliedOptions.max_align_time === undefined ? UI_ALIGNMENT_TIME_BUDGET_SECONDS : undefined}
+      searchLonger={searchLonger}
       alternatives={alternatives} /></>;
   }
-  return <><AlignmentResultView data={data} alignments={fetched} />{settingsFor(false)}</>;
+  return <><AlignmentResultView data={data} alignments={fetched} searchLonger={searchLonger} />{settingsFor(false)}</>;
 }
 
 /** A fresh id for GET /api/align-progress; null where the browser cannot make one. */
@@ -2427,11 +2437,23 @@ export interface AlignmentAlternatives {
   inductive?: () => void;
 }
 
+/** Asks again with more time for the whole log. */
+export interface SearchLonger {
+  seconds: number;
+  start: () => void;
+}
+
+function SearchLongerButton({ longer }: { longer: SearchLonger }) {
+  const minutes = Math.round(longer.seconds / 60);
+  return <button type="button" className="btn-ghost" onClick={longer.start}>Search for up to {minutes} minutes</button>;
+}
+
 export function AlignmentNotice({
   minerName,
   exhausted,
   timeLimitReached,
   budgetSeconds,
+  searchLonger,
   alternatives,
 }: {
   minerName: string;
@@ -2439,6 +2461,7 @@ export function AlignmentNotice({
   timeLimitReached?: boolean;
   /** The app's own time budget, when it applied (the global timeout was left empty). */
   budgetSeconds?: number;
+  searchLonger?: SearchLonger;
   alternatives?: AlignmentAlternatives;
 }) {
   const stoppedBy =
@@ -2493,10 +2516,11 @@ export function AlignmentNotice({
             <strong>Token Replay</strong> still works on this model
             {minerName === "Inductive Miner" ? "." : <>, and the <strong>Inductive Miner</strong>'s model is always sound.</>}
           </p>
-          {(alternatives?.tokenReplay || alternatives?.inductive) && (
+          {(alternatives?.tokenReplay || alternatives?.inductive || (exhausted && timeLimitReached === true && searchLonger)) && (
             <div className="conf-notice-actions">
-              {alternatives.tokenReplay && <button type="button" className="btn-ghost" onClick={alternatives.tokenReplay}>Check this model with token replay</button>}
-              {alternatives.inductive && <button type="button" className="btn-ghost" onClick={alternatives.inductive}>Align the Inductive Miner's model</button>}
+              {exhausted && timeLimitReached === true && searchLonger && <SearchLongerButton longer={searchLonger} />}
+              {alternatives?.tokenReplay && <button type="button" className="btn-ghost" onClick={alternatives.tokenReplay}>Check this model with token replay</button>}
+              {alternatives?.inductive && <button type="button" className="btn-ghost" onClick={alternatives.inductive}>Align the Inductive Miner's model</button>}
             </div>
           )}
         </div>
@@ -2535,10 +2559,11 @@ function alignmentDiagnosticItems(diagnostics?: AlignmentDiagnostics) {
 
 // The cases whose alignment search stopped at its bound: what the numbers
 // leave out, and the setting that brings them in.
-export function UnalignedNotice({ unaligned, unalignedCases, alignedCases }: {
+export function UnalignedNotice({ unaligned, unalignedCases, alignedCases, searchLonger }: {
   unaligned: UnalignedVariant[];
   unalignedCases: number;
   alignedCases: number;
+  searchLonger?: SearchLonger;
 }) {
   const cases = (n: number) => (n === 1 ? "1 case" : `${numberFormat.format(n)} cases`);
   // Variants the total time budget never finished, and those stopped at their own bound.
@@ -2555,16 +2580,21 @@ export function UnalignedNotice({ unaligned, unalignedCases, alignedCases }: {
     <div className="conf-notice" role="status">
       <span className="conf-notice-mark">⚠</span>
       {late.length > 0 ? (
+        <div>
         <p>
           <strong>
             The time budget ran out after {alignedCases === total ? "all" : `${numberFormat.format(alignedCases)} of ${numberFormat.format(total)}`} cases were aligned
           </strong>
           , so fitness, precision and the alignments below cover those {numberFormat.format(alignedCases)}, starting with the most
-          common paths; {cases(lateCases)} {lateCases === 1 ? "was" : "were"} not reached.
+          common paths; {cases(lateCases)} {lateCases === 1 ? "was" : "were"} not finished.
           {boundedCases > 0 && <> Another {cases(boundedCases)} could not be aligned within {bound}.</>}{" "}
-          Raise <strong>Global timeout</strong> under Alignment settings, below the results (0 for no limit), to align the
-          rest; this model may need much longer.
+          {searchLonger
+            ? <>More time settles more of them. <strong>Global timeout</strong> under Alignment settings, below the results, sets any other limit (0 for none).</>
+            : <>Raise <strong>Global timeout</strong> under Alignment settings, below the results (0 for no limit), to align the
+              rest; this model may need much longer.</>}
         </p>
+        {searchLonger && <div className="conf-notice-actions"><SearchLongerButton longer={searchLonger} /></div>}
+        </div>
       ) : (
         <p>
           <strong>{cases(unalignedCases)} could not be aligned</strong>{" "}
@@ -2584,9 +2614,11 @@ export function UnalignedNotice({ unaligned, unalignedCases, alignedCases }: {
 export function AlignmentResultView({
   data,
   alignments,
+  searchLonger,
 }: {
   data: MineraExport;
   alignments: AlignmentsResult;
+  searchLonger?: SearchLonger;
 }) {
   const fittingShare =
     alignments.trace_count > 0
@@ -2625,7 +2657,7 @@ export function AlignmentResultView({
 
   return (
     <div className="conformance reveal">
-      {unaligned.length > 0 && <UnalignedNotice unaligned={unaligned} unalignedCases={unalignedCases} alignedCases={alignedCases} />}
+      {unaligned.length > 0 && <UnalignedNotice unaligned={unaligned} unalignedCases={unalignedCases} alignedCases={alignedCases} searchLonger={searchLonger} />}
       {negativeScores && (
         <div className="conf-notice" role="note">
           <span className="conf-notice-mark">ⓘ</span>

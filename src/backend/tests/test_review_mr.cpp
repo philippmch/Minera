@@ -1,7 +1,8 @@
 // Round MR: checking a model of hundreds of steps against its log.
 //
 // - The precision of an alignment is read off the markings' tokens and
-//   gives what it gave before (pinned from the round before;
+//   gives what it gave before (pinned from the round before; seed 59 from
+//   round MS, whose search finds another of its cheapest alignments;
 //   MR_PRINT_PINS prints the pins).
 // - A case that fits a model whose markings no search gets through is
 //   aligned by planning its silent moves event by event.

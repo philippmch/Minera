@@ -5315,6 +5315,7 @@ class Aligner {
     std::vector<std::vector<AlignmentMove>> alternatives;
     AlignmentDiagnostics diagnostics;
     bool invalid_cost = false;
+    bool may_settle = false;  // capped, but see search_further
   };
 
   // Clean-room implementation of the Dijkstra/generator/discounted
@@ -5721,24 +5722,42 @@ class Aligner {
         // smaller one it stays set aside. The app, which asks for the paths
         // that can be aligned and waits for them, turns to it sooner, and
         // back when it does not settle the trace either.
-        constexpr std::size_t kMostGuidedStates = 400'000, kStatesBeforeGuided = 1'000;
+        // Past a few thousand states the search over late silent moves takes
+        // over (round MS), which meets fewer of them; the guided one keeps
+        // the alignments it finds before.
+        constexpr std::size_t kMostGuidedStates = 400'000, kStatesBeforeGuided = 1'000, kFewGuidedStates = 6'000;
         const bool guided = budget >= kAlignSearchCap;
         const std::size_t states = guided && options.skip_unaligned_variants ? kStatesBeforeGuided : budget;
         const std::size_t guided_walk = std::min(kFreeWalkStates, budget);
+        // With a second pass to come (search_further) no path holds up the
+        // others for long.
+        constexpr std::size_t kLateStatesAtFirst = 20'000;
+        const std::size_t late =
+            !guided ? 0
+            : options.skip_unaligned_variants && options.max_total_time_seconds > 0.0
+                ? kLateStatesAtFirst
+                : std::min(budget / 2, kMostGuidedStates);
+        // A path left at the bound of a first pass (search_further): straight
+        // to the search that stopped there.
+        constexpr std::size_t kFurther = 5;
+        if (search_further_) {
+          auto found = packed_->align(ids, {0, 0, 1, kStoredPathEntryCap, timed_out, 0, kFurther * std::min<std::size_t>(budget, 100'000'000), 0});
+          if (found) return packed_outcome(std::move(*found), ids, names);
+        }
         if (tree_ && !large) {
           // The tree answers what a first look at the markings does not. The
           // look is long enough to settle most paths of everyday models, so
           // that of several cheapest alignments they keep the one they had
           // (it decides the precision).
-          constexpr std::size_t kGuidedStatesBeforeTree = 3'000;
           auto found = packed_->align(ids, {free_walk_states, guided_walk, states, kStoredPathEntryCap, timed_out,
-                                            guided ? kGuidedStatesBeforeTree : 0, 0});
+                                            guided ? kFewGuidedStates : 0, 0, 0});
           if (found && !found->capped) return packed_outcome(std::move(*found), ids, names);
           if (auto run = by_tree()) return std::move(*run);
         }
         if (auto found = packed_->align(ids, {free_walk_states, guided_walk, states,
                                               kStoredPathEntryCap, timed_out,
-                                              guided ? std::min(budget / 2, kMostGuidedStates) : 0, budget})) {
+                                              guided ? kFewGuidedStates : 0,
+                                              late, budget})) {
           if (found->capped && !large)
             if (auto run = routed()) return std::move(*run);
           return packed_outcome(std::move(*found), ids, names);
@@ -6114,6 +6133,10 @@ class Aligner {
     tree_ = std::move(aligner);
   }
 
+  // From now on the paths that stopped with `may_settle` are searched much
+  // further. Not while others are being aligned.
+  void search_further() { search_further_ = true; }
+
  private:
   // The packed search's answer in the form of align_configured's own.
   [[nodiscard]] ConfiguredOutcome packed_outcome(detail::PackedAlignmentSearch::Outcome found,
@@ -6128,6 +6151,7 @@ class Aligner {
     result.diagnostics.num_visited_markings = found.closed;
     if (found.capped) {
       result.primary.capped = true;
+      result.may_settle = found.late;
       return result;
     }
     result.primary.cost = found.cost;
@@ -6922,6 +6946,7 @@ class Aligner {
   mutable std::vector<std::uint32_t> silent_inputs_;  // by transition: distinct input places
   // The packed search of align_configured, built by the first call it covers.
   mutable std::once_flag packed_once_;
+  bool search_further_ = false;
   mutable std::unique_ptr<detail::PackedAlignmentSearch> packed_;
   // The tree the net was built from, when the caller has it (use_tree), and
   // the numbers its activities have in either.
@@ -9113,14 +9138,26 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
              std::chrono::duration<double>(std::chrono::steady_clock::now() - total_start).count() >=
                  kHopelessSeconds;
     };
+    // Round MS: the paths a search stopped at its bound for, though more of
+    // it may settle them. They wait until every other path is done, and what
+    // is left of the caller's time goes to them.
+    constexpr std::size_t kMostUnsettledInARow = 24;
+    const bool second_pass = options.skip_unaligned_variants && options.max_total_time_seconds > 0.0;
+    std::vector<char> unsettled(variants.size(), 0);
+    bool further = false;
+    std::atomic<std::size_t> unsettled_in_a_row{0};
     const auto work = [&] {
       for (;;) {
         const std::size_t position = next_variant.fetch_add(1);
-        if (position >= variants.size()) return;
+        if (position >= start_order.size()) return;
         const std::size_t index = start_order[position];
         if (index > first_stop.load()) continue;
         auto& slot = precomputed[index];
         try {
+          if (further && unsettled_in_a_row.load() >= kMostUnsettledInARow) {
+            report_settled(variants[index].count);
+            continue;
+          }
           if (set_aside_at_total_time(locked_cancel) ||
               (hopeless() && !(locked_cancel && locked_cancel()))) {
             slot.total_time = true;
@@ -9152,6 +9189,12 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
             // total time may have run out for a search the state bound stopped.
             slot.capped_by_time = out_of_time(slot.start, slot.time_limit);
             slot.set_aside = variant_may_stop(trace_options);
+            if (further) {
+              unsettled_in_a_row.fetch_add(1);
+            } else if (second_pass && slot.set_aside && slot.outcome.may_settle) {
+              unsettled[index] = 1;
+              continue;
+            }
             if (!slot.set_aside && set_aside_at_total_time(locked_cancel)) {
               slot.total_time = true;
               report_settled(variants[index].count);
@@ -9159,7 +9202,9 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
             }
             if (slot.set_aside) bounded_variants.fetch_add(1);
           } else {
+            slot.set_aside = false;
             any_aligned.store(true);
+            unsettled_in_a_row.store(0);
           }
           if (slot.outcome.invalid_cost || (slot.outcome.primary.capped && !slot.set_aside))
             stop_at(index);
@@ -9171,24 +9216,34 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
         }
       }
     };
-    std::vector<std::thread> helpers;
-    struct JoinHelpers {
-      std::vector<std::thread>& threads;
-      ~JoinHelpers() {
-        for (auto& thread : threads)
-          if (thread.joinable()) thread.join();
+    const auto work_on_threads = [&] {
+      std::vector<std::thread> helpers;
+      struct JoinHelpers {
+        std::vector<std::thread>& threads;
+        ~JoinHelpers() {
+          for (auto& thread : threads)
+            if (thread.joinable()) thread.join();
+        }
+      } join_helpers{helpers};
+      const std::size_t helper_count = std::min<std::size_t>(
+          {kMaxAlignmentHelpers, hardware_threads - 1, start_order.size() - 1});
+      for (std::size_t k = 0; k < helper_count; ++k) {
+        try {
+          helpers.emplace_back(work);
+        } catch (...) {
+          break;  // fewer threads; the calling thread takes the rest
+        }
       }
-    } join_helpers{helpers};
-    const std::size_t helper_count = std::min<std::size_t>(
-        {kMaxAlignmentHelpers, hardware_threads - 1, variants.size() - 1});
-    for (std::size_t k = 0; k < helper_count; ++k) {
-      try {
-        helpers.emplace_back(work);
-      } catch (...) {
-        break;  // fewer threads; the calling thread takes the rest
-      }
+      work();
+    };
+    work_on_threads();
+    std::erase_if(start_order, [&](std::size_t index) { return unsettled[index] == 0; });
+    if (!start_order.empty()) {
+      further = true;
+      aligner.search_further();
+      next_variant.store(0);
+      work_on_threads();
     }
-    work();
   }
   for (std::size_t variant_index = 0; variant_index < variants.size(); ++variant_index) {
     const auto& variant = variants[variant_index];
