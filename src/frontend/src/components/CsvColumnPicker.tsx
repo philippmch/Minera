@@ -2,7 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import {MINE_AHEAD_FROM, type MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther} from "../csv-column-guess";
+import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
@@ -145,6 +145,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   if (picked.activityColumn === undefined) delete picked.activityColumn;
   // Round LM-C82: ids Excel shortened look alike, so the status was taken for the case and the ids for the steps.
   if (picked.activityColumn && picked.caseColumn && !named.caseColumn && shortenedIds(names, rows).some(({column}) => column === picked.activityColumn)) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];
+  // Round LM-C117: whom a request is about ("Employee") gives way to who did its steps ("Action By").
+  picked.resourceColumn = doerBeside(names, rows, picked) ?? picked.resourceColumn;
+  if (picked.resourceColumn === undefined) delete picked.resourceColumn;
   // Round LM-C97: a ledger's "Vorgang" ("Zahlung verbucht") beside its "Beleg" ("RE-3000") is what happened, not to what.
   if (picked.activityColumn && picked.caseColumn && /^(?:vorgang|prozess|process|operation)$/i.test(picked.caseColumn.trim())) {
     const seen = [picked.caseColumn, picked.activityColumn].map((name) => { const at = names.indexOf(name), cells = rows.map(row => (row[at] ?? "").trim()).filter(Boolean); return {cells, distinct: new Set(cells).size}; });

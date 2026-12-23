@@ -730,6 +730,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   // Round LM-C49: the case opened from another view, shown alone until the reader asks for all cases or searches.
   const [pinned, setPinned] = useState<{ id: string; from: string } | null>(caseRequest ? { id: caseRequest.id, from: caseRequest.from } : null);
   const casesPanel = useRef<HTMLElement>(null);
+  const [onPhone] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 600px)").matches);
   useEffect(() => {
     if (!caseRequest) return;
     setPinned({ id: caseRequest.id, from: caseRequest.from });
@@ -886,10 +887,14 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
             ` · ${spanTime(timeSpan.min, timeSpan.max, dateOnly, wholeMinutes)} — ${spanTime(timeSpan.max, timeSpan.min, dateOnly, wholeMinutes)}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
-        <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} names={columnNames} />
-        <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} names={columnNames} />
-        <XesButton dataset={data.dataset} available={available} filtered={logFiltered} events={data.event_count} startSource={startSource} />
-        <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
+        {/* Round LM-C117: on a phone the downloads took half the screen before the first case; they are a press away there. */}
+        <details className="log-downloads" open={!onPhone}>
+          <summary>Download the log</summary>
+          <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} names={columnNames} />
+          <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} names={columnNames} />
+          <XesButton dataset={data.dataset} available={available} filtered={logFiltered} events={data.event_count} startSource={startSource} />
+          <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
+        </details>
         {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
         <input
           className="case-search"

@@ -7,6 +7,7 @@
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
 import type { ComparisonText } from "./compare";
 import type { FlatCases } from "./flat-cases";
+import { handsNextSlices, type HandsNext } from "./hands-next";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -36,6 +37,8 @@ export interface ResourceWaits {
   total: number; nobody: number;
   of: ReadonlyMap<string, ResourceWait>;
   slow: readonly SlowHands[];
+  /** Round LM-C117: after whose work the cases go on otherwise than after the others' (hands-next.ts). */
+  next: readonly HandsNext[];
 }
 
 /** Steps told of whose doers differ, people named for each. */
@@ -89,7 +92,7 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
     if (weight < LEAST_LOST * total) continue;
     slow.push({ step, others, weight, people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ name: people.names[who], typical, times: sorted.length })) });
   }
-  return { total, nobody, of, slow: slow.sort((a, b) => b.weight - a.weight).slice(0, STEPS_TOLD).map(({ step, people: told, others }) => ({ step, people: told, others })) };
+  return { total, nobody, of, next: yield* handsNextSlices(table, running, apart), slow: slow.sort((a, b) => b.weight - a.weight).slice(0, STEPS_TOLD).map(({ step, people: told, others }) => ({ step, people: told, others })) };
 }
 
 function joined(parts: readonly Float64Array[]): Float64Array {

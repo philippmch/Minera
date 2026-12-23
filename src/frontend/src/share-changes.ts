@@ -93,7 +93,7 @@ interface Candidate { deed: number; part: LogPart | null; before: number[]; afte
 
 /** What cases do more or less often since some period, the clearest first: `most` findings at most, none that the ones before it explain. */
 function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, most: number, least = ERRORS): Slices<ShareChange[]> {
-  const count = when.periods.length, size = when.of.length, told = new Uint8Array(size), found: ShareChange[] = [];
+  const count = when.periods.length, size = when.of.length, told = new Uint8Array(size), within = new Map<number, Uint8Array>(), found: ShareChange[] = [];
   const wholeErrors = Math.max(least, errorsAmong(3 * deeds.deeds.length)), partErrors = Math.max(PART_ERRORS, errorsAmong(3 * deeds.deeds.length * parts.length));
   const whole = yield* tallySlices(deeds, when, told, null);
   let candidates: Candidate[] = [];
@@ -139,9 +139,17 @@ function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, 
     found.push(yield* described(best, deeds, when, told));
     if (found.length === most) break;
     // Whoever does what is told does whatever goes with it: another finding must hold for the other cases as well.
-    const left: Candidate[] = [], tallies = new Map<LogPart | null, Tally>();
+    // Round LM-C117: of the same deed it must hold outside the parts it was told of: a take-home assignment only engineers got,
+    // and nobody gets any more, was told of the engineers, of those recommended by a colleague, and of all applicants.
+    const left: Candidate[] = [], tallies = new Map<LogPart | null, Tally>(), outside = new Map<LogPart | null, Tally>(), inside = best.part ? within.get(best.deed) ?? new Uint8Array(size) : null;
+    if (best.part && inside) { for (const index of best.part.cases) inside[index] = 1; within.set(best.deed, inside); }
     for (const item of candidates) {
       if (item === best) continue;
+      if (inside && item.deed === best.deed) {
+        let rest = outside.get(item.part);
+        if (!rest) outside.set(item.part, rest = yield* tallySlices(deeds, when, inside, item.part?.cases ?? null));
+        if (Math.min(sum(rest.all, item.before), sum(rest.all, item.after)) < HOLDERS || Math.sign(item.gap) * (shareOf(rest, item.deed, item.after) - shareOf(rest, item.deed, item.before)) < 0.5 * Math.abs(item.gap)) continue;
+      }
       let others = tallies.get(item.part);
       if (!others) tallies.set(item.part, others = yield* tallySlices(deeds, when, told, item.part?.cases ?? null));
       if (Math.min(sum(others.all, item.before), sum(others.all, item.after)) >= HOLDERS && Math.sign(item.gap) * (shareOf(others, item.deed, item.after) - shareOf(others, item.deed, item.before)) >= 0.5 * Math.abs(item.gap)) left.push(item);

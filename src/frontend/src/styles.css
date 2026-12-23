@@ -1370,6 +1370,18 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .layout-log { display: block; }
 
 .log-panel .panel-head { flex-wrap: wrap; }
+.log-downloads { display: contents; }
+.log-downloads[open] > summary { display: none; }
+.log-downloads::details-content { display: contents; }
+.rule-targets { margin-top: 14px; }
+@media (max-width: 600px) {
+  .log-downloads { display: block; flex-basis: 100%; }
+  .log-downloads > summary, .log-downloads[open] > summary { display: list-item; cursor: pointer; font-size: 13px; }
+  .log-downloads::details-content { display: flex; flex-wrap: wrap; gap: 8px; }
+  .log-downloads:not([open])::details-content { display: none; }
+  .log-downloads[open] > summary { margin-bottom: 8px; }
+  .log-panel .case-search { margin-left: 0; width: 100%; }
+}
 
 .case-search {
   margin-left: auto;

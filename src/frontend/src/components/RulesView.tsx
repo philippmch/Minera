@@ -2,14 +2,17 @@ import { useMemo, useState } from "react";
 import { amountText, type ChosenAmount } from "../case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, brokenSentences, ruleColumns, ruleTables, smallShare } from "../broken-rules";
 import { brokenWords, MOST_RULES, RULE_KINDS, ruleKey, ruleReady, ruleResultSlices, ruleWords, sameRule, TWO_STEPS, useCaseRules, type CaseRule, type RuleKind, type RuleResult, type RuleTest } from "../case-rules";
-import { columnLabel, OPEN } from "../case-target";
+import { caseTargets, columnLabel, countTarget, OPEN, useCaseTargets } from "../case-target";
+import { targetSentence } from "../group-overview";
+import { useWorkingHours, workingSchedule } from "../working-hours";
+import { calendarSeconds } from "../calendar-seconds";
 import type { FlatCases } from "../flat-cases";
 import { dataClock, sentenceTime, type LogClock } from "../log-clock";
 import { logDateOnly } from "../attribute-breakdown";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { caseEndingSlices } from "../open-cases";
 import { shownLogName } from "../opened-log-file";
-import { logCasesSlices } from "../over-time";
+import { logCasesSlices, targetsOfLogSlices, type LogCases } from "../over-time";
 import { newSuggestions, suggestedRuleSlices } from "../rule-suggestions";
 import { known, SLICED_EVENTS } from "../slices";
 import { dayDuration, longDuration } from "../timing-overview";
@@ -94,6 +97,7 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
         known={rules.filter((other) => ruleKey(other) !== draft.edits)}
         onDone={(rule) => { if (draft.edits === null) add(rule); else setRules(rules.map((other) => ruleKey(other) === draft.edits ? rule : other)); setDraft({ rule: { ...NEW_RULE, kind: rule.kind }, edits: null }); }} />
         : <p className="filters-hint">A log can have {MOST_RULES} rules: remove one to set another.</p>}
+      <TargetsBeside log={log} dataset={data.dataset} clock={clock} small={small} />
     </section>
     <section className="panel rules-panel reveal" aria-label="Rules most cases keep">
       <div className="panel-head"><h2>What most cases keep already</h2>
@@ -115,6 +119,17 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
         </>}
     </section>
   </>;
+}
+
+/** Round LM-C117: how long cases may take is set on Timing, as a target; who looks for it among the rules finds what is set and the way there. */
+function TargetsBeside({ log, dataset, clock, small }: { log: LogCases; dataset: string; clock: LogClock; small: boolean }) {
+  const [settings] = useCaseTargets(shownLogName(dataset)), [working] = useWorkingHours();
+  const schedule = useMemo(() => workingSchedule(working, clock), [working, clock]), targets = useMemo(() => caseTargets(settings, schedule), [settings, schedule]);
+  const results = useSliced(() => targetsOfLogSlices(log, targets, schedule?.measure ?? calendarSeconds), [log, targets, schedule], small);
+  if (!targets.length) return <p className="filters-hint">How long a case, or the way from one step to another, may take is a target: <a href="#/view/timing">set one on Timing</a>.</p>;
+  const said = (results ?? []).flatMap((result) => { const line = targetSentence(countTarget(result), result.target); return line ? [{ id: result.target.id, line }] : []; });
+  return <div className="rule-targets"><p className="filters-hint">And in time, by the targets <a href="#/view/timing">set on Timing</a>:</p>
+    {said.length > 0 && <ul className="compare-sentences">{said.map(({ id, line }) => <li key={id}>{line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</li>)}</ul>}</div>;
 }
 
 /** The cases that break a rule: what they have in common, since when, and each of them. */

@@ -125,7 +125,7 @@ describe("round LM-C65: the report's files", () => {
     const html = reportHtml(report({ notes: "First line\nsecond <line>\n\nNext part" }));
     elements(html);
     expect(texts(html, "title")).toEqual(["Orders: Q1 &amp; Q2"]);
-    expect(texts(html, "h2")).toEqual(["In short", "Process map", "Most common paths", "How long cases take", "Where the time goes", "Longer and shorter cases", "Work over time", "Steps", "Who does the work"]);
+    expect(texts(html, "h2")).toEqual(["In short", "Process map", "Most common paths", "How long cases take", "Where the time goes", "What cases differ by", "Work over time", "Steps", "Who does the work"]);
     expect(html).toContain(`<p class="notes">First line\nsecond &lt;line&gt;</p><p class="notes">Next part</p>`);
     expect(html).toContain("Receive &lt;order&gt;");
     expect(html.replace(/xmlns="[^"]*"/g, "")).not.toMatch(/(src|href)=|url\(|https?:/);

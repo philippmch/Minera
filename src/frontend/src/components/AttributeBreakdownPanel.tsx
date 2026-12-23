@@ -7,6 +7,8 @@ import {
 } from "../attribute-breakdown";
 import { stepDurationStandOutSlices, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
+import { moreOften, outcomeShares, outcomeStandOutSlices, outcomeStandOutTable } from "../outcomes";
+import { logCasesSlices } from "../over-time";
 import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
@@ -133,10 +135,13 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const slower = useSliced(function* () {
     if (!counted) return null;
     const endings = () => caseEndingSlices(traces, activities, logSpan);
-    return { items: yield* durationStandOutSlices(traces, counted, activities, 5, measure, function* () { return runningIds(yield* endings()); }), steps: yield* stepStandOutSlices(traces, activities, 5, measure, function* () { return unfinishedIds(yield* endings()); }) };
+    return { items: yield* durationStandOutSlices(traces, counted, activities, 5, measure, function* () { return runningIds(yield* endings()); }), steps: yield* stepStandOutSlices(traces, activities, 5, measure, function* () { return unfinishedIds(yield* endings()); }),
+      // Round LM-C117: and what comes of them.
+      outcomes: yield* outcomeStandOutSlices(traces, yield* logCasesSlices(traces, activities, logSpan?.[1] ?? null), counted) };
   }, [traces, counted, activities, measure, logSpan], false);
   const longer = slower?.items ?? null;
   const byStep = slower?.steps ?? null;
+  const outcomes = slower?.outcomes ?? null;
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   const waits = useSliced(() => counted && slower ? waitStandOutSlices(traces, counted, activities, 5, measure) : known(null), [traces, counted, activities, measure, slower !== null], false);
@@ -331,7 +336,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time{stepStartKey(traces) !== null ? ", step start" : ""} and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
-            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown), sheetAmount), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null), sheetAmount)), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
+            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown), sheetAmount), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null), sheetAmount)), ...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
         )}
       </div>
       {amounts && amounts.columns.length > 0 && (
@@ -366,6 +371,26 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {outcomes && outcomes.length > 0 && (
+        <div className="attribute-breakdown-standout attribute-breakdown-outcomes">
+          <p className="filters-hint">Cases go notably more or less often through some steps with{filtered ? " (among these cases)" : ""}:</p>
+          <ul>
+            {outcomes.map((item) => {
+              const [share, others] = outcomeShares(item);
+              return (
+                <li key={`${item.level}:${item.key}:${item.step}:${item.label}`}>
+                  <button type="button" className="link-button" title={`Show ${item.key}`}
+                    onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{item.label}</button>
+                  {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
+                  {": "}<strong>{share}</strong> of the {count(item.cases)} finished cases go through “{activities[item.step]}”, {others} of the {count(item.others)} others{" "}
+                  <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>
+                  {standOutKeep(item, null)}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
       {longer && longer.length > 0 && (

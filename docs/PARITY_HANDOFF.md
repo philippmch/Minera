@@ -18295,6 +18295,38 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C117, the import/filter/statistics/export line after LM-C116: which values go with what comes of the cases, whose work is followed by
+something else than the others', and person columns in ten more languages. A Polish lift service's calls (5,200 cases, 42,901 events, an Excel workbook;
+planted: 28 % of one technician's repairs fail again, 6 % of the others', parts for goods lifts slow since June 2025, Silesia slow since September) and
+an American company's hiring (7,000 applications, 28,716 events; planted: referrals are hired far more often, Engineering's hiring managers slow since
+March 2025, no take-home assignment since May) were looked at as their managers would, and 18 exports of tools no round had tried were opened.
+Frontend only.
+
+- **What comes of the cases** (`outcomes.ts`, `outcomeStandOutSlices`): "Source “Employee referral”: 45% of the 605 finished cases go through “Hired”, 4% of
+  the 6,346 others", in Cases by attribute (with Keep and Leave out), its Excel, the report's "What cases differ by" (was "Longer and shorter cases")
+  and the report's "In short". Only that such cases take longer was said. A value is held against the finished cases with another value of its column;
+  steps the cases end with are told first, one line a value, five at most. Left out: columns that say the outcome itself (by name, or because a value
+  alone decides the ending), values that stand in for one already told, and those many of whose cases still run. On 99 older logs with the cases
+  shuffled, 495 searches told 10 things that were chance (2 %).
+- **Whose work is followed by something else** (`hands-next.ts`, on Resources and in the report): "After “Naprawa” “Ponowna awaria” comes next more often where it
+  is done by Marek Zieliński (30% of the times) than by the others (6%)." Compared on the same kinds of cases, column by column, so nobody is named
+  for getting the harder ones; the first time a case comes to the step only. 6 false alarms in 1,185 shuffled searches.
+- **Who did a step** (`csv-column-guess.ts`): "Wykonał", "Spracoval", "Izvršio", "Realizado por", "Executado por", "Eseguito da", "Efectuat de", "Yapan", "Végezte", "Tekijä" and
+  their like (`PERSON_ABROAD`; ł is read as l). The Polish workbook had opened without anybody. The employee a request is about is not who acted on it
+  where "Action By" changes within the requests (`doerBeside`); the provider of a visit is its person; "Ist-Lieferung" is the time, not the date planned.
+- **Told once** (`share-changes.ts`): a change of one part of the cases is not told again of parts that merely overlap it.
+- **On a phone** the log's downloads are folded under "Download the log", so the cases start on the first screen of their part.
+- **Rules** says how the targets set on Timing are kept, or links there to set one.
+
+Tests: `usability-lmc117.test.ts` (14); full vitest 12,684 of 12,684. No C++ change, so no native tests and no fixture replay. Column guesses on 707 older
+samples: the visits' provider in three of them, nothing else.
+
+LM-C118 ideas: outcomes as Compare's first suggestion and by the month ("referrals are hired less often since"); the lines of one column and step folded
+into one ("Region: 20 % in Małopolska, 4 % in Pomorze"); outcomes by how long the case took before them (offers are declined more often after 45 days, planted in the
+hiring log, is told nowhere); a loan system's transactions (Mambu: one row each, parent account and type) open as cases of two
+dates each; checkmk's states by host and service; Nagios' log, Octopus Deploy's "Category" and Cerner's "ACTION_PERSONNEL_ID" (see LM-C115); the older
+ones listed there.
+
 Round LM-C116, the import/filter/statistics/export line after LM-C115: an opened case says how long each step took, a long page has links to its
 parts, and what waits depend on is told once a value. A university's admissions (5,000 applications, 37,515 events; planted: the computer science
 programme slower since December 2024, an automatic eligibility check since March 2025) and a German laboratory's samples (6,000, 49,208 events,

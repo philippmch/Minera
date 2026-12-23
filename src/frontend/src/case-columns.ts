@@ -26,6 +26,10 @@ const MOST_VALUES = 20;
 /** A column that changes within more of the cases than this describes their steps. */
 const CHANGING = 0.1;
 
+const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wynik|status|state|stato|statut|estado|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)/i;
+/** Round LM-C117: what came of a case is no kind of it: among the rejected ones nobody rejects more than another. */
+export const saysOutcome = (label: string): boolean => OUTCOME.test(label);
+
 const plain = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 /**

@@ -6,6 +6,7 @@ import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 import { useResourceWaits } from "./useResourceWaits";
 import { longestWaitedSentence, slowHandsSentence } from "../resource-waits";
+import { handsNextSentence } from "../hands-next";
 import { shareText } from "../share-words";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
@@ -114,7 +115,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
 
   // Round LM-C114: whom the cases wait for, and at which steps one of several people takes longer than the others.
   const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration);
-  const waitLines = waits ? [...(mostWaited ? [mostWaited] : []), ...waits.slow.map((slow) => slowHandsSentence(slow, all, activityNames, duration))] : [];
+  const waitLines = waits ? [...(mostWaited ? [mostWaited] : []), ...waits.slow.map((slow) => slowHandsSentence(slow, all, activityNames, duration)), ...waits.next.map((next) => handsNextSentence(next, all, activityNames))] : [];
 
   const handovers = network.handovers
     .map((h) => ({
@@ -142,6 +143,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
           where="This table and the handovers below" />
         {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</li>)}</ul>}
         {waits && waits.slow.length > 0 && <p className="filters-hint">Counted from the step before to theirs. Whoever takes longer may have more on their desk, or the harder cases.</p>}
+        {waits && waits.next.length > 0 && <p className="filters-hint">What comes next is compared among cases of the same kind, by each column of the log.</p>}
         {longer.length > 0 && !waitLines.length && <p className="filters-hint resource-longer">
           The cases {longer.slice(0, 3).map((row, index) => <Fragment key={row!.name}>{index > 0 ? (index === Math.min(longer.length, 3) - 1 ? " and " : ", ") : ""}<strong>{row!.name}</strong> ({formatDuration(row!.versus!.median)} against {formatDuration(row!.versus!.othersMedian)})</Fragment>)} worked
           on typically take longer than the cases they did not{longer.length > 3 ? <>, and so do those of {numberFormat.format(longer.length - 3)} more (tagged “longer”)</> : null}.
