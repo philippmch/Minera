@@ -4,6 +4,8 @@ import type { FlatCases } from "./flat-cases";
 
 /** Of the cases with one of two such steps, the share that has both. */
 const ALIKE = 0.95;
+/** Round LM-C127: of the cases without the one, the share that may still have the other: a step nearly all go through ("Arrival" for "Seen by doctor") decided nothing. */
+const APART = 0.5;
 
 /** The first step that the same cases go through as `step`, before it; undefined where `step` is the first of them itself. */
 export function firstTwin({ names, offsets, steps }: Pick<FlatCases, "names" | "offsets" | "steps">, step: number): number | undefined {
@@ -23,7 +25,7 @@ export function firstTwin({ names, offsets, steps }: Pick<FlatCases, "names" | "
   }
   let first: number | undefined;
   for (let other = 0; other < width; other++) {
-    if (other === step || before[other] < ALIKE * Math.max(own, has[other])) continue;
+    if (other === step || before[other] < ALIKE * Math.max(own, has[other]) || has[other] - before[other] > APART * (offsets.length - 1 - own)) continue;
     if (first === undefined || earlier(other, first)) first = other;
   }
   return first;

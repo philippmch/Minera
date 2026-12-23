@@ -85,7 +85,7 @@ describe("how the cases end, by when they started and by what they are", () => {
   it("says how many end how, since when that changed, and which ones do so more often, each once", () => {
     expect(said[0]).toMatch(/^\d\d% of the cases end with “Cancelled”, \d\d% with “Retained” and \d\d% with “Offer sent”\.$/);
     expect(said.slice(1).find((text) => text.includes("no further"))).toMatch(/^Since Jul 2025 2\d% of the cases go no further than “Offer sent”, none before\.$/);
-    expect(said.find((text) => text.includes("“Moving”"))).toMatch(/^\d\d% of the cases with reason “Moving” end with “(Cancelled”, \d\d%|Retained”, \d\d%) of the others\.$|^0% of the cases with reason “Moving” end with “Retained”, \d\d% of the others\.$/);
+    expect(said.find((text) => text.includes("“Moving”"))).toMatch(/^\d\d% of the cases with reason “Moving” end with “(Cancelled”, \d\d%|Retained”, \d\d%) of the others\.$|^None of the cases with reason “Moving” end with “Retained”, \d\d% of the others\.$/);
     expect(said.find((text) => /“(Fibre|Cable)”/.test(text))).toMatch(/end with “(Retained|Cancelled)”/);
     // That the others are kept more often follows from it.
     expect(said.filter((text) => /“(Price|Service)”/.test(text))).toEqual([]);

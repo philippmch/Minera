@@ -127,8 +127,10 @@ export async function archiveEntries(archive: Blob): Promise<ArchiveEntry[]> {
 
 /** Files a zip tool or an operating system adds beside the content (macOS resource forks, Finder and Explorer files). */
 interface Named { path: string; name: string; size: number; }
+/** Round LM-C127: "~$orders.xlsx", which Excel and Word keep beside a file for as long as it is open: who has it, and none of its content. */
+export const isOpenMarker = (name: string): boolean => /^~\$/.test(name);
 const isClutter = (entry: Named) =>
-  /(^|\/)__MACOSX\//.test(entry.path) || entry.name.startsWith(".") || /^(thumbs\.db|desktop\.ini)$/i.test(entry.name);
+  /(^|\/)__MACOSX\//.test(entry.path) || entry.name.startsWith(".") || isOpenMarker(entry.name) || /^(thumbs\.db|desktop\.ini)$/i.test(entry.name);
 
 const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|xlsb|xls|ods|parquet|xes|xes\.gz|mxml|mxml\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz|hl7)$/i;
 /** Names that may hold a log, but just as often a read-me, metadata or a model: taken only when nothing else is a log. */

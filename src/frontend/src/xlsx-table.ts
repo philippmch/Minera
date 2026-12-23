@@ -9,6 +9,7 @@ import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sheetWithoutClosing } from "./csv-closing";
+import { daysPutRight, sheetWithDaysRight, type SwappedDays } from "./swapped-days";
 import { rowsUnderHeader } from "./csv-preamble";
 import { cellLooks, likeRow, lookColumns, themeColours } from "./row-looks";
 import { BinarySheetReader, BinaryStringReader, BinaryStyleReader, BinaryWorkbookReader } from "./xlsb-cells";
@@ -318,7 +319,7 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
     if (!tables) return [candidate];
     return tables.map((rows, index) => { const name = index ? `${candidate.name}, table ${index + 1}` : candidate.name; layouts.set(name, { beside: [], tables: tables.length }); return { ...candidate, name, rows }; });
   });
-  const closings = new Map<string, string[]>();
+  const closings = new Map<string, string[]>(), turned = new Map<string, readonly SwappedDays[]>();
   const read = yield* sheetTableSlices(apart.map((candidate) => {
     if (layouts.has(candidate.name)) return candidate;
     const table = tableOfSheet(candidate.rows);
@@ -329,15 +330,20 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
     const closed = kind === "sheet" ? sheetWithoutClosing(candidate.rows) : null;
     if (closed) closings.set(candidate.name, closed.lines);
     return closed ? { ...candidate, rows: closed.rows } : candidate;
+  }).map((candidate) => {
+    // Round LM-C127: dates an Excel set to another country read half.
+    const right = kind === "sheet" ? sheetWithDaysRight(candidate.rows) : null;
+    if (right) turned.set(candidate.name, right.columns);
+    return right ? { ...candidate, rows: right.rows } : candidate;
   }), sheet, kind);
   const closing = read.opened.flatMap((name) => closings.get(name) ?? []);
   if (closing.length) read.closing = closing;
-  const found = [...read.opened.flatMap((name) => layouts.get(name) ?? []), ...(read.layout ? [read.layout] : [])];
+  const found = [...read.opened.flatMap((name) => layouts.get(name) ?? []), ...(read.layout ? [read.layout] : [])], swapped = daysPutRight(read.opened.flatMap((name) => turned.get(name) ?? []));
   if (weeks && read.opened.includes(weeks.name)) read.opened = weeks.names;
-  if (!found.length) return read;
+  if (!found.length && !swapped.length) return read;
   const days = found.find((note) => note.monthDays)?.monthDays, tables = found.find((note) => note.tables)?.tables, tabs = found.find((note) => note.tabs)?.tabs, looks = found.find((note) => note.looks)?.looks;
   const blocks = found.flatMap((note) => note.blocks ?? []), form = [...new Set(found.flatMap((note) => note.form ?? []))];
-  return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(tables ? { tables } : {}), ...(days ? { monthDays: days } : {}), ...(tabs ? { tabs } : {}), ...(looks ? { looks } : {}), ...(form.length ? { form } : {}), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
+  return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(tables ? { tables } : {}), ...(days ? { monthDays: days } : {}), ...(tabs ? { tabs } : {}), ...(looks ? { looks } : {}), ...(swapped.length ? { swapped } : {}), ...(form.length ? { form } : {}), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
 }
 const monthsOf = (header: string[], sheets: readonly WorkbookSheet[]) => monthDays(header, sheets.map((part) => ({ title: part.name, rows: headerAndBody(part.rows).body })));
 function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefined, kind: "sheet" | "table"): Slices<WorkbookTable> {

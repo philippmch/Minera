@@ -14,6 +14,7 @@ import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
 import { inChunks, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
+import { hourAndDay, WEEKDAYS as LONG_WEEKDAYS, weekUnits } from "./week-times";
 
 /** One group to pick: its cases are found when it is picked (`holds`, by the case's position). */
 export interface CaseGroup {
@@ -56,7 +57,7 @@ export const brokenGroup = (rule: CaseRule): string => `broken:${ruleKey(rule)}`
 export const HANDS = "hands";
 /** What a group of cases is set beside at first: those that break a rule beside those that keep it, any other beside all the other cases. */
 export const besideAtFirst = (id: string): string => id.startsWith("broken:") ? `kept:${id.slice(7)}` : OTHERS;
-/** "filter", LOGS, RULES, HANDS, "duration", "start", "step", "end", "resource", or a column ("case:region", "event:Team"). */
+/** "filter", LOGS, RULES, HANDS, "duration", "start", "weekday", "daytime", "step", "end", "resource", or a column ("case:region", "event:Team"). */
 export type GroupingId = string;
 
 /** What is compared: a grouping and two of its groups (null: not picked yet, the first one; OTHERS for the rest). */
@@ -217,6 +218,31 @@ export function* startGroupingSlices(spans: CaseSpans, clock: LogClock, since: s
   ] };
 }
 
+/** Parts of the day, by the hours they begin at. */
+const DAY_PARTS = [[0, "At night"], [6, "In the morning"], [12, "In the afternoon"], [18, "In the evening"]] as const;
+
+/** Round LM-C127: cases by the weekday they started on, and by the time of the day, where the log's times tell (week-times.ts). */
+function weekGroupings(cases: FlatCases, { first }: CaseSpans, clock: LogClock): Grouping[] {
+  const units = weekUnits(cases, clock), size = cases.ids.length;
+  if (!units.length) return [];
+  const day = new Int8Array(size).fill(-1), part = new Int8Array(size).fill(-1);
+  for (let index = 0; index < size; index++) {
+    if (Number.isNaN(first[index])) continue;
+    const [hour, weekday] = hourAndDay(clock, first[index]);
+    day[index] = weekday; part[index] = Math.floor(hour / 6);
+  }
+  const grouping = (id: string, label: string, places: Int8Array, names: readonly GroupName[]): Grouping | null => {
+    const counts = new Array<number>(names.length).fill(0);
+    for (const place of places) if (place >= 0) counts[place]++;
+    const groups = names.flatMap((name, place): CaseGroup[] => counts[place] ? [{ id: `${id}:${place}`, cases: counts[place], name, holds: (index) => places[index] === place }] : []);
+    return groups.length > 1 ? { id, label, column: false, groups } : null;
+  };
+  return [
+    units.includes("day") ? grouping("weekday", "The weekday they started", day, LONG_WEEKDAYS.map((name) => ({ short: name, words: `cases started on a ${name}` }))) : null,
+    units.includes("hour") ? grouping("daytime", "The time of day they started", part, DAY_PARTS.map(([from, name]) => ({ short: `${name}, ${from}:00–${from + 6}:00`, words: `cases started between ${from}:00 and ${from + 6}:00` }))) : null,
+  ].filter((found): found is Grouping => found !== null);
+}
+
 /** The day (or hour) that parts the cases about in half: the first one after the earliest with half the cases before it. */
 function middleOf(counts: ReadonlyMap<string, number>, cases: number): string {
   const sorted = [...counts.keys()].sort(), half = Math.floor(cases / 2);
@@ -355,6 +381,8 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
   const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.targets ?? []), ruleGrouping(options.rules ?? [], cases.names)];
   yield;
   found.push(yield* startGroupingSlices(spans, options.clock, options.since));
+  yield;
+  found.push(...weekGroupings(cases, spans, options.clock));
   yield;
   found.push(stepGrouping(cases), options.running ? endGrouping(cases, options.running) : null);
   yield;

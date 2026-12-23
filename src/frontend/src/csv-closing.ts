@@ -20,6 +20,20 @@ const NUMBER = /^[+-]?[\d.,\s]+(?:%|€|\$|EUR|USD)?$/;
 
 /** Round LM-C126: "Subtotal North", "Total for O-12", and as Excel's own Subtotal writes it "North Total", "Nord Ergebnis", "O-12 Count". */
 const NAMED_SUM = new RegExp(String.raw`^(?:${SUM}(?![\p{L}\p{N}_-]).{1,60}|.{1,60}[\s:-](?:sub-?)?(?:totals?|sum|count|average|summe|ergebnis|gesamt|anzahl|mittelwert|totaal|aantal|totale|somme|suma|cuenta|nombre|moyenne|promedio))\s*:?$`, "iu");
+/** Round LM-C127: how the lines left out name the header where it comes again, once for each time. */
+const HEADER_AGAIN = "\u0000header";
+
+/**
+ * Round LM-C127: the rows that say the names of the columns once more, by their place: exports put together one under the
+ * other. `rows` may have a title above the header; a row of names holds no number and no time, and none twice.
+ */
+function headersAgain(rows: readonly (readonly string[])[]): number[] {
+  const texts = (row: readonly string[]) => row.flatMap((cell) => cell.trim() || []), header = rows.slice(0, 20).map(texts).find((row) => row.length > 2 && new Set(row).size === row.length && row.every((cell) => !/^[\d\s.,:/+-]+$/.test(cell)));
+  if (!header) return [];
+  const same = (row: readonly string[]) => row.some((cell) => cell.trim() === header[0]) && texts(row).join("\u0000") === header.join("\u0000");
+  return rows.flatMap((row, at) => same(row) ? [at] : []).slice(1);
+}
+
 /** The share of a table its subtotals can be: one under each order of two rows. */
 const MOST_SUMS = 0.4;
 
@@ -101,9 +115,10 @@ async function withoutSubtotals(file: File, sample: string, delimiter: string, w
   const rowsOf = (text: string) => { const records = csvRecords(text, false, Number.POSITIVE_INFINITY); return { records, rows: records.map((record) => csvHeaderNames(record, delimiter)) }; };
   // Those of the first groups are among the first rows, or that of the last one among the last.
   const end = file.size > sample.length ? await file.slice(-TAIL_BYTES).text() : "";
-  if (![sample, end.slice(end.indexOf("\n") + 1)].some((part) => subtotalRows(rowsOf(part).rows, width).length)) return null;
-  const text = await file.text(), { records, rows } = rowsOf(text), sums = subtotalRows(rows, width), left = new Set(sums);
-  if (!sums.length) return null;
+  const text = await file.text(), header = csvHeaderLine(sample), again = text.indexOf(`\n${header}`) >= 0;
+  if (!again && ![sample, end.slice(end.indexOf("\n") + 1)].some((part) => subtotalRows(rowsOf(part).rows, width).length)) return null;
+  const { records, rows } = rowsOf(text), headers = again ? headersAgain(rows) : [], sums = subtotalRows(rows, width), left = new Set([...headers, ...sums]);
+  if (!left.size) return null;
   const kept: string[] = [];
   let from = 0, at = 0;
   records.forEach((record, place) => {
@@ -114,7 +129,7 @@ async function withoutSubtotals(file: File, sample: string, delimiter: string, w
     from = at;
     while (text[from] === "\r" || text[from] === "\n") from++;
   });
-  return { file: new File([...kept, text.slice(from)], file.name, { type: file.type || "text/csv", lastModified: file.lastModified }), lines: spoken(sums.map((place) => rows[place])) };
+  return { file: new File([...kept, text.slice(from)], file.name, { type: file.type || "text/csv", lastModified: file.lastModified }), lines: [...headers.map(() => HEADER_AGAIN), ...spoken(sums.map((place) => rows[place]))] };
 }
 
 async function closedBelow(file: File, delimiter: string, width: number): Promise<{ file: File; lines: string[] } | null> {
@@ -136,14 +151,16 @@ async function closedBelow(file: File, delimiter: string, width: number): Promis
 
 /** A sheet without the lines that close its report, and those lines; null where its last row is an event. */
 export function sheetWithoutClosing(all: readonly string[][]): { rows: string[][]; lines: string[] } | null {
-  const sums = subtotalRows(all, all.slice(0, 200).reduce((most, row) => Math.max(most, row.length), 0)), left = new Set(sums), rows = sums.length ? all.filter((_, at) => !left.has(at)) : all, said = spoken(sums.map((at) => all[at]));
+  const sums = subtotalRows(all, all.slice(0, 200).reduce((most, row) => Math.max(most, row.length), 0)), headers = headersAgain(all), left = new Set([...headers, ...sums]), rows = left.size ? all.filter((_, at) => !left.has(at)) : all, said = [...headers.map(() => HEADER_AGAIN), ...spoken(sums.map((at) => all[at]))];
   const width = rows.slice(-200).reduce((most, row) => Math.max(most, row.length), 0);
   const last = rows.slice(-200).map((row) => row.length < width ? [...row, ...Array<string>(width - row.length).fill("")] : row), count = closingRows(last, width);
-  return count ? { rows: rows.slice(0, rows.length - count), lines: [...said, ...spoken(last.slice(-count))] } : sums.length ? { rows: [...rows], lines: said } : null;
+  return count ? { rows: rows.slice(0, rows.length - count), lines: [...said, ...spoken(last.slice(-count))] } : left.size ? { rows: [...rows], lines: said } : null;
 }
 
 /** "The line under the table is no event and was left out: “Total 86396”."; `several` for files or sheets put together. */
-export function closingText(lines: readonly string[], several = false): string | null {
+export function closingText(all: readonly string[], several = false): string | null {
+  const lines = all.filter((line) => line !== HEADER_AGAIN), headers = all.length - lines.length;
+  if (headers) return [headers === 1 ? "The header comes again between the rows, as where two exports are put together: that row is no event and was left out." : `The header comes ${headers.toLocaleString("en-US")} times more between the rows, as where exports are put together: those rows are no events and were left out.`, closingText(lines, several)].filter(Boolean).join(" ");
   if (!lines.length) return null;
   const quoted = lines.slice(0, 3).map((line) => `“${line.length > 60 ? `${line.slice(0, 59)}…` : line}”`), more = lines.length - quoted.length;
   const said = more ? `${quoted.join(", ")} and ${more} more` : quoted.length > 1 ? `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}` : quoted[0];

@@ -18,7 +18,8 @@ import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-b
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
-import { furtherStep, furtherValues, outcomeShares, outcomeSteps, whereWords, type OutcomeStandOut } from "./outcomes";
+import { weekSentence, type WeekFinding } from "./week-times";
+import { furtherStep, furtherValues, movedLimit, outcomeShares, outcomeSteps, whereWords, type OutcomeStandOut } from "./outcomes";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { isMadeUp } from "./made-up-day";
@@ -120,6 +121,8 @@ export interface ReportFindings {
   outcomes?: readonly OutcomeStandOut[];
   /** Round LM-C118: after how long a wait the cases go on otherwise. */
   lateOutcomes?: readonly LateOutcome[];
+  /** Round LM-C127: at which hours and on which weekdays cases wait longer or go another way. */
+  weekTimes?: readonly WeekFinding[];
   /** Events dated years away from all the others (`span` is the others'). */
   far?: FarDates | null;
   work: WorkOverTime | null;
@@ -289,6 +292,8 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   }
   const [late] = f.lateOutcomes ?? [];
   if (late) items.push(lateOutcomeSentence(late, activityNames));
+  const [when] = f.weekTimes ?? [];
+  if (when) items.push(weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) items.push([
     step.kind === "again" ? "Cases with " : "Cases going ", { b: step.label },
@@ -394,13 +399,14 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = f.outcomes?.filter(({ limit }) => !limit) ?? [];
   if (limits.length) differences.push({ kind: "text", text: [`${limits.length === 1 ? "One step is" : "Some steps are"} for some cases only, by a number they carry:`] }, { kind: "list", items: limits.map((item) => {
     const [share, others] = outcomeShares(item);
-    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others.`];
+    return [{ b: item.label }, `: ${movedLimit(item)[0]}${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${movedLimit(item)[1]}.`];
   }) });
   if (outcomes.length) differences.push({ kind: "text", text: ["Cases go notably more or less often through some steps with (those still running are not counted):"] }, { kind: "list", items: outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
     return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
+  if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some hours or on some weekdays it goes otherwise:"] }, { kind: "list", items: f.weekTimes.map((item) => weekSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
   if (f.waitingLonger.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: f.waitingLonger.map((item) => [
     { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)}).${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,

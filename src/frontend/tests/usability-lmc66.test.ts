@@ -38,7 +38,7 @@ const say = ({ compared, names, a, grouping }: ReturnType<typeof compare>) => co
 
 describe("round LM-C66: two groups of cases", () => {
   it("tells cases apart by what every log has and by its columns", () => {
-    expect(groupings.map((grouping) => [grouping.id, grouping.column])).toEqual([["duration", false], ["start", false], ["step", false], ["resource", false], ["event:Channel", true]]);
+    expect(groupings.map((grouping) => [grouping.id, grouping.column])).toEqual([["duration", false], ["start", false], ["weekday", false], ["step", false], ["resource", false], ["event:Channel", true]]);
     const ids = (id: string) => groupings.find((grouping) => grouping.id === id)!.groups.map((group) => [group.name.short, group.cases]);
     expect(ids("event:Channel")).toEqual([["Web", 20], ["Partner", 10], ["Phone", 10]]);
     expect(ids("step")).toEqual([["“Check” repeated", 10]]);

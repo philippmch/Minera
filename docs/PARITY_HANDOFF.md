@@ -18477,6 +18477,28 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C127, the import/filter/statistics/export line after LM-C126: when in the day and the week cases wait longer or end otherwise, a limit that was raised during the log, and dates an Excel set to another country read half.
+Looked at as their owners would: 6,000 purchase orders (planted: the board approves from 1,000 on, since June 2025 from 2,500), 9,000 visits to an emergency department (planted: longer waits and more who leave
+in the evening, CT slow at night), and fourteen odd files (locked, empty, only a header, a sign-in page saved as CSV, two exports under each other, formulas and errors in cells). Frontend only.
+
+- **When in the day and the week** (`week-times.ts`, `WeekTimes.tsx`): of the evenings nothing was said anywhere. Timing now has a section with what is found, "From “Triage” to “Seen by doctor” it typically takes
+  1 hour where “Triage” is between 17:00 and 23:00, 38 minutes at other times", "11% of the cases that start between 17:00 and 23:00 go through “Left without being seen”, 2% of the others", each with its cases to keep,
+  and the week as 7 days of 24 hours, the darker the more often, for case starts or any step. Also in the report and as two sheets in Excel; Compare tells cases apart by weekday and by time of day.
+  A finding must hold among cases of the same kind and the same months (orders at night are the web shop's), and where nobody works at night or at the weekend a wait that lasts until morning is none. Nothing is
+  found in random logs nor in twelve older ones; 72,000 cases take 0.5 s, in slices.
+- **A limit that moved** (`step-limits.ts`): "Amount of 2,500 or more: since June 2025 over 99% of the 377 cases go through “Board approval”, none of the 2,690 others; before that the limit was 1,000." The ranges of
+  the column end at both numbers. A few cases without the step beside the limit (withdrawn before) no longer make it 2,015 instead of 2,000.
+- **Day and month changed over** (`swapped-days.ts`): an Excel set to another country reads 03/04 as another day and leaves 25/04 as text. Where all dates of a column have a day up to 12 and all its texts one over 12,
+  they are put right and the picker says so.
+- **Smaller**: a header that comes again between the rows is left out and said; a file with a header and no rows says so and cannot be opened; "~$orders.xlsx" names the file to open instead, and is passed over beside
+  others and in a zip; "#DIV/0!", "#NAME?" and their like are no values; "None of the cases", not "0%"; a step nearly every case goes through ("Arrival") is no longer named beside the one that decided something.
+
+Tests: `usability-lmc127.test.ts` (13); full vitest 12,864 of 12,864 (four shards; three older ones expected the wording and the groupings of before). No C++ change, so no native tests and no fixture replay.
+
+LM-C128 ideas: the same value told on two steps, once would do; the ends of a target on the board; a finding on a small log that repeats a notice above it; a chat's replies that name no order; Slack and Teams
+exports as JSON; a limit that moved twice, or came with its step during the log; public holidays (days on which nothing is done) beside the hours and weekdays; the week coloured by how long is waited, not only by how
+often; an empty file opens as an empty log and could be refused on the start page.
+
 Round LM-C126, the import/filter/statistics/export line after LM-C125: the amount from which on a step is taken, subtotals between the rows, notes on a few cases in one line, and a faster report.
 Looked at as their owners would: a company's expense claims (planted: a director approves from 1,000 on, Travel slow since August 2025), an accountant's workbook of invoices grouped by region with a
 subtotal under each, a workshop's maintenance orders, six ways of writing subtotals, and 58,800 cases with 244,650 events for the report. Frontend only.

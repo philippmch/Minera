@@ -8,7 +8,9 @@ import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { anyChange, changeTables, logChangeSlices } from "../log-changes";
 import { WhatChanged } from "./WhatChanged";
 import { LateOutcomes } from "./LateOutcomes";
+import { WeekTimes } from "./WeekTimes";
 import { lateOutcomeSlices, lateOutcomeTable } from "../late-outcomes";
+import { weekCountTableSlices, weekTable, weekTimeSlices, weekUnits } from "../week-times";
 import { casePeriodSlices } from "../log-parts";
 import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
 import { caseEndingSlices, caseEndWordSlices } from "../open-cases";
@@ -125,6 +127,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   // Round LM-C118: and what comes of the cases that waited long.
   const lateOutcomes = useSliced(function* () { return cases ? yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null) : null; }, [cases, clock, measure, schedule], small);
+  // Round LM-C127: and at which hours and on which weekdays.
+  const weekTimes = useSliced(() => cases ? weekTimeSlices(cases, clock, measure, schedule !== null) : known(null), [cases, clock, measure, schedule], small);
   const firstStep = data.activities.find((activity) => activity.start_count >= 0.95 * data.trace_count)?.name ?? null;
   const spanTarget = (from: string, to: string, limit?: TimeLimit) => { const next = withSpanTarget(targetSettings, from, to, limit); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).
@@ -188,6 +192,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
       ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
       ...(lateOutcomes?.length ? [lateOutcomeTable(lateOutcomes, activityNames)] : []),
+      ...(weekTimes?.length ? [weekTable(weekTimes, activityNames, shown, Boolean(schedule))] : []),
+      ...(cases && weekUnits(cases.table, clock).length === 2 ? [yield* weekCountTableSlices(cases.table, clock)] : []),
       ...(standing?.length ? [standingTable(standing, amount?.label ?? null, Boolean(schedule))] : []),
       ...(changes ? changeTables(periods, changes, activityNames, shown, Boolean(schedule)) : []),
     ];
@@ -213,6 +219,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
       {cases && <WhatChanged periods={periods} changes={changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
       {cases && lateOutcomes && <LateOutcomes items={lateOutcomes} names={activityNames} ids={cases.table.ids} first={firstStep} busy={busy} onFilterCases={onFilterCases} onTarget={spanTarget} />}
+      {cases && weekTimes && <WeekTimes items={weekTimes} cases={cases} names={activityNames} clock={clock} duration={shown} small={small} busy={busy} onFilterCases={onFilterCases} />}
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases {summary.instant === 1 ? "has all its" : "have all their"} events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}{summary.instant === 1 ? "." : ", often cases with a single event."}</p>}
       {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}

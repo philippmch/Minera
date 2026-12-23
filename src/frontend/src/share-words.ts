@@ -4,3 +4,6 @@ export function shareText(part: number, whole: number): string {
   const percent = (100 * part) / whole;
   return percent < 1 ? "under 1%" : part < whole && percent >= 99.5 ? "over 99%" : `${Math.round(percent)}%`;
 }
+
+/** Round LM-C127: as a sentence says it of cases: "none" of them, not "0%" ("None" where it starts one). */
+export const shareOfCases = (part: number, whole: number, starts = false): string => part > 0 ? shareText(part, whole) : starts ? "None" : "none";

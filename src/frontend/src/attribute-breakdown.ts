@@ -109,7 +109,7 @@ export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => bre
  * Round LM-C74: what tools write where there is no value ("EMPTY", "n/a", "NULL", pandas' "nan" and Python's "None").
  * "none", "unknown" and "unassigned" are answers people give, and stay values.
  */
-const NOTHING = /^(?:[-–—?.]+|#?n\/a|n\.a\.|<na>|nan|nat|null|nil|\(?<?empty>?\)?|\(?<?blank>?\)?|\(?null\)?|\(?no value\)?|not available|not applicable|missing|#ref!|#value!|\(leer\)|k\. ?a\.|undefined)$/iu;
+const NOTHING = /^(?:[-–—?.]+|#?n\/a|n\.a\.|<na>|nan|nat|null|nil|\(?<?empty>?\)?|\(?<?blank>?\)?|\(?null\)?|\(?no value\)?|not available|not applicable|missing|#(?:ref!|value!|div\/0!|name\?|num!|null!)|\(leer\)|k\. ?a\.|undefined)$/iu;
 export const saysNothing = (value: string): boolean => { const text = value.trim(); return text === "" || text === "None" || NOTHING.test(text); };
 
 /** Cases read to tell whether a column holds the case's duration, and how closely the two must go together. */
@@ -479,7 +479,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     else if (numeric && !idLike && tallies.length > 12) {
       // On one step only, or for a filter's own column, the ranges stay those of all.
       if (perCase && activity === undefined) limits = yield* stepLimitSlices(traces, entry);
-      const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set(limits.map(({ from }) => from))].sort((a, b) => a - b));
+      const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set(limits.flatMap(({ from, was = from }) => [from, was]))].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {

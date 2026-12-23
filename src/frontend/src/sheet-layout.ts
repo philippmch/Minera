@@ -18,6 +18,7 @@
 // with the technician as the case. Both are read as the one table they
 // hold, and what was left out or put into a column is told.
 
+import { swappedDaysText, type SwappedDays } from "./swapped-days";
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { caseNamed, guessCsvRoles, looksLikeDate, numberedValues, personNamed, subjectNamed, surelyStep } from "./csv-column-guess";
 import { acrossPlan, namesPeriods } from "./csv-across";
@@ -41,6 +42,8 @@ export interface SheetLayoutNote {
   form?: string[];
   /** Round LM-C122: the columns made of how the rows look in the workbook (row-looks.ts). */
   looks?: string[];
+  /** Round LM-C127: columns whose dates had their day and month changed over (swapped-days.ts). */
+  swapped?: readonly SwappedDays[];
   /** Round LM-C120: the column made of the sheets' names, and those names. */
   tabs?: { column: string; names: string[]; /** They are files, not sheets. */ files?: boolean };
 }
@@ -403,6 +406,7 @@ export function sheetLayoutText(file: File | null | undefined): string {
     told.push(`This sheet holds ${note.blocks.count.toLocaleString("en-US")} blocks, each with a title of its own. They are read as one table, with the titles in ${names.length > 1 ? "the columns" : "the column"} ${list}.`);
   }
   if (note.monthDays) told.push(`The numbers in “${note.monthDays.column}” are the days of the month ${note.monthDays.sheets ? "their sheet is named for" : "that stands over them"}.`);
+  if (note.swapped) told.push(swappedDaysText(note.swapped));
   if (note.tables) told.push(`There are ${note.tables} tables here, each with columns of its own. They are read as if each stood on a sheet of its own.`);
   if (note.form) told.push(`What is written over the table (${note.form.slice(0, 4).map((name) => `“${name}”`).join(", ")}${note.form.length > 4 ? ", …" : ""}) is in columns of its own, on each of its rows.`);
   if (note.tabs) told.push(`The ${note.tabs.files ? "files" : "sheets"} have the same columns and are read as one table; which ${note.tabs.files ? "file" : "sheet"} each row is from (${note.tabs.names.slice(0, 3).map((name) => `“${name}”`).join(", ")}${note.tabs.names.length > 3 ? ", …" : ""}) is in the column “${note.tabs.column}”.`);

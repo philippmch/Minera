@@ -14,7 +14,7 @@
 // line named "Telephone", as did e-mail and the desk), a further step a value's cases part at goes on its line, where
 // the difference lies is said ("above all with Trade “Plumbing”"), and one that is of the months only is left out.
 import { bandLabel, bandWords, type NumberBand } from "./number-bands";
-import { forOneSide, type StepLimit } from "./step-limits";
+import { forOneSide, movedWords, MOVING, type StepLimit } from "./step-limits";
 import { requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
@@ -22,7 +22,7 @@ import { RUNNING as OPEN } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart } from "./compare";
 import type { LogCases } from "./over-time";
-import { shareText } from "./share-words";
+import { shareOfCases, shareText } from "./share-words";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, type Slices } from "./slices";
 import { firstTwin, twinWords } from "./step-twins";
@@ -53,6 +53,8 @@ export interface OutcomeStandOut {
   further?: { step: number; twin?: number; held: number; othersHeld: number };
   /** Round LM-C126: the step is for these cases only: from an amount on, or below it (step-limits.ts). */
   limit?: true;
+  /** Round LM-C127: the limit moved: counted are the cases since then (`since`, in words), and `was` is the number before. */
+  moved?: { was: string; since: string };
   /** Round LM-C119: the value of another column with which nearly all of the difference lies, and what is left without it. */
   within?: { label: string; there: OutcomeShares; elsewhere: OutcomeShares };
 }
@@ -196,18 +198,18 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   /** The limits of a column, with the cases that are over on each side. */
   function* limitsOf(entry: AttributeBreakdown, limits: readonly StepLimit[]): Slices<OutcomeStandOut[]> {
     const { key, level } = entry, out: OutcomeStandOut[] = [];
-    for (const { step, from, above } of limits) {
+    for (const { step, from, above, was, since } of limits) {
       const row = limitRow(entry, from, above), test = row && requestTest({ key, level, row }), any = requestTest({ key, level, row: limitRow(entry, -Infinity, true)! });
       const cases = [0, 0], held = [0, 0];
       if (!test) continue;
       yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
-        if (running[index] === OPEN || !any(traces[index])) continue;
+        if (running[index] === OPEN || since !== undefined && !(started[offsets[index]] >= since) || !any(traces[index])) continue;
         const side = Number(test(traces[index]));
         cases[side]++;
         for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) { held[side]++; break; }
       } });
       const twin = firstTwin(table, step);
-      if (forOneSide(held[1], cases[1], held[0], cases[0])) out.push({ key, level, row, label: `${key} ${bandWords(row.label)}`, step, cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], ...(twin === undefined ? {} : { twin }), limit: true });
+      if (forOneSide(held[1], cases[1], held[0], cases[0], since === undefined ? undefined : MOVING)) out.push({ key, level, row, label: `${key} ${bandWords(row.label)}`, step, cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], ...(twin === undefined ? {} : { twin }), limit: true, ...(was === undefined || since === undefined ? {} : { moved: { was: was.toLocaleString("en-US", { maximumFractionDigits: 2 }), since: movedWords(since) } }) });
     }
     return out;
   }
@@ -331,7 +333,9 @@ export const whereWords = ({ within }: OutcomeStandOut): string => within ? `Abo
 /** "“Hired”", with the step that decided it where there is one. */
 export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[]) => twinWords(activities, item.step, item.twin);
 /** "24% go through “Hired”", and "6%" of the others. */
-export const outcomeShares = (item: OutcomeStandOut): readonly [string, string] => [shareText(item.held, item.cases), item.limit && !item.othersHeld ? "none" : shareText(item.othersHeld, item.others)];
+export const outcomeShares = (item: OutcomeStandOut): readonly [string, string] => [shareText(item.held, item.cases), shareOfCases(item.othersHeld, item.others)];
+/** "since June 2025 " before the share of a limit that moved, and "; before that the limit was 1,000" behind it; nothing of any other. */
+export const movedLimit = ({ moved }: OutcomeStandOut): readonly [string, string] => moved ? [`since ${moved.since} `, `; before that the limit was ${moved.was}`] : ["", ""];
 export const moreOften = (item: OutcomeStandOut) => item.held * item.others > item.othersHeld * item.cases;
 
 export function outcomeStandOutTable(items: readonly OutcomeStandOut[], activities: readonly string[]): SheetTable {
@@ -340,6 +344,6 @@ export function outcomeStandOutTable(items: readonly OutcomeStandOut[], activiti
     columns: [{ header: "Value" }, { header: "Step" }, { header: "Cases with it, not running", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" },
       { header: "Other cases, not running", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" }, { header: "More or less often" }, { header: "Where" }],
     rows: items.flatMap((item) => [item, ...(item.more ?? []).map((other): OutcomeStandOut => ({ ...item, also: undefined, within: undefined, row: other.row, label: `${item.key} ${other.label}`, cases: other.cases, held: other.held, others: item.others + item.cases - other.cases, othersHeld: item.othersHeld + item.held - other.held })),
-      ...(item.further ? [{ ...item, step: item.further.step, twin: item.further.twin, held: item.further.held, othersHeld: item.further.othersHeld, within: undefined }] : [])]).map((item) => [`${item.label}${item.also ? ` (also ${item.also.join(", ")})` : ""}`, outcomeSteps(item, activities).replace(/^“|”$/g, "").replace("” and “", ", "), item.cases, item.held, item.held / item.cases, item.others, item.othersHeld, item.othersHeld / item.others, moreOften(item) ? "more" : "less", whereWords(item)]),
+      ...(item.further ? [{ ...item, step: item.further.step, twin: item.further.twin, held: item.further.held, othersHeld: item.further.othersHeld, within: undefined }] : [])]).map((item) => [`${item.label}${item.also ? ` (also ${item.also.join(", ")})` : ""}`, outcomeSteps(item, activities).replace(/^“|”$/g, "").replace("” and “", ", "), item.cases, item.held, item.held / item.cases, item.others, item.othersHeld, item.othersHeld / item.others, moreOften(item) ? "more" : "less", item.moved ? `Since ${item.moved.since}; before that the limit was ${item.moved.was}` : whereWords(item)]),
   };
 }

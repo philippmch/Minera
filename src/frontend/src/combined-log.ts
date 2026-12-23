@@ -26,7 +26,7 @@ import { rowHash } from "./row-hash";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
-import { archiveLogFiles, isZipName } from "./zip-archive";
+import { archiveLogFiles, isOpenMarker, isZipName } from "./zip-archive";
 import { keepMended, mendedNote, mendedTable, noteMended, tableFaults } from "./csv-mended";
 import { partColumns, underOneHeader, unionTells, unionText, type UnionNote } from "./csv-union";
 
@@ -143,7 +143,10 @@ export async function jsonPartsLog(files: readonly File[], name: string, all: bo
  * left out) and put under one header (csv-union.ts); XES logs keep the first file's
  * head (extensions, globals, classifiers) and gather every file's traces.
  */
-export async function combinedLogFile(files: readonly File[], signal?: AbortSignal): Promise<File> {
+export async function combinedLogFile(all: readonly File[], signal?: AbortSignal): Promise<File> {
+  // Round LM-C127: a folder's workbooks picked together, one of them open in Excel.
+  const real = all.filter(({ name }) => !isOpenMarker(name)), files = real.length ? real : all;
+  if (files.length === 1 && all.length > 1) return files[0];
   const mode = lookupModeOf(files);
   // Round LM-C26: a zip among them (a zip a month) gives its log.
   const unpacked: File[] = [];

@@ -7,7 +7,7 @@
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { closingOf, markClosing } from "./csv-closing";
 import { keepEveryEvent, keepsEveryEvent } from "./csv-step-marks";
-import { archiveLogFiles, isZipName } from "./zip-archive";
+import { archiveLogFiles, isOpenMarker, isZipName } from "./zip-archive";
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { blankTableFile } from "./blank-table";
 import { isCalendarName, isMailName } from "./message-lines";
@@ -429,6 +429,7 @@ const readBefore = new WeakMap<File, File>();
 async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   // Round LM-C90: Gerrit's answers begin with a line that keeps web pages from reading them.
   if (/\.json$/i.test(file.name) && await file.slice(0, 4).text() === ")]}'") file = new File([file.slice(4)], file.name, { type: file.type, lastModified: file.lastModified });
+  if (isOpenMarker(file.name)) throw new Error(`this is only the mark Excel or Word keeps beside a file that is open. Open “${file.name.slice(2)}” instead, the file without “~$” in front.`);
   const opened = await convertedLogFile(file, signal);
   // Round LM-C83: names and cells with blanks around them, in a sheet as in a text.
   if (!/\.(csv|tsv|txt)$/i.test(opened.name) || programLogNote(opened) || hl7Note(opened) || /^\uFEFF?\s*</.test(await opened.slice(0, 1 << 10).text())) return opened;

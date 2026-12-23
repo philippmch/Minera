@@ -3297,6 +3297,17 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .change-bars { flex: none; width: auto; max-width: 30%; }
 .change-before rect { fill: var(--muted); opacity: .45; } .change-since rect { fill: var(--copper, var(--accent)); } .change-bars .change-hit { fill: transparent; }
 @media (max-width: 700px) { .what-changed li { flex-direction: column; align-items: flex-start; gap: 4px; } .change-bars { max-width: 100%; } }
+/* Round LM-C127: what happens at which hour of the week. */
+.week-grid { max-width: 44rem; margin: 10px 0 0; font-size: 13px; }
+.week-grid select { max-width: min(420px, 60vw); margin-left: 4px; }
+.week-grid table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 2px; margin: 8px 0 2px; }
+.week-grid thead td, .week-grid tbody th { width: 2.4rem; }
+.week-grid th, .week-grid td { border: 0; }
+.week-grid th { font: 11px var(--font-mono); color: var(--ink-70); text-align: left; padding: 0; white-space: nowrap; }
+.week-grid tbody td { height: 20px; padding: 0; border-radius: 2px; background: var(--line-soft); position: relative; }
+.week-grid tbody td.over { outline: 2px solid var(--ink); }
+.week-grid p { font-size: 13px; }
+@media (max-width: 600px) { .week-grid thead td, .week-grid tbody th { width: 1.9rem; } .week-grid table { border-spacing: 1px; } .week-grid thead th { font-size: 9px; } }
 .timing-target-block { margin: 0 0 14px; }
 .timing-target-block .timing-target { margin-bottom: 6px; }
 /* Round LM-C71: how early or late cases are for their date, and what the late ones have in common. */

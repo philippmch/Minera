@@ -22,7 +22,7 @@ import { openTooLongSentence, openTooLongSlices, type OpenTooLong } from "./open
 import { onlyOtherMonths } from "./same-months";
 import { endShiftSlices, shareChangeSentence, type ShareChange } from "./share-changes";
 import type { SheetTable } from "./sheet-export";
-import { shareText } from "./share-words";
+import { shareOfCases, shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 
 /** Cases that are over, and how many of them end each way. */
@@ -214,7 +214,7 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end] of told) {
     const { words, over, cases, others, way } = values[value];
-    out.push([{ b: `${share(cases[end], over)} of the ${words}` }, ` end with ${quoted(ends[end].name)}, ${share(others.cases[end], others.over)} of ${way ? besideValue(values[value]) : "the others"}.`]);
+    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` end with ${quoted(ends[end].name)}, ${shareOfCases(others.cases[end], others.over)} of ${way ? besideValue(values[value]) : "the others"}.`]);
   }
   for (const item of together) out.push(endTogetherSentence(item, ends[item.end].name));
   if (tooLong) out.push(openTooLongSentence(tooLong, ends[tooLong.end].name, names));
