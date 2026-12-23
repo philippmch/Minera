@@ -10,14 +10,15 @@ import type { TargetResult } from "./case-target";
 import type { ComparisonText } from "./compare";
 import { changeSentence, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
-import { limitChangeSlices, ofLimit } from "./limit-changes";
+import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { partChangeSentence, partChangeSlices, partReasonSlices, type PartChange } from "./part-changes";
-import { endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, shareChangeSentence, shareTakesSlices, stepChangeSlices, targetChangeSlices, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, replacedSteps, shareChangeSentence, shareTakesSlices, stepChangeSlices, targetChangeSlices, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { sharedSlices, type Slices } from "./slices";
+import { slowSpellSentence, slowSpellSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, type CaseTime, type ValueChange } from "./value-changes";
 
@@ -26,6 +27,10 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
   kinds: readonly ShareChange[]; whole: readonly ChangeOrigin[];
   /** Round LM-C114: who took over the step that most of the whole log's difference goes by before. */
   wholeHands?: NewHands;
+  /** Round LM-C129: months in which cases took longer than before and after (slow-spells.ts). */
+  spells?: readonly SlowSpell[];
+  /** Round LM-C129: the part of the log that all of it lies in: the other cases take as long as before. */
+  only?: PartChange;
   /** Round LM-C115: since when more or fewer cases go through without staff (system-work.ts). */
   alone?: ShareChange;
   /** Round LM-C115: two steps that changed places. */
@@ -60,19 +65,40 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
   // Round LM-C128: a limit that moved is told as one, not as what follows for the cases it spares.
   const limits = yield* limitChangeSlices(traces, cases, breakdowns, when);
   steps.push(...limits);
-  for (const change of joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns)) if (!ofLimit(change, limits)) steps.push(yield* shareTakesSlices(change, cases, when));
+  for (const change of replacedSteps(joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns))) if (!ofLimit(change, limits)) steps.push(yield* shareTakesSlices(change, cases, when));
   const ends = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns), kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step.
   for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => !step.group && sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, when));
-  const found = yield* withHandsSlices(yield* withOriginsSlices({
+  const found: LogChanges = yield* withHandsSlices(yield* withOriginsSlices({
     parts: slower, steps, kinds, ...(ends.length ? { ends } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, when) } : {}), targets: yield* targetChangeSlices(results, columns, when),
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
     times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure, order.length ? follows : undefined),
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
     amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
   }, cases, when, periods, results, { amounts, measure, ranges: new Set([...columns, ...told.map(({ part }) => part)].filter(ofAmount).map(({ group }) => group)) }), traces, cases, when, periods);
+  const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
+  found.parts = held;
+  // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
+  const spells = yield* slowSpellSlices(cases, columns, when, measure);
+  if (spells.length) found.spells = spells;
+  if (only) found.only = only;
   // Which system does the step now is said of all cases already.
-  return found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found;
+  return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
+}
+
+/** How much of the whole change lies in the part told of it alone, how little the other cases may have changed, and how many of all cases a step's are for a change of them to be the log's. */
+const ALONE = 0.65, STILL = 0.25, NEARLY_ALL = 0.6;
+/**
+ * Round LM-C129: "Since Aug 2025 cases take 1 day longer" over "Since Aug 2025 cases with Category “Travel” take 2.6 days longer, the others 5.7 days as before": the first
+ * is the second. And of the nine in ten cases that come to an offer it was said once more what was said of all.
+ */
+function onlyPart({ parts, whole }: LogChanges, periods: GroupOverview | null, days: readonly (string | undefined)[], steps: ReadonlySet<PartChange["group"]>): Pick<LogChanges, "parts" | "only"> {
+  const change = periods?.change;
+  if (!change) return { parts };
+  const start = days.indexOf(change.from), gap = change.mean[1] - change.mean[0], near = ({ at }: PartChange) => Math.abs(at - start) <= 1;
+  const kept = parts.filter((part) => !(steps.has(part.group) && near(part) && Math.sign(part.mean[1] - part.mean[0]) === Math.sign(gap) && part.cases[1] >= NEARLY_ALL * change.cases[1] && (whole.length ? part.origins?.[0]?.deed === whole[0].deed : !part.origins?.length)));
+  const only = kept.find((part) => near(part) && part.cases[1] < NEARLY_ALL * change.cases[1] && (part.mean[1] - part.mean[0]) * part.cases[1] / change.cases[1] / gap >= ALONE && Math.abs(part.others[1] - part.others[0]) <= STILL * Math.abs(gap));
+  return only ? { parts: [only, ...kept.filter((part) => part !== only)], only } : { parts: kept };
 }
 
 /** Whether two lists of cases, in order, are nearly the same. */
@@ -84,7 +110,11 @@ function sameCases(a: Int32Array, b: Int32Array): boolean {
 
 /** Round LM-C105: since when all cases take longer or shorter, with what that comes from; null without a change. */
 export function wholeChangeSentence(periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null {
-  const line = periods ? changeSentence(periods, duration) : null, from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration), hands = handsText(changes?.wholeHands, names, false);
+  // Where its time goes and what it comes from is said of the part it lies in.
+  const only = changes?.only, alone = only && periods?.change?.reasons.every(({ time }) => { const of = timeOf(periods, time); return only.reasons?.some(({ from, to }) => from === of.from && to === of.to); });
+  const line = periods ? changeSentence(alone ? { ...periods, change: { ...periods.change!, reasons: [] } } : periods, duration) : null;
+  if (line && only) return [...line, " That comes from ", { b: `${only.group.name.words} alone` }, "."];
+  const from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration), hands = handsText(changes?.wholeHands, names, false);
   return line && (from || hands ? [...line, `${from || ""}${hands}`] : line);
 }
 
@@ -104,7 +134,7 @@ export function furtherTimes(periods: GroupOverview | null | undefined, { parts,
 }
 
 export const anyChange = (periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined): boolean =>
-  Boolean(periods?.change || changes && changes.parts.length + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
+  Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
 
 /** One finding in the workbook: its figures before and since, and by period. */
 interface FindingRow { text: string; from: string | null; cases: readonly [number, number]; figure: "average" | "typical" | "share" | "amount"; values: readonly [number, number]; periods: readonly { name: string; cases: number; value: number; counted: boolean }[]; }
@@ -119,6 +149,7 @@ export function changeTables(periods: GroupOverview | null | undefined, changes:
   }
   found.push(...limitMoves(changes).map(shareRow));
   for (const part of changes.parts) found.push({ text: plainText(partChangeSentence(part, duration, names)), from: part.from, cases: part.cases, figure: "average", values: part.mean, periods: part.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.mean, counted: row.usable })) });
+  for (const spell of changes.spells ?? []) found.push({ text: plainText(slowSpellSentence(spell, names, duration)), from: spell.from, cases: spell.cases, figure: "average", values: spell.mean, periods: spell.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.mean, counted: row.usable })) });
   for (const item of furtherTimes(periods, changes)) found.push(valueRow(item, "typical"));
   found.push(...shareChanges(changes).map(shareRow));
   for (const item of changes.amounts) found.push(valueRow(item, "amount"));

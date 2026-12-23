@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
-import { weekCasesWords, weekCountSlices, WEEKDAYS, weekSentence, weekUnits, type WeekFinding } from "../week-times";
+import { evenWeek, weekCasesWords, weekCountSlices, WEEKDAYS, weekSentence, weekUnits, type WeekFinding } from "../week-times";
 import { daysOffWords } from "../work-calendar";
 import { useWorkCalendar } from "../working-hours";
 import { useSliced } from "./useSliced";
@@ -40,7 +40,7 @@ function WeekGrid({ cases, names, clock, small }: { cases: LogCases; names: read
   const [over, setOver] = useState<readonly [day: number, hour: number] | null>(null);
   const counts = useSliced(() => weekCountSlices(cases.table, clock, step), [cases, clock, step], small);
   const most = useMemo(() => { let found: [number, number] = [0, 0]; counts?.forEach((hours, day) => hours.forEach((times, hour) => { if (times > counts[found[0]][found[1]]) found = [day, hour]; })); return found; }, [counts]);
-  const all = counts?.flat().reduce((sum, times) => sum + times, 0) ?? 0, top = counts ? counts[most[0]][most[1]] : 0, [day, hour] = over ?? most;
+  const all = counts?.flat().reduce((sum, times) => sum + times, 0) ?? 0, top = counts ? counts[most[0]][most[1]] : 0, even = evenWeek(counts ?? []), [day, hour] = over ?? most;
   return <div className="week-grid">
     <label>How often in each hour of the week: <select value={step === null ? "" : picked} onChange={(event) => { setPicked(event.target.value); setOver(null); }}><option value="">Cases start</option>{names.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
     {counts && <>
@@ -49,7 +49,7 @@ function WeekGrid({ cases, names, clock, small }: { cases: LogCases; names: read
         <tbody>{counts.map((hours, at) => <tr key={WEEKDAYS[at]}><th scope="row" title={WEEKDAYS[at]}>{WEEKDAYS[at].slice(0, 3)}</th>{hours.map((times, from) => <td key={from} className={over && over[0] === at && over[1] === from ? "over" : undefined}
           style={times ? { background: `color-mix(in srgb, var(--copper) ${Math.round(8 + 92 * times / top)}%, var(--paper))` } : undefined} onPointerEnter={() => setOver([at, from])} onPointerDown={() => setOver([at, from])}><span className="visually-hidden">{times}</span></td>)}</tr>)}</tbody>
       </table>
-      <p className="query-intro">{over ? "" : "Most often on "}{WEEKDAYS[day]}s from {hour}:00 to {hour + 1}:00: {count(counts[day][hour])} of {count(all)} ({shareText(counts[day][hour], all)})</p>
+      {!over && even ? <p className="query-intro">Spread evenly over the week: no hour of it stands out.</p> : <p className="query-intro">{over ? "" : "Most often on "}{WEEKDAYS[day]}s from {hour}:00 to {hour + 1}:00: {count(counts[day][hour])} of {count(all)} ({shareText(counts[day][hour], all)})</p>}
     </>}
   </div>;
 }

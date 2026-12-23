@@ -8,6 +8,7 @@
 // read into records with a case, a step, a time and who did it.
 
 import { careFeeds } from "./json-care";
+import { chat } from "./json-chats";
 import { supplyFeeds } from "./json-epcis";
 import { planFeeds } from "./json-project";
 import { forgeFeeds } from "./json-forges";
@@ -227,7 +228,7 @@ function inOrder(records: readonly JsonObject[], ordered = false): JsonObject[] 
 
 /** What a parsed document says when it is one of these systems'; null for any other. */
 export function jsonFeed(value: unknown): JsonFeed | null {
-  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail, freshdesk, ...careFeeds, ...forgeFeeds, ...runFeeds, ...supplyFeeds, ...planFeeds]) {
+  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail, freshdesk, ...careFeeds, ...forgeFeeds, ...runFeeds, ...supplyFeeds, ...planFeeds, chat]) {
     const feed = read(value as Json);
     if (feed) return { ...feed, records: inOrder(feed.records, feed.ordered) };
   }

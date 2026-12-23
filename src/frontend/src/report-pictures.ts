@@ -133,13 +133,13 @@ export function endsPicture(board: EndBoard): ReportPicture | null {
 }
 
 /** Round LM-C103: a finding's figure for each period, those since the change in colour, as Timing draws them. */
-export function changePicture(values: readonly { name: string; value: number; words: string; counted: boolean }[], since: number, label: string): ReportPicture {
+export function changePicture(values: readonly { name: string; value: number; words: string; counted: boolean }[], since: number | ((at: number) => boolean), label: string): ReportPicture {
   const width = 720, left = 10, right = 712, top = 18, floor = 96, step = (right - left) / values.length, wide = Math.min(46, step * 0.8), most = Math.max(...values.map(({ value }) => value || 0)) || 1;
   // Names and figures where there is room for them: every period, or every second or third.
   const each = Math.ceil(58 / step), figures = Math.ceil(44 / step);
   const body = values.map(({ name, value, words, counted }, at) => {
     const middle = left + (at + 0.5) * step, height = Math.max(1, ((floor - top) * (value || 0)) / most);
-    return `<rect x="${(middle - wide / 2).toFixed(1)}" y="${(floor - height).toFixed(1)}" width="${wide.toFixed(1)}" height="${height.toFixed(1)}" fill="${at < since ? STEP : COPPER}"${counted ? "" : ` fill-opacity="0.4"`}/>`
+    return `<rect x="${(middle - wide / 2).toFixed(1)}" y="${(floor - height).toFixed(1)}" width="${wide.toFixed(1)}" height="${height.toFixed(1)}" fill="${(typeof since === "number" ? at >= since : since(at)) ? COPPER : STEP}"${counted ? "" : ` fill-opacity="0.4"`}/>`
       + (at % figures === 0 ? text(middle, floor - height - 5, words, `text-anchor="middle" font-size="11"`) : "") + (at % each === 0 ? text(middle, floor + 15, name, `text-anchor="middle" font-size="11" fill="${SOFT}"`) : "");
   }).join("");
   return picture(width, floor + 22, label, `${body}<line x1="${left}" x2="${right}" y1="${floor}" y2="${floor}" stroke="${INK}"/>`);

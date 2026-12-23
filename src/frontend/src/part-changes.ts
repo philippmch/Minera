@@ -104,14 +104,19 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
 
 /** Round LM-C104: a finding with the times between steps that make up most of it: "2 days more between “Send order” and “Goods receipt”". */
 export function* partReasonSlices({ table }: Pick<LogCases, "table">, part: LogPart, change: PartChange, { of }: CasePeriods, measure: SpanMeasure): Slices<PartChange> {
-  const count = table.names.length, gap = change.mean[1] - change.mean[0], entries = new Map<number, { from: number | null; to: number; sums: [number, number]; squares: [number, number]; own: number; last: number }>();
-  const touched: { from: number | null; to: number; sums: [number, number]; squares: [number, number]; own: number; last: number }[] = [];
+  const reasons = yield* timeGapSlices(table, part.cases, (index) => { const at = of[index]; return at < 0 || !change.periods[at].usable ? -1 : at < change.at ? 0 : 1; }, change.cases, change.mean[1] - change.mean[0], measure);
+  return reasons.length ? { ...change, reasons } : change;
+}
+
+/** The times between steps that make up most of how much longer some cases (`sideOf`: 1) take on average than others (0; -1: neither), the first two. */
+export function* timeGapSlices(table: LogCases["table"], members: Int32Array, sideOf: (index: number) => number, [before, since]: readonly [number, number], gap: number, measure: SpanMeasure): Slices<(CaseTime & { gap: number })[]> {
+  interface Entry { from: number | null; to: number; sums: [number, number]; squares: [number, number]; own: number; last: number }
+  const count = table.names.length, entries = new Map<number, Entry>(), touched: Entry[] = [];
   // Round LM-C108: where steps go on side by side, the time from the one a step waits for, not from whichever came before it.
   const walk = yield* caseTimesWalk(table, measure);
-  yield* inChunks(part.cases.length, (lower, upper) => { for (let place = lower; place < upper; place++) {
-    const index = part.cases[place], at = of[index];
-    if (at < 0 || !change.periods[at].usable) continue;
-    const side = at < change.at ? 0 : 1;
+  yield* inChunks(members.length, (lower, upper) => { for (let place = lower; place < upper; place++) {
+    const index = members[place], side = sideOf(index);
+    if (side < 0) continue;
     walk(index, (from, to, spent) => {
       const key = (from ?? count) * (count + 1) + to;
       let entry = entries.get(key);
@@ -122,9 +127,8 @@ export function* partReasonSlices({ table }: Pick<LogCases, "table">, part: LogP
     for (const entry of touched) { entry.sums[side] += entry.own; entry.squares[side] += entry.own * entry.own; }
     touched.length = 0;
   } });
-  const [before, since] = change.cases, reasons = [...entries.values()].filter(({ sums, squares }) => meansDiffer(sums[0], squares[0], before, sums[1], squares[1], since, 4))
+  return [...entries.values()].filter(({ sums, squares }) => meansDiffer(sums[0], squares[0], before, sums[1], squares[1], since, 4))
     .map(({ from, to, sums }) => ({ kind: "time" as const, from, to, gap: sums[1] / since - sums[0] / before })).filter((reason) => Math.sign(reason.gap) === Math.sign(gap) && Math.abs(reason.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2);
-  return reasons.length ? { ...change, reasons } : change;
 }
 
 /** The same, of every part of a log: its columns' values, the steps cases go through and the people who work on them. */

@@ -6,16 +6,17 @@ import { anyChange, furtherTimes, limitMoves, shareChanges, wholeChangeSentence,
 import { partChangeSentence } from "../part-changes";
 import { shareChangeCases, shareChangeSentence, type ShareChange } from "../share-changes";
 import { shareText } from "../share-words";
+import { slowSpellCases, slowSpellSentence } from "../slow-spells";
 import { valueChangeSentence, valueText, type ValueChange } from "../value-changes";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const BAR = 9, GAP = 2, HEIGHT = 34;
 
 /** A finding's periods as small bars, those since the change in colour; what each stands for shows when pointed at. */
-export function ChangeBars({ values, since }: { values: readonly { label: string; value: number; counted: boolean }[]; since: number }) {
+export function ChangeBars({ values, since }: { values: readonly { label: string; value: number; counted: boolean }[]; since: number | ((at: number) => boolean) }) {
   const most = Math.max(...values.map(({ value }) => value || 0)) || 1, width = values.length * (BAR + GAP) - GAP;
   return <svg className="change-bars" viewBox={`0 0 ${width} ${HEIGHT}`} width={width} height={HEIGHT} role="img" aria-label={values.map(({ label }) => label).join("; ")}>
-    {values.map(({ label, value, counted }, at) => { const height = Math.max(1, (HEIGHT * (value || 0)) / most); return <g key={at} className={`${at < since ? "change-before" : "change-since"}${counted ? "" : " period-unfinished"}`}>
+    {values.map(({ label, value, counted }, at) => { const height = Math.max(1, (HEIGHT * (value || 0)) / most); return <g key={at} className={`${(typeof since === "number" ? at >= since : since(at)) ? "change-since" : "change-before"}${counted ? "" : " period-unfinished"}`}>
       <rect x={at * (BAR + GAP)} width={BAR} y={HEIGHT - height} height={height} /><rect className="change-hit" x={at * (BAR + GAP)} width={BAR + GAP} y={0} height={HEIGHT}><title>{label}</title></rect></g>; })}
   </svg>;
 }
@@ -52,6 +53,8 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
       {changes && limitMoves(changes).map((share, place) => shared(`limit:${place}`, share))}
       {changes?.parts.map((part) => item(`part:${part.group.name.words}`, partChangeSentence(part, duration, names), <ChangeBars since={part.at} values={part.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `${duration(row.mean)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.mean, counted: row.usable }))} />,
         keepPart(part.group)))}
+      {changes?.spells?.map((spell, place) => item(`spell:${place}`, slowSpellSentence(spell, names, duration), <ChangeBars since={(at) => spell.periods[at].within} values={spell.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `${duration(row.mean)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.mean, counted: row.usable }))} />,
+        onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${slowSpellCases(spell)}, on every view, to see where their time went`} onClick={() => onFilterCases(Array.from(spell.behind, (index) => ids[index]), true, slowSpellCases(spell))}>Keep only those {count(spell.behind.length)}</button>))}
       {changes && furtherTimes(periods, changes).map((change, place) => value(`time:${place}`, change))}
       {changes && shareChanges(changes).map((share, place) => shared(`share:${place}`, share))}
       {changes?.amounts.map((change, place) => value(`amount:${place}`, change))}

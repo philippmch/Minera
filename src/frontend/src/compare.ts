@@ -10,7 +10,7 @@
 // between two groups' average durations is made up of the differences at each
 // of them: `times` lists those, the largest first.
 
-import { compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
+import { apart, compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountFigures, amountText, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { brokenApart, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
@@ -321,7 +321,8 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const ended = endsOf(last, [open[0], open[1]], [cases[0], cases[1]]), ruled = rules.map(({ rule }, place) => ({ rule, kept: held[place] })).filter(({ kept: [a, b] }) => a.met + a.missed > 0 && b.met + b.missed > 0);
   return {
     names, groups: [figures[0], figures[1]], kinds, next, ends: byEnd(by) ? { ...ended, steps: [] } : ended,
-    durationsApart: compareMedians(together, sorted[0]) !== null,
+    // Round LM-C129: as the Event log tells it of the cases through a step, which said "7.1 days, the others 8.2: shorter" of what was "no more apart than chance would have them" here.
+    durationsApart: compareMedians(together, sorted[0]) !== null || compareMedians(together, sorted[0], false) !== null && apart(together, sorted[0]),
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
     steps: shares, times, overlapping, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })), rules: ruled.map((item) => ({ ...item, notable: brokenApart(...item.kept, ruled.length) })),
     ...(amount && worth && worth[0].cases && worth[1].cases ? { amount: { label: amount.label, groups: [worth[0], worth[1]] as const, apart: worthApart(amount.values, sides) } } : {}),
@@ -380,12 +381,13 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   if (a.timed && b.timed && (a.max > 0 || b.max > 0)) {
     if (compared.durationsApart) out.push([`${first} typically take `, { b: duration(a.median) }, `, ${others} ${duration(b.median)}.`]);
     else if (duration(a.median) === duration(b.median)) out.push([`${first} and ${others} take equally long: typically ${duration(a.median)}.`]);
-    else out.push([`${first} take about as long as ${others}: typically ${duration(a.median)} and ${duration(b.median)}, no more apart than chance would have them.`]);
+    else out.push([`${first} take about as long as ${others}: typically ${duration(a.median)} and ${duration(b.median)}${compared.meansApart ? "" : ", no more apart than chance would have them"}.`]);
   }
   // Where the difference between the averages comes from: the notable parts that go its way.
   const gap = a.mean - b.mean;
   // Of cases that end early, the waits they never come to made up all of it: where both wait, and how long.
   if (options.byEnd) {
+    if (compared.meansApart && !compared.durationsApart && Math.abs(gap) >= 60) out.push(["On average they take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, "."]);
     const waits = compared.times.filter((time) => time.notable && time.times[0] >= Math.max(FEWEST, OFTEN * a.cases) && time.times[1] >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median)
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1])).slice(0, 2);
     for (const time of waits) out.push(["They typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others}${time.times[1] < OFTEN * b.cases ? " that come to both" : ""} ${duration(time.median[1])}.`]);

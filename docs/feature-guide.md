@@ -395,7 +395,9 @@ Several files picked or dropped together (exports of one log, a file a month
 or a plant) open as one log: tables (CSV, TSV, Excel, Parquet, gzip CSV) that
 share a header are read in name order row under row, a row an earlier file
 held as well is kept once, JSON files (a file a day, a file an event, a Slack
-export) are read record under record, and XES logs keep the first file's head and gather
+export) are read record under record (a chat exported from Slack, Teams, Telegram,
+Discord or Google Chat becomes a case per order its messages name, or per
+conversation), and XES logs keep the first file's head and gather
 every file's traces (a case found in several files becomes one case, its
 events in time order). The Event log names the files and what was joined;
 files with other columns, or tables beside XES logs, are refused naming the

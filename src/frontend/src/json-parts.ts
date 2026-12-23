@@ -14,7 +14,7 @@ import { gunzipFile } from "./opened-log-file";
 import { isJsonRecordsName, otherDocument, recordOf } from "./json-table";
 import { inSlices } from "./slices";
 import { isKnownXml, xmlDocumentSlices, XML_LIMIT, xmlText } from "./xml-records";
-import { isSlackMessage, slackRecords } from "./slack-export";
+import { isSlackMessage, slackRecords } from "./json-chats";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };

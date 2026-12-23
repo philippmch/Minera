@@ -28,11 +28,22 @@ function tellsSteps(name: string, values: readonly string[]): boolean {
   if (values.filter(looksLikeDate).length >= values.length * 0.5) return false;
   const texts = new Set(values);
   if (texts.size < Math.min(MANY_TEXTS, values.length * 0.2) || values.filter((value) => /\p{L}{2,}\s+\S/u.test(value) && value.length <= 300 && !/\n/.test(value)).length < values.length * 0.6) return false;
-  const steps = stepsOf(texts), counts = new Map<string, number>();
+  const kinds = kindsAmong(values, stepsOf(texts));
+  return kinds !== null && kinds * 3 <= texts.size;
+}
+
+/** How many kinds of step texts come down to, or null where most do not come back: comments people write do not. */
+function kindsAmong(values: readonly string[], steps: (text: string) => string): number | null {
+  const counts = new Map<string, number>();
   for (const value of values) { const step = steps(value); counts.set(step, (counts.get(step) ?? 0) + 1); }
-  // What is left must come back: comments people write do not.
   const again = [...counts.values()].filter((count) => count >= 3).reduce((sum, count) => sum + count, 0);
-  return counts.size >= 2 && counts.size <= MOST_STEPS && counts.size * 3 <= texts.size && again >= values.length * 0.8;
+  return counts.size >= 2 && counts.size <= MOST_STEPS && again >= values.length * 0.8 ? counts.size : null;
+}
+
+/** Round LM-C129: what the messages of a chat say without their changing values, or null for a chat that is talk. */
+export function recurringSteps(texts: readonly string[]): ((text: string) => string) | null {
+  const steps = stepsOf(new Set(texts));
+  return texts.length >= 10 && kindsAmong(texts, steps) !== null ? steps : null;
 }
 
 /** Round LM-C120: "RE: ", "FW: ", "AW: " before a mail's subject. */

@@ -4,19 +4,24 @@
 // cases with an amount of 10,000 to 14,999 go through it, all before; of the other cases 27% do, 49% before" and as "34%
 // of the cases go through it since September, 74% before": both true, and neither what somebody decided.
 import type { AttributeBreakdown } from "./attribute-breakdown";
+import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { FEWEST, UNFINISHED, type CasePeriods } from "./log-parts";
 import type { LogCases } from "./over-time";
+import type { PartChange } from "./part-changes";
 import type { ShareChange } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
 import { limitText, movedMonth, movedWords } from "./step-limits";
 import type { Trace } from "./types";
+import type { ValueChange } from "./value-changes";
 
 /** Limits told of at most. */
 const TOLD = 2;
 
 /** The limits that moved during the log, each with how many of the cases go through its step before and since. */
 export function* limitChangeSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], { periods, of, recent }: CasePeriods): Slices<ShareChange[]> {
+  // The period a day lies in, by the first days of all of them.
+  const periodOf = (day: number) => periods.reduce((last, { from }, place) => from && Date.parse(from) <= day + 7 * 86_400_000 ? place : last, 0);
   const { offsets, steps } = table, found: ShareChange[] = [], moved = breakdowns.flatMap(({ key, limits = [] }) => limits.flatMap((limit) => limit.since === undefined || limit.was === undefined ? [] : [{ ...limit, key, was: limit.was, since: limit.since }]));
   for (const { key, step, from, above, was, since, first } of moved) {
     if (found.length === TOLD || found.some(({ deed }) => deed.kind === "through" && deed.step === step)) continue;
@@ -39,7 +44,8 @@ export function* limitChangeSlices(traces: readonly Trace[], { table, running }:
     found.push({
       deed: { kind: "through", step }, group: null, since: periods[at].name, from: periods[at].from ?? "", cases, held: sides((period) => held[period]), others: null, instead: null, at, behind: new Int32Array(0),
       periods: periods.map((period, place) => ({ name: period.name.short, cases: all[place] - open[place], held: held[place], usable: usable[place] })),
-      limit: { key, range: range(from), since: movedWords(since), before: `${range(was)}${first ? ` from ${movedWords(first.since)} on, and ${range(first.was)} until then` : ""}` },
+      limit: { key, range: range(from), since: movedWords(since), before: `${range(was)}${first ? ` from ${movedWords(first.since)} on, and ${range(first.was)} until then` : ""}`,
+        moves: [{ low: Math.min(from, was), high: Math.max(from, was), at, since: null }, ...(first ? [{ low: Math.min(was, first.was), high: Math.max(was, first.was), at: periodOf(first.since), since: movedWords(first.since) }] : [])] },
     });
   }
   return found;
@@ -50,3 +56,23 @@ export const ofLimit = (change: ShareChange, limits: readonly ShareChange[]): bo
   const { deed, group } = change;
   return (deed.kind === "through" || deed.kind === "again") && limits.some((other) => other.deed.kind === "through" && other.deed.step === deed.step && (!group || group.name.words.startsWith(`cases with ${other.limit!.key} `)));
 };
+
+/**
+ * Round LM-C129: what a limit that moved comes to. "Since May cases with Amount in 10,000 – 14,999 take 2.4 days less" stood
+ * below the limit as a finding of its own; it is what became of the cases the step is no longer for, and is said with it.
+ */
+export function withSpared<Changes extends { steps: readonly ShareChange[]; parts: readonly PartChange[]; times: readonly ValueChange[] }>(changes: Changes): Changes {
+  const { steps, parts, times } = changes, moved = steps.flatMap(({ limit }) => limit ? [limit] : []);
+  if (!moved.length) return changes;
+  const moveOf = (limit: ShareLimit, { group, at }: { group: CaseGroup | null; at: number }) => {
+    const { band, name } = group ?? {};
+    // A range may end just beyond the limit: none of its cases need lie there.
+    return band && name!.words.startsWith(`cases with ${limit.key} `) ? limit.moves.find((move) => band.min >= move.low && band.max < move.high && Math.abs(move.at - at) <= 1) : undefined;
+  };
+  const isTold = (change: { group: CaseGroup | null; at: number }) => moved.some((limit) => moveOf(limit, change));
+  return { ...changes, parts: parts.filter((part) => !isTold(part)), times: times.filter((time) => !isTold(time)), steps: steps.map((step) => {
+    const { limit } = step, spared = limit ? parts.flatMap((part) => { const move = moveOf(limit, part); return move ? [{ words: part.group.name.words, since: move.since, mean: part.mean }] : []; }) : [];
+    return spared.length ? { ...step, limit: { ...limit!, spared } } : step;
+  }) };
+}
+type ShareLimit = NonNullable<ShareChange["limit"]>;

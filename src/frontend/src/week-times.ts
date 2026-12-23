@@ -291,3 +291,10 @@ export function weekTable(items: readonly WeekFinding[], names: readonly string[
     rows: items.map((item) => [weekSentence(item, names, duration).map((run) => typeof run === "string" ? run : run.b).join(""), windowWords(item.window), ...item.cases, ...(item.kind === "step" ? [null, null, item.held[0] / item.cases[0], item.held[1] / item.cases[1]] : [hoursCell(item.median[0]), hoursCell(item.median[1]), null, null])]),
   };
 }
+
+/** Round LM-C129: whether the hours of a week differ by no more than chance: "Most often on Mondays from 21:00 to 22:00: under 1%" was said of a web shop's returns. */
+export function evenWeek(counts: readonly (readonly number[])[]): boolean {
+  const all = counts.flat(), mean = all.reduce((sum, times) => sum + times, 0) / Math.max(1, all.length);
+  // The squared distances from the mean add up to the number of hours, give or take four times their own spread.
+  return mean > 0 && all.reduce((sum, times) => sum + (times - mean) ** 2, 0) / mean <= all.length + 4 * Math.sqrt(2 * all.length);
+}

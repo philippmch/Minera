@@ -66,7 +66,7 @@ describe("JSON in many files (LM-C81)", () => {
       at("support/2025-03-04.json", [message("1741075200.000100", "U2", "On it <@U1>", { thread_ts: "1740988800.000100" })]),
       at("support/2025-03-03.json", [message("1740988800.000100", "U1", "Printer &amp; scanner down", { thread_ts: "1740988800.000100" }), message("1740988700.000100", "U2", "joined", { subtype: "channel_join" })])]);
     const log = await combinedLogFile(standInFiles(picked)!);
-    expect(await rows(log)).toEqual([["case_id", "activity", "timestamp", "resource", "channel", "text"], ["support 1740988800.000100", "Message", "2025-03-03T08:00:00.000Z", "Ann Lee", "support", "Printer & scanner down"], ["support 1740988800.000100", "Reply", "2025-03-04T08:00:00.000Z", "Bo Li", "support", "On it @Ann Lee"]]);
+    expect(await rows(log)).toEqual([["case_id", "activity", "timestamp", "resource", "channel", "text"], ["support 2025-03-03 08:00", "Message", "2025-03-03T08:00:00.000Z", "Ann Lee", "support", "Printer & scanner down"], ["support 2025-03-03 08:00", "Reply", "2025-03-04T08:00:00.000Z", "Bo Li", "support", "On it @Ann Lee"]]);
   });
 });
 

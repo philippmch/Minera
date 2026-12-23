@@ -382,7 +382,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                     onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{item.label}</button>
                   {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
                   {": "}{movedLimit(item)[0]}<strong>{share}</strong> of the {count(item.cases)} cases go through {outcomeSteps(item, activities)}, {others} of the {count(item.others)} others{movedLimit(item)[1]}{" "}
-                  {!item.limit && <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}
+                  {!item.limit && !item.moved && <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}
                   {item.within && <span className="attribute-breakdown-also">{`. ${whereWords(item)}`}</span>}
                   {standOutKeep(item, null)}
                 </li>

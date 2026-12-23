@@ -21,7 +21,7 @@ import { inChunks, type Slices } from "./slices";
 export type CaseDeed = { kind: "ends"; step: number; /** Nearly every case that comes to the step ends there: "end with", not "go no further than". */ last?: boolean } | { kind: "order"; step: number; then: number } | { kind: "alone"; words: string; holds: (index: number) => boolean } | { kind: "through" | "again"; step: number } | { kind: "target"; target: CaseTarget } | { kind: "of"; group: CaseGroup };
 
 /** Round LM-C105: what part of a change comes from more (or fewer) cases doing something else since then, in the change's own measure. */
-export interface ChangeOrigin { deed: CaseDeed; more: boolean; part: number; /** Of the whole change; over 1 where something else went the other way. */ of: number; }
+export interface ChangeOrigin { deed: CaseDeed; /** Round LM-C129: the step whose place the deed's took. */ replaces?: number; more: boolean; part: number; /** Of the whole change; over 1 where something else went the other way. */ of: number; }
 
 export interface ShareChange {
   deed: CaseDeed;
@@ -49,7 +49,13 @@ export interface ShareChange {
   /** Round LM-C115: of cases that go through without staff: the step systems do more often since then, and its shares. */
   systems?: { step: number; shares: readonly [number, number] };
   /** Round LM-C128: the step is for the cases on one side of a limit, which moved then (limit-changes.ts): the column, the range since, the month in words, and the ranges before. */
-  limit?: { key: string; range: string; since: string; before: string };
+  limit?: { key: string; range: string; since: string; before: string;
+    /** Round LM-C129: the numbers between a limit and the one before it, and the period and month it moved in (null: the one the change is since). */
+    moves: readonly { low: number; high: number; at: number; since: string | null }[];
+    /** Round LM-C129: the ranges it spares since then, or no longer does, whose cases take less, or more, time for it. */
+    spared?: readonly { words: string; since: string | null; mean: readonly [number, number] }[] };
+  /** Round LM-C129: the step took the place of `instead`, which hardly a case goes through any more. */
+  replaces?: true;
 }
 
 /** Standard errors a change of all cases and one of a part must have at least, and findings about the steps at most. */
@@ -267,6 +273,17 @@ export function* endChangeSlices({ table, running }: Pick<LogCases, "table" | "r
   // more go through another step since then: "more is sent back", and so less stays at “Delivered”.
   return found.filter((change) => !told.some((other) => other.deed.kind === "through" && other.group?.id === change.group?.id && Math.abs(other.at - change.at) <= 1 && Math.sign(rise(other)) === -Math.sign(rise(change)) && Math.abs(rise(other)) >= 0.8 * Math.abs(rise(change)) && rise(change) < 0)).filter((change) => !told.some((other) => other.deed.kind === "through" && change.deed.kind === "ends" && other.deed.step === change.deed.step && Math.sign(rise(other)) === Math.sign(rise(change)) && Math.abs(rise(other)) >= 0.8 * Math.abs(rise(change))));
 }
+/** Of the cases since then so many may still go through a step for another to have taken its place. */
+const GONE = 0.05;
+/**
+ * Round LM-C129: a step that took another's place is one change. "92% go through “Quality inspection”, 2% before; none still
+ * go through “Item checked”, 90% before" was followed by the same the other way round.
+ */
+export function replacedSteps(found: readonly ShareChange[]): ShareChange[] {
+  const rises = found.filter(({ deed, instead, ...change }) => deed.kind === "through" && instead && rise({ deed, instead, ...change }) > 0);
+  return found.filter((change) => rises.includes(change) || change.deed.kind !== "through" || !rises.some((other) => other.group?.id === change.group?.id && Math.abs(other.at - change.at) <= 1 && other.instead!.step === (change.deed as { step: number }).step && (change.instead === null || change.instead.step === (other.deed as { step: number }).step)))
+    .map((change) => rises.includes(change) && change.instead!.held[1] <= GONE * change.cases[1] ? { ...change, replaces: true as const } : change);
+}
 /** The same of every step cases end with, for what is told of how they end only (how-they-end.ts). */
 export const endShiftSlices = (cases: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], when: CasePeriods): Slices<ShareChange[]> => endChangeSlices(cases, parts, when, [], true);
 const rise = ({ cases, held }: ShareChange) => held[1] / cases[1] - held[0] / cases[0];
@@ -398,9 +415,13 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
   // How long a case takes that went no further is how far it came.
   if (deed.kind === "target" || deed.kind === "order" || deed.kind === "ends") return change;
   const count = [0, 0], sums = [0, 0], squares = [0, 0], doing = yield* deedSlices(deed, table);
+  // Round LM-C129: a step in another's place is held against the cases that went through that one before. Without it are now only those that never came so far.
+  const replaced = change.replaces && change.instead ? yield* deedSlices({ kind: "through", step: change.instead.step }, table) : null;
   yield* inChunks(doing.length, (from, to) => { for (let index = from; index < to; index++) {
-    if (of[index] < change.at || running[index] === RUNNING || !change.periods[of[index]].usable || group && !group.holds(index)) continue;
-    const side = doing[index] ? 0 : 1, took = seconds[index];
+    if (replaced ? of[index] < 0 || (of[index] < change.at ? !replaced[index] : !doing[index]) : of[index] < change.at) continue;
+    if (running[index] === RUNNING || !change.periods[of[index]].usable || group && !group.holds(index)) continue;
+    const side = (replaced ? of[index] >= change.at : doing[index]) ? 0 : 1, took = seconds[index];
+    if (Number.isNaN(took)) continue;
     count[side]++; sums[side] += took; squares[side] += took * took;
   } });
   const does = sums[0] / count[0], others = sums[1] / count[1];
@@ -412,7 +433,8 @@ const endWords = ({ last }: { last?: boolean }) => last ? "end with" : "go no fu
 const quoted = (step: number, names: readonly string[]) => `“${names[step] ?? "?"}”`;
 
 /** "more cases with Channel “Broker”", "fewer cases going through “Quick check”". */
-export function originWords({ deed, more }: Pick<ChangeOrigin, "deed" | "more">, names: readonly string[]): string {
+export function originWords({ deed, more, replaces }: Pick<ChangeOrigin, "deed" | "more" | "replaces">, names: readonly string[]): string {
+  if (replaces !== undefined && deed.kind === "through") return `${quoted(deed.step, names)} in place of ${quoted(replaces, names)}`;
   const what = deed.kind === "of" ? deed.group.name.words : deed.kind === "target" ? "cases" : deed.kind === "alone" ? `cases that go through ${deed.words}` : deed.kind === "order" ? `cases with ${quoted(deed.step, names)} before ${quoted(deed.then, names)}` : deed.kind === "ends" ? `cases that ${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `cases going through ${quoted(deed.step, names)}` : `cases doing ${quoted(deed.step, names)} more than once`;
   return `${more ? "more" : "fewer"} ${what}`;
 }
@@ -430,10 +452,12 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
   ` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => originWords(origin, names)).join(" and ")}.`;
 
 /** "Since Sep 2025 30% of the cases with Plant “Lyon” go through “Correct price”, 7% before. Of the other cases 7% do, as before." */
-export function shareChangeSentence({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] {
+export function shareChangeSentence({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
-  if (limit && deed.kind === "through") return [`Since ${limit.since} `, { b: `${quoted(deed.step, names)} is for cases with ${limit.key} ${limit.range}` }, `. Before, it was for those ${limit.before}. ${share(1)} of all cases go through it since then, ${share(0)} before.`];
+  if (limit && deed.kind === "through") return [`Since ${limit.since} `, { b: `${quoted(deed.step, names)} is for cases with ${limit.key} ${limit.range}` }, `. Before, it was for those ${limit.before}. ${share(1)} of all cases go through it since then, ${share(0)} before.`,
+    // Round LM-C129: "Those of 10,000 – 14,999 take 2.4 days less since then: 5.2 days on average, 7.5 days before."
+    ...(duration ? limit.spared ?? [] : []).flatMap(({ words, since: from, mean }) => [` ${words.charAt(0).toUpperCase()}${words.slice(1)} take `, { b: `${duration!(Math.abs(mean[1] - mean[0]))} ${mean[1] > mean[0] ? "longer" : "less"}` }, ` since ${from ?? "then"}: ${duration!(mean[1])} on average, ${duration!(mean[0])} before.`])];
   // Round LM-C105: "Since Sep 2025 cases with Channel “Broker” make up 48% of all, 20% before. They take 4.9 days longer than the others: …"
   if (deed.kind === "of") {
     const none = (text: string) => text === "0%" ? "none" : text;
@@ -447,12 +471,13 @@ export function shareChangeSentence({ deed, group, since, cases, held, others, i
     return [`${sinceWords(since)} `, { b: `“${names[deed.step]}” comes before “${names[deed.then]}”` }, ` in ${now} cases with both steps, in ${then === "no" ? "none" : then.replace(" of the", "")} before.`];
   }
   const said = (text: string, none: string) => text === "0%" ? none : text === "100%" ? "all" : text, before = said(share(0), "none");
-  const line: ComparisonText[] = [`${sinceWords(since)} `, { b: `${said(share(1), "none")} of the ${group ? group.name.words : "cases"}` }, ` ${what}, ${before} before`];
-  if (instead) line.push(`; ${said(share(1, { cases, held: instead.held }), "none")} ${held[1] / cases[1] > held[0] / cases[0] ? "still " : ""}go through ${quoted(instead.step, names)}, ${said(share(0, { cases, held: instead.held }), "none")} before`);
+  const line: ComparisonText[] = [`${sinceWords(since)} `, { b: `${said(share(1), "none")} of the ${group ? group.name.words : "cases"}` }, ` ${what}${replaces && instead ? ` instead of ${quoted(instead.step, names)}` : ""}, ${before} before`];
+  if (instead && !replaces) line.push(`; ${said(share(1, { cases, held: instead.held }), "none")} ${held[1] / cases[1] > held[0] / cases[0] ? "still " : ""}go through ${quoted(instead.step, names)}, ${said(share(0, { cases, held: instead.held }), "none")} before`);
   line.push(".");
   // Round LM-C115: the step it comes with: "Since then systems do 41% of “Approved”, under 1% before."
   if (systems) line.push(` Since then systems do ${shareText(systems.shares[1], 1)} of ${quoted(systems.step, names)}, ${systems.shares[0] > 0 ? shareText(systems.shares[0], 1) : "none"} before.`);
-  if (takes && duration) line.push(" Those that do take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
+  if (takes && duration && replaces && instead) line.push(" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average, ${duration(takes[1])} with ${quoted(instead.step, names)}.`);
+  else if (takes && duration) line.push(" Those that do take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
   if (origins?.length) line.push(originShares(origins, names));
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); line.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
   return line;

@@ -18550,6 +18550,30 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C129, the import/filter/statistics/export line after LM-C128: chats of five programs, "What changed" that tells one change once, and months in which cases took longer than before and after.
+Looked at as their owners would: 6,400 returns of an online shop (planted: since April 2025 electronics go through a new inspection that makes them slower), 4,600 changes of energy supplier in German (planted: a
+network operator slow since June 2025, half the staff in August), a training provider's courses with nothing planted, and chats as Slack, Teams, Telegram, Discord and Google Chat export them. Frontend only.
+
+- **Chats** (`json-chats.ts`, was `slack-export.ts`): a channel's history as JSON opened with a person as the case and every text a step of its own. A case is now the order, ticket or invoice the messages name, replies going
+  with the message their conversation began with; where they name none, the conversation. The steps are the texts without what changes in them, where they recur, else "Message" and "Reply".
+- **One change told once** (`share-changes.ts`, `change-origins.ts`, `limit-changes.ts`, `log-changes.ts`): a step that took another's place is one sentence ("instead of"), not one gone and one come; the ranges of an amount a
+  moved limit spares, and the time they save, stand in the limit's sentence; where a slowdown lies in one part of the cases alone it says so ("That comes from cases with carrier “Swift” alone.") and the whole log is
+  not told of beside it.
+- **Months that were slow and passed** (`slow-spells.ts`): "Cases started in Aug 2024 and Jul to Aug 2025 took 7.5 days longer than those before and after: 17.6 days on average, not 10.2 days: 3.6 days more between ...",
+  of all cases or those with one value, with its bars and "Keep only those 599". Also in the report and in Excel. Weeks, months, quarters and years are read, not days and hours. None were found in 960 logs made by
+  dealing the durations of 16 older logs out anew. One in the older loans.csv (April 2025, 1.9 days) is most likely its Easter and May holidays; that was not checked on its own.
+- **A step that only came during the log** is counted from its first day (`outcomes.ts`): "since April 2025 93% of the 678 cases go through “Quality inspection”, none of the 2,100 others; before that no case did", where it
+  was a third of them all.
+- **Compare and the Event log agree** (`compare.ts`): 7.1 against 8.2 days was "shorter" on the one and "no more apart than chance would have them" on the other. Compare takes the median test the Event log takes as well,
+  and does not speak of chance where the averages differ.
+- **An even week** (`week-times.ts`): "Spread evenly over the week: no hour of it stands out.", where the hour with a case more than the next was named.
+
+Tests: `usability-lmc129.test.ts` (20); full vitest 12,912 of 12,912 (four shards; two older ones expected the case names and the wording of before). No C++ change, so no native tests and no fixture replay.
+
+LM-C130 ideas: a slow spell because of holidays could say so (`work-calendar.ts` knows the days off); the same value told on two steps, once would do; the ends of a target on the board; the week coloured by how long is
+waited, not only by how often; a target in working days that is met or missed only because of holidays; the days off drawn on the timeline; days on which only a part of the staff works; months in which more cases than
+usual end badly and that passed again (slow spells read durations only).
+
 Round LM-C128, the import/filter/statistics/export line after LM-C127: working hours that know the log's own hours and the public holidays, limits that moved twice, and files with nothing in them.
 Looked at as their owners would: 3,200 building permits of a town hall (planted: closed on 31 public holidays in three years, applications come in online on any day), 5,200 loans (planted: the second approval from
 5,000 on, since September 2024 from 10,000, since May 2025 from 15,000; fraud screening for brokers since February 2025), chats as Slack and Teams export them, and empty files. Frontend and C++ (filters only).

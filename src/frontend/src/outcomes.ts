@@ -83,6 +83,9 @@ const WIDER = 1.5;
 /** Where a difference lies: the part of it left elsewhere, and how much wider it is there than all in all. */
 const ELSEWHERE = 0.3, THERE = 1.25;
 
+/** Cases that would have gone through a step before its first day, for it to have come during the log. */
+const CAME = 20;
+
 /** Five points or more, and a quarter more or fewer of those that do it, or do not. */
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
@@ -191,12 +194,31 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (also.has(item)) also.set(other, also.get(item)!);
   });
   const within = yield* whereItLies();
+  // Round LM-C129: of a step nobody took before April the cases since April say how often: "42% of the cases with Category
+  // “Electronics” go through “Quality inspection”" was all of them since then and none before.
+  const came = new Map<Found, { cases: number; held: number; others: number; othersHeld: number; moved: NonNullable<OutcomeStandOut["moved"]> }>();
+  for (const item of told) {
+    if (more.has(item) || further.has(item) || within.has(item)) continue;
+    const step = asked[item.step], { of } = item.column;
+    let first = Infinity;
+    yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step && started[at] < first) first = started[at]; });
+    const cases = [0, 0], held = [0, 0];
+    yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
+      if (of[index] < 0 || !(started[offsets[index]] >= first)) continue;
+      const side = Number(of[index] === item.row);
+      cases[side]++;
+      for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === item.step) { held[side]++; break; }
+    } });
+    const before = item.cases - cases[1], share = Math.max(...[0, 1].map((side) => held[side] / Math.max(1, cases[side])));
+    // So many would have gone through it before, had it been there, that none did is no luck.
+    if (Math.min(before, ...cases) >= FEWEST && share * Math.min(before, item.column.all - cases[0] - cases[1]) >= CAME && wide(held[1] / cases[1], held[0] / cases[0])) came.set(item, { cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], moved: { was: null, since: movedWords(first) } });
+  }
   const twins = new Map<number, number | undefined>();
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }
   return [...limited.filter((item, at) => limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.map((item): OutcomeStandOut => ({
     key: item.column.entry.key, level: item.column.entry.level, row: item.column.entry.values[item.row], label: labelOf(item), step: asked[item.step], cases: item.cases, held: item.held,
     others: item.column.all - item.cases, othersHeld: item.column.allHeld[item.step] - item.held, ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
-    ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) ? { within: within.get(item) } : {}),
+    ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) ? { within: within.get(item) } : {}), ...came.get(item),
   }))];
 
   /** The limits of a column, with the cases that are over on each side. */
