@@ -14,7 +14,7 @@ export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" |
 export interface OldDateColumn { at: number; kind: OldDate }
 
 const DATE_NAME = /dat(?:e|um|a)?s?(?:[^a-z]|$)|date|datum|fecha|dato(?:[^a-z]|$)|(?:^|[^a-z])(?:dt|day|tag)(?:[^a-z]|$)|(?:upmj|trdj|dgj|drqj|addj|ivd)$/i;
-const TIME_NAME = /time|tim$|uhrzeit|zeit(?:[^a-z]|$)|hora|heure|tijd|(?:^|[^a-z])tm(?:[^a-z]|$)|(?:tday|upmt)$/i;
+const TIME_NAME = /time|tim$|uhrzeit|zeit(?:[^a-z]|$)|hora|heure|tijd|(?:^|[^a-z])tm(?:[^a-z]|$)|(?:tday|upmt)$|^(?:[a-z]{2})?(?:rg|tr|lm|ch)tm$/i;
 const SPAN_NAME = /delay|elapsed|durat|dauer|spent|worked|minutes|hours|total|sum|wait|lead|cycle|setup|handl/i;
 const MOMENT_NAME = /time|date|stamp|ticks|zeit|datum|created|modified|updated|changed|occurred|logged|when|(?:^|[_ a-z])(?:at|on)$/i;
 const ID_NAME = /(?:^|[^a-z])(?:id|key|no|nr|number)$|[a-z]I[Dd]$/;

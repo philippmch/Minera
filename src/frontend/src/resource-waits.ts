@@ -1,0 +1,128 @@
+// Round LM-C114: whom the cases wait for.
+//
+// The Resources table said how much each person does and how long the cases take that they had a hand in, which is long
+// for whoever comes last in a long process and says nothing of them. What a manager asks is where a case lies: with the
+// town hall for four weeks, with the grid operator for five, with one approver for three days and with the others for one.
+// So the time of each case is given, piece by piece, to whoever does the step the piece ends with.
+import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
+import type { ComparisonText } from "./compare";
+import type { FlatCases } from "./flat-cases";
+import type { LogCases } from "./over-time";
+import { shareText } from "./share-words";
+import { inChunks, sharedSlices, type Slices } from "./slices";
+import { middleOf } from "./timing-overview";
+
+/** Calls `visit` for every piece of a finished case's time, with the place of the event it ends with. */
+export function* caseWaitPieces({ offsets, ends, starts, ids }: FlatCases, running: Uint8Array, measure: SpanMeasure, visit: (event: number, seconds: number) => void): Slices<void> {
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (running[index]) continue;
+    let until = NaN;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      const end = ends[at];
+      if (Number.isNaN(end)) continue;
+      if (Number.isNaN(until)) { until = starts && starts[at] < end ? starts[at] : end; if (until === end) continue; }
+      visit(at, Math.max(0, measure(until, Math.max(until, end))));
+      until = Math.max(until, end);
+    }
+  } });
+}
+
+export interface StepWait { step: number; times: number; /** Seconds in all, and of the middle one. */ sum: number; typical: number; }
+export interface ResourceWait { times: number; sum: number; typical: number; /** The steps waited for, the most time first. */ steps: readonly StepWait[]; }
+/** Who keeps a step waiting longer than the others who do it: the slowest first. */
+export interface SlowHands { step: number; people: readonly { name: string; typical: number; times: number }[]; others: number; }
+export interface ResourceWaits {
+  /** The time of all finished cases (seconds), what of it goes by before steps that name nobody, and by the resource's name in small letters. */
+  total: number; nobody: number;
+  of: ReadonlyMap<string, ResourceWait>;
+  slow: readonly SlowHands[];
+}
+
+/** Steps told of whose doers differ, people named for each. */
+const STEPS_TOLD = 3, PEOPLE_TOLD = 3;
+
+function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>): Slices<ResourceWaits | null> {
+  const { people, steps, names } = table;
+  if (!people) return null;
+  const lists = new Map<number, number[]>(), width = names.length;
+  let total = 0, nobody = 0;
+  yield* caseWaitPieces(table, running, measure, (at, seconds) => {
+    const who = people.of[at];
+    total += seconds;
+    if (who < 0) { nobody += seconds; return; }
+    const key = who * width + steps[at], list = lists.get(key);
+    if (list) list.push(seconds); else lists.set(key, [seconds]);
+  });
+  if (!(total > 0)) return null;
+  const own = new Map<number, { all: Float64Array[]; steps: StepWait[] }>(), byStep = new Map<number, { who: number; sorted: Float64Array }[]>();
+  let compared = 0;
+  for (const [key, list] of lists) {
+    const who = Math.floor(key / width), step = key % width, sorted = Float64Array.from(list).sort();
+    let entry = own.get(who);
+    if (!entry) own.set(who, entry = { all: [], steps: [] });
+    entry.all.push(sorted);
+    entry.steps.push({ step, times: sorted.length, sum: sorted.reduce((sum, value) => sum + value, 0), typical: middleOf(sorted) });
+    // A robot's approvals in a second make no one slow, nor does what a customer takes.
+    if (!apart.has(people.names[who])) { byStep.set(step, [...byStep.get(step) ?? [], { who, sorted }]); compared++; }
+    yield;
+  }
+  const of = new Map<string, ResourceWait>();
+  for (const [who, { all, steps: done }] of own) {
+    const sorted = all.length === 1 ? all[0] : joined(all).sort();
+    of.set(people.names[who], { times: sorted.length, sum: done.reduce((sum, item) => sum + item.sum, 0), typical: middleOf(sorted), steps: done.sort((a, b) => b.sum - a.sum || a.step - b.step) });
+    yield;
+  }
+  const slow: (SlowHands & { weight: number })[] = [];
+  for (const [step, doers] of byStep) {
+    if (doers.length < 2) continue;
+    const all = joined(doers.map(({ sorted }) => sorted)).sort();
+    const longer = doers.flatMap(({ who, sorted }) => { const found = compareMedians(all, sorted, true, compared); return found && found.median > found.othersMedian ? [{ who, sorted, typical: found.median }] : []; });
+    yield;
+    const rest = doers.filter(({ who }) => !longer.some((item) => item.who === who)), others = middleOf(joined(rest.map(({ sorted }) => sorted)).sort());
+    // Beside the ones who are quicker, all of the usual ones are slow: that is not told of them.
+    const told = longer.filter(({ typical }) => typical > others);
+    if (!told.length || !rest.length || told.length > rest.length + 1) continue;
+    slow.push({ step, others, weight: told.reduce((sum, { typical, sorted }) => sum + (typical - others) * sorted.length, 0), people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ name: people.names[who], typical, times: sorted.length })) });
+  }
+  return { total, nobody, of, slow: slow.sort((a, b) => b.weight - a.weight).slice(0, STEPS_TOLD).map(({ step, people: told, others }) => ({ step, people: told, others })) };
+}
+
+function joined(parts: readonly Float64Array[]): Float64Array {
+  const all = new Float64Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) { all.set(part, at); at += part.length; }
+  return all;
+}
+
+const shared = sharedSlices<ResourceWaits | null>();
+/** `apart`: the systems and those outside, whose times are not held against the staff's (names in small letters). */
+export const resourceWaitSlices = (cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: readonly string[] = []): Slices<ResourceWaits | null> =>
+  shared(cases.table, [measure, cases.running.reduce((sum, value) => sum + (value ? 1 : 0), 0), [...apart].sort().join("\n")], () => waitsOf(cases, measure, new Set(apart)));
+
+/** Shares of the time a resource must have to be named, the first one and the next. */
+const FIRST = 0.15, NEXT = 0.1, NAMED = 3;
+/** The part of the time spent waiting for someone that must go by before one of their steps for that one to be named. */
+const MOST = 0.5;
+const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.flatMap((part, at) => at ? [at === parts.length - 1 ? " and " : ", ", ...part] : part);
+
+/** "Of the time cases take, 24% goes by waiting for Mairie (typically 26 days each time), 21% for Client (10 days) and 17% for Enedis (31 days)." Null where the time is spread over many. */
+export function longestWaitedSentence(waits: ResourceWaits, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null {
+  const all = resources.flatMap((name) => { const wait = waits.of.get(name.trim().toLowerCase()); return wait ? [{ name, wait, share: wait.sum / waits.total }] : []; }).sort((a, b) => b.share - a.share);
+  if (all.length < 3 || all[0].share < FIRST) return null;
+  // A batch user that matches invoices at night and pays them when they are due: the wait is the one for the payment.
+  const long = ({ steps, sum, typical }: ResourceWait, each: string) => { const [top] = steps, one = steps.length > 1 && top.sum >= MOST * sum && duration(top.typical) !== duration(typical); return `(${one ? `before “${names[top.step]}” ` : ""}${each && "typically "}${duration(one ? top.typical : typical)}${each})`; };
+  const [first, ...rest] = all.filter(({ share }) => share >= NEXT).slice(0, NAMED), share = (value: number) => shareText(value * waits.total, waits.total);
+  return ["Of the time cases take, ", ...listed([
+    [{ b: `${share(first.share)} goes by waiting for ${first.name}` }, ` ${long(first.wait, " each time")}`],
+    ...rest.map((item): ComparisonText[] => [`${share(item.share)} for `, { b: item.name }, ` ${long(item.wait, "")}`]),
+  ]), "."];
+}
+
+/** "“Approved by manager” waits for Hayes (typically 2.9 days) and Imrie (2.8 days) longer than for the others who do it (1.3 days)." */
+export function slowHandsSentence({ step, people, others }: SlowHands, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+  const shown = people.slice(0, PEOPLE_TOLD), more = people.length - shown.length, spelled = (name: string) => resources.find((resource) => resource.trim().toLowerCase() === name) ?? name;
+  return [`“${names[step]}” waits longer for `, ...listed([
+    ...shown.map(({ name, typical }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${at ? "" : "typically "}${duration(typical)})`]),
+    ...(more ? [[`${more} more`]] : []),
+  ]), ` than for the others who do it (${duration(others)}).`];
+}

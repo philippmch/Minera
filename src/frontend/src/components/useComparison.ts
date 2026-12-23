@@ -134,20 +134,20 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place] })) };
   }, [byLog, picked, choice.same, targets, rules, measure, amountPicks], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
   // Of both logs, or of the whole one beside its filtered cases, each against its own end.
-  const resultsBeside = useSliced(function* (): Slices<{ targets: TargetResult[]; rules: RuleResult[] } | null> {
+  const resultsBeside = useSliced(function* (): Slices<{ targets: TargetResult[]; rules: RuleResult[]; running: Uint8Array | null } | null> {
     if (byFilter && whole) {
-      const still = targets.length || ruled ? yield* runningCaseSlices(whole) : null;
-      return { targets: still && targets.length ? yield* targetResultSlices(whole, targets, measure, still) : [], rules: still && ruled ? yield* ruleResultSlices(null, whole, still, rules) : [] };
+      const still = yield* runningCaseSlices(whole);
+      return { running: still, targets: targets.length ? yield* targetResultSlices(whole, targets, measure, still) : [], rules: ruled ? yield* ruleResultSlices(null, whole, still, rules) : [] };
     }
     if (!byLog || !picked || !joined) return null;
-    if (!targets.length && !ruled) return { targets: [], rules: [] };
     // In the joined table, which knows the second log's steps by the first one's names and its times on the first one's clock.
     const first = logOf(picked.a).table, one = yield* runningCaseSlices(first), two = yield* runningCaseSlices(logOf(picked.b!).table), size = joined.table.ids.length;
     const both = new Uint8Array(size);
     both.set(one); both.set(two, one.length);
+    if (!targets.length && !ruled) return { targets: [], rules: [], running: both };
     let last = NaN;
     for (let at = joined.table.offsets[one.length]; at < joined.table.ends.length; at++) if (!(joined.table.ends[at] <= last)) last = Number.isNaN(joined.table.ends[at]) ? last : joined.table.ends[at];
-    return { targets: targets.length ? yield* targetResultSlices(joined.table, targets, measure, both, [{ until: one.length, end: flatSpan(first)?.[1] ?? NaN }, { until: size, end: last }]) : [], rules: ruled ? yield* ruleResultSlices(null, joined.table, both, rules) : [] };
+    return { running: both, targets: targets.length ? yield* targetResultSlices(joined.table, targets, measure, both, [{ until: one.length, end: flatSpan(first)?.[1] ?? NaN }, { until: size, end: last }]) : [], rules: ruled ? yield* ruleResultSlices(null, joined.table, both, rules) : [] };
   }, [targets, rules, measure, byFilter, whole, byLog, picked, joined], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
   const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;
   const sides = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);
@@ -164,9 +164,9 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     return when && (yield* stepChangeSlices({ table: flat, running }, [], when, new Set((yield* caseEndingSlices(traces, activities, null)).open?.start?.ids)));
   }, [byStart, flat, running, lazy, clock, measure, traces, activities], small);
   const compared = useSliced(function* () { 
-    const held = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults };
+    const held = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults, running };
     if (!table || !sides || !held) return null;
-    return { value: yield* compareSlices(table, sides.sides, measure, held.targets, chosenAmount(table.amounts, amountPicks), aside ? null : picked!.grouping.id, held.rules) };
+    return { value: yield* compareSlices(table, sides.sides, measure, held.targets, chosenAmount(table.amounts, amountPicks), aside ? null : picked!.grouping.id, held.rules, held.running) };
   }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id], small);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,

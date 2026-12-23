@@ -21,6 +21,7 @@ import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from "./process-map-detail";
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
 import { resourceWorkSlices } from "./resource-work";
+import { resourceWaitSlices } from "./resource-waits";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "./over-time";
@@ -114,6 +115,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
   const marks = request.systemMarks ?? {}, everyone = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), named = systemsAmong(everyone, marks), outsiders = outsideAmong(everyone, marks), nobodyIs = marks[""] === true;
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
+  const waitedFor = data.resources?.resources.length ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map((name) => name.trim().toLowerCase())) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
@@ -132,7 +134,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits, spans,
     endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings,
-    longer, byStep, waitingLonger, stepsLonger, work, resourceWork: people, map: request.map, mapNote: request.mapNote,
+    longer, byStep, waitingLonger, stepsLonger, work, resourceWork: people, resourceWaits: waitedFor, map: request.map, mapNote: request.mapNote,
     bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null,
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
@@ -195,7 +197,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
   else if (sections.has("comparison") && findings.overview) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Side by side" ? table : { ...table, name: "Time by group" }));
   if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock, null, findings.worth && findings.amount ? { worth: findings.worth, label: findings.amount.label } : null));
-  if (sections.has("resources")) { tables.push(resourceTable(data, findings.resourceWork)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
+  if (sections.has("resources")) { tables.push(resourceTable(data, findings.resourceWork, findings.resourceWaits)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
   return tables;
 }
 

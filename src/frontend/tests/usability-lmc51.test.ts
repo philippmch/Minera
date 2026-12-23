@@ -53,7 +53,9 @@ describe("each person's work on the Resources view (round LM-C51)", () => {
     expect(html).toContain(">Typical case</button>");
     expect(html).toContain(">Main steps</th>");
     expect(html).toContain("Work started · Resolved");
-    expect(html).toContain("<strong>Dan</strong> (3.0d against 2.0h)");
+    // Round LM-C114: whom the cases wait for, rather than whose cases are long.
+    expect(html).toMatch(/<strong>\d+% goes by waiting for Dan<\/strong>/);
+    expect(html).toContain(">Waited for</button>");
     expect(html).toContain(">longer</span>");
   });
   it("writes the cases, typical time and main steps to the sheet once the cases are read", () => {

@@ -3130,6 +3130,9 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .resource-table th .resource-sort { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
 .resource-table th .resource-sort[aria-pressed="true"] { color: var(--accent); }
 .resource-table .resource-steps { font-size: 12px; color: var(--muted); }
+/* Round LM-C114: how long the cases typically wait for a resource, under their share. */
+.resource-table .resource-wait { display: block; font-size: 12px; color: var(--muted); }
+.resource-waits { margin-top: 12px; font-size: 14px; }
 .resource-table td.num { white-space: nowrap; }
 .resource-table td.num .tag, .group-work td.num .tag { margin-left: 6px; }
 

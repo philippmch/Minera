@@ -2,12 +2,14 @@
 // longer (over-time.ts), a part of them does (part-changes.ts), they do a step or keep a target more or less often
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
+import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { withOriginsSlices } from "./change-origins";
 import { amountCell, furtherAmounts, type ChosenAmount } from "./case-amounts";
 import { partGroupingSlices } from "./case-groups";
 import type { TargetResult } from "./case-target";
 import type { ComparisonText } from "./compare";
 import { changeSentence, type GroupOverview } from "./group-overview";
+import { joinedParts } from "./joined-parts";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText } from "./log-parts";
 import type { LogCases } from "./over-time";
@@ -20,7 +22,9 @@ import { amountChangeSlices, timeChangeSlices, valueChangeSentence, type CaseTim
 
 export interface LogChanges { parts: readonly PartChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[];
   /** Round LM-C105: which cases there are more or fewer of, and what the longer or shorter cases of the whole log come from. */
-  kinds: readonly ShareChange[]; whole: readonly ChangeOrigin[]; }
+  kinds: readonly ShareChange[]; whole: readonly ChangeOrigin[];
+  /** Round LM-C114: who took over the step that most of the whole log's difference goes by before. */
+  wholeHands?: NewHands; }
 
 const NONE: LogChanges = { parts: [], steps: [], targets: [], times: [], amounts: [], kinds: [], whole: [] };
 
@@ -33,18 +37,19 @@ export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, brea
   // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.
   const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(cases.table.amounts, amount)] : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
   const slower: PartChange[] = [], steps: ShareChange[] = [];
-  for (const change of yield* partChangeSlices(cases, parts, when)) slower.push(yield* partReasonSlices(cases, parts.find((part) => part.group === change.group)!, change, when, measure));
+  const told = joinedParts((yield* partChangeSlices(cases, parts, when)).map((change) => ({ change, part: parts.find((part) => part.group === change.group)! })), parts);
+  for (const { change, part } of told) slower.push(yield* partReasonSlices(cases, part, change, when, measure));
   for (const change of yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart))) steps.push(yield* shareTakesSlices(change, cases, when));
   const kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step.
   for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => !step.group && sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, when));
-  return yield* withOriginsSlices({
+  return yield* withHandsSlices(yield* withOriginsSlices({
     parts: slower, steps, kinds, targets: yield* targetChangeSlices(results, columns, when),
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
     times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure),
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
     amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
-  }, cases, when, periods, results, { amounts, measure, ranges: new Set(columns.filter(ofAmount).map(({ group }) => group)) });
+  }, cases, when, periods, results, { amounts, measure, ranges: new Set([...columns, ...told.map(({ part }) => part)].filter(ofAmount).map(({ group }) => group)) }), traces, cases, when, periods);
 }
 
 /** Whether two lists of cases, in order, are nearly the same. */
@@ -56,8 +61,8 @@ function sameCases(a: Int32Array, b: Int32Array): boolean {
 
 /** Round LM-C105: since when all cases take longer or shorter, with what that comes from; null without a change. */
 export function wholeChangeSentence(periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null {
-  const line = periods ? changeSentence(periods, duration) : null, from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration);
-  return line && (from ? [...line, from] : line);
+  const line = periods ? changeSentence(periods, duration) : null, from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration), hands = handsText(changes?.wholeHands, names, false);
+  return line && (from || hands ? [...line, `${from || ""}${hands}`] : line);
 }
 
 /** The findings told as a share of the cases, in the order they are told: which cases come, what they keep and what they do. */
@@ -66,7 +71,7 @@ export const shareChanges = ({ kinds, targets, steps }: LogChanges): readonly Sh
 /** Round LM-C104: the changed times that the cases' own longer or shorter durations do not name already. */
 export function furtherTimes(periods: GroupOverview | null | undefined, { parts, times }: LogChanges): readonly ValueChange[] {
   return times.flatMap((change) => {
-    const { value, group, also } = change, named = group ? parts.find((part) => part.group === group)?.reasons : periods?.change?.reasons.map(({ time }) => periods.times[time]);
+    const { value, group, also } = change, named = group ? parts.find((part) => part.group === group || part.joined?.includes(group))?.reasons : periods?.change?.reasons.map(({ time }) => periods.times[time]);
     const known = (time: CaseTime) => named?.some(({ from, to }) => from === time.from && to === time.to) ?? false;
     return value.kind === "time" && known(value) ? [] : also.some(known) ? [{ ...change, also: also.filter((time) => !known(time)) }] : [change];
   });

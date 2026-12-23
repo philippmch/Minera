@@ -17,7 +17,7 @@ export type StepMark = "start" | "complete";
 
 const START_WORDS = ["start", "started", "starting", "begin", "began", "begun", "beginning", "beginn", "begonnen", "gestartet", "angefangen", "anfang", "début", "debut", "commencé", "commence", "démarré", "demarre", "démarrage",
   "inicio", "início", "iniciado", "iniciada", "comienzo", "inizio", "iniziato", "avviato", "gestart", "rozpoczęto", "rozpoczęcie", "startad", "startet"];
-const END_WORDS = ["complete", "completed", "completion", "end", "ended", "ending", "finish", "finished", "stop", "stopped", "done", "ende", "beendet", "abgeschlossen", "fertig", "fertiggestellt", "fin", "terminé", "termine", "terminée", "achevé",
+const END_WORDS = ["complete", "completed", "completion", "succeeded", "end", "ended", "ending", "finish", "finished", "stop", "stopped", "done", "ende", "beendet", "abgeschlossen", "fertig", "fertiggestellt", "fin", "terminé", "termine", "terminée", "achevé",
   "finalizado", "finalizada", "terminado", "terminada", "completado", "fim", "concluído", "concluido", "concluída", "fine", "completato", "terminato", "finito", "einde", "voltooid", "afgerond", "beëindigd", "koniec", "zakończono", "zakończenie", "slut", "avslutad", "afsluttet"];
 const MARKS = new Map<string, StepMark>([...START_WORDS.map((word) => [word, "start"] as const), ...END_WORDS.map((word) => [word, "complete"] as const)]);
 

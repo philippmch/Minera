@@ -4,6 +4,9 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { resourceWorkSlices } from "../resource-work";
 import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
+import { useResourceWaits } from "./useResourceWaits";
+import { longestWaitedSentence, slowHandsSentence } from "../resource-waits";
+import { shareText } from "../share-words";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
 import { SystemWorkPanel } from "./SystemWork";
@@ -75,7 +78,8 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   // Round MM: in slices on a big log (the table shows its events first, these columns a moment later).
   const work = useSliced(() => traces.length ? resourceWorkSlices(traces, activityNames) : known(null), [traces, activityNames], !(data.event_count >= SLICED_EVENTS));
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? ""));
-  const [order, setOrder] = useState<"events" | "cases" | "time">("events");
+  const { waits, duration } = useResourceWaits(data, traces, activityNames, logSpan?.[1] ?? null);
+  const [order, setOrder] = useState<"events" | "cases" | "time" | "waits">("events");
   if (!network || network.resources.length === 0) {
     return (
       <div className="layout-resources"><section className="panel map-panel reveal resources-empty">
@@ -93,11 +97,12 @@ export function Resources({ data, available = false, mining = false, fileBase, o
     .sort((a, b) => b.event_count - a.event_count);
   const maxEvents = byEvents[0]?.event_count ?? 1;
   const caseTime = (name: string) => work?.get(name)?.caseTime ?? -1;
+  const waitOf = (name: string) => waits?.of.get(name.trim().toLowerCase()), waited = (name: string) => waitOf(name)?.sum ?? -1;
   const resources = order === "events" || !work ? byEvents
-    : [...byEvents].sort((a, b) => order === "cases" ? (work.get(b.name)?.cases ?? 0) - (work.get(a.name)?.cases ?? 0) : caseTime(b.name) - caseTime(a.name));
+    : [...byEvents].sort((a, b) => order === "waits" ? waited(b.name) - waited(a.name) : order === "cases" ? (work.get(b.name)?.cases ?? 0) - (work.get(a.name)?.cases ?? 0) : caseTime(b.name) - caseTime(a.name));
   const actions = Boolean(onKeepResource || onShowOnMap || onShowOverTime);
-  const columns = (actions ? 4 : 3) + (work ? 3 : 0);
-  const sortHead = (key: "events" | "cases" | "time", label: string, title: string) => (
+  const columns = (actions ? 4 : 3) + (work ? 3 : 0) + (waits ? 1 : 0);
+  const sortHead = (key: "events" | "cases" | "time" | "waits", label: string, title: string) => (
     <th className="num" aria-sort={order === key ? "descending" : "none"}>
       <button type="button" className="btn-ghost resource-sort" title={`${title}; click to put the highest first`} aria-pressed={order === key} onClick={() => setOrder(key)}>{label}{order === key ? " ↓" : ""}</button>
     </th>
@@ -106,6 +111,10 @@ export function Resources({ data, available = false, mining = false, fileBase, o
     // Round LM-C113: what is said of "a person on the slow cases" is said of the staff: a tenant's complaint or a mail server holds nobody up.
     && doerOf(row.name, marks) === "person")
     .sort((a, b) => (b!.versus!.median - b!.versus!.othersMedian) - (a!.versus!.median - a!.versus!.othersMedian)) : [];
+
+  // Round LM-C114: whom the cases wait for, and at which steps one of several people takes longer than the others.
+  const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration);
+  const waitLines = waits ? [...(mostWaited ? [mostWaited] : []), ...waits.slow.map((slow) => slowHandsSentence(slow, all, activityNames, duration))] : [];
 
   const handovers = network.handovers
     .map((h) => ({
@@ -127,11 +136,13 @@ export function Resources({ data, available = false, mining = false, fileBase, o
           <span className="panel-meta">
             {numberFormat.format(resources.length)} distinct
           </span>
-          {fileBase !== undefined && <TableExport file={`${fileBase} - resources`} label={`every resource with its events${work ? ", cases, typical case time and main steps" : ""} (the workbook also lists the handovers)`} tables={() => [resourceTable(data, work), handoverTable(data, withSelf)]} />}
+          {fileBase !== undefined && <TableExport file={`${fileBase} - resources`} label={`every resource with its events${work ? ", cases, typical case time and main steps" : ""} (the workbook also lists the handovers)`} tables={() => [resourceTable(data, work, waits), handoverTable(data, withSelf)]} />}
         </div>
         <LookalikeStepsNote kind="resource" activities={resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={mining}
           where="This table and the handovers below" />
-        {longer.length > 0 && <p className="filters-hint resource-longer">
+        {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</li>)}</ul>}
+        {waits && waits.slow.length > 0 && <p className="filters-hint">Counted from the step before to theirs. Whoever takes longer may have more on their desk, or the harder cases.</p>}
+        {longer.length > 0 && !waitLines.length && <p className="filters-hint resource-longer">
           The cases {longer.slice(0, 3).map((row, index) => <Fragment key={row!.name}>{index > 0 ? (index === Math.min(longer.length, 3) - 1 ? " and " : ", ") : ""}<strong>{row!.name}</strong> ({formatDuration(row!.versus!.median)} against {formatDuration(row!.versus!.othersMedian)})</Fragment>)} worked
           on typically take longer than the cases they did not{longer.length > 3 ? <>, and so do those of {numberFormat.format(longer.length - 3)} more (tagged “longer”)</> : null}.
           A person on the slow cases may hold them up, or simply be the one the hard cases go to.
@@ -143,6 +154,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
               {work ? sortHead("events", "Events", "Steps the resource did") : <th className="num">Events</th>}
               {work && sortHead("cases", "Cases", "Cases with at least one step the resource did")}
               {work && sortHead("time", "Typical case", "Typical (median) time of the cases the resource worked on, first step to last")}
+              {waits && sortHead("waits", "Waited for", "Share of the time of the finished cases that goes by before a step of the resource, and the typical wait each time")}
               {work && <th title="The steps the resource did most">Main steps</th>}
               <th className="bar-col"></th>
               {actions && <th aria-label="Actions" />}
@@ -157,6 +169,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                 <td className="num">{numberFormat.format(resource.event_count)}</td>
                 {work && <td className="num">{row ? numberFormat.format(row.cases) : "—"}</td>}
                 {work && <td className="num">{formatDuration(row?.caseTime)}{row?.versus && <span className="tag" title={`Cases ${resource.name} worked on typically take ${formatDuration(row.versus.median)}, the other cases ${formatDuration(row.versus.othersMedian)}`}>{row.versus.median > row.versus.othersMedian ? "longer" : "shorter"}</span>}</td>}
+                {waits && (() => { const wait = waitOf(resource.name); return <td className="num" title={wait?.steps.slice(0, 5).map((item) => `Before “${activityNames[item.step]}”: typically ${duration(item.typical)} (${numberFormat.format(item.times)} times)`).join("\n")}>{wait ? <>{shareText(wait.sum, waits.total)}<span className="resource-wait">{duration(wait.typical)}</span></> : "–"}</td>; })()}
                 {work && <td className="resource-steps" title={row?.steps.map((step) => `${step.name}: ${numberFormat.format(step.events)}`).join("\n")}>{row?.steps.map((step) => step.name).join(" · ") ?? "—"}</td>}
                 <td className="bar-col">
                   <div className="freq-bar">

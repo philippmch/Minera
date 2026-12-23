@@ -183,7 +183,7 @@ function* kindSlices({ columns, ids }: FlatCases, sides: CaseSides, by: string |
 /** Paths listed at most. */
 const PATHS = 50;
 
-export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null, by: string | null = null, rules: readonly RuleResult[] = []): Slices<Comparison | null> {
+export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null, by: string | null = null, rules: readonly RuleResult[] = [], running: Uint8Array | null = null): Slices<Comparison | null> {
   const kept = targets.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const held = rules.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const { names, offsets, steps, starts } = table, count = names.length;
@@ -280,7 +280,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     .slice(0, PATHS).filter(([, share]) => share[0] + share[1] > 1)
     .map(([path, share]): PathShare => ({ steps: path ? path.split(",").map(Number) : [], cases: share }))
     .sort((a, b) => gapOf(b.cases) - gapOf(a.cases));
-  const kinds = yield* kindSlices(table, sides, by), next = yield* nextStepSlices(table, sides);
+  const kinds = yield* kindSlices(table, sides, by), next = yield* nextStepSlices(table, sides, running);
   const ruled = rules.map(({ rule }, place) => ({ rule, kept: held[place] })).filter(({ kept: [a, b] }) => a.met + a.missed > 0 && b.met + b.missed > 0);
   return {
     names, groups: [figures[0], figures[1]], kinds, next,
@@ -322,6 +322,8 @@ export type ComparisonText = string | { b: string };
 const WAYS = 3;
 /** Sentences about steps at most, and steps named in one of them. */
 const STEPS = 3, TOGETHER = 3;
+/** By how much a wait must be longer, and what of a case's time it must be, to be told where the cases take as long all in all. */
+const A_LONGER = 0.2, OF_A_CASE = 0.02;
 /** Kinds of cases told in a sentence at most. */
 const KINDS = 2;
 
@@ -351,6 +353,12 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     });
     line.push(".");
     out.push(line);
+  }
+  // Round LM-C114: cases that take as long all in all may still wait longer somewhere, made up for elsewhere: the one place where most of that is.
+  else if (!compared.durationsApart && a.timed && b.timed) {
+    const time = compared.times.find((time) => time.notable && Math.min(...time.times) >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median) && Math.abs(time.perCase[0] - time.perCase[1]) >= OF_A_CASE * b.mean
+      && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1]));
+    if (time) out.push(["But they typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others} ${duration(time.median[1])}.`]);
   }
   // Picked by how long they take, the groups keep a target or miss it by that.
   if (!options.byDuration) for (const { target, kept } of compared.targets) {
@@ -400,11 +408,15 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   for (const { from, to, cases, of } of ways) out.push([
     { b: share(cases[0], of[0]) }, ` of those that come to “${names[from]}” go on to `, { b: `“${names[to]}”` }, `, ${share(cases[1], of[1])} of ${others}.`,
   ]);
-  const again: StepShare[] = [];
-  for (const step of compared.steps.filter((step) => step.notableAgain && step.step !== options.given).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases)))
-    if (again.length < 2 && !told.some(([{ cases }]) => alike(cases, step.again)) && !again.some((other) => alike(other.again, step.again)) && !ways.some(({ cases }) => alike(cases, step.again))) again.push(step);
-  for (const step of again) out.push([
-    { b: share(step.again[0], a.cases) }, ` of them do `, { b: `“${names[step.step]}”` }, ` more than once, ${share(step.again[1], b.cases)} of ${others}.`,
+  // Round LM-C114: what is asked for again is sent again, but for the few cases that end there: about as many of both, told once.
+  const again: StepShare[][] = [], together = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= Math.max(0.15 * Math.max(count, y[side]), 0.01 * compared.groups[side].cases));
+  for (const step of compared.steps.filter((step) => step.notableAgain && step.step !== options.given).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases))) {
+    const same = again.find(([first]) => together(first.again, step.again));
+    if (same) { if (same.length < 2) same.push(step); }
+    else if (again.length < 2 && !told.some(([{ cases }]) => alike(cases, step.again)) && !ways.some(({ cases }) => together(cases, step.again))) again.push([step]);
+  }
+  for (const steps of again) out.push([
+    { b: share(steps[0].again[0], a.cases) }, ` of them do `, ...[...steps].sort(inOrder).flatMap(({ step }, place): ComparisonText[] => [...(place ? [" and "] : []), { b: `“${names[step]}”` }]), ` more than once, ${share(steps[0].again[1], b.cases)} of ${others}.`,
   ]);
   const [path] = compared.paths;
   if (!told.length && !again.length && !ways.length) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)

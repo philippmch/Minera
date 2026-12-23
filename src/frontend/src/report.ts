@@ -22,6 +22,7 @@ import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import { mostStop, type CaseEndings } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
+import { longestWaitedSentence, slowHandsSentence, type ResourceWaits } from "./resource-waits";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
 import { handWords, systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
@@ -111,6 +112,8 @@ export interface ReportFindings {
   far?: FarDates | null;
   work: WorkOverTime | null;
   resourceWork: ReadonlyMap<string, ResourceWork> | null;
+  /** Round LM-C114: whom the finished cases wait for. */
+  resourceWaits?: ResourceWaits | null;
   map: ReportPicture | null;
   /** "24 of 116 paths, the busiest": what the map leaves off. */
   mapNote: string | null;
@@ -396,14 +399,17 @@ export function reportSections(f: ReportFindings): ReportSection[] {
 
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
-    const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, shown = people.slice(0, ROWS);
+    const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
+    const mostWaited = waits && longestWaitedSentence(waits, all, names, f.duration), said = waits ? [...(mostWaited ? [mostWaited] : []), ...waits.slow.map((slow) => slowHandsSentence(slow, all, names, f.duration))] : [];
     add("resources", [
+      // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.
+      ...(said.length ? [{ kind: "list" as const, items: said }] : []),
       { kind: "table",
-        columns: [{ header: "Resource" }, { header: "Events", right: true }, { header: "Share", right: true }, ...(work ? [{ header: "Cases", right: true }, { header: "Main steps" }] : [])],
+        columns: [{ header: "Resource" }, { header: "Events", right: true }, { header: "Share", right: true }, ...(work ? [{ header: "Cases", right: true }] : []), ...(waits ? [{ header: "Cases' time waiting for them", right: true }, { header: "Typical wait", right: true }] : []), ...(work ? [{ header: "Main steps" }] : [])],
         rows: shown.map((person) => {
-          const own = work?.get(person.name);
+          const own = work?.get(person.name), wait = waits?.of.get(person.name.trim().toLowerCase());
           return [person.name, count(person.event_count), shareCell(person.event_count, total),
-            ...(work ? [own ? count(own.cases) : "–", own?.steps.map((step) => step.name).join(", ") ?? ""] : [])];
+            ...(work ? [own ? count(own.cases) : "–"] : []), ...(waits ? [wait ? shareText(wait.sum, waits.total) : "–", wait ? f.duration(wait.typical) : "–"] : []), ...(work ? [own?.steps.map((step) => step.name).join(", ") ?? ""] : [])];
         }) },
       ...(people.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} busiest of ${count(people.length)}; together they did ${shareText(shown.reduce((sum, person) => sum + person.event_count, 0), total)} of the events.`] }] : []),
       ...systemBlocks(f),

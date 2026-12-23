@@ -363,6 +363,10 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const repeating = ids.find((id) => !id.unique && !(own && id.distinct <= 3 && id.filled >= 40) && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5);
   const comesBack = (name: string) => { const values = rows.map((row) => (row[names.indexOf(name)] ?? "").trim()).filter(Boolean), distinct = new Set(values).size; return values.length >= rows.length * 0.95 && distinct > 1 && values.length >= distinct * 1.5; };
   if (listsTasks(names, rows, dates)) return null;
+  // Round LM-C114: an event with when it happened and when it came in (Paddle's "occurred_at" and "received_at", Google
+  // Cloud's "timestamp" and "receiveTimestamp") is no case of two steps, whatever id each has of its own.
+  const steps = dates.filter((date) => date.step).map((date) => plain(date.name.replace(/([a-z\d])([A-Z])/g, "$1_$2")).trim());
+  if (steps.length === 2 && steps.some((name) => HAPPENED.test(name)) && steps.some((name) => CAME_IN.test(name)) && names.some((name) => comesBack(name) && !dates.some((date) => date.name === name))) return null;
   // Round LM-C62: unless each case keeps its dates through its rows: an order's lines, one row an article (Shopify's
   // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
   // Round LM-C90: rows that each hold one stay in a place ("careunit, intime, outtime" of a hospital's transfers) are the
@@ -383,6 +387,9 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
 }
+
+/** When an event happened, and when whoever keeps it got it. */
+const HAPPENED = /^(?:event[ _]?)?(?:timestamp|time|occurred(?:[ _]?(?:at|on))?|happened(?:[ _]?(?:at|on))?)$/, CAME_IN = /^(?:event[ _]?)?(?:receive[d]?|ingest(?:ed|ion)?|inserted|indexed|processed|published|delivered|loaded)(?:[ _]?(?:at|on|time|timestamp))?$/;
 
 /** What a list of tasks calls them ("Task subject", "Activity", "Work step"), and what they belong to ("Instance name", "Process ID", "Request"). */
 const TASK_NAME = /(^|[^a-z])(task|activity|step|operation|action|aufgabe|schritt|aktivitat|tatigkeit|tarea|tache|taak)([^a-z]|$)/, TASK_OF = /(^|[^a-z])(instance|process|case|request|order|workflow|vorgang|prozess|auftrag|fall|antrag|instanz|solicitud|proceso|dossier|zaak)([^a-z]|$)/;

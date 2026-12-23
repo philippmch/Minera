@@ -18228,6 +18228,42 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C114, the import/filter/statistics/export line after LM-C113: whom cases wait for, who took over a step, and Compare where cases take
+as long all in all. A company's expense reports (7,000, 38,598 events; planted: two managers approve 2.5 times slower, a robot approves small
+reports since September, missing receipts since May) and a solar installer's jobs (2,400, a French Excel sheet; planted: the grid operator takes
+twice as long in one département since March, one crew hardly has to redo work) were looked at as their managers would, and 26 exports of
+tools no round had tried were opened. Frontend only.
+
+- **Whom cases wait for** (`resource-waits.ts`, on Resources, in the report, Word and Excel): the time of each finished case goes, piece by piece, to
+  whoever does the step the piece ends with. "Of the time cases take, 22% goes by waiting for Client (typically 11.2 days each time), 20%
+  for Mairie (27.7 days) and 17% for Enedis (23.2 days)", a sortable column "Waited for", and who keeps a step waiting longer than
+  the others who do it: "“Approved by manager” waits longer for Hayes (typically 4.9 days) and Imrie (4.9 days) than for the others who do it (2.3
+  days)." Where most of a wait is for one of several steps, that step is named ("WF-BATCH (before “Paid” typically 8.2 days)"). It takes the place of "a person on the slow cases may hold them up", which named whoever comes last in a long process.
+  Systems and people outside are not held against the staff. Fifty logs whose cases are given out at random: no false alarm.
+- **Who took over a step** (`change-hands.ts`): where the wait before a step changed and most of the step changed hands at that time, "What changed"
+  says so: "Since then “Concur Audit Bot” does 100% of “Approved by manager” there, under 1% before." Of the whole log, a part of it, or one wait.
+- **Ranges of an amount beside each other** (`joined-parts.ts`) that changed the same way since the same day are told as one: "cases with Amount in 16.18
+  – 487.94 take 3.5 days shorter", which was two findings (16.18 – 266.32 and 266.39 – 487.94).
+- **Compare**: cases that take equally long may still wait longer somewhere: "But they typically spend 28 days between “Contrôle Consuel” and
+  “Raccordement Enedis”, the other cases 21 days." A case that still waits at a step no longer counts among those that come to it and go
+  elsewhere ("86% of those that come to … go on to …, 92% of the others" was only that). What is asked for and sent again is told once.
+- **Exports by the right columns**: Camunda 8, Google Cloud and Azure audit logs (the machine something was done to is no person), Workfront's and
+  SugarCRM's histories, GoCardless by the payment, Paddle's occurred/received as one event, Infor M3's date and time columns, IFS in Swedish,
+  Portuguese offices ("Andamento", "Setor"), "Quittiert von", "Rep Name". Splunk's `_raw` and other cells of "name=value" pairs are read as
+  columns (`pairedRecord`). "is_customer_notified" is no amount. A "Payroll run" is a system. The 754 older sample tables are guessed as before.
+
+Both logs were followed through resources, compare, rules, timing and report, on a phone's width too; the expenses saved as CSV, Excel and XES
+open again with the same figures. Tests: `usability-lmc114.test.ts`; full vitest 12,624 of 12,624 (12,600 before, 24 new). No C++ change, so no native tests and no fixture replay.
+
+On the number of tests: Round MV wrote 12,730, its CI counted 12,584 (LM-C113's 12,600 are those and its own 16). No test file was lost; the
+figure in the MV note was too high.
+
+LM-C115 ideas: "What changed" could say since when more cases go through without staff, and joins no neighbouring ranges in its shares and waits yet; a town hall or
+a grid operator ("Mairie", "Enedis") counts as staff until it is marked, and could be asked about where it does one step and is waited for
+long; a carton table opens by the order, which has two cartons; Cherwell's journal loses its first "Incident created"; rules and Timing's targets could
+point at each other; and from before: Dagster's STEP_START/STEP_SUCCESS, Prefect's "extract_orders-0", Power Automate's start time, the date
+order of a 64 MB file (2.3 s), a CSV download in another browser, a browser's performance trace, views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C113, the import/filter/statistics/export line after LM-C112: the steps of those a process is done for told from the staff's, job
 histories opened by the run, and a Compare that says each thing once. A lender's log (5,000 loans, 42,354 events; planted: applicants do
 their own steps, brokers get slower in July, machines approve small loans since September) and a housing company's repairs (3,200, German,

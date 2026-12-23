@@ -3,6 +3,7 @@
 // "Since October cases take a day longer" is where the search begins, not where it ends: it is one team's, one product's
 // or one customer's, and where that part is small the log as a whole shows nothing at all. Each part of the log is looked
 // at by itself here, beside all the other cases in the same time: what slowed them all down is no part's own.
+import { handsText, type NewHands } from "./change-hands";
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { partGroupingSlices, type CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
@@ -19,6 +20,8 @@ import type { CaseTime } from "./value-changes";
 
 export interface PartChange {
   group: CaseGroup;
+  /** Round LM-C114: the ranges it is of, where it is told of several beside each other. */
+  joined?: readonly CaseGroup[];
   /** The first period of the slower (or quicker) ones. */
   since: GroupName;
   /** Its first day ("2025-10-01"). */
@@ -34,6 +37,8 @@ export interface PartChange {
   reasons?: readonly (CaseTime & { gap: number })[];
   /** Round LM-C105: which other changes of the log it comes from. */
   origins?: readonly ChangeOrigin[];
+  /** Round LM-C114: who does the step now that most of the difference goes by before. */
+  hands?: NewHands;
 }
 
 /** Standard errors a change must have: hundreds of parts are looked at. Parts told at most. */
@@ -118,7 +123,7 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
 }
 
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeSentence({ group, since, mean, others, reasons, origins }: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] {
+export function partChangeSentence({ group, since, mean, others, reasons, origins, hands }: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration);
-  return [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before${reasons?.length && names.length ? `: ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}` : ""}.${originTimes(origins, gap, names, duration)} The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`];
+  return [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before${reasons?.length && names.length ? `: ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}` : ""}.${originTimes(origins, gap, names, duration)}${names.length ? handsText(hands, names, true) : ""} The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`];
 }

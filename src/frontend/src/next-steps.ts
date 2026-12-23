@@ -5,6 +5,7 @@
 // step went on was told nowhere. Each step a case may leave in several ways is looked at here, among the cases that
 // reach it.
 import { sharesApart, type CaseSides, type Pair } from "./compare";
+import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import type { FlatCases } from "./flat-cases";
 import { inChunks, type Slices } from "./slices";
@@ -28,8 +29,8 @@ const BESIDE = 0.1;
 
 export const nextGap = ({ cases, of }: Pick<NextShare, "cases" | "of">): number => cases[0] / of[0] - cases[1] / of[1];
 
-/** For every step with several ways on, the share of the cases that take each, the widest difference first. */
-export function* nextStepSlices({ names, offsets, steps, ids }: FlatCases, sides: CaseSides): Slices<NextShare[]> {
+/** For every step with several ways on, the share of the cases that take each, the widest difference first. Round LM-C114: a case that still waits at a step (`running`) has not gone any way yet, and does not count there. */
+export function* nextStepSlices({ names, offsets, steps, ids }: FlatCases, sides: CaseSides, running: Uint8Array | null = null): Slices<NextShare[]> {
   const count = names.length, size = count * count;
   if (count < 2 || count > MOST_STEPS) return [];
   const reach = [new Int32Array(count), new Int32Array(count)], next = [new Int32Array(size), new Int32Array(size)], before = new Int32Array(size);
@@ -45,6 +46,10 @@ export function* nextStepSlices({ names, offsets, steps, ids }: FlatCases, sides
       if (at + 1 === offsets[index + 1] || steps[at + 1] === step) continue;
       const way = step * count + steps[at + 1];
       if (taken[way] !== index) { taken[way] = index; next[side][way]++; }
+    }
+    if (running?.[index] === RUNNING && own.length) {
+      const last = steps[offsets[index + 1] - 1];
+      if (!own.some((to) => taken[last * count + to] === index)) reach[side][last]--;
     }
   } });
   const found: NextShare[] = [], beside = (a: number, b: number) => { const [first, last] = [before[a * count + b], before[b * count + a]]; return Math.min(first, last) >= EITHER_WAY * (first + last) && first + last > 0; };

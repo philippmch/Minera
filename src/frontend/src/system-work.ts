@@ -20,6 +20,7 @@ import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, sinceWords, UNFINISHED } from "./log-parts";
 import type { LogCases } from "./over-time";
+import { caseWaitPieces } from "./resource-waits";
 import { shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
@@ -34,8 +35,8 @@ const PEOPLE_WORDS = new Set(["admin", "admins", "administrator", "administratio
 /** Whether a name is a system's: one of its words is ("SAP_WF-BATCH", "InvoiceBot2", "batch_01") and none is a person's or a team's. */
 export function systemNamed(name: string): boolean {
   const words = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replace(/([\p{Lu}]+)(\p{Lu}\p{Ll})/gu, "$1 $2").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
-  // "Auto-approval" and "AUTO", but not an insurer's "Auto Claims".
-  return (words.some((word) => SYSTEM_WORDS.has(word)) || /no-?reply|roboter|automat(?:ik|ion)|^auto(?:$|[-_])|^service[-_ ](?:account|user)/i.test(name.trim())) && !words.some((word) => PEOPLE_WORDS.has(word));
+  // Round LM-C114: a "Payroll run" too. "Auto-approval" and "AUTO", but not an insurer's "Auto Claims".
+  return (words.some((word) => SYSTEM_WORDS.has(word)) || /no-?reply|roboter|automat(?:ik|ion)|^auto(?:$|[-_])|^service[-_ ](?:account|user)|(?:^|[-_ ])(?:payroll|payment|dunning|batch|nightly|billing|invoice)[-_ ]?run$|zahllauf$|mahnlauf$/i.test(name.trim())) && !words.some((word) => PEOPLE_WORDS.has(word));
 }
 
 /** Round LM-C113: words for those a process is done for or with, and what their names say beside ("Customer portal", "Online-Kunde", "Applicant 1042"). */
@@ -214,18 +215,9 @@ export function* systemWorkSlices({ table, running }: Pick<LogCases, "table" | "
 }
 
 /** The finished cases' time by who does the step each part of it ends with. */
-function* waitedFor({ people, offsets, ends, starts, ids }: FlatCases, running: Uint8Array, by: (who: number) => Waited, measure: SpanMeasure): Slices<SystemWork["waits"]> {
-  const waits = { system: 0, people: 0, outside: 0, nobody: 0 };
-  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
-    if (running[index]) continue;
-    let until = NaN;
-    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
-      const end = ends[at];
-      if (Number.isNaN(end)) continue;
-      if (Number.isNaN(until)) until = starts && starts[at] < end ? starts[at] : end;
-      if (end > until) { waits[by(people!.of[at])] += measure(until, end); until = end; }
-    }
-  } });
+function* waitedFor(table: FlatCases, running: Uint8Array, by: (who: number) => Waited, measure: SpanMeasure): Slices<SystemWork["waits"]> {
+  const waits = { system: 0, people: 0, outside: 0, nobody: 0 }, { of } = table.people!;
+  yield* caseWaitPieces(table, running, measure, (at, seconds) => { waits[by(of[at])] += seconds; });
   return waits;
 }
 

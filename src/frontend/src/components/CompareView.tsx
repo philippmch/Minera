@@ -221,7 +221,7 @@ function Findings({ compared, rulesLeft, names, both, given, byDuration, byStart
           <td className="num">{shareCell(item.again[0], a.cases)}</td><td className="num">{shareCell(item.again[1], b.cases)}</td></tr>} />
       {/* Round LM-C111: how the cases that come to a step go on from it. */}
       <More title="What comes next" meta="share of the cases that come to the step" rows={compared.next}
-        intro="Where a step can be followed by several others: of the cases that come to it, how many go on to each, the widest difference first."
+        intro="Where a step can be followed by several others: of the cases that come to it, how many go on to each, the widest difference first. Cases that still wait at a step are not counted there."
         head={<tr><th>From</th><th>On to</th>{heads}<th aria-label="Shares as bars" /></tr>}
         row={({ from, to, cases, of, notable }) => <tr key={`${from}:${to}`} className={notable ? undefined : "compare-chance"} title={notable ? undefined : "No more apart than chance would have them"}>
           <td>{steps[from]}</td><td className="compare-label">{steps[to]}</td>{cases.map((own, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(own)} of ${counted(of[side])}`}>{shareCell(own, of[side])}</td>)}

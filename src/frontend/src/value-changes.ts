@@ -7,6 +7,7 @@
 //
 // Amounts and waits have a few very large ones, which move an average by themselves. So the cases are compared by their
 // rank among all, and what is told is the middle one before and since.
+import { handsText, type NewHands } from "./change-hands";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
@@ -39,6 +40,8 @@ export interface ValueChange {
   others: readonly [number, number] | null;
   /** Other times of the same cases that changed the same way at the same time, next to this one. */
   also: readonly CaseTime[];
+  /** Round LM-C114: who does the step now that the wait ends with. */
+  hands?: NewHands;
   /** Round LM-C106: other amounts of the cases that go with this one, and changed as it did. */
   beside?: readonly string[];
   /** Round LM-C106: which other changes of the log it comes from. */
@@ -289,6 +292,7 @@ export function valueChangeSentence(change: ValueChange, names: readonly string[
     const line: ComparisonText[] = [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${said(now)} ${timeWords(value, names)}` }, `, ${said(before)} before.`];
     if (also.length) line.push(` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`);
     if (origins?.length) line.push(originShares(origins, names));
+    if (change.hands) line.push(handsText(change.hands, names, group !== null));
     if (beside) line.push(` The other cases spend ${beside}.`);
     return line;
   }

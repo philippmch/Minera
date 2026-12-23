@@ -41,9 +41,10 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Round LM-C69: and ISDZ beside ISDD, IEDZ beside IEDD (when a confirmed operation began and ended).
 // Round LM-C101: and "TRNTIM" beside "TRNDAT", in the six letters an AS/400 has for a name.
 // Round LM-C105: "Data inizio" beside "Ora inizio", "Data rozpoczęcia" beside "Godzina rozpoczęcia".
-const DATE_WORD = /dat$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|(?<!up)date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
+// Round LM-C114: and "MTTRTM" beside "MTTRDT", "RGTM" beside "RGDT", as Infor M3 names its columns.
+const DATE_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))dt$|dat$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|(?<!up)date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
-const TIME_WORD = /tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|godz(?:ina)?|(?:^|[^a-z])(?:tm|ora)(?:[^a-z]|$)/g;
+const TIME_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))tm$|tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|godz(?:ina)?|(?:^|[^a-z])(?:tm|ora)(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
 // Round LM-C100: and "Iststart Durchf.", "IstStart Uhrz." of SAP's order information system.
 const PAIR_START = /isd[dz]|(?:^|[^a-z])(?:ist)?(?:start|begin|anfang|inicio|inizio|debut|aanvang|rozpocz)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;

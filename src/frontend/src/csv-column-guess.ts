@@ -141,9 +141,9 @@ const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|
  * Round LM-C69: what a step is called in more languages ("Činnost", "İşlem", "Tevékenység", "作業", "活动"). In those the
  * column of who did it was taken for the step, as neither was known and names are the longer texts.
  */
-const STEP_WORD = /(^|[^a-z])((?:proces|werk)?stap|processtap|proces?steg|procestrin|cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
-/** Round LM-C69: and who did it. Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". Round LM-C113: "Ausgeführt von", "Freigegeben von". */
-const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer)([^a-z]|$)|(^|[^a-z])(door|durch|par)$|(^|[^a-z])(?!verschoben|umgezogen)(ge|be|er|ver|ent|an|auf|aus|ab|durch|ein|frei|fertig|uber|unter|vor|zu)[a-z]+(t|en) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
+const STEP_WORD = /(^|[^a-z])(andamento|movimentacao|tramitacao|(?:proces|werk)?stap|processtap|proces?steg|procestrin|cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
+/** Round LM-C69: and who did it. Round LM-C114: "Quittiert von", "Ändrad av", a "Rep Name". Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". Round LM-C113: "Ausgeführt von", "Freigegeben von". */
+const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer)([^a-z]|$)|(^|[^a-z])(door|durch|par|av|af)$|(^|[^a-z])(?:sales[ _-]?)?rep(?:[ _-]?name)?$|(^|[^a-z])(?!kopiert|importiert|exportiert)[a-z]+iert von$|(^|[^a-z])(?!verschoben|umgezogen)(ge|be|er|ver|ent|an|auf|aus|ab|durch|ein|frei|fertig|uber|unter|vor|zu)[a-z]+(t|en) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
 /**
  * Round LM-C107: "CareProvider" of an emergency department, the "Kürzel" of who worked on a sample, a permit's "Instructeur".
  * Round LM-C88: a hospital's and an office's columns ("Maßnahme" beside "Arzt"): the doctors were taken for the steps, as
@@ -155,8 +155,8 @@ const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|kurzel|instructeur|interviewe
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
 /** Round LM-C108: the status a change document or JCDS sets ("I0002"), rather than the transaction it was set in. */
 const SAP_STATUS = /^(stat|statu|jstat|estat)$/;
-/** Round LM-C108: what a workflow engine calls its steps (jBPM's "nodeName" beside "nodeType"), no computer. */
-const FLOW_NODE = /^node[ _]?(name|label)$/i, FLOW_NODE_BESIDE = /^node[ _]?(type|instance[ _]?id)$/i;
+/** Round LM-C108: what a workflow engine calls its steps (jBPM's "nodeName" beside "nodeType", round LM-C114: Camunda 8's "flowNodeName" beside "flowNodeId"), no computer. */
+const FLOW_NODE = /^(?:flow[ _]?)?node[ _]?(name|label)$/i, FLOW_NODE_BESIDE = /^(?:flow[ _]?)?node[ _]?(type|(?:instance[ _]?)?id|instance[ _]?key)$/i;
 const flowNode = (name: string, names: readonly string[]) => FLOW_NODE.test(name.trim()) && names.some(other => FLOW_NODE_BESIDE.test(other.trim()));
 // Round LM-C105: "STC_EFF_DT" of a claims file, "ts_ms" and "event_ts_utc" of a log's messages.
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])at$|(^|[^a-z])(ts|dt|dttm|dts)([^a-z](ms|us|ns|s|sec|secs|millis|utc|gmt|local))?$/;
@@ -179,7 +179,7 @@ const KIND_CODE = /(^|[^a-z])(type|kind|status|state|stage|step|event|action|act
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
 const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$|^(transitioned|moved|changed)[ _-]to$/;
 /** Round LM-C106: who did a step where no person is named: a crew, a team, a department. "Material Group" is none. */
-const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service|departamento|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
+const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
 /** Teams at most, and rows of ten that must name one. */
 const TEAMS = 40, TEAM_ROWS = 0.7;
 /** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). */
@@ -203,11 +203,26 @@ export function withoutHollow<Roles extends Partial<Record<string, string>>>(rol
 }
 
 /**
+ * Round LM-C114: the "resource" of a cloud's audit log is the machine or bucket something was done to, and who did it
+ * stands beside it: Google's methodName, resourceName and principalEmail, Azure's "Operation name", "Resource" and
+ * "Event initiated by". Null for other tables.
+ */
+function cloudRoles(names: readonly string[]): CsvRoleColumns | null {
+  const find = (pattern: RegExp) => names.find(name => pattern.test(name.trim()));
+  const who = find(/(^|\.)principal[ _]?email$|^event initiated by$|^caller$/i), method = find(/(^|\.)method[ _]?name$/i), thing = find(/(^|\.)resource[ _]?name$/i);
+  if (who && method && thing) return {caseColumn: thing, activityColumn: method, resourceColumn: who};
+  const operation = find(/^operation ?name$/i);
+  return who && operation && find(/^resource$/i) ? {activityColumn: operation, resourceColumn: who} : null;
+}
+
+/**
  * Round LM-C112: "TRANSITION" of an on-call report ("TRIGGERED", "PAGED", "ACKED") is what happened, not whether a step
  * began or ended; and in SAP's document flow every row leads from a document (VBELV) to the one that followed it (VBELN),
  * another one on each row: the case is the one they all follow.
  */
 export function withoutOther(roles: CsvRoleColumns, names: readonly string[], rows: readonly string[][]): CsvRoleColumns {
+  const cloud = cloudRoles(names);
+  if (cloud) return {...roles, ...cloud};
   // Round LM-C113: the column of a job's runs that csv-run-numbers.ts adds last; beside a folder's day the steps are its jobs.
   const runs = names.at(-1) ?? "", [job, run] = runs.split(" + ");
   if (run && names.includes(job) && (run === "run" || names.includes(run)) && new Set(rows.map(row => row[names.length - 1])).size < rows.length) {
@@ -233,6 +248,18 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
     if (number && kinds > 1 && !done.some(cell => /\d/.test(cell))) return {...kept, caseColumn: number, activityColumn: kept.caseColumn};
   }
   return flow && kept.caseColumn && /^vbeln$/i.test(kept.caseColumn.trim()) ? {...kept, caseColumn: flow} : kept;
+}
+
+/**
+ * Round LM-C114: which of a table's ids its rows are about, where a column says so on every row: "payments" in
+ * "resource_type" beside "links.payment" and "links.mandate" (GoCardless' events, which opened with the mandate, a
+ * customer's many payments, for the case).
+ */
+function toldSubject(names: readonly string[], rows: readonly string[][]): string | undefined {
+  const at = names.findIndex(name => /^(?:resource|object|entity|record|aggregate)[ _]?(?:type|name)$/i.test(name.trim())), kind = at < 0 ? "" : (rows[0]?.[at] ?? "").trim().toLowerCase();
+  if (rows.length < 3 || !/^[a-z_]{3,}$/.test(kind) || !rows.every(row => (row[at] ?? "").trim().toLowerCase() === kind)) return undefined;
+  const one = kind.replace(/ies$/, "y").replace(/s$/, "");
+  return names.find((name, index) => index !== at && name.toLowerCase().replace(/[._ ]?id$/, "").split(/[.]/).pop() === one && new Set(rows.map(row => row[index] ?? "")).size > 1 && rows.every(row => (row[index] ?? "").trim() !== ""));
 }
 
 /**
@@ -264,7 +291,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   const suggested = withoutOther(withoutHollow(suggestCsvColumns(names), names, rows), names, rows);
   const guess: CsvRoleColumns = {...suggested};
   const native = (candidates: string[]) => candidates.find(name => names.includes(name));
-  guess.caseColumn ??= native(["case_id"]);
+  guess.caseColumn ??= native(["case_id"]) ?? toldSubject(names, rows);
   guess.activityColumn ??= native(["activity", "concept:name"]);
   guess.timestampColumn ??= native(["timestamp", "time:timestamp"]);
   guess.resourceColumn ??= native(["resource", "org:resource"]);

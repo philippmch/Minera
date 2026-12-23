@@ -24,6 +24,8 @@ export interface CaseGroup {
   given?: number;
   /** Round LM-C68: a period's first day ("2025-03-01"); of a log of one day its first hour ("2025-03-01T14:00"). */
   from?: string;
+  /** Round LM-C114: the numbers of a range. */
+  band?: { min: number; max: number };
 }
 
 /** Something the cases are told apart by. */
@@ -277,7 +279,7 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
   const rows = entry.values.filter((row) => row.cases < traces.length);
   const groups = rows.map((row): CaseGroup => {
     const test = requestTest({ key, level, row });
-    return { id: row.value, cases: row.cases, holds: (index) => test(traces[index]),
+    return { id: row.value, cases: row.cases, ...(row.band ? { band: row.band } : {}), holds: (index) => test(traces[index]),
       name: { short: row.label, words: `cases with ${key} ${row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
   });
   const without = traces.length - entry.cases;

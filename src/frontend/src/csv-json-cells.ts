@@ -15,7 +15,7 @@ import { isObject, type Json, type JsonObject } from "./json-values";
 const MOST_FIELDS = 40;
 const SAMPLE_ROWS = 200;
 
-export interface JsonCells { index: number; name: string; /** The fields read, as the record names them. */ fields: string[]; /** The columns they became. */ columns: string[]; /** Fields beyond MOST_FIELDS. */ left: number }
+export interface JsonCells { index: number; name: string; /** The fields read, as the record names them. */ fields: string[]; /** The columns they became. */ columns: string[]; /** Fields beyond MOST_FIELDS. */ left: number; /** Written as "name=value" pairs. */ pairs?: boolean }
 
 /** A field written as a record of its own ({"name": "Severity", "value": "High"}, as custom fields and tags are), or null. */
 function namedValue(record: Json): [string, Json] | null {
@@ -39,11 +39,22 @@ function listedRecord(value: Json, single: boolean): JsonObject | null {
   return all;
 }
 
+const PAIR = /(^|[\s,;|])([A-Za-z_][\w.-]{0,40})=("(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;|]*)/g;
+/** Pairs a text has at least to be a record, and what may stand beside them (a time, a level). */
+const PAIRS = 3, BESIDE = 60;
+/** Round LM-C114: a program's line of "name=value" pairs, as Splunk and others keep it in one column ("level=INFO event=order_received order_id=70071"), or null. */
+export function pairedRecord(text: string): JsonObject | null {
+  const fields: JsonObject = {};
+  const beside = text.replace(PAIR, (_, before: string, name: string, value: string) => { fields[name] ??= /^(["']).*\1$/s.test(value) ? value.slice(1, -1) : value; return before; }).replace(/[\s,;|]+/g, " ").trim();
+  if (Object.keys(fields).length < PAIRS || beside.length > BESIDE || beside.includes("=")) return null;
+  return /\p{L}{2}/u.test(beside.replace(/^\S*\d\S*/, "")) && !("text" in fields) ? { ...fields, text: beside } : fields;
+}
+
 /** The record a cell holds (also one written as a JSON text within JSON), or null. `single`: a list of several is none. */
 export function cellRecord(cell: string, single = false): JsonObject | null {
   const text = cell.trim();
   if (text.startsWith("[{") && text.endsWith("}]")) try { return listedRecord(JSON.parse(text) as Json, single); } catch { return null; }
-  if (!(text.startsWith("{") && text.endsWith("}")) && !(text.startsWith("\"{") && text.endsWith("}\""))) return null;
+  if (!(text.startsWith("{") && text.endsWith("}")) && !(text.startsWith("\"{") && text.endsWith("}\""))) return pairedRecord(text);
   const parsed = (json: string): JsonObject | null => {
     try {
       let value = JSON.parse(json) as Json;
@@ -104,7 +115,7 @@ export function keepJsonCells(from: File, to: File): void { const found = read.g
 /** The table with the fields of its records as columns, or null for one without records. */
 export async function fileWithJsonCells(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
-  if (!header || !sample.includes("{")) return null;
+  if (!header || !sample.includes("{") && !/\w=\S*[\s,;|]+[\w.-]+=/.test(sample)) return null;
   const rows = csvDataRows(sample, truncated, SAMPLE_ROWS), delimiter = delimiterForHeader(file.name, header, rows) ?? ",";
   const names = csvHeaderNames(header, delimiter), found = recordColumns(names, rows.map((row) => csvHeaderNames(row, delimiter)));
   if (!found.length) return null;
@@ -117,6 +128,7 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
       if (own >= 0 && held.every(({ values, fields }) => !fields.get(field) || fields.get(field)!.trim() === (values[own] ?? "").trim())) twice.get(index)!.add(field);
     }
   }
+  const paired = new Set(found.filter((index) => rows.some((row) => /^[^{["]/.test((csvHeaderNames(row, delimiter)[index] ?? "").trim()))));
   const taken = names.filter((_, index) => !found.includes(index)).map(same), counts = new Map(found.map((index) => [index, new Map<string, number>()]));
   const planned = () => {
     const own = new Set(taken);
@@ -132,7 +144,7 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
         own.add(same(name));
         return name;
       });
-      return { index, name: names[index], fields: kept.map(({ field }) => field), columns, left: all.length - kept.length };
+      return { index, name: names[index], fields: kept.map(({ field }) => field), columns, left: all.length - kept.length, ...(paired.has(index) ? { pairs: true } : {}) };
     }).filter((column) => column.fields.length > 0);
   };
   // The fields of every row: a kind of event with fields of its own may come late. Round LM-C92: written along the way
@@ -163,8 +175,8 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
 export function jsonCellsText(file: File | null | undefined): string | null {
   const plan = file && read.get(file);
   if (!plan) return null;
-  return plan.map(({ name, columns, left }) => {
+  return plan.map(({ name, columns, left, pairs }) => {
     const shown = columns.slice(0, 5).map((column) => `“${column}”`).join(", "), more = columns.length - 5;
-    return `“${name}” holds a record (JSON) on each row; its fields are read as columns of their own: ${shown}${more > 0 ? ` and ${more} more` : ""}.${left > 0 ? ` ${left.toLocaleString("en-US")} rarer field${left === 1 ? " is" : "s are"} left out.` : ""}`;
+    return `“${name}” holds ${pairs ? "“name=value” pairs" : "a record (JSON)"} on each row; its fields are read as columns of their own: ${shown}${more > 0 ? ` and ${more} more` : ""}.${left > 0 ? ` ${left.toLocaleString("en-US")} rarer field${left === 1 ? " is" : "s are"} left out.` : ""}`;
   }).join(" ");
 }

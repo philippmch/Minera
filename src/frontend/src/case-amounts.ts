@@ -157,7 +157,8 @@ type Kind = 0 | 1 | 2;
 /** 2 for money, 1 for a quantity, 0 for another number; null for one that names something or cannot be added up. */
 export function amountKind(label: string): Kind | null {
   const words = wordsOf(label);
-  if (words.some((word) => NO_SUM.test(word) || SAP_KEY.test(word))) return null;
+  // Round LM-C114: "is_customer_notified" is yes or no, whatever number says it.
+  if (words.some((word) => NO_SUM.test(word) || SAP_KEY.test(word)) || words.length > 1 && /^(?:is|has|was)$/u.test(words[0])) return null;
   // "Cost code" and "Payment no", but "Line total": the last word, before any unit in brackets, is what the column is.
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
   if (NAMES.test(end) || /#\s*$/u.test(label)) return null;
