@@ -15,7 +15,7 @@ import { isObject, type Json, type JsonObject } from "./json-values";
 const MOST_FIELDS = 40;
 const SAMPLE_ROWS = 200;
 
-export interface JsonCells { index: number; name: string; /** The fields read, as the record names them. */ fields: string[]; /** The columns they became. */ columns: string[]; /** Fields beyond MOST_FIELDS. */ left: number; /** Written as "name=value" pairs. */ pairs?: boolean }
+export interface JsonCells { index: number; name: string; /** The fields read, as the record names them. */ fields: string[]; /** The columns they became. */ columns: string[]; /** Fields beyond MOST_FIELDS. */ left: number; /** Written as "name=value" pairs. */ pairs?: boolean; /** The column with the changes that are in it already. */ after?: string }
 
 /** A field written as a record of its own ({"name": "Severity", "value": "High"}, as custom fields and tags are), or null. */
 function namedValue(record: Json): [string, Json] | null {
@@ -50,11 +50,20 @@ export function pairedRecord(text: string): JsonObject | null {
   return /\p{L}{2}/u.test(beside.replace(/^\S*\d\S*/, "")) && !("text" in fields) ? { ...fields, text: beside } : fields;
 }
 
+const HSTORE = /\s*"((?:[^"\\]|\\.)*)"\s*=>\s*(?:"((?:[^"\\]|\\.)*)"|NULL)\s*(,|$)/gy;
+/** Round LM-C130: PostgreSQL's key/value text, in which its audit triggers keep a row ('"id"=>"70421", "status"=>"draft"'), or null. */
+function hstoreRecord(text: string): JsonObject | null {
+  const fields: JsonObject = {};
+  let end = 0;
+  for (const [all, name, value] of text.matchAll(HSTORE)) { fields[name.replace(/\\(.)/g, "$1")] = value?.replace(/\\(.)/g, "$1") ?? null; end += all.length; }
+  return end > 0 && end === text.length ? fields : null;
+}
+
 /** The record a cell holds (also one written as a JSON text within JSON), or null. `single`: a list of several is none. */
 export function cellRecord(cell: string, single = false): JsonObject | null {
   const text = cell.trim();
   if (text.startsWith("[{") && text.endsWith("}]")) try { return listedRecord(JSON.parse(text) as Json, single); } catch { return null; }
-  if (!(text.startsWith("{") && text.endsWith("}")) && !(text.startsWith("\"{") && text.endsWith("}\""))) return pairedRecord(text);
+  if (!(text.startsWith("{") && text.endsWith("}")) && !(text.startsWith("\"{") && text.endsWith("}\""))) return (text.startsWith("\"") ? hstoreRecord(text) : null) ?? pairedRecord(text);
   const parsed = (json: string): JsonObject | null => {
     try {
       let value = JSON.parse(json) as Json;
@@ -79,10 +88,26 @@ const same = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
 interface Row { record: string; values: string[]; /** The fields of the records in it, by the place of their column. */ held: Map<number, Map<string, string>> }
-/** The rows under a text's header, their records read. */
-const recordRows = (text: string, delimiter: string, indices: readonly number[]): Row[] => csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1).map((record) => {
+/**
+ * Round LM-C130: PostgreSQL's audit triggers keep the row as it was ("row_data") and what changed in it ("changed_fields"), so
+ * the status a step led to stood in the one for a new row and in the other for any later one.
+ */
+interface Audited { row: number; changes: number }
+function auditedRow(names: readonly string[], records: readonly number[]): Audited | null {
+  const row = names.findIndex((name) => /^(?:row|old)[ _]?(?:data|values|row)$/i.test(name.trim())), changes = names.findIndex((name) => /^changed[ _]?(?:fields|values|data)$/i.test(name.trim()));
+  return records.includes(row) && records.includes(changes) ? { row, changes } : null;
+}
+
+/** The rows under a text's header, their records read; an audited row is as it was after its changes, whose names stay. */
+const recordRows = (text: string, delimiter: string, indices: readonly number[], audited: Audited | null): Row[] => csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1).map((record) => {
   const values = csvHeaderNames(record, delimiter), held: Row["held"] = new Map();
   for (const index of indices) { const found = cellRecord(values[index] ?? ""); if (found) held.set(index, flattenRecord(found)); }
+  const changed = audited && cellRecord(values[audited.changes] ?? "");
+  if (audited && changed) {
+    const fields = flattenRecord(changed);
+    held.set(audited.row, new Map([...held.get(audited.row) ?? [], ...fields]));
+    values[audited.changes] = [...fields.keys()].join(", ");
+  }
   return { record, values, held };
 });
 
@@ -115,10 +140,12 @@ export function keepJsonCells(from: File, to: File): void { const found = read.g
 /** The table with the fields of its records as columns, or null for one without records. */
 export async function fileWithJsonCells(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
-  if (!header || !sample.includes("{") && !/\w=\S*[\s,;|]+[\w.-]+=/.test(sample)) return null;
+  if (!header || !sample.includes("{") && !/"\s?=>/.test(sample) && !/\w=\S*[\s,;|]+[\w.-]+=/.test(sample)) return null;
   const rows = csvDataRows(sample, truncated, SAMPLE_ROWS), delimiter = delimiterForHeader(file.name, header, rows) ?? ",";
   const names = csvHeaderNames(header, delimiter), found = recordColumns(names, rows.map((row) => csvHeaderNames(row, delimiter)));
   if (!found.length) return null;
+  const audited = auditedRow(names, found);
+  if (audited) found.splice(found.indexOf(audited.changes), 1);
   // A field that says what a column beside the record says already ("UserId" in both) is not read twice.
   const twice = new Map(found.map((index) => [index, new Set<string>()]));
   for (const index of found) {
@@ -128,7 +155,7 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
       if (own >= 0 && held.every(({ values, fields }) => !fields.get(field) || fields.get(field)!.trim() === (values[own] ?? "").trim())) twice.get(index)!.add(field);
     }
   }
-  const paired = new Set(found.filter((index) => rows.some((row) => /^[^{["]/.test((csvHeaderNames(row, delimiter)[index] ?? "").trim()))));
+  const paired = new Set(found.filter((index) => rows.some((row) => /^(?!["\s]*[{[])./.test((csvHeaderNames(row, delimiter)[index] ?? "").trim()))));
   const taken = names.filter((_, index) => !found.includes(index)).map(same), counts = new Map(found.map((index) => [index, new Map<string, number>()]));
   const planned = () => {
     const own = new Set(taken);
@@ -144,14 +171,14 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
         own.add(same(name));
         return name;
       });
-      return { index, name: names[index], fields: kept.map(({ field }) => field), columns, left: all.length - kept.length, ...(paired.has(index) ? { pairs: true } : {}) };
+      return { index, name: names[index], fields: kept.map(({ field }) => field), columns, left: all.length - kept.length, ...(paired.has(index) ? { pairs: true } : {}), ...(audited?.row === index ? { after: names[audited.changes] } : {}) };
     }).filter((column) => column.fields.length > 0);
   };
   // The fields of every row: a kind of event with fields of its own may come late. Round LM-C92: written along the way
   // with the fields of the first piece, which mostly are all there are (each record was read twice).
   let parts: string[] | null = [], ahead: JsonCells[] = [];
   await forEachPieceOf(file, (text) => {
-    const rows = recordRows(text, delimiter, found);
+    const rows = recordRows(text, delimiter, found, audited);
     for (const { held } of rows) for (const [index, fields] of held) {
       const seen = counts.get(index)!;
       for (const [field, value] of fields) if (value !== "" || !seen.has(field)) seen.set(field, (seen.get(field) ?? 0) + (value === "" ? 0 : 1));
@@ -166,7 +193,7 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
   const plan = planned();
   if (!plan.length) return null;
   const written = parts ? new File(parts, file.name, { type: file.type || "text/csv", lastModified: file.lastModified })
-    : await fileRewrittenInPieces(file, (text) => withJsonCells(names, recordRows(text, delimiter, plan.map(({ index }) => index)), delimiter, plan));
+    : await fileRewrittenInPieces(file, (text) => withJsonCells(names, recordRows(text, delimiter, plan.map(({ index }) => index), audited), delimiter, plan));
   read.set(written, plan);
   return written;
 }
@@ -175,8 +202,8 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
 export function jsonCellsText(file: File | null | undefined): string | null {
   const plan = file && read.get(file);
   if (!plan) return null;
-  return plan.map(({ name, columns, left, pairs }) => {
+  return plan.map(({ name, columns, left, pairs, after }) => {
     const shown = columns.slice(0, 5).map((column) => `“${column}”`).join(", "), more = columns.length - 5;
-    return `“${name}” holds ${pairs ? "“name=value” pairs" : "a record (JSON)"} on each row; its fields are read as columns of their own: ${shown}${more > 0 ? ` and ${more} more` : ""}.${left > 0 ? ` ${left.toLocaleString("en-US")} rarer field${left === 1 ? " is" : "s are"} left out.` : ""}`;
+    return `“${name}” holds ${pairs ? "“name=value” pairs" : "a record (JSON)"} on each row; its fields are read as columns of their own: ${shown}${more > 0 ? ` and ${more} more` : ""}.${left > 0 ? ` ${left.toLocaleString("en-US")} rarer field${left === 1 ? " is" : "s are"} left out.` : ""}${after ? ` They are read as they were after the changes in “${after}”.` : ""}`;
   }).join(" ");
 }

@@ -3,7 +3,9 @@
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
-import { withOriginsSlices } from "./change-origins";
+import { busySpellCases, busySpellSentence, busySpellSlices, type BusySpell } from "./busy-spells";
+import { calendarSeconds } from "./calendar-seconds";
+import { originsOf, withOriginsSlices, type Cause } from "./change-origins";
 import { amountCell, amountKey, furtherAmounts, type ChosenAmount } from "./case-amounts";
 import { partGroupingSlices } from "./case-groups";
 import type { TargetResult } from "./case-target";
@@ -12,15 +14,17 @@ import { changeSentence, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import type { LogClock } from "./log-clock";
-import { casePeriodSlices, logPartSlices, plainText } from "./log-parts";
+import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { partChangeSentence, partChangeSlices, partReasonSlices, type PartChange } from "./part-changes";
-import { endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, replacedSteps, shareChangeSentence, shareTakesSlices, stepChangeSlices, targetChangeSlices, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, replacedSteps, shareChangeSentence, shareTakesSlices, stepChangeSlices, targetChangeSlices, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { sharedSlices, type Slices } from "./slices";
-import { slowSpellSentence, slowSpellSlices, type SlowSpell } from "./slow-spells";
+import { shareSpellCases, shareSpellSentence, shareSpellSlices, type ShareSpell } from "./share-spells";
+import { slowSpellCases, slowSpellSentence, slowSpellSlices, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, type CaseTime, type ValueChange } from "./value-changes";
+import { workCalendarSlices, type WorkCalendar } from "./work-calendar";
 
 export interface LogChanges { parts: readonly PartChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[];
   /** Round LM-C105: which cases there are more or fewer of, and what the longer or shorter cases of the whole log come from. */
@@ -29,6 +33,9 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
   wholeHands?: NewHands;
   /** Round LM-C129: months in which cases took longer than before and after (slow-spells.ts). */
   spells?: readonly SlowSpell[];
+  /** Round LM-C130: months in which far more or fewer cases started, and in which they did something more or less often, than before and after. */
+  busy?: readonly BusySpell[];
+  passed?: readonly ShareSpell[];
   /** Round LM-C129: the part of the log that all of it lies in: the other cases take as long as before. */
   only?: PartChange;
   /** Round LM-C115: since when more or fewer cases go through without staff (system-work.ts). */
@@ -79,12 +86,52 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
-  const spells = yield* slowSpellSlices(cases, columns, when, measure);
-  if (spells.length) found.spells = spells;
+  yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), when, clock, measure, cutAtStart);
   if (only) found.only = only;
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
 }
+
+/** From this part of a slow spell on, what cases did then is all there is to it. */
+const ALL_OF_IT = 0.75;
+/** Round LM-C130: what was otherwise for some months and passed again: how many cases came, how long they took and what of that is holidays, and what they did. */
+function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPart[], kinds: readonly LogPart[], when: CasePeriods, clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[]): Slices<void> {
+  const passed = yield* shareSpellSlices(cases, columns, kinds, when, new Set(cutAtStart), [...found.steps, ...found.ends ?? [], ...found.kinds]), slow = yield* slowSpellSlices(cases, columns, when, measure);
+  let calendar: WorkCalendar | null = null;
+  const daysOff = function* (): Slices<readonly string[]> { return (calendar ??= yield* workCalendarSlices(cases.table, clock)).daysOff; };
+  const busy = yield* busySpellSlices(when, daysOff);
+  const spells: SlowSpell[] = [];
+  for (const spell of slow) {
+    // In working hours the days off are left out already.
+    const own = measure === calendarSeconds ? yield* withDaysOffSlices(spell, cases.table, when, yield* daysOff(), clock) : spell, causes: Cause[] = [];
+    for (const { deed, within, group } of passed) if ((!group || group === spell.group) && deed.kind !== "ends" && within.some((at) => spell.within.includes(at))) causes.push({ deed, does: yield* deedSlices(deed, cases.table) });
+    const inside = new Set(spell.within), beside = new Set(spell.around), origins = causes.length ? yield* originsOf(when.seconds, Int8Array.from(when.of, (at, index) => at < 0 || Number.isNaN(when.seconds[index]) || spell.group && !spell.group.holds(index) ? -1 : inside.has(at) ? 1 : beside.has(at) ? 0 : -1), causes, 2) : [];
+    // What more cases did then is all there is to it: one finding.
+    const same = origins.length === 1 && origins[0].of >= ALL_OF_IT ? passed.find((share) => share.deed === origins[0].deed && share.group === spell.group && spell.within.every((at) => share.within.includes(at))) : undefined;
+    if (same?.takes) same.slows = spell.mean[1] - spell.mean[0];
+    else spells.push(origins.length ? { ...own, origins } : own);
+  }
+  if (spells.length) found.spells = spells;
+  if (busy.length) found.busy = busy;
+  if (passed.length) found.passed = passed;
+}
+
+/** One finding of months that passed: its sentence, its cases as the filters name them, and its periods. */
+export interface PassedSpell {
+  text: ComparisonText[]; cases: string; from: string; behind: Int32Array;
+  figure: "cases" | "time" | "share"; of: readonly [number, number]; values: readonly [number, number];
+  /** What its bars show. */
+  what: string;
+  periods: readonly { name: string; cases: number; value: number; held?: number; usable: boolean; within: boolean }[];
+}
+/** Those that say how many cases came and how long they took are told before what changed for good, the others (what the cases did or were) after it. */
+export const passedSpells = (changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): readonly PassedSpell[] => allPassed(changes, names, duration, true);
+export const passedShares = (changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): readonly PassedSpell[] => allPassed(changes, names, duration, false);
+const allPassed = ({ busy, spells, passed }: LogChanges, names: readonly string[], duration: (seconds: number) => string, first: boolean): PassedSpell[] => [
+  ...(first && busy || []).map((spell): PassedSpell => ({ text: busySpellSentence(spell), cases: busySpellCases(spell), from: spell.from, behind: spell.behind, figure: "cases", of: spell.cases, values: spell.mean, what: "Cases started", periods: spell.periods.map((row) => ({ ...row, value: row.cases })) })),
+  ...(first && spells || []).map((spell): PassedSpell => ({ text: slowSpellSentence(spell, names, duration), cases: slowSpellCases(spell), from: spell.from, behind: spell.behind, figure: "time", of: spell.cases, values: spell.mean, what: `Average duration of the ${spell.group?.name.words ?? "cases"}, by when they started`, periods: spell.periods.map((row) => ({ ...row, value: row.mean })) })),
+  ...(passed ?? []).filter(({ slows }) => first === (slows !== undefined)).map((spell): PassedSpell => ({ text: shareSpellSentence(spell, names, duration), cases: shareSpellCases(spell, names), from: spell.from, behind: spell.behind, figure: "share", of: spell.cases, values: [spell.held[0] / spell.cases[0], spell.held[1] / spell.cases[1]], what: "Share of the cases that did, by when they started", periods: spell.periods.map((row) => ({ ...row, value: row.cases ? row.held / row.cases : 0 })) })),
+];
 
 /** How much of the whole change lies in the part told of it alone, how little the other cases may have changed, and how many of all cases a step's are for a change of them to be the log's. */
 const ALONE = 0.65, STILL = 0.25, NEARLY_ALL = 0.6;
@@ -134,10 +181,10 @@ export function furtherTimes(periods: GroupOverview | null | undefined, { parts,
 }
 
 export const anyChange = (periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined): boolean =>
-  Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
+  Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.busy?.length ?? 0) + (changes.passed?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
 
 /** One finding in the workbook: its figures before and since, and by period. */
-interface FindingRow { text: string; from: string | null; cases: readonly [number, number]; figure: "average" | "typical" | "share" | "amount"; values: readonly [number, number]; periods: readonly { name: string; cases: number; value: number; counted: boolean }[]; }
+interface FindingRow { text: string; from: string | null; cases: readonly [number, number]; figure: "average" | "typical" | "share" | "amount" | "count"; values: readonly [number, number]; periods: readonly { name: string; cases: number; value: number; counted: boolean }[]; }
 
 /** What changed and since when, a row a finding, and the periods behind each. */
 export function changeTables(periods: GroupOverview | null | undefined, changes: LogChanges, names: readonly string[], duration: (seconds: number) => string, working = false): SheetTable[] {
@@ -149,7 +196,7 @@ export function changeTables(periods: GroupOverview | null | undefined, changes:
   }
   found.push(...limitMoves(changes).map(shareRow));
   for (const part of changes.parts) found.push({ text: plainText(partChangeSentence(part, duration, names)), from: part.from, cases: part.cases, figure: "average", values: part.mean, periods: part.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.mean, counted: row.usable })) });
-  for (const spell of changes.spells ?? []) found.push({ text: plainText(slowSpellSentence(spell, names, duration)), from: spell.from, cases: spell.cases, figure: "average", values: spell.mean, periods: spell.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.mean, counted: row.usable })) });
+  for (const spell of [...passedSpells(changes, names, duration), ...passedShares(changes, names, duration)]) found.push({ text: plainText(spell.text), from: spell.from, cases: spell.of, figure: spell.figure === "time" ? "average" : spell.figure === "share" ? "share" : "count", values: spell.values, periods: spell.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.cases ? row.value : NaN, counted: row.usable })) });
   for (const item of furtherTimes(periods, changes)) found.push(valueRow(item, "typical"));
   found.push(...shareChanges(changes).map(shareRow));
   for (const item of changes.amounts) found.push(valueRow(item, "amount"));
@@ -158,13 +205,14 @@ export function changeTables(periods: GroupOverview | null | undefined, changes:
   const figures = [
     { figure: "average", before: `Average before (${unit})`, since: `Average since (${unit})`, period: `Average duration (${unit})`, kind: "hours" }, { figure: "typical", before: `Typical before (${unit})`, since: `Typical since (${unit})`, period: `Typical time (${unit})`, kind: "hours" },
     { figure: "share", before: "Share before", since: "Share since", period: "Share", kind: "percent" }, { figure: "amount", before: `${label} before`, since: `${label} since`, period: `${label}, typical case`, kind: "number" },
+    { figure: "count", before: "Cases a period before and after", since: "Cases a period within", period: "Cases started", kind: "number" },
   ] as const, shown = figures.filter(({ figure }) => figure === "average" || figure === "share" || found.some((row) => row.figure === figure));
-  const cell = (row: FindingRow, figure: FindingRow["figure"], value: number) => row.figure !== figure || Number.isNaN(value) ? null : figure === "share" ? value : figure === "amount" ? amountCell(value) : hours(value);
+  const cell = (row: FindingRow, figure: FindingRow["figure"], value: number) => row.figure !== figure || Number.isNaN(value) ? null : figure === "share" ? value : figure === "amount" || figure === "count" ? amountCell(value) : hours(value);
   return [
     { name: "What changed", columns: [{ header: "No.", kind: "count" }, { header: "Finding" }, { header: "Since" }, { header: "Cases before", kind: "count" }, { header: "Cases since", kind: "count" }, ...shown.flatMap(({ before, since, kind }) => [{ header: before, kind }, { header: since, kind }])],
       rows: found.map((row, at) => [at + 1, row.text, row.from, ...row.cases, ...shown.flatMap(({ figure }) => row.values.map((value) => cell(row, figure, value)))]) },
     { name: "Changes by period", columns: [{ header: "No.", kind: "count" }, { header: "Cases started in" }, { header: "Cases", kind: "count" }, ...shown.map(({ period, kind }) => ({ header: period, kind })), { header: "Counted" }],
-      rows: found.flatMap((row, at) => row.periods.map((period) => [at + 1, period.name, period.cases, ...shown.map(({ figure }) => cell(row, figure, period.value)), period.counted ? "yes" : "no, too recent"])) },
+      rows: found.flatMap((row, at) => row.periods.map((period) => [at + 1, period.name, period.cases, ...shown.map(({ figure }) => cell(row, figure, period.value)), period.counted ? "yes" : row.figure === "count" ? "no, the log has only part of it" : "no, too recent"])) },
   ];
 
   function shareRow(item: ShareChange): FindingRow {

@@ -22,7 +22,9 @@ import {fileWithOpenEnds, hasOpenEnds} from "../csv-open-ends";
 import {jsonCellsText} from "../csv-json-cells";
 import {unknownMarksText} from "../csv-unknown-marks";
 import {dayClocksText} from "../csv-day-clocks";
+import { plainDigitsText } from "../csv-digits";
 import { oldDatesText } from "../csv-old-dates";
+import { timeRangesText } from "../csv-time-ranges";
 import { FIRST_ROWS, rowsToGuessBy } from "../csv-guess-rows";
 import {datePartsText} from "../csv-date-parts";
 import {relativeTimesText} from "../csv-relative-times";
@@ -557,6 +559,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {runNumbersText(file) && <p className="filters-hint">{runNumbersText(file)}</p>}
     {relativeTimesText(file) && <p className="filters-hint">{relativeTimesText(file)}</p>}
     {datePartsText(file) && <p className="filters-hint">{datePartsText(file)}</p>}
+    {plainDigitsText(file) && <p className="filters-hint">{plainDigitsText(file)}</p>}
+    {timeRangesText(file) && <p className="filters-hint">{timeRangesText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}
     {unknownMarksText(file) && <p className="filters-hint">{unknownMarksText(file)}</p>}

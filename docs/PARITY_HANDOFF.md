@@ -18550,6 +18550,30 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C130, the import/filter/statistics/export line after LM-C129: what the months that passed were like (more cases, another kind of case, another way through, days nobody worked), and files whose times or rows stand in one cell.
+Looked at as their owners would: 4,206 claims of an insurer in German (planted: a hailstorm in June 2025, the office closed from Christmas to New Year), a help desk's tickets (planted: a bad release in March 2025, one
+category escalated more every September), a laboratory's samples with nothing planted, and 26 export files of other programs (Debezium, CloudEvents, Okta, Keycloak, JXES, Jaeger, PostgreSQL's audit table and history
+table, shift sheets, Markdown, Arabic). Frontend only.
+
+- **A slow month because of holidays says so** (`slow-spells.ts`): "Cases started in Dec 2024 took 5.3 days longer than those before and after: 16.3 days on average, not 10.9 days. 3.5 days of that are days nobody worked:
+  23 Dec 2024 – 1 Jan 2025." The April 2025 of the older loans.csv, open since LM-C129, is 16 hours of its Easter and May holidays. It also says what more of the cases did then, where that made them slower.
+- **Months in which cases went another way** (`share-spells.ts`): "33% of the cases started in Mar 2025 went through “Opened again”, 6% of those before and after. Those that did took 2.3 days longer than the others", for
+  steps, ends and kinds of cases, of all or of one part; the same month of two years is one finding. Where such a share is all there is to a slow month, the two are one sentence.
+- **Months in which more cases came** (`busy-spells.ts`): "In Jun 2025 2.8 times as many cases started as before and after: 485, not 173 a month." Fewer cases because of days off are not told. `spells.ts` holds what the
+  three have in common. All are on Timing with bars and "Keep only those N", in the report and in Excel. What only says what the cases were or did stands after what changed for good. Over 5,700 logs made by dealing the
+  months of 19 logs out anew among their cases: 2 findings, both of kinds of cases.
+- **From when to when, in one cell** (`csv-time-ranges.ts`): "03.03.2025 08:12 - 08:45", "08:12–08:45" beside the day, "Mar 3, 2025 8:12 AM to ...", ISO 8601's "…/…" and PostgreSQL's ranges are a start and an end now;
+  such files opened without times, or not at all. An end past midnight is on the next day. A booked window beside the real time stays as it is.
+- **Rows kept by an audit trigger** (`csv-json-cells.ts`, `csv-step-beside.ts`): PostgreSQL's key/value text is read as a record, "row_data" with its "changed_fields" is the row as it was after the change, and its status is
+  the step in place of "I" and "U".
+- **Digits of other scripts** (`csv-digits.ts`): columns of Arabic, Persian, Devanagari, Bengali, Thai or full-width digits are read as 0 to 9. **Markdown tables** open from .md files.
+
+Tests: `usability-lmc130.test.ts` (5), `import-ranges-and-rows.test.ts` (12); full vitest 12,928 of 12,928 (four shards). No C++ change, so no native tests and no fixture replay.
+
+LM-C131 ideas: the days off drawn on the timeline; the same value told on two steps, once would do; the ends of a target on the board; the week coloured by how long is waited, not only by how often; a target in working
+days that is met or missed only because of holidays; dates of the Persian calendar ("1403/12/13"); a step's name and time in one cell ("Packed 03.03. 08:12; Shipped ...") in other spellings; a month with more cases could
+say of which kind the additional ones were, in one sentence with it.
+
 Round LM-C129, the import/filter/statistics/export line after LM-C128: chats of five programs, "What changed" that tells one change once, and months in which cases took longer than before and after.
 Looked at as their owners would: 6,400 returns of an online shop (planted: since April 2025 electronics go through a new inspection that makes them slower), 4,600 changes of energy supplier in German (planted: a
 network operator slow since June 2025, half the staff in August), a training provider's courses with nothing planted, and chats as Slack, Teams, Telegram, Discord and Google Chat export them. Frontend only.

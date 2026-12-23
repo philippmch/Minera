@@ -1,0 +1,68 @@
+// Round LM-C130: runs of periods in which something was otherwise than before and after: how long cases take
+// (slow-spells.ts, where this was written for round LM-C129), what they do (share-spells.ts), how many come (busy-spells.ts).
+import type { CaseGroup } from "./case-groups";
+import { FEWEST } from "./log-parts";
+
+/** The part of all periods a spell may last, and the periods on each side of it that are asked. */
+const LASTS = 1 / 4, BESIDE = 3;
+
+/** Of each period: its cases, and the sum of what is measured of them and of its squares. */
+export interface Sums { timed: ArrayLike<number>; sums: ArrayLike<number>; squares: ArrayLike<number>; }
+export interface Figures { cases: number; sum: number; square: number; mean: number; }
+/** The periods of a spell and those beside it; averages and cases of [beside, within]. */
+export interface Run { within: number[]; around: number[]; weight: number; mean: readonly [number, number]; cases: readonly [number, number]; }
+
+const add = (to: Figures, { timed, sums, squares }: Sums, at: number) => { to.cases += timed[at]; to.sum += sums[at]; to.square += squares[at]; to.mean = to.sum / to.cases; };
+export const over = (of: Sums, places: readonly number[]): Figures => {
+  const all: Figures = { cases: 0, sum: 0, square: 0, mean: NaN };
+  for (const at of places) add(all, of, at);
+  return all;
+};
+
+/** The longest run of so many periods, and how many runs there are to look at. */
+const longestOf = (count: number) => Math.max(1, Math.floor(count * LASTS));
+export const runsOf = (count: number): number => count * longestOf(count);
+/** Of days and hours the weekend and the night would be told. */
+export const passes = (periods: readonly CaseGroup[]): boolean => periods.length >= 4 && periods.every(({ name, from }) => from && name.words.startsWith("cases started in "));
+
+/** The clearest run of periods whose cases are `apart` from those of the periods before it and from those after it, the same way; `fewest`: the cases of each side. */
+export function clearestRun(own: Sums, usable: readonly number[], apart: (a: Figures, b: Figures) => boolean, taken: ReadonlySet<number>, fewest = FEWEST): Run | null {
+  const count = usable.length, longest = longestOf(count);
+  let best: Run | null = null;
+  for (let first = 1; first < count - 1; first++) {
+    if (taken.has(usable[first])) continue;
+    const before = usable.slice(0, first).filter((at) => !taken.has(at)).slice(-BESIDE), a = over(own, before), spell = over(own, []);
+    if (a.cases < fewest) continue;
+    for (let last = first; last < Math.min(count - 1, first + longest) && !taken.has(usable[last]); last++) {
+      add(spell, own, usable[last]);
+      if (spell.cases < fewest || !apart(spell, a)) continue;
+      const after = usable.slice(last + 1).filter((at) => !taken.has(at)).slice(0, BESIDE), b = over(own, after), sign = Math.sign(spell.mean - a.mean);
+      if (b.cases < fewest || sign !== Math.sign(spell.mean - b.mean) || !apart(spell, b)) continue;
+      const within = usable.slice(first, last + 1), around = [...before, ...after], beside = over(own, around), middle = (spell.mean + beside.mean) / 2, far = (at: number) => sign * (own.sums[at] / own.timed[at] - middle);
+      // Every period of it is one of those that differ, and none beside it.
+      if (within.some((at) => far(at) <= 0) || around.some((at) => own.timed[at] >= fewest && far(at) > 0)) continue;
+      const weight = Math.abs(spell.mean - beside.mean) * Math.sqrt(spell.cases);
+      if (!best || weight > best.weight) best = { within, around, weight, mean: [beside.mean, spell.mean], cases: [beside.cases, spell.cases] };
+    }
+  }
+  return best;
+}
+
+/** The same months of several years as one finding of `part`, where they differ the same way: August, and July and August a year later. */
+export function joinedYears<Part>(all: readonly { part: Part; run: Run }[], periods: readonly CaseGroup[]): { part: Part; within: number[]; around: number[]; run: Run }[] {
+  const joined: { part: Part; within: number[]; around: number[]; run: Run; sign: number; months: string[] }[] = [];
+  for (const { part, run } of all) {
+    const sign = Math.sign(run.mean[1] - run.mean[0]), months = run.within.map((at) => periods[at].from!.slice(5)), last = joined.find((other) => other.part === part && other.sign === sign && other.months.some((month) => months.includes(month)));
+    if (last) { last.within = [...last.within, ...run.within].sort((a, b) => a - b); last.around = [...new Set([...last.around, ...run.around])].filter((at) => !last.within.includes(at)).sort((a, b) => a - b); }
+    else joined.push({ part, within: [...run.within], around: [...run.around], run, sign, months });
+  }
+  return joined;
+}
+
+/** "Aug 2025", "Jul to Sep 2025", "Aug 2024 and Aug 2025". */
+export function whenWords(within: readonly number[], periods: readonly CaseGroup[]): string {
+  const runs: number[][] = [], name = (at: number) => periods[at].name.words.replace("cases started in ", "");
+  for (const at of within) if (runs.at(-1)?.at(-1) === at - 1) runs.at(-1)!.push(at); else runs.push([at]);
+  const words = (run: readonly number[]) => { const first = name(run[0]), last = name(run.at(-1)!), year = / \d{4}$/.exec(last)?.[0]; return run.length === 1 ? first : `${year && first.endsWith(year) ? first.slice(0, -year.length) : first} to ${last}`; };
+  return runs.map(words).join(", ").replace(/, ([^,]*)$/, " and $1");
+}

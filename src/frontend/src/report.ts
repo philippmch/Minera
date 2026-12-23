@@ -37,8 +37,7 @@ import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-over
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { standingTotal, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
-import { furtherTimes, limitMoves, shareChanges, wholeChangeSentence, type LogChanges } from "./log-changes";
-import { slowSpellSentence } from "./slow-spells";
+import { furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
 import { shareChangeSentence, type ShareChange } from "./share-changes";
 import { valueChangeSentence, valueText, type ValueChange } from "./value-changes";
@@ -254,7 +253,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   if (changed) items.push(changed);
   for (const share of f.changes ? limitMoves(f.changes) : []) items.push(shareChangeSentence(share, activityNames, duration));
   for (const part of f.changes?.parts ?? []) items.push(partChangeSentence(part, duration, activityNames));
-  for (const spell of f.changes?.spells ?? []) items.push(slowSpellSentence(spell, activityNames, duration));
+  for (const { text } of f.changes ? passedSpells(f.changes, activityNames, duration) : []) items.push(text);
   // The first two in short; "What changed" has them all.
   for (const change of f.changes ? furtherTimes(f.periods, f.changes).slice(0, 2) : []) items.push(valueChangeSentence(change, activityNames, duration));
   const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration) : null;
@@ -263,6 +262,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) items.push(ruleSentence(result)!);
   for (const share of f.changes ? shareChanges(f.changes) : []) items.push(shareChangeSentence(share, activityNames, duration));
   for (const change of f.changes?.amounts ?? []) items.push(valueChangeSentence(change, activityNames, duration));
+  for (const { text } of f.changes ? passedShares(f.changes, activityNames, duration) : []) items.push(text);
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
@@ -589,12 +589,14 @@ function changeBlocks({ changes, periods, data, duration }: ReportFindings): Rep
   const shareBlocks = (list: readonly ShareChange[]) => { for (const share of list) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by when they started`) }); };
   shareBlocks(limitMoves(changes));
   for (const part of changes.parts) blocks.push({ kind: "text", text: partChangeSentence(part, duration, names) }, { kind: "picture", ...changePicture(part.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable })), part.at, `Average duration of the ${part.group.name.words}, by when they started`) });
-  for (const spell of changes.spells ?? []) blocks.push({ kind: "text", text: slowSpellSentence(spell, names, duration) }, { kind: "picture", ...changePicture(spell.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable })), (at) => spell.periods[at].within, `Average duration of the ${spell.group?.name.words ?? "cases"}, by when they started`) });
+  const spellBlocks = (list: readonly PassedSpell[]) => { for (const { text, periods: own, figure, what } of list) blocks.push({ kind: "text", text }, { kind: "picture", ...changePicture(own.map((row) => ({ name: row.name, value: row.value, words: figure === "cases" ? count(row.cases) : !row.cases ? "–" : figure === "share" ? shareCell(row.held!, row.cases) : duration(row.value), counted: row.usable })), (at) => own[at].within, what) }); };
+  spellBlocks(passedSpells(changes, names, duration));
   const further = furtherTimes(periods, changes), valueBlocks = (list: readonly ValueChange[]) => { for (const change of list) blocks.push({ kind: "text", text: valueChangeSentence(change, names, duration) }, { kind: "picture", ...changePicture(change.periods.map((row) => ({ name: row.name, value: row.cases ? row.median : 0, words: row.cases ? valueText(change, row.median, duration) : "–", counted: row.usable })), change.at, `${change.value.kind === "time" ? `Typical time ${timeWords(change.value, names)}` : `${change.value.label} of a typical case`}${change.group ? ` of the ${change.group.name.words}` : ""}, by when they started`) }); };
   valueBlocks(further);
   shareBlocks(shareChanges(changes));
   valueBlocks(changes.amounts);
-  const pale = [...changes.parts, ...(changes.spells ?? []), ...further, ...limitMoves(changes), ...shareChanges(changes), ...changes.amounts].some((item) => item.periods.some((row) => !row.usable));
+  spellBlocks(passedShares(changes, names, duration));
+  const pale = [...changes.parts, ...(changes.spells ?? []), ...(changes.passed ?? []), ...further, ...limitMoves(changes), ...shareChanges(changes), ...changes.amounts].some((item) => item.periods.some((row) => !row.usable));
   return blocks.length ? [{ kind: "subheading", text: "What changed" }, ...blocks, ...(pale ? [{ kind: "text" as const, small: true, text: ["The periods drawn paler are too recent: many of their cases still run or may yet go on when the log ends. They are not counted in the sentences."] }] : [])] : [];
 }
 

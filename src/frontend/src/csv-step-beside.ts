@@ -42,10 +42,22 @@ function decidedAt(names: readonly string[], rows: readonly string[][], at: numb
   return found?.moved ? found.name : undefined;
 }
 
+/** Round LM-C130: what a database did to a row: an audit trigger's "I", "U" and "D". The row's own status, which it led to, is the step. */
+const DONE_TO_ROW = /^(?:[IUDT]|INSERT|UPDATE|DELETE|TRUNCATE)$/i, STATE = /^(?:[\w.]*[._ ])?(?:status|state|stage|phase|zustand)$/;
+function stateOf(names: readonly string[], rows: readonly string[][], caseIndex: number): string | undefined {
+  return names.find((name, index) => {
+    if (index === caseIndex || !STATE.test(folded(name).trim())) return false;
+    const states = new Set(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean));
+    return states.size > 2 && states.size <= Math.min(40, rows.length * 0.5) && changes(rows, index, caseIndex) > 0;
+  });
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   if (at >= 0 && caseIndex >= 0 && rows.length >= 10 && !DECIDED.test(folded(activity!)) && rows.every((row) => VERDICT.test((row[at] ?? "").trim()))) return decidedAt(names, rows, at, caseIndex);
+  const state = at >= 0 && caseIndex >= 0 && rows.length >= 10 && rows.every((row) => DONE_TO_ROW.test((row[at] ?? "").trim())) ? stateOf(names, rows, caseIndex) : undefined;
+  if (state) return state;
   // Round LM-C106: nor is "PASS" of a product's tests or "success" of a job's models a step, beside the station or the model.
   const tested = at >= 0 && caseIndex >= 0 && tellsResults(rows, at) ? decidedAt(names, rows, at, caseIndex) : undefined;
   if (tested) return tested;

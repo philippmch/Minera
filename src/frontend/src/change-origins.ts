@@ -28,10 +28,10 @@ const explained = (origins: readonly ChangeOrigin[]) => origins.reduce((total, o
 
 /** What a change of the times and amounts is read from, and the parts that are ranges of an amount. */
 interface ChangeSources { amounts: readonly ChosenAmount[]; measure: SpanMeasure; ranges: ReadonlySet<CaseGroup>; }
-interface Cause { deed: CaseDeed; does: Uint8Array; /** Round LM-C129: the step whose place this one took, and the cases that went through that. */ replaces?: number; did?: Uint8Array; }
+export interface Cause { deed: CaseDeed; does: Uint8Array; /** Round LM-C129: the step whose place this one took, and the cases that went through that. */ replaces?: number; did?: Uint8Array; }
 
 /** `sides`: 0 for the cases before the change, 1 for those since, -1 for those that do not count; `values`: what changed, of each case. */
-function* originsOf(values: Float64Array, sides: Int8Array, causes: readonly Cause[], named: number): Slices<ChangeOrigin[]> {
+export function* originsOf(values: Float64Array, sides: Int8Array, causes: readonly Cause[], named: number): Slices<ChangeOrigin[]> {
   const size = values.length, told = new Uint8Array(size), found: ChangeOrigin[] = [], all = [0, 0], sums = [0, 0];
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (sides[index] >= 0) { all[sides[index]]++; sums[sides[index]] += values[index]; } });
   const gap = sums[1] / all[1] - sums[0] / all[0];

@@ -9,7 +9,9 @@ import {hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
 import {fileWithoutUnknownMarks, unknownMarksText} from "./csv-unknown-marks";
 import {dayClocksText, fileWithDayClocks} from "./csv-day-clocks";
+import { fileWithPlainDigits, plainDigitsText } from "./csv-digits";
 import { fileWithOldDates, oldDatesText } from "./csv-old-dates";
+import { fileWithTimeRanges, timeRangesText } from "./csv-time-ranges";
 import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
 import {datePartsText, fileWithDateParts} from "./csv-date-parts";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
@@ -903,7 +905,7 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers];
-      for (const read of [fileWithPlainNames, fileWithoutUnknownMarks, ...(downloaded ? [] : [fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
+      for (const read of [fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -2228,6 +2230,12 @@ export default function App() {
         )}
         {datePartsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{datePartsText(source.file)}</p></div>
+        )}
+        {plainDigitsText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{plainDigitsText(source.file)}</p></div>
+        )}
+        {timeRangesText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{timeRangesText(source.file)}</p></div>
         )}
         {oldDatesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{oldDatesText(source.file)}</p></div>

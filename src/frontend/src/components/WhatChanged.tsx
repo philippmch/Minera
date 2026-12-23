@@ -2,11 +2,10 @@ import type { ReactNode } from "react";
 import type { CaseGroup } from "../case-groups";
 import type { ComparisonText } from "../compare";
 import type { GroupOverview } from "../group-overview";
-import { anyChange, furtherTimes, limitMoves, shareChanges, wholeChangeSentence, type LogChanges } from "../log-changes";
+import { anyChange, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeSentence, type LogChanges, type PassedSpell } from "../log-changes";
 import { partChangeSentence } from "../part-changes";
 import { shareChangeCases, shareChangeSentence, type ShareChange } from "../share-changes";
 import { shareText } from "../share-words";
-import { slowSpellCases, slowSpellSentence } from "../slow-spells";
 import { valueChangeSentence, valueText, type ValueChange } from "../value-changes";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -45,6 +44,9 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
       {!share.group && compare(share.from)}
       {onFilterCases && share.behind.length > 0 && share.behind.length < ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${shareChangeCases(share, names)}, on every view`} onClick={() => onFilterCases(Array.from(share.behind, (index) => ids[index]), true, shareChangeCases(share, names))}>{share.behind.length === 1 ? "Keep only that one" : `Keep only those ${count(share.behind.length)}`}</button>}
     </>);
+  const spells = (found: readonly PassedSpell[], key: string) => found.map((spell, place) => item(`${key}:${place}`, spell.text, <ChangeBars since={(at) => spell.periods[at].within} values={spell.periods.map((row) => ({ value: row.value, counted: row.usable, label: `${row.name}: ${
+        spell.figure === "cases" ? `${count(row.cases)} cases started` : spell.figure === "share" ? `${shareText(row.held!, row.cases)} (${count(row.held!)} of ${count(row.cases)} cases${still(row.usable)})` : `${row.cases ? `${duration(row.value)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`}` }))} />,
+        onFilterCases && spell.behind.length > 0 && spell.behind.length < ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${spell.cases}, on every view`} onClick={() => onFilterCases(Array.from(spell.behind, (index) => ids[index]), true, spell.cases)}>{spell.behind.length === 1 ? "Keep only that one" : `Keep only those ${count(spell.behind.length)}`}</button>));
   return <div className="what-changed">
     <h3>What changed</h3>
     <ul>
@@ -53,11 +55,11 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
       {changes && limitMoves(changes).map((share, place) => shared(`limit:${place}`, share))}
       {changes?.parts.map((part) => item(`part:${part.group.name.words}`, partChangeSentence(part, duration, names), <ChangeBars since={part.at} values={part.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `${duration(row.mean)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.mean, counted: row.usable }))} />,
         keepPart(part.group)))}
-      {changes?.spells?.map((spell, place) => item(`spell:${place}`, slowSpellSentence(spell, names, duration), <ChangeBars since={(at) => spell.periods[at].within} values={spell.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `${duration(row.mean)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.mean, counted: row.usable }))} />,
-        onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${slowSpellCases(spell)}, on every view, to see where their time went`} onClick={() => onFilterCases(Array.from(spell.behind, (index) => ids[index]), true, slowSpellCases(spell))}>Keep only those {count(spell.behind.length)}</button>))}
+      {changes && spells(passedSpells(changes, names, duration), "spell")}
       {changes && furtherTimes(periods, changes).map((change, place) => value(`time:${place}`, change))}
       {changes && shareChanges(changes).map((share, place) => shared(`share:${place}`, share))}
       {changes?.amounts.map((change, place) => value(`amount:${place}`, change))}
+      {changes && spells(passedShares(changes, names, duration), "passed")}
     </ul>
   </div>;
 }

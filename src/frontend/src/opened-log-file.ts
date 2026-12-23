@@ -32,7 +32,9 @@ import { keepUnknownMarks } from "./csv-unknown-marks";
 import { fileCasesText, keepFileCases, markFileCases } from "./csv-file-cases";
 import { keepClockTimes } from "./csv-clock-times";
 import { keepDayClocks } from "./csv-day-clocks";
+import { keepPlainDigits } from "./csv-digits";
 import { keepOldDates } from "./csv-old-dates";
+import { keepTimeRanges } from "./csv-time-ranges";
 import { keepDateOrder } from "./csv-date-order";
 import { keepDateParts } from "./csv-date-parts";
 import { keepRelativeTimes } from "./csv-relative-times";
@@ -463,7 +465,8 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   if (isMailName(file.name) || isCalendarName(file.name)) return messageFileLog(await utf8TableFile(file), signal, file);
   if (isHl7Name(file.name)) throw new Error("this file holds no HL7 version 2 messages (“MSH|^~\\&|…”). Open the messages as text, or a CSV, XES or OCEL file.");
   // Round LM-C121: a table or a printed report under a name of its program's own ("history.prn", "export.dat", "result.rpt").
-  if (/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text)$/i.test(file.name) && !(await file.slice(0, 1 << 12).text()).includes("\0"))
+  // Round LM-C130: and the tables of a Markdown page.
+  if (/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text|md|markdown)$/i.test(file.name) && !(await file.slice(0, 1 << 12).text()).includes("\0"))
     return convertedLogFile(keepEncodingPick(file, new File([file], `${file.name}.txt`, { type: "text/plain", lastModified: file.lastModified })), signal);
   // Round LM-C79: the text log a program or a web server writes; its lines are read into a table.
   if (isProgramLogName(file.name)) {
@@ -669,6 +672,8 @@ export function keepSourceNotes(from: File, to: File): File {
   keepDateParts(from, to);
   keepDayClocks(from, to);
   keepOldDates(from, to);
+  keepPlainDigits(from, to);
+  keepTimeRanges(from, to);
   keepDateOrder(from, to);
   keepRelativeTimes(from, to);
   // Round LM-C90: a table whose date and time were joined in the picker lost what was said of its amounts and rows.
@@ -718,6 +723,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepDateParts(from, to);
   keepDayClocks(from, to);
   keepOldDates(from, to);
+  keepPlainDigits(from, to);
+  keepTimeRanges(from, to);
   keepDateOrder(from, to);
   keepRelativeTimes(from, to);
   // Round LM-C86: and the separators read as part of a text.
@@ -744,7 +751,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text)\.txt$/i, ".$1");
+export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|prn|lst|asc|rpt|tab|md|markdown|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text|md|markdown)\.txt$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }
