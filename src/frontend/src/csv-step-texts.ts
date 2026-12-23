@@ -9,6 +9,7 @@
 // table are now too, in a column beside the texts, which stay as they are.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
+import { looksLikeDate } from "./csv-column-guess";
 import { mergedSteps, stepOf } from "./program-log";
 
 const TEXT_NAME = /(?:^|[^a-z])(?:message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving)(?:$|[^a-z])/;
@@ -22,6 +23,8 @@ export interface StepTexts { index: number; name: string; column: string; /** Th
 /** Whether a column's texts are sentences that differ in the values they name, not names, codes or free comments. */
 function tellsSteps(name: string, values: readonly string[]): boolean {
   if (!TEXT_NAME.test(plain(name)) || values.length < 20) return false;
+  // Round LM-C107: "08 Sep 2025 00:33:04" under "Entry Date" says when, not what: its months were taken for the steps.
+  if (values.filter(looksLikeDate).length >= values.length * 0.5) return false;
   const texts = new Set(values);
   if (texts.size < Math.min(MANY_TEXTS, values.length * 0.2) || values.filter((value) => /\p{L}{2,}\s+\S/u.test(value) && value.length <= 300 && !/\n/.test(value)).length < values.length * 0.6) return false;
   const steps = stepsOf(texts), counts = new Map<string, number>();

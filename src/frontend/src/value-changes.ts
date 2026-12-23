@@ -18,6 +18,7 @@ import { changePoint } from "./group-overview";
 import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
+import { pairTimes, stepPairSlices } from "./step-spans";
 import { originShares, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
 
@@ -84,11 +85,23 @@ function* rankSlices(values: readonly CaseValue[], until: Int32Array, which: Int
   return { values, until, which, numbers, ranks, grow };
 }
 
+/**
+ * Round LM-C107: the times of a case as `walkCaseTimes` gives them, but where steps go on side by side ("CT ordered", the
+ * pulse, a lab result, "CT started") the time from the one a step waits for, not the pieces the others cut it into.
+ */
+function* caseTimesWalk(table: LogCases["table"], measure: SpanMeasure): Slices<(index: number, visit: (from: number | null, to: number, seconds: number) => void) => void> {
+  const pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
+  return (index, visit) => {
+    walkCaseTimes(table, index, measure, (from, to, _shown, own) => { if (from === null || !paired.has(to)) visit(from, to, own); });
+    spans?.(index, (pair, seconds) => visit(pairs[pair].from, pairs[pair].to, seconds));
+  };
+}
+
 /** The times each case spends at the places most time goes to. */
 function* timeNumbers({ table }: Pick<LogCases, "table">, measure: SpanMeasure): Slices<Numbers> {
-  const size = table.ids.length, count = table.names.length, spent = new Map<number, { sum: number; cases: number; last: number }>();
+  const walk = yield* caseTimesWalk(table, measure), size = table.ids.length, count = table.names.length, spent = new Map<number, { sum: number; cases: number; last: number }>();
   const keyOf = (from: number | null, to: number) => (from ?? count) * (count + 1) + to;
-  yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) walkCaseTimes(table, index, measure, (from, to, _shown, own) => {
+  yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => {
     const key = keyOf(from, to), place = spent.get(key);
     if (!place) spent.set(key, { sum: own, cases: 1, last: index }); else { place.sum += own; if (place.last !== index) { place.last = index; place.cases++; } }
   }); });
@@ -98,7 +111,7 @@ function* timeNumbers({ table }: Pick<LogCases, "table">, measure: SpanMeasure):
   let end = 0;
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     const begin = end;
-    walkCaseTimes(table, index, measure, (from, to, _shown, own) => {
+    walk(index, (from, to, own) => {
       const one = places.get(keyOf(from, to));
       if (one === undefined) return;
       for (let at = begin; at < end; at++) if (which[at] === one) { numbers[at] += own; return; }
@@ -272,8 +285,8 @@ function correlation(a: Float64Array, b: Float64Array): number {
 /** Round LM-C106: each case's rank by the number a change is told of, NaN for those without it: what the change is measured by. */
 export function* changeRankSlices({ value }: Pick<ValueChange, "value">, { table }: Pick<LogCases, "table">, amounts: readonly ChosenAmount[], measure: SpanMeasure): Slices<Float64Array> {
   if (value.kind === "amount") return ranksOf(amounts.find(({ label }) => label === value.label)?.values ?? new Float64Array(table.ids.length).fill(NaN));
-  const spent = new Float64Array(table.ids.length).fill(NaN);
-  yield* inChunks(spent.length, (lower, upper) => { for (let index = lower; index < upper; index++) walkCaseTimes(table, index, measure, (from, to, _shown, own) => { if (from === value.from && to === value.to) spent[index] = (spent[index] || 0) + own; }); });
+  const spent = new Float64Array(table.ids.length).fill(NaN), walk = yield* caseTimesWalk(table, measure);
+  yield* inChunks(spent.length, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => { if (from === value.from && to === value.to) spent[index] = (spent[index] || 0) + own; }); });
   return ranksOf(spent);
 }
 

@@ -16,6 +16,7 @@
 // `runningCaseSlices` tells them as open-cases.ts does, on the flat cases, so
 // that it also works for a log opened earlier.
 
+import { lateEntrySlices } from "./late-entries";
 import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
@@ -380,6 +381,8 @@ export function* runningCaseSlices(table: FlatCases, end: number | null = null):
       if (ends[last] > logEnd) logEnd = ends[last];
     }
   });
+  // Round LM-C107: a case with a late entry after its end is over.
+  yield* lateEntrySlices({ cases: size, steps: count, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep);
   const within = new Float64Array(count).fill(NaN);
   for (let step = 0; step < count; step++) {
     if (!ending[step] || 2 * ending[step] >= withStep[step] || !waits[step].length) continue;

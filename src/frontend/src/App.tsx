@@ -25,6 +25,7 @@ import { withoutOwnFilters, type CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
 import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
 import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
+import { dateOrderOf, dateOrderText, fileWithDatesRead, fileWithDatesTurned } from "./csv-date-order";
 import { withoutPreamble } from "./csv-preamble";
 import { incompleteRowsText, untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
@@ -943,8 +944,15 @@ export default function App() {
           file = opened = keepLeftOutColumns(file, await fileWithReadableTimes(file, usedDelimiter ?? ",", column, rewrite.convert));
           if (!accepts()) return;
         }
+        const byName = logColumnRoles(names, options);
+        if (column && names.includes(column)) {
+          // Round LM-C107: "03.09.2025" and "03/09/2025" where no date of the file says which number is the day.
+          const dated = await fileWithDatesRead(file, usedDelimiter ?? ",", {id: byName.caseColumn, time: column});
+          if (!accepts()) return;
+          if (dated !== file) file = opened = keepLeftOutColumns(file, dated);
+        }
         // Round LM-C78: a step's "started" and "completed" (Beginn, Ende…) are written as the start and complete the readers know.
-        const roles = logColumnRoles(names, options), {caseColumn: id, activityColumn: step, lifecycleColumn: lifecycle} = roles;
+        const roles = byName, {caseColumn: id, activityColumn: step, lifecycleColumn: lifecycle} = roles;
         const words = id && step && lifecycle ? lifecycleWords(names, rows, {id, step, lifecycle}) : null;
         if (words) {
           file = opened = keepLeftOutColumns(file, await fileWithStepMarks(file, usedDelimiter ?? ",", lifecycle!, words));
@@ -2201,6 +2209,13 @@ export default function App() {
         <div className="lifecycle-steps-notice" role="status"><p>{rowOrderText(source.file)}</p></div>
       )}
       {source && !mining && shownTab === "log" && <ShortenedIdsNotice file={source.file} caseColumn={source.options?.caseColumn} activityColumn={source.options?.activityColumn} />}
+      {/* Round LM-C107: which number of the dates is read as the day, where the file does not say. */}
+      {source && !mining && !filtersActive && canReadTogether && shownTab === "log" && dateOrderText(source.file) && (
+        <div className="lifecycle-steps-notice" role="status">
+          <p>{dateOrderText(source.file)}</p>
+          <button type="button" className="lifecycle-steps-action" onClick={() => { void readRewritten((file, delimiter, _column, apart) => fileWithDatesTurned(file, delimiter, apart)); }}>Read the {dateOrderOf(source.file)!.dayFirst ? "month" : "day"} first</button>
+        </div>
+      )}
       {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {
         // Round LM-C12: which sheets of a workbook opened, and the others one click away.
         const note = workbookNote(source.file)!;

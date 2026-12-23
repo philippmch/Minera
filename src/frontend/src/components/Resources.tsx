@@ -181,9 +181,9 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         <div className="panel-head">
           <h2>Handovers of work</h2>
           <span className="panel-meta">
-            {numberFormat.format(network.total_handovers - selfCount)} between people{selfCount > 0 ? ` · ${numberFormat.format(selfCount)} to themselves` : ""}
+            {numberFormat.format(network.total_handovers - selfCount)} to others{selfCount > 0 ? ` · ${numberFormat.format(selfCount)} to themselves` : ""}
           </span>
-          {fileBase !== undefined && shownHandovers.length > 0 && <TableExport file={`${fileBase} - handovers`} label={`every handover${withSelf ? "" : " between people"}`} tables={() => [handoverTable(data, withSelf)]} />}
+          {fileBase !== undefined && shownHandovers.length > 0 && <TableExport file={`${fileBase} - handovers`} label={`every handover${withSelf ? "" : " to others"}`} tables={() => [handoverTable(data, withSelf)]} />}
         </div>
         {selfCount > 0 && <label className="query-check"><input type="checkbox" checked={withSelf} onChange={(event) => setWithSelf(event.target.checked)} /> Include work a resource passes to itself</label>}
         {shownHandovers.length === 0 ? (

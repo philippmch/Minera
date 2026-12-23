@@ -130,11 +130,12 @@ const STEP_WORD = /(^|[^a-z])((?:proces|werk)?stap|processtap|proces?steg|proces
 /** Round LM-C69: and who did it. Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". */
 const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer)([^a-z]|$)|(^|[^a-z])(door|durch|par)$|(geandert|erstellt|bearbeitet|erfasst|angelegt|genehmigt|gebucht|erledigt) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
 /**
+ * Round LM-C107: "CareProvider" of an emergency department, the "Kürzel" of who worked on a sample, a permit's "Instructeur".
  * Round LM-C88: a hospital's and an office's columns ("Maßnahme" beside "Arzt"): the doctors were taken for the steps, as
  * neither name was known.
  */
 const CARE_STEP = /(^|[^a-z])(ma(ß|ss)nahme|behandlung|leistung|prozedur|untersuchung|therapie|procedure|treatment|intervention|examination|soin|acte|tratamiento|procedimiento|trattamento|behandeling|verrichting|handling|what happened)([^a-z]|$)/;
-const CARE_PERSON = /(^|[^a-z])(arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
+const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|kurzel|instructeur|interviewer|arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
 /** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does. */
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
 // Round LM-C105: "STC_EFF_DT" of a claims file, "ts_ms" and "event_ts_utc" of a log's messages.

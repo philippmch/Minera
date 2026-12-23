@@ -7,9 +7,12 @@ import { inChunks, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import { useSliced } from "./useSliced";
 import { readStored, writeStored } from "../storage";
 import { readCaseTableChoice } from "./EventLogView";
+import { stepSpansTable, type StepSpan } from "../step-spans";
+import { TableExport } from "./TableExport";
 import type { MapFilterRequest } from "./ProcessMap";
 
 const count = (n: number) => n.toLocaleString("en-US");
+const SPANS_SHOWN = 8;
 const STORE_KEY = "minera.timingStepSpan";
 const NOT_COUNTED: StepSpans = { durations: [], reachedFrom: 0 };
 
@@ -58,7 +61,7 @@ export function firstStepSpan(activities: readonly string[]): [string, string] |
  * to the second (half within, nine in ten within, average, longest) and in bands, and keep a band's cases. Kept as the
  * Filters panel's "Time from one step to another", which a saved filter set keeps and the next log takes.
  */
-export function StepSpanTiming({ traces, activities, measure, working, dateOnly, shown, onFilter, busy, onTarget }: {
+export function StepSpanTiming({ traces, activities, measure, working, dateOnly, shown, onFilter, busy, onTarget, spans, fileBase }: {
   traces: readonly Trace[]; activities: readonly string[];
   /** Working time (the shared schedule's measure), or undefined for the calendar. */
   measure?: Measure; working: boolean; dateOnly: boolean;
@@ -66,7 +69,10 @@ export function StepSpanTiming({ traces, activities, measure, working, dateOnly,
   onFilter?: (request: MapFilterRequest) => void; busy?: boolean;
   /** Round LM-C69: holds the cases to a time between the two steps; undefined once they are. */
   onTarget?: (from: string, to: string) => (() => void) | undefined;
+  /** Round LM-C107: the steps that wait for one another while others go on. */
+  spans?: readonly StepSpan[] | null; fileBase?: string;
 }) {
+  const [all, setAll] = useState(false);
   const names = useMemo(() => [...new Set(activities)].sort((x, y) => x.localeCompare(y)), [activities]);
   const [pair, setPair] = useState<[string, string] | null>(() => firstStepSpan(activities));
   const [from, to] = pair ?? ["", ""];
@@ -97,6 +103,15 @@ export function StepSpanTiming({ traces, activities, measure, working, dateOnly,
       {from && to && <StepSpanFigures traces={traces} activities={activities} from={from} to={to} measure={measure} working={working} dateOnly={dateOnly}
         shown={shown} onFilter={onFilter} busy={busy} />}
       {from && to && from !== to && onTarget?.(from, to) && <button type="button" className="link-button" title="How many cases get there in time, on Timing, Compare and in the report" onClick={onTarget(from, to)}>Set a target for this time</button>}
+      {spans && spans.length > 0 && <>
+        <div className="timing-table-head"><h3>Steps that wait for each other while others go on</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - steps side by side`} label="the times between these steps" tables={() => [stepSpansTable(spans, activities, working)]} />}</div>
+        <p className="query-intro">Other steps often come between these, so the waits between neighbouring steps show only parts of this time. Each step is shown with the nearest one that always comes before it, ranked by the time all cases together spend between them.</p>
+        <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Cases</th><th>Half within</th><th>Nine in ten within</th><th><span className="visually-hidden">Show</span></th></tr></thead>
+          <tbody>{(all ? spans : spans.slice(0, SPANS_SHOWN)).map((span) => { const [first, second] = [activities[span.from], activities[span.to]]; return (
+            <tr key={`${span.from}-${span.to}`}><td>{first}</td><td>{second}</td><td>{count(span.cases)}</td><td>{shown(span.median)}</td><td>{shown(span.p90)}</td>
+              <td><button type="button" className="btn-ghost timing-why-toggle" disabled={from === first && to === second} aria-label={`Show how long cases take from ${first} to ${second}`} onClick={() => pick([first, second])}>Show</button></td></tr>); })}</tbody></table></div>
+        {spans.length > SPANS_SHOWN && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${spans.length}`}</button>}
+      </>}
     </div>
   );
 }

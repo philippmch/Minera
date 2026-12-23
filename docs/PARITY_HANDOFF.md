@@ -18046,6 +18046,40 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C107, the import/filter/statistics/export line after LM-C106: which number of a date is the day, steps that run side
+by side, and late entries. An emergency department of 4,200 visits (labs, scans and pulse at once; planted: since September a
+scan starts later), a factory line of 6,000 units and 13 exports of tools no round had tried (applicant tracking, insurance
+claims, airport turnaround, contact centre, marketing, laboratory, court, admissions, warehouse, clinical trial, subscriptions,
+permits) were walked through. Frontend only.
+
+- **Build tools**: vite 7.3.8, vitest 4.1.12 and the packages below them; `npm audit` finds nothing. npm 10 fails on this lock
+  file with "Cannot read properties of null (reading 'edgesOut')" when it updates (`npm ci` is fine): `npx npm@11 audit fix` works.
+- **Which number is the day** (`csv-date-order.ts`): the CSV reader learns the order from a number over 12 in the column. An
+  export of 1 to 6 September has none, and "03.09.2025" was read as 9 March: six days became six months, silently. With
+  dots the day now comes first. With slashes or dashes the other date columns, the order of each case's steps and the time the
+  log would cover decide; the log says so with a button for the other way. Where nothing tells, month first stays (day first
+  in a table parted by semicolons), and the log says that too. The columns are written as plain dates before the log opens.
+- **Steps side by side** (`step-spans.ts`): what comes right before "CT started" is a pulse or a lab result as often as "CT
+  ordered". Timing lists each such step with the nearest one that always comes before it ("Steps that wait for each other
+  while others go on"), also in its workbook, and "What changed" is told of that time: "Since Sep 2025 cases typically spend
+  1.6 hours between “CT ordered” and “CT started”, 36 minutes before." An optional step on the way ("Papers") and a repair that
+  sends a case back make no such pair.
+- **Late entries** (`late-entries.ts`): a visit that ended with "Departed" and has its last pulse written down after it
+  counted as one that stopped before its end (85 of the 4,200, now none). A case that has been through an end and then does only what comes before one is over; one
+  opened again is not. The Event log, Timing, Compare and the report all go by it.
+- **Columns**: dates in words ("08 Sep 2025 00:33:04" under "Entry Date") are no steps told in texts (the months were the steps
+  of a clinical trial); "CareProvider", "Kürzel", "Instructeur" are who did it; a patient's or customer's number is no amount to
+  add up.
+- The performance spectrum draws 2,000 lines from the whole time, not the first ones; Resources says handovers "to others".
+
+50 logs with the start times dealt out anew at random: one false alarm (a wait of the 97 cases of one room). A million events: 0.13 s for the pairs, 0.2 s for the endings. Tests: `usability-lmc107.test.ts`; one line each of
+the LM-C38 and KO tests says the new behaviour. No C++ change, so no native tests and no fixture replay.
+
+LM-C108 ideas: the part of the cases that became slower still names neighbouring steps ("between “Vital signs” and doing it
+again") where steps run side by side, and the times of steps side by side are not in the report yet; looking through a 64 MB
+file for the order of its dates takes up to 2.3 s where none is over 12; and from before: a CSV download in another browser goes by the guesses, a
+browser's performance trace, views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C106, the import/filter/statistics/export line after LM-C105: where longer waits and higher amounts come from, and
 teams as who did a step. A purchasing log of 2,800 orders with one planted change (more suppliers from Asia, whose goods take
 longer and cost more freight) and a German service desk of 3,000 tickets were walked through as their managers would.

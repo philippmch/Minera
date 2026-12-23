@@ -29,6 +29,7 @@
 
 import { farDateSlices, isNear } from "./far-dates";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
+import { lateEntrySlices } from "./late-entries";
 import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
 
@@ -209,6 +210,10 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
     for (let step = 0; step < steps; step++) if (count[step]) found.push({ activity: step, name: activities[step], cases: count[step], goOn: waits[step].length, within: within[step] / 1000 });
     return found.sort((a, b) => b.cases - a.cases || a.name.localeCompare(b.name));
   };
+  // Round LM-C107: a case with a late entry after its end ends at the end it reached.
+  const lastSteps = Int32Array.from(lasts, ([step]) => step);
+  yield* lateEntrySlices({ cases: traces.length, steps, length: (c) => traces[c].events.length, step: (c, at) => traces[c].events[at].activity }, lastSteps, ending, withStep);
+  for (let c = 0; c < lasts.length; c++) if (lastSteps[c] !== lasts[c][0]) lasts[c] = [lastSteps[c], lasts[c][1]];
   // The cases stopping early (at the end side only), gathered beside those cut short.
   const early: number[] = [], earlyCount = new Uint32Array(steps);
   let earlyWithin: Float64Array | null = null;

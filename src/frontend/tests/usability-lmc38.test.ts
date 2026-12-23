@@ -61,7 +61,9 @@ describe("round LM-C38: the start pair is joined beside the timestamp", () => {
     expect(nextDayText("tomorrow")).toBeNull();
     expect(dayFirstDates(["05.03.2024", "13.03.2024"])).toBe(true);
     expect(dayFirstDates(["05.03.2024", "03.13.2024", "13.03.2024"])).toBe(false);
-    expect(dayFirstDates(["05.03.2024"])).toBe(false);
+    // Round LM-C107: dots stand only in dates that have the day first; with slashes the reader's month first stays.
+    expect(dayFirstDates(["05.03.2024"])).toBe(true);
+    expect(dayFirstDates(["05/03/2024"])).toBe(false);
   });
   it("picks the joins as the timestamp and keeps their columns out of the other roles", () => {
     const names = ["Auftrag", "Vorgang", "Arbeitsplatz", "Startdatum", "Startzeit", "Enddatum", "Endzeit", "Mitarbeiter"];

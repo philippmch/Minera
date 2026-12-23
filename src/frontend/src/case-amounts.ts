@@ -171,6 +171,14 @@ export const SIDE_COLUMN = /^(.+) (?:dr|db|debit|d|s|soll)\/(?:cr|credit|c|h|hab
 
 const filled = (value: string | null | undefined): value is string => value !== null && value !== undefined && value !== "";
 
+const ID_WORD = /^(?:id|ids|mrn|npi|nr|no|number|nummer|numero|zip|plz|postcode|phone|telefon)$/u;
+/** Whether the numbers have five digits or more, each the same count of them: numbers that name something. */
+function sameLength(values: ReadonlySet<number>): boolean {
+  let digits = 0;
+  for (const value of values) { const own = String(Math.abs(value)).length; if (own < 5 || digits && own !== digits) return false; digits = own; }
+  return digits > 0;
+}
+
 interface Seen { level: "case" | "event"; key: string; filled: number; numbers: number; kind: Kind }
 /** Where an amount stands: a column, or two that are its sides, and how a case's or an event's cells read. */
 interface Source { id: string; level: "case" | "event"; key: string; kind: Kind; words: readonly string[]; read: (cells: Record<string, string | null | undefined>) => number; names?: AmountSides["names"] }
@@ -307,6 +315,8 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     // Whole numbers of their own in nearly every case name it (an order's number): no amount unless called one.
     if (coded && whole && codes!.size > 1 && cells > 2 * codes!.size) continue;
     if (kind === 0 && whole && values.size >= 0.9 * Math.min(cells, 5000) && cells > 12) continue;
+    // Round LM-C107: nor are ids that come back ("MRN 101850", a patient's second visit): all of them as long as each other.
+    if (kind === 0 && whole && (own.some((word) => ID_WORD.test(word)) || values.size >= 30 && sameLength(values))) continue;
     if (kind < 2 && restatesDuration(traces, (trace) => trace.attributes?.[key] ?? lastOf(trace, key))) continue;
     // What is paid in and paid out again comes one by one, even where two payments are the same.
     // Round LM-C100: a visit's cost goes up and down with the visits, though many cost the same, and so does each one's

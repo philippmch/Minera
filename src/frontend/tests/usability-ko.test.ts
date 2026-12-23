@@ -119,7 +119,7 @@ describe("Resources and the reference tools' shortcuts", () => {
     const data = { dataset: "x", resources: { resources, handovers, total_handovers: 50 + 190 } } as unknown as MineraExport;
     const html = renderToStaticMarkup(createElement(Resources, { data }));
     expect(html).toContain("Show all 20 resources");
-    expect(html).toContain("190 between people · 50 to themselves");
+    expect(html).toContain("190 to others · 50 to themselves");
     expect(html).toContain("Show all 19 handovers");
     expect(html).not.toContain('R0 <span class="trail-sep">→</span> R0');
   });

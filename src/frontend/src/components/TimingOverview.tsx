@@ -11,6 +11,7 @@ import { caseEndingSlices, caseEndWordSlices } from "../open-cases";
 import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { SheetTable } from "../sheet-export";
 import { useSliced } from "./useSliced";
+import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget } from "../case-target";
@@ -114,6 +115,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C102: and which part of them does so alone, where the log as a whole says nothing or blames everyone.
   // Round LM-C103: and what the cases do, or how many keep their target, that was not so before.
   const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values], small);
+  const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   const spanTarget = (from: string, to: string) => { const next = withSpanTarget(targetSettings, from, to); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).
   const keepLate = (target: CaseTarget, late: readonly number[]) => {
@@ -174,6 +176,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
       ...(stays?.length ? [stepStayTable(stays, Boolean(schedule), tiedColumn)] : []),
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
+      ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
       ...(standing?.length ? [standingTable(standing, amount?.label ?? null, Boolean(schedule))] : []),
       ...(changes ? changeTables(periods, changes, activityNames, shown, Boolean(schedule)) : []),
     ];
@@ -203,7 +206,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
     </>}
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dateOnly={dateOnly}
-      shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} />}
+      shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} spans={spans} fileBase={fileBase} />}
     {standing && cases && <StandingCases rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
       endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}

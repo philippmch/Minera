@@ -69,7 +69,10 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
   const x = (time: number) =>
     PAD_X + ((time - spectrum.minTime) / span) * plotW;
   const y = (step: number) => PAD_Y + step * BAND_H;
-  const drawn = spectrum.lines.slice(0, MAX_DRAWN_LINES);
+  // Round LM-C107: of too many lines, some from all along the time axis: the first ones left half of it empty, as if no
+  // case had come since.
+  const total = spectrum.lines.length;
+  const drawn = total > MAX_DRAWN_LINES ? Array.from({ length: MAX_DRAWN_LINES }, (_, index) => spectrum.lines[Math.floor(index * total / MAX_DRAWN_LINES)]) : spectrum.lines;
 
   return (
     <section className="panel reveal">
@@ -80,7 +83,7 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
             {numberFormat.format(spectrum.lines.length)} occurrence
             {spectrum.lines.length === 1 ? "" : "s"}
             {spectrum.lines.length > MAX_DRAWN_LINES
-              ? ` (first ${numberFormat.format(MAX_DRAWN_LINES)} drawn)`
+              ? ` (${numberFormat.format(MAX_DRAWN_LINES)} of them drawn, spread over the whole time)`
               : ""}
           </span>
         )}

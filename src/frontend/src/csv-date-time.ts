@@ -158,7 +158,10 @@ export function nextDayText(date: string, dayFirst = false): string | null {
   return `${a}${other![2]}${b}${other![2]}${shownYear}`;
 }
 
-/** Whether a column's dates show only the day-first order (a first number over 12, none second), as the CSV reader judges it. */
+/**
+ * Whether a column's dates show only the day-first order (a first number over 12, none second), as the CSV reader judges
+ * it. Round LM-C107: dates written with dots have the day first where no number is over 12 either.
+ */
 export function dayFirstDates(cells: readonly string[]): boolean {
   let dayFirst = false;
   for (const cell of cells) {
@@ -166,8 +169,8 @@ export function dayFirstDates(cells: readonly string[]): boolean {
     if (!match) continue;
     const first = Number(match[1]), second = Number(match[3]);
     if (!first || !second) continue;
-    if (first > 12 && first <= 31 && second <= 12) dayFirst = true;
-    else if (second > 12 && second <= 31 && first <= 12) return false;
+    if (second > 12 && second <= 31 && first <= 12) return false;
+    if (first > 12 && first <= 31 && second <= 12 || match[2] === ".") dayFirst = true;
   }
   return dayFirst;
 }
@@ -434,17 +437,17 @@ export async function fileRewrittenInPieces(file: File, rewrite: (text: string) 
 /**
  * Round LM-C58: each piece of a few megabytes of whole records of the file (read as UTF-8, or as Windows-1252 when
  * it is not UTF-8), the header line ahead of each, in order: for a pass that reads the whole file before it is
- * rewritten.
+ * rewritten. Round LM-C107: `visit` ends the pass by answering false.
  */
-export async function forEachPieceOf(file: File, visit: (text: string) => void): Promise<void> {
+export async function forEachPieceOf(file: File, visit: (text: string) => unknown): Promise<void> {
   const reader = (await utf8TableFile(file)).stream().pipeThrough(new TextDecoderStream()).getReader();
   let carry = "", header: string | null = null;
   const take = (text: string) => {
-    if (!text) return;
+    if (!text) return true;
     // The header goes through once; later pieces are rows under it.
     const body = header === null ? text : `${header}\n${text}`;
     if (header === null) header = csvRecords(body, false, 1)[0] ?? "";
-    visit(body);
+    return visit(body) !== false;
   };
   for (;;) {
     const {done, value} = await reader.read();
@@ -453,7 +456,7 @@ export async function forEachPieceOf(file: File, visit: (text: string) => void):
     if (carry.length < 1 << 22) continue;
     const end = completeRecordsEnd(carry);
     if (!end) continue;
-    take(carry.slice(0, end));
+    if (!take(carry.slice(0, end))) { void reader.cancel(); return; }
     carry = carry.slice(end);
     // A file in memory is read without a pause of its own: the page paints and answers between the pieces.
     await nextTurn();
