@@ -16,6 +16,7 @@ import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
 import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
 import {clockTimesText, fileWithClockTimes} from "./csv-clock-times";
 import {fileWithWrittenChanges, writtenChangesText} from "./csv-written-changes";
+import {ReadingsApart} from "./read-apart";
 import {fileWithStepTexts, stepTexts, stepTextsText} from "./csv-step-texts";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithStepsDown, stepsAcrossText} from "./csv-across";
@@ -356,6 +357,7 @@ export default function App() {
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
+  const readApart = useRef(new ReadingsApart());
   const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; closing?: readonly string[]; groupTitles?: {groups: string[]; renamed: string[]}; repeated?: RepeatedColumn[];
     /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
     initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean; again?: boolean; tab?: Tab;
@@ -845,7 +847,7 @@ export default function App() {
       }
       // Round LM-C5: a title or "generated on" line above the header (report exports) is left out, so the header
       // names the columns. Round LM-C6: so is a row of group titles over the names (two header rows).
-      const preamble = sample === null ? null : withoutPreamble(file, sample, file.size > 1 << 16);
+      const preamble = sample === null ? null : await readApart.current.once(file, withoutPreamble, sample, file.size > 1 << 16);
       if (preamble) {
         file = opened = keepLeftOutColumns(file, preamble.file);
         markHeading(file, preamble.skipped);
@@ -853,7 +855,7 @@ export default function App() {
         if (!accepts()) return;
       }
       // Round LM-C125: so are the lines under the table: a sum, a count of its rows, "End of report".
-      const closed = sample === null || written ? null : await withoutClosing(file, sample), closing = [...closingOf(file), ...closed?.lines ?? []];
+      const closed = sample === null || written ? null : await readApart.current.once(file, withoutClosing, sample, file.size > 1 << 16), closing = [...closingOf(file), ...closed?.lines ?? []];
       if (!accepts()) return;
       if (closed) {
         file = opened = keepLeftOutColumns(file, closed.file);
@@ -862,7 +864,7 @@ export default function App() {
         if (!accepts()) return;
       }
       // Round LM-C72: a table that starts with its first event, no column names above it, has its columns numbered.
-      const numbered = sample === null || miningOptions?.miningInputFormat === "table" ? null : withNumberedColumns(file, sample, file.size > 1 << 16);
+      const numbered = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, withNumberedColumns, sample, file.size > 1 << 16);
       if (numbered) {
         file = opened = keepLeftOutColumns(file, numbered);
         sample = await file.slice(0, 1 << 16).text();
@@ -878,7 +880,7 @@ export default function App() {
         if (!accepts()) return;
       }
       // Round LM-C63: a case written on the first of its rows only is read on all of them.
-      const filledDown = sample === null || miningOptions?.miningInputFormat === "table" ? null : await fileWithFilledDown(file, sample, file.size > 1 << 16);
+      const filledDown = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, fileWithFilledDown, sample, file.size > 1 << 16);
       if (!accepts()) return;
       if (filledDown) {
         file = opened = keepLeftOutColumns(file, filledDown);
@@ -886,9 +888,9 @@ export default function App() {
         if (!accepts()) return;
       }
       // Round LM-C82: "Step 1, Date 1, Step 2, Date 2" on one row are events of their own.
-      const steps = sample === null || miningOptions?.miningInputFormat === "table" ? null : await fileWithNumberedSteps(file, sample, file.size > 1 << 16)
+      const steps = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, fileWithNumberedSteps, sample, file.size > 1 << 16)
         // Round LM-C90: a column for each day or week, a whole way in one cell, a case in each column.
-        ?? await fileWithStepsDown(file, sample, file.size > 1 << 16);
+        ?? await readApart.current.once(file, fileWithStepsDown, sample, file.size > 1 << 16);
       if (!accepts()) return;
       if (steps) {
         file = opened = keepLeftOutColumns(file, steps);
@@ -901,8 +903,8 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers];
-      for (const readApart of [fileWithPlainNames, fileWithoutUnknownMarks, ...(downloaded ? [] : [fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
-        const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart(file, sample, file.size > 1 << 16);
+      for (const read of [fileWithPlainNames, fileWithoutUnknownMarks, ...(downloaded ? [] : [fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
+        const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
         file = opened = keepLeftOutColumns(file, apart);
@@ -910,7 +912,7 @@ export default function App() {
         if (!accepts()) return;
       }
       // Round LM-C60: columns of one name (Jira's "Labels, Labels, Labels") are read as one, their values joined.
-      const repeated = sample === null ? null : await fileWithRepeatedColumnsJoined(file, sample, file.size > 1 << 16);
+      const repeated = sample === null ? null : await readApart.current.once(file, fileWithRepeatedColumnsJoined, sample, file.size > 1 << 16);
       if (!accepts()) return;
       if (repeated) {
         file = opened = keepLeftOutColumns(file, repeated.file);
@@ -918,13 +920,15 @@ export default function App() {
         if (!accepts()) return;
       }
       // Round LM-C64: amounts written for people ("$1,234.50", "1.234,50-", "11 kg") are read as numbers.
-      const amounts = sample === null || miningOptions?.miningInputFormat === "table" ? null : await fileWithPlainAmounts(file, sample, file.size > 1 << 16);
+      const amounts = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, fileWithPlainAmounts, sample, file.size > 1 << 16);
       if (!accepts()) return;
       if (amounts) {
         file = opened = keepLeftOutColumns(file, amounts);
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
+      // Round MZ: the columns are chosen, so these readings are not needed again.
+      if (miningOptions?.caseColumn) readApart.current.forget();
       csvHeader = sample === null ? null : csvHeaderLine(sample);
       if (!accepts()) return;
       let options: MineOptions = {...xesOptions, delimiter: sample === null || csvHeader === null ? delimiterForFile(file.name) : delimiterForHeader(file.name, csvHeader, csvDataRows(sample, file.size > 1 << 16)), xesActivityAttribute, ...miningOptions};

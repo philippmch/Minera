@@ -430,6 +430,26 @@ class SilentPlacePathIndex {
                                 [](const auto& transitions) { return !transitions.empty(); });
   }
 
+  // The marked places a path to one of the targets can start from; the paths
+  // of a query depend on those only. In a net of twenty branches side by side
+  // that is the one branch the target lies in, so a memo of answers by these
+  // keys is asked the same question again where the whole marking never comes
+  // back (round MZ). The keys themselves where the net is very large.
+  [[nodiscard]] ReplayMarkingKeys path_sources(const ReplayMarkingKeys& source_keys,
+                                               const ReplayMarkingKeys& target_keys) const {
+    if (trees_.size() > kSourceIndexPlaces || source_keys.size() != trees_.size()) return source_keys;
+    if (sources_.size() != trees_.size()) sources_.resize(trees_.size());
+    ReplayMarkingKeys result(source_keys.size(), false);
+    each_marked_place(target_keys, [&](std::size_t target) {
+      if (target >= sources_.size()) return;
+      auto& sources = sources_[target];
+      if (!sources) sources = sources_to(target);
+      for (const auto place : *sources)
+        if (source_keys[place]) result[place] = true;
+    });
+    return result;
+  }
+
   // Whether any path can exist: some silent transition leaves some place.
   [[nodiscard]] bool any_outgoing() const noexcept { return any_outgoing_; }
 
@@ -532,6 +552,37 @@ class SilentPlacePathIndex {
     }
   };
 
+  static constexpr std::size_t kSourceIndexPlaces = 4096;
+  // The places a path of at most max_path_length_ steps leads from to
+  // `target`, itself included.
+  std::vector<std::uint32_t> sources_to(std::size_t target) const {
+    if (incoming_.empty()) {
+      incoming_.resize(trees_.size());
+      for (std::size_t place = 0; place < outgoing_.size(); ++place)
+        for (const auto t : outgoing_[place])
+          for (const auto output : net_->transitions()[t].outputs)
+            if (output < incoming_.size()) incoming_[output].push_back(static_cast<std::uint32_t>(place));
+      for (auto& places : incoming_) {
+        std::sort(places.begin(), places.end());
+        places.erase(std::unique(places.begin(), places.end()), places.end());
+      }
+    }
+    std::vector<char> seen(trees_.size(), 0);
+    std::vector<std::uint32_t> reached{static_cast<std::uint32_t>(target)};
+    seen[target] = 1;
+    std::size_t begin = 0;
+    for (std::size_t distance = 0; distance < max_path_length_ && begin < reached.size(); ++distance) {
+      const auto end = reached.size();
+      for (; begin < end; ++begin)
+        for (const auto place : incoming_[reached[begin]])
+          if (!seen[place]) {
+            seen[place] = 1;
+            reached.push_back(place);
+          }
+    }
+    return reached;
+  }
+
   const Tree& tree_from(std::size_t source) const {
     auto& slot = trees_[source];
     if (slot) return *slot;
@@ -596,6 +647,8 @@ class SilentPlacePathIndex {
   std::vector<std::vector<std::size_t>> outgoing_;
   bool any_outgoing_ = false;
   mutable std::vector<std::optional<Tree>> trees_;
+  mutable std::vector<std::vector<std::uint32_t>> incoming_;  // by place: where a silent step into it starts
+  mutable std::vector<std::optional<std::vector<std::uint32_t>>> sources_;  // by target
   mutable std::vector<std::size_t> scratch_parent_, scratch_via_;
 };
 

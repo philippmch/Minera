@@ -331,10 +331,10 @@ void enabled_transition_worklist_public_contract() {
   assert(replay_token_traces(empty_trace, many_self_loops, many_self_loop_options)
              .front().enabled_transitions == std::vector<std::size_t>{129});
 
-  // The unbounded token-producing variant is rejected by the native diagnostic
-  // search guard instead of silently returning a partial enabled set.
+  // A producer that fires for ever: the search ends once every transition the
+  // net can ever enable is found, here after the second token.
   PetriNet producer;
-  producer.set_activities({"A"});
+  producer.set_activities({"A", "B"});
   producer.add_place();
   producer.add_place();
   producer.add_place();
@@ -346,6 +346,13 @@ void enabled_transition_worklist_public_contract() {
   producer_options.initial_marking = {1, 0, 0};
   producer_options.final_marking = {0, 0, 0};
   producer_options.try_to_reach_final_marking_through_hidden = false;
+  assert(replay_token_traces(empty_trace, producer, producer_options).front()
+             .enabled_transitions == std::vector<std::size_t>{1});
+
+  // B waits for a second token of a place that only ever holds one. The search
+  // cannot tell, so it is rejected by the native diagnostic search guard
+  // instead of silently returning a partial enabled set.
+  producer.add_transition(1, {0, 0}, {2});
   bool producer_rejected = false;
   try {
     (void)replay_token_traces(empty_trace, producer, producer_options);

@@ -63,6 +63,19 @@ export function aboutTexts(texts: readonly string[]): ((text: string) => string)
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
+/** Round MZ: a function of a text worked out once for each of the texts, which come back on row after row. */
+function eachOnce<T>(of: (text: string) => T): (text: string) => T {
+  const known = new Map<string, T>();
+  return (text) => {
+    let found = known.get(text);
+    if (found === undefined) {
+      found = of(text);
+      if (known.size < 200_000) known.set(text, found);
+    }
+    return found;
+  };
+}
+
 const read = new WeakMap<File, StepTexts>();
 export function keepStepTexts(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
 /** The column of steps made from a file's texts, and the column of the texts. */
@@ -78,11 +91,11 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   if (index < 0) return null;
   // Every text decides what changes: a value may come back on the first rows only.
   const texts = new Set<string>();
-  await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[index] ?? "").trim()); });
+  await forEachPieceOf(file, (text) => { if (texts.size < 200_000) for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[index] ?? "").trim()); });
   texts.delete("");
   // "Order … received" of a mail about order 4711 is what was done with it.
-  const about = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean)), told = stepsOf(texts), mail = REPLY_OF.test(plain(names[index]));
-  const steps = about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told, kinds = new Set([...texts].map(steps));
+  const named = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean)), about = named && eachOnce(named), told = stepsOf(texts), mail = REPLY_OF.test(plain(names[index]));
+  const steps = eachOnce(about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told), kinds = new Set([...texts].map(steps));
   if (kinds.size > Math.max(MOST_STEPS * 2, 2) || kinds.size * 3 > texts.size) return null;
   let column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
@@ -94,8 +107,10 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
     const values = csvHeaderNames(record, delimiter);
     if (row > 0 && values.length === 1) return record;
     while (values.length <= index) values.push("");
-    values.splice(index + 1, 0, row === 0 ? column : values[index].trim() ? steps(values[index]) : "", ...(about ? [row === 0 ? aboutColumn : about(values[index])] : []));
-    return values.map((value) => cell(value, delimiter)).join(delimiter);
+    const added = [row === 0 ? column : values[index].trim() ? steps(values[index]) : "", ...(about ? [row === 0 ? aboutColumn : about(values[index])] : [])];
+    values.splice(index + 1, 0, ...added);
+    // A record without quotes has no value that needs them, but for the added ones.
+    return (record.includes('"') || added.some((value) => cell(value, delimiter) !== value) ? values.map((value) => cell(value, delimiter)) : values).join(delimiter);
   }).join("\n") + "\n");
   read.set(written, { index, name: names[index].trim(), column, ...(about ? { about: aboutColumn } : {}), texts: texts.size, steps: kinds.size, example: [changed, steps(changed)] });
   return written;

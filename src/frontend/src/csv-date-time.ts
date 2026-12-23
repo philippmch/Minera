@@ -434,11 +434,12 @@ export async function fileWithReadableTimes(file: File, delimiter: string, colum
  * The new file is named `name` (the file's own name by default).
  */
 export async function fileRewrittenInPieces(file: File, rewrite: (text: string) => string, name = file.name): Promise<File> {
-  const parts: string[] = [];
+  // Round MZ: each piece is handed over as it is written. All of 150 MB at the end stopped the page for a second.
+  const parts: Blob[] = [];
   let first = true;
   await forEachPieceOf(file, (body) => {
     const written = rewrite(body);
-    parts.push(first ? written : written.slice(written.indexOf("\n") + 1));
+    parts.push(new Blob([first ? written : written.slice(written.indexOf("\n") + 1)]));
     first = false;
   });
   return new File(parts, name, {type: file.type || "text/csv", lastModified: file.lastModified});

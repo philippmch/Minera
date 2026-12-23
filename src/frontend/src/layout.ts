@@ -1,4 +1,5 @@
 import { type MineraExport, START, END, numberFormat } from "./types";
+import { variantSteps } from "./variant-steps";
 
 export interface NodeLayout {
   id: number;
@@ -169,18 +170,26 @@ function segmentsPath(segments: readonly Segment[]): string {
 function activityOrder(data: MineraExport, hidden?: ReadonlySet<number>): Map<number, number> | undefined {
   const variants = data.variants ?? [];
   if (variants.length === 0) return undefined;
-  const sum = new Map<number, number>(), weight = new Map<number, number>();
-  for (const variant of variants) {
-    const steps = hidden?.size ? variant.activities.filter((id) => !hidden.has(id)) : variant.activities;
-    const last = steps.length - 1;
-    steps.forEach((id, index) => {
-      sum.set(id, (sum.get(id) ?? 0) + variant.count * (last > 0 ? index / last : 0.5));
-      weight.set(id, (weight.get(id) ?? 0) + variant.count);
-    });
+  const { steps, from, count, size } = variantSteps(variants), off = new Uint8Array(size);
+  for (const id of hidden ?? []) if (id < size) off[id] = 1;
+  const sum = new Float64Array(size), weight = new Float64Array(size), met = new Uint8Array(size);
+  for (let variant = 0; variant < count.length; variant += 1) {
+    const begin = from[variant], end = from[variant + 1], cases = count[variant];
+    let last = -1, index = 0;
+    for (let at = begin; at < end; at += 1) last += 1 - off[steps[at]];
+    for (let at = begin; at < end; at += 1) {
+      const id = steps[at];
+      if (off[id]) continue;
+      sum[id] += cases * (last > 0 ? index / last : 0.5);
+      weight[id] += cases;
+      met[id] = 1;
+      index += 1;
+    }
   }
-  if (weight.size === 0) return undefined;
-  const mean = (id: number) => sum.get(id)! / Math.max(1, weight.get(id)!);
-  const ordered = [...weight.keys()].filter((id) => data.activities[id] !== undefined)
+  const ids = [...met.keys()].filter((id) => met[id]);
+  if (ids.length === 0) return undefined;
+  const mean = (id: number) => sum[id] / Math.max(1, weight[id]);
+  const ordered = ids.filter((id) => data.activities[id] !== undefined)
     .sort((a, b) => mean(a) - mean(b) || data.activities[b].count - data.activities[a].count || a - b);
   return new Map(ordered.map((id, index) => [id, index]));
 }

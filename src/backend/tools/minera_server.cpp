@@ -6860,6 +6860,9 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     std::uint64_t mined_events = 0;
     for (const auto& trace : log.traces) mined_events += trace.events.size();
     const bool side_by_side = powl_beside;  // the same log and room
+    // Each of a net's two marking explorations may hold a GiB.
+    const bool explore_side_by_side = side_by_side && size_estimate.known &&
+        size_estimate.side_by_side_bytes_for(mined_events) + (std::uint64_t{3} << 30) <= room();
     // Round LK: a log too large to run all eight side by side but small
     // enough to run two at a time does so (BPIC 2017's applications, 771k
     // events on a 16 GB machine: 58 s one after another, 41 s two at a
@@ -7060,9 +7063,18 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         explored_beside = std::async(std::launch::async, [&, literal = minera::literal_activity_key_flag()] {
           const minera::LiteralActivityKeyScope scope(literal);
           Explored explored;
+          // Round MZ: with room for both they run side by side too (the
+          // heuristics net's were the last 3 s of opening 10,000 hospital
+          // stays, one after the other on an otherwise idle machine).
+          std::future<minera::FootprintResult> footprints_beside;
+          if (explore_side_by_side)
+            footprints_beside = std::async(std::launch::async, [&, literal] {
+              const minera::LiteralActivityKeyScope inner(literal);
+              return find_footprints();
+            });
           explored.reachability = find_reachability();
           try {
-            explored.footprints = find_footprints();
+            explored.footprints = footprints_beside.valid() ? footprints_beside.get() : find_footprints();
           } catch (...) {
             explored.footprints_error = std::current_exception();
           }

@@ -17502,6 +17502,79 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round MZ, the seventy-second usability round: logs whose cases do many steps in
+any order, and the slow spots of logs with 100,000 cases and more (big
+logs/speed/memory line, beside LM-C122 to LM-C125). MY's CI run 51360795542:
+green on Linux and Windows, macOS cancelled without a runner. Backend and frontend.
+
+Four kinds of made-up logs were opened and every view walked: a hospital's stays
+(10,000 cases, 463,259 events), a shop's clicks (150,000 visits, 979,124 events),
+support tickets with their subjects as text (300,000, 1,164,400 events), and lab
+tests done in any order (3,000 patients, 20 to 70 tests each). Four cores:
+
+| | before | now |
+|---|---|---|
+| open the lab tests, 24 in any order | 7.0 s | 1.7 s |
+| - 30, 40, 70 in any order | not within 110 s (twice as long with each test) | 2.3, 3.7, 8.2 s |
+| open the hospital's stays | 24-26 s | 13 s |
+| Report on the clicks: the page answers nothing for | 2.1 s | 0.4 s |
+| Clustering of the clicks | 9.2 s | 4.5-6 s |
+| - with another number of groups | 9.2 s | 1.8-2.3 s |
+| Find links, 523,856 events | 8.4 s, peak 2.1 GB | 3.5 s, 1.7 GB |
+| tickets: the page's work before the log is sent | 13.5 s | 5.8 s |
+
+- The heuristics net's bundles (`maximal_cliques`) are found by Bron-Kerbosch with
+  a pivot on bit rows; without one every subset of steps done side by side was
+  visited.
+- Precision asks at each prefix of the log which steps may still follow, by firing
+  silent steps until nothing new comes. The search now keeps the steps that may
+  still be chosen at most (what a place could ever hold) and those that will be
+  chosen for sure, and stops where the two meet (`bound_visible` in
+  `conformance.cpp`). Where a net's silent steps go on for ever the search gave up
+  before ("precision is not computable", "diagnostic search exceeded limit"); it
+  mostly has an answer now (ten of the pins of `minera_review_mq_tests` and one case
+  of `minera_token_replay_diagnostics_tests` were such refusals; nothing else in them
+  changed). An order given by identity hashes is kept.
+- The memo of silent paths is keyed by the marked places a path can start from,
+  not by the whole marking. A net's footprints are explored beside its
+  reachability where the memory allows both.
+- `PackedFeatureRows` (`clustering.hpp`): a feature that says yes or no takes a byte
+  a case. 150,000 cases of 433 features are 65 MB instead of 520, so they are kept
+  for the next number of groups, and k-means reads an eighth. Sums keep their order,
+  so labels, centroids and inertia are the old ones to the last bit.
+- `link_analysis.cpp` keeps an event's values where they were read and sorts row
+  numbers; the merge compares numbers; the answer is written in parts.
+- `variant-steps.ts`: the variants' steps in one array for the passes made over and
+  over (the report's map tries one activity fewer until it fits its page).
+- `read-apart.ts`: how a table was read into shape for the column picker is kept
+  until it opens. It was read so again on Open, twice over the whole file. The file
+  made on the way is put together piece by piece.
+
+Same answers, old server against new: 330 small logs (150 with blocks in any order,
+choices, loops and optional steps) opened whole and by reference and 15,700 other
+requests, 6,560 link requests over typed columns, 163,000 random nets (starting
+marking, weights, reset and inhibitor arcs, identity hashes; a quarter of them was
+refused before and is answered now), 1,500 k-means tables, and the big logs above.
+
+Tests: `minera_review_mz_tests`, `usability-mz.test.ts`; `minera_server_mine_progress_tests`
+cancels during the Declare constraints now, as the Inductive net's replay of its log
+takes 0.5 s instead of 2.7. Backend tests 889 of 889,
+vitest 12,794 before LM-C123 to LM-C125 came in and the files near the changes
+after, replay 2,673 unchanged.
+Harness: `round-mz.tgz` (`gens.py` makes the logs, `prof.sh` names the functions
+inside a page's long tasks, `fz/drv.cpp` the random nets, `lk.sh` the link requests).
+
+Next round (NA): the answer of a log with 150,000 variants is 37 MB and holds the
+page for 0.6 s while it is read (`parseNativeJson` runs in one go), Behavior on the
+hospital's stays 0.6 s (10.8 MB). Clustering spends 3 s making the feature table
+(`log_to_features`); k-means' sums run over every feature each round. Checking the
+hospital's models still takes most of its 13 s (`check_conformance` 9 s of CPU,
+the walk for precision 7). Find links sends every link to the page (185 MB for
+523,856 events). A table whose steps are told in sentences is still read twice
+before it opens (its texts, then written; 4 s a million rows). Resources "who works
+with whom" 1.7-2.2 s on 80,000 cases. MY's leads stand: Report 8 s on 1.16 million
+events (in slices), decision rules on 100 columns, `/api/traces`, reading XES ahead.
+
 Round MY, the seventy-first usability round: the tool pages and the decision
 rules on big logs (big logs/speed/memory line, beside LM-C120). MX's CI run
 51336793646: all six green. Backend and frontend.

@@ -9,6 +9,7 @@
 
 import { edgeKey } from "./layout";
 import { END, START, type MineraExport } from "./types";
+import { variantSteps } from "./variant-steps";
 
 interface PathEdge {source: number; target: number; count: number}
 
@@ -102,33 +103,42 @@ export function activitiesAtDetail(data: MineraExport, percent: number, by: "eve
   const total = data.activities.length;
   const keep = Math.max(Math.min(total, 2), Math.round(total * Math.min(100, Math.max(0, percent)) / 100));
   if (keep >= total) return {data, hidden: new Set(), shown: total, total};
-  const cases = data.activities.map(() => 0);
-  if (by === "cases") for (const variant of data.variants) for (const id of new Set(variant.activities)) cases[id] += variant.count;
-  const order = data.activities.map((_, id) => id).sort((a, b) => cases[b] - cases[a] || data.activities[b].count - data.activities[a].count || a - b);
-  const kept = new Set(order.slice(0, keep)), hidden = new Set(order.slice(keep));
-  const starts = new Map<number, number>(), ends = new Map<number, number>(), edges = new Map<string, {source: number; target: number; count: number}>();
-  const add = (map: Map<number, number>, id: number, count: number) => map.set(id, (map.get(id) ?? 0) + count);
-  for (const variant of data.variants) {
-    const steps = variant.activities.filter((id) => kept.has(id));
-    if (!steps.length) continue;
-    add(starts, steps[0], variant.count);
-    add(ends, steps[steps.length - 1], variant.count);
-    for (let index = 1; index < steps.length; index += 1) {
-      const key = edgeKey(steps[index - 1], steps[index]), edge = edges.get(key);
-      if (edge) edge.count += variant.count;
-      else edges.set(key, {source: steps[index - 1], target: steps[index], count: variant.count});
+  const { steps, from, count, size: highest, cases: withStep } = variantSteps(data.variants), size = Math.max(highest, total);
+  const cases = (id: number) => by === "cases" ? withStep[id] ?? 0 : 0;
+  const order = data.activities.map((_, id) => id).sort((a, b) => cases(b) - cases(a) || data.activities[b].count - data.activities[a].count || a - b);
+  const kept = new Uint8Array(size), hidden = new Set(order.slice(keep));
+  for (const id of order.slice(0, keep)) kept[id] = 1;
+  const starts = new Float64Array(size), ends = new Float64Array(size), edges: {source: number; target: number; count: number}[] = [];
+  // Which of the edges runs from one step to another, counted from one: a table for all but a log of very many steps.
+  const known = size <= 2048 ? new Int32Array(size * size) : new Map<number, number>();
+  const edgeAt = (key: number) => (known instanceof Map ? known.get(key) : known[key]) ?? 0;
+  for (let variant = 0; variant < count.length; variant += 1) {
+    let last = -1;
+    for (let at = from[variant]; at < from[variant + 1]; at += 1) {
+      const id = steps[at];
+      if (!kept[id]) continue;
+      if (last < 0) starts[id] += count[variant];
+      else {
+        const key = last * size + id, edge = edgeAt(key);
+        if (edge) edges[edge - 1].count += count[variant];
+        else {
+          edges.push({source: last, target: id, count: count[variant]});
+          if (known instanceof Map) known.set(key, edges.length); else known[key] = edges.length;
+        }
+      }
+      last = id;
     }
+    if (last >= 0) ends[last] += count[variant];
   }
   const before = new Map(data.edges.map((edge) => [edgeKey(edge.source, edge.target), edge.count]));
-  const projected = [...edges.values()];
   return {
     data: {
       ...data,
-      activities: data.activities.map((activity, id) => ({...activity, start_count: starts.get(id) ?? 0, end_count: ends.get(id) ?? 0})),
-      edges: projected,
+      activities: data.activities.map((activity, id) => ({...activity, start_count: starts[id], end_count: ends[id]})),
+      edges,
       ...(data.performance ? {performance: {...data.performance, edges: data.performance.edges.filter((edge) => {
-        const key = edgeKey(edge.source, edge.target);
-        return edges.has(key) && edges.get(key)!.count === before.get(key);
+        const shown = edgeAt(edge.source * size + edge.target);
+        return shown > 0 && edges[shown - 1].count === before.get(edgeKey(edge.source, edge.target));
       })}} : {}),
     },
     hidden, shown: keep, total,

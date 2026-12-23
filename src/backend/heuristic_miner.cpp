@@ -21,6 +21,7 @@
 #include "xes_legacy_cell.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -1867,40 +1868,58 @@ std::vector<HeuristicBundle> maximal_cliques(
     const std::vector<std::vector<bool>>& adjacent) {
   const std::size_t k = neighbours.size();
   if (k == 0) return {};
+  // Bron-Kerbosch with a pivot, on bit rows: only the candidates the pivot is
+  // not adjacent to are tried, so steps that all go together (thirty lab
+  // tests in any order) are one path through the search, not each of their
+  // subsets. The maximal cliques are the same, and they are sorted below.
+  const std::size_t words = (k + 63) / 64;
+  using Row = std::vector<std::uint64_t>;
+  std::vector<Row> rows(k, Row(words, 0));
+  for (std::size_t i = 0; i < k; ++i)
+    for (std::size_t j = 0; j < k; ++j)
+      if (i != j && adjacent[i][j]) rows[i][j / 64] |= std::uint64_t{1} << (j % 64);
+  const auto each = [&](const Row& row, const auto& visit) {
+    for (std::size_t word = 0; word < words; ++word)
+      for (auto bits = row[word]; bits != 0; bits &= bits - 1)
+        visit(word * 64 + static_cast<std::size_t>(std::countr_zero(bits)));
+  };
   std::vector<HeuristicBundle> bundles;
-  const auto intersect_neighbours =
-      [&](const std::vector<std::size_t>& values, std::size_t vertex) {
-        std::vector<std::size_t> result;
-        for (const auto value : values)
-          if (adjacent[vertex][value]) result.push_back(value);
-        return result;
-      };
-  std::function<void(std::vector<std::size_t>, std::vector<std::size_t>,
-                     std::vector<std::size_t>)>
-      bron_kerbosch;
-  bron_kerbosch = [&](std::vector<std::size_t> clique,
-                      std::vector<std::size_t> candidates,
-                      std::vector<std::size_t> excluded) {
-    if (candidates.empty() && excluded.empty()) {
+  Row clique(words, 0);
+  const auto search = [&](const auto& self, Row candidates, Row excluded) -> void {
+    std::size_t pivot = k, most = 0;
+    const auto consider = [&](std::size_t vertex) {
+      std::size_t shared = 0;
+      for (std::size_t word = 0; word < words; ++word)
+        shared += static_cast<std::size_t>(std::popcount(candidates[word] & rows[vertex][word]));
+      if (pivot == k || shared > most) pivot = vertex, most = shared;
+    };
+    each(candidates, consider);
+    each(excluded, consider);
+    if (pivot == k) {  // neither candidates nor excluded: the clique is maximal
       HeuristicBundle bundle;
-      for (const auto index : clique) bundle.push_back(neighbours[index]);
+      each(clique, [&](std::size_t index) { bundle.push_back(neighbours[index]); });
       bundles.push_back(std::move(bundle));
       return;
     }
-    const auto iteration = candidates;
-    for (const auto vertex : iteration) {
-      clique.push_back(vertex);
-      bron_kerbosch(clique, intersect_neighbours(candidates, vertex),
-                    intersect_neighbours(excluded, vertex));
-      clique.pop_back();
-      candidates.erase(
-          std::find(candidates.begin(), candidates.end(), vertex));
-      excluded.push_back(vertex);
-    }
+    Row tried(words);
+    for (std::size_t word = 0; word < words; ++word) tried[word] = candidates[word] & ~rows[pivot][word];
+    each(tried, [&](std::size_t vertex) {
+      const std::uint64_t bit = std::uint64_t{1} << (vertex % 64);
+      Row inner_candidates(words), inner_excluded(words);
+      for (std::size_t word = 0; word < words; ++word) {
+        inner_candidates[word] = candidates[word] & rows[vertex][word];
+        inner_excluded[word] = excluded[word] & rows[vertex][word];
+      }
+      clique[vertex / 64] |= bit;
+      self(self, std::move(inner_candidates), std::move(inner_excluded));
+      clique[vertex / 64] &= ~bit;
+      candidates[vertex / 64] &= ~bit;
+      excluded[vertex / 64] |= bit;
+    });
   };
-  std::vector<std::size_t> candidates(k);
-  for (std::size_t i = 0; i < k; ++i) candidates[i] = i;
-  bron_kerbosch({}, std::move(candidates), {});
+  Row all(words, 0);
+  for (std::size_t i = 0; i < k; ++i) all[i / 64] |= std::uint64_t{1} << (i % 64);
+  search(search, std::move(all), Row(words, 0));
   std::sort(bundles.begin(), bundles.end());
   return bundles;
 }

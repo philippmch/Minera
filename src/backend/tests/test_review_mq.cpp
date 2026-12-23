@@ -3,7 +3,8 @@
 // - The reduction of a Petri net, the net of a POWL model and its names,
 //   token replay and its precision, and the footprints give the answers they
 //   gave before their loops looked at occupied places only (pinned from the
-//   round before; MQ_PRINT_PINS prints them). Half of the nets have more
+//   round before; MQ_PRINT_PINS prints them; since round MZ ten of the nets
+//   whose replay was given up have an answer). Half of the nets have more
 //   than a thousand places, where the searches keep markings as their few
 //   tokens.
 // - A model of hundreds of steps is known to complete, and at what cost,

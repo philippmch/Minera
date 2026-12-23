@@ -1044,6 +1044,15 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_my_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_my_tests COMMAND minera_review_my_tests)
 
+  add_executable(minera_review_mz_tests
+    src/backend/tests/test_review_mz.cpp
+  )
+  target_include_directories(minera_review_mz_tests PRIVATE src/backend)
+  target_link_libraries(minera_review_mz_tests PRIVATE minera::core)
+  target_compile_features(minera_review_mz_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_mz_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_mz_tests COMMAND minera_review_mz_tests)
+
   add_executable(minera_review_mx_tests
     src/backend/tests/test_review_mx.cpp
   )

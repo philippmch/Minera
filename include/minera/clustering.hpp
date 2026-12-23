@@ -208,12 +208,36 @@ struct ReferenceProfileClusteringResult {
     const EventLog& log, const ProfileClusteringOptions& options,
     const ReferenceProfileClusteringOptions& kmeans = {});
 
+// Round MZ: rows of numbers, held small. Nearly every feature of a case says
+// whether it has something (0 or 1): a feature of one or two values takes a
+// byte a row, and only the "wide" ones, of more values, are kept as numbers.
+// 150,000 cases of 433 features were 520 MB, and are 65.
+struct PackedFeatureRows {
+  std::size_t rows = 0, features = 0;
+  // Which of its feature's two values each row has, row by row (0 for a wide
+  // feature). Shared by tables that differ in the values only.
+  std::shared_ptr<const std::vector<std::uint8_t>> codes;
+  std::vector<double> values;      // two for each feature
+  std::vector<std::size_t> wide;   // the wide features, ascending
+  std::vector<double> wide_values; // theirs, row by row
+
+  [[nodiscard]] const std::uint8_t* codes_of(std::size_t row) const { return codes->data() + row * features; }
+  [[nodiscard]] const double* wide_of(std::size_t row) const { return wide_values.data() + row * wide.size(); }
+  [[nodiscard]] std::vector<double> row(std::size_t at) const;
+  [[nodiscard]] std::size_t bytes() const {
+    return rows * features + (values.size() + wide_values.size()) * sizeof(double) + wide.size() * sizeof(std::size_t);
+  }
+};
+
+// `rows` must all have as many numbers.
+[[nodiscard]] PackedFeatureRows pack_feature_rows(const std::vector<std::vector<double>>& rows);
+
 // The feature table reference_profile_clustering_result clusters: a row of
 // numbers per case (rescaled where the options ask), the features' names, the
 // ones left out, and how many there were before any was.
 struct ProfileClusteringFeatures {
   std::vector<std::string> feature_names;
-  std::vector<std::vector<double>> rows;
+  PackedFeatureRows rows;
   std::vector<std::string> identifiers;
   std::vector<std::string> gapped;
   std::size_t extracted = 0;
@@ -237,6 +261,6 @@ struct ProfileFeatureCache {
 
 // The k-means labels behind reference_profile_clustering for explicit rows.
 [[nodiscard]] ReferenceKMeansResult reference_kmeans_labels(
-    std::vector<std::vector<double>> rows, const ReferenceProfileClusteringOptions& options = {});
+    const std::vector<std::vector<double>>& rows, const ReferenceProfileClusteringOptions& options = {});
 
 }  // namespace minera

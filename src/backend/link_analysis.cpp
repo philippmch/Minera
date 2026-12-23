@@ -8,15 +8,16 @@
 #include "python_scalar.hpp"
 #include "numpy_object_sort.hpp"
 #include "pandas_merge_order.hpp"
+#include "parallel_parts.hpp"
 
 #include <optional>
 
 #include <algorithm>
 #include <map>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -140,6 +141,9 @@ class RowSet {
   std::size_t used_ = 0;
 };
 
+// An event in the order the links are looked for. What is read of it stays
+// where it was read, at `input_index` (round MZ: with its values in the row
+// itself, a big log's rows were moved about for longer than they were read).
 struct Row {
   const Trace* trace = nullptr;
   const Event* event = nullptr;
@@ -147,18 +151,9 @@ struct Row {
   std::size_t event_index = 0;
   std::size_t input_index = 0;
   std::size_t index = 0;
-  std::string out_value;
-  std::string in_value;
-  std::string sorting_value;
-  // Round CR: the merge keys (the values themselves outside a frame) and an
-  // upload's typed sorting cell.
-  std::string out_key;
-  std::string in_key;
-  std::optional<python::Scalar> sorting_cell;
-  // Round DR: an upload's typed link cells, for the merge's row order.
-  std::optional<python::Scalar> out_cell;
-  std::optional<python::Scalar> in_cell;
 };
+
+using Cells = std::vector<std::optional<python::Scalar>>;
 
 std::string value_for(const Trace& trace, const Event& event,
                       std::size_t event_index, std::string_view column) {
@@ -222,49 +217,58 @@ LinkAnalysisEvent event_ref(const Row& row, std::string value) {
           row.event->activity, row.event->timestamp, std::move(value)};
 }
 
-void write_json_string(std::ostream& out, std::string_view value) {
-  out << '"';
-  for (const char c : value) {
+void write_json_string(std::string& out, std::string_view value) {
+  out += '"';
+  std::size_t plain = 0;
+  for (std::size_t at = 0; at < value.size(); ++at) {
+    const char c = value[at];
+    if (c != '"' && c != '\\' && static_cast<unsigned char>(c) >= 0x20) continue;
+    out.append(value, plain, at - plain);
+    plain = at + 1;
     switch (c) {
-      case '"': out << "\\\""; break;
-      case '\\': out << "\\\\"; break;
-      case '\b': out << "\\b"; break;
-      case '\f': out << "\\f"; break;
-      case '\n': out << "\\n"; break;
-      case '\r': out << "\\r"; break;
-      case '\t': out << "\\t"; break;
-      default:
-        if (static_cast<unsigned char>(c) < 0x20) {
-          constexpr char hex[] = "0123456789abcdef";
-          out << "\\u00" << hex[(static_cast<unsigned char>(c) >> 4) & 0xF]
-              << hex[static_cast<unsigned char>(c) & 0xF];
-        } else {
-          out << c;
-        }
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default: {
+        constexpr char hex[] = "0123456789abcdef";
+        out += "\\u00";
+        out += hex[(static_cast<unsigned char>(c) >> 4) & 0xF];
+        out += hex[static_cast<unsigned char>(c) & 0xF];
+      }
     }
   }
-  out << '"';
+  out.append(value, plain);
+  out += '"';
 }
 
-void write_event(std::ostream& out, const LinkAnalysisEvent& event,
+void write_event(std::string& out, const LinkAnalysisEvent& event,
                  std::string_view index_column) {
-  out << "{\"index\":" << event.index;
+  const auto index = std::to_string(event.index);
+  out += "{\"index\":";
+  out += index;
   if (index_column != "index") {
-    out << ',';
+    out += ',';
     write_json_string(out, index_column);
-    out << ':' << event.index;
+    out += ':';
+    out += index;
   }
-  out << ",\"trace_index\":"
-      << event.trace_index << ",\"event_index\":" << event.event_index
-      << ",\"case_id\":";
+  out += ",\"trace_index\":";
+  out += std::to_string(event.trace_index);
+  out += ",\"event_index\":";
+  out += std::to_string(event.event_index);
+  out += ",\"case_id\":";
   write_json_string(out, event.case_id);
-  out << ",\"activity\":";
+  out += ",\"activity\":";
   write_json_string(out, event.activity);
-  out << ",\"timestamp\":";
+  out += ",\"timestamp\":";
   write_json_string(out, event.timestamp);
-  out << ",\"value\":";
+  out += ",\"value\":";
   write_json_string(out, event.value);
-  out << '}';
+  out += '}';
 }
 
 
@@ -357,11 +361,6 @@ void check_merge_keys(const FrameColumn& left, const FrameColumn& right, const s
   if ((lt == T::kDate) != (rt == T::kDate)) fail();
 }
 
-std::string merge_key(const std::optional<python::Scalar>& cell) {
-  if (!cell || python::is_missing(*cell)) return "NA";
-  return python::identity(*cell);
-}
-
 std::string cell_text(const std::optional<python::Scalar>& cell, const FrameColumn& column) {
   if (!cell || python::is_missing(*cell)) return column.type == DataFrameColumnType::kDate ? "NaT" : "nan";
   return python::str(*cell);
@@ -396,34 +395,29 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
     throw std::invalid_argument("link_analysis_max_links must be positive");
 
   std::vector<Row> rows;
-  bool merge_numeric = false, out_dates = false, in_dates = false;
+  rows.reserve(log.event_count());
   for (std::size_t trace_index = 0; trace_index < log.traces.size();
        ++trace_index) {
     const auto& trace = log.traces[trace_index];
     for (std::size_t event_index = 0; event_index < trace.events.size();
-         ++event_index) {
-      const auto& event = trace.events[event_index];
-      Row row;
-      row.trace = &trace;
-      row.event = &event;
-      row.trace_index = trace_index;
-      row.event_index = event_index;
-      row.input_index = rows.size();
-      row.out_value = value_for(trace, event, event_index, options.out_column);
-      row.in_value = value_for(trace, event, event_index, options.in_column);
-      row.sorting_value =
-          value_for(trace, event, event_index, options.sorting_column);
-      row.out_key = row.out_value;
-      row.in_key = row.in_value;
-      rows.push_back(std::move(row));
-    }
+         ++event_index)
+      rows.push_back({&trace, &trace.events[event_index], trace_index, event_index, rows.size(), 0});
   }
+  const std::size_t count = rows.size();
+  constexpr std::size_t kRowsPerThread = 16384;
+  // What the link columns hold for each row, by its input_index: an upload's
+  // typed cells (one list where both are the same column), any other log's
+  // texts.
+  std::optional<FrameColumn> out, in;
+  Cells out_cells, own_in_cells;
+  std::vector<std::string> out_values, in_values;
+  bool merge_numeric = false, out_dates = false, in_dates = false, one_column = false;
   if (frame) {
     // The frame's rows in its row order (an XES upload's file order).
     std::vector<std::size_t> offsets(frame->traces.size() + 1, 0);
     for (std::size_t t = 0; t < frame->traces.size(); ++t) offsets[t + 1] = offsets[t] + frame->traces[t].events.size();
     std::vector<Row> ordered;
-    ordered.reserve(rows.size());
+    ordered.reserve(count);
     for (const auto& frame_row : frame_rows(*frame)) {
       const auto t = static_cast<std::size_t>(&frame_row.trace - frame->traces.data());
       const auto e = static_cast<std::size_t>(&frame_row.event - frame_row.trace.events.data());
@@ -432,74 +426,76 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
     }
     rows = std::move(ordered);
     const auto keys = frame_keys(*frame, FrameKeyScope::kDataFrame);
-    const auto out = frame_column(*frame, keys, options.out_column);
-    const auto in = frame_column(*frame, keys, options.in_column);
+    out = frame_column(*frame, keys, options.out_column);
+    in = frame_column(*frame, keys, options.in_column);
     const auto sorting = frame_column(*frame, keys, options.sorting_column);
-    std::vector<std::optional<python::Scalar>> out_cells, in_cells;
-    for (auto& row : rows) {
-      const auto& trace = frame->traces[row.trace_index];
-      const auto& event = trace.events[row.event_index];
-      out_cells.push_back(frame_scalar(*frame, trace, event, out.name, FrameKeyScope::kDataFrame));
-      in_cells.push_back(frame_scalar(*frame, trace, event, in.name, FrameKeyScope::kDataFrame));
-      row.sorting_cell = frame_scalar(*frame, trace, event, sorting.name, FrameKeyScope::kDataFrame);
-      if (row.sorting_cell && python::is_missing(*row.sorting_cell)) row.sorting_cell.reset();
-    }
+    one_column = out->name == in->name;
+    Cells sorting_cells(rows.size());
+    out_cells.resize(rows.size());
+    if (!one_column) own_in_cells.resize(rows.size());
+    detail::in_parallel_parts(rows.size(), kRowsPerThread, [&](std::size_t first, std::size_t last) {
+      for (std::size_t i = first; i < last; ++i) {
+        const auto& trace = frame->traces[rows[i].trace_index];
+        const auto& event = trace.events[rows[i].event_index];
+        out_cells[i] = frame_scalar(*frame, trace, event, out->name, FrameKeyScope::kDataFrame);
+        if (!one_column) own_in_cells[i] = frame_scalar(*frame, trace, event, in->name, FrameKeyScope::kDataFrame);
+        sorting_cells[i] = frame_scalar(*frame, trace, event, sorting.name, FrameKeyScope::kDataFrame);
+        if (sorting_cells[i] && python::is_missing(*sorting_cells[i])) sorting_cells[i].reset();
+      }
+    });
     // pandas sorts first, then merges. sort_values (nargsort) argsorts the
     // present cells with numpy's default quicksort, so equal cells come out
     // in its partition order (from 17 cells on), then the missing ones
     // follow in row order.
     std::vector<std::size_t> present, missing;
-    for (std::size_t i = 0; i < rows.size(); ++i) (rows[i].sorting_cell ? present : missing).push_back(i);
+    for (std::size_t i = 0; i < rows.size(); ++i) (sorting_cells[i] ? present : missing).push_back(i);
     std::vector<std::size_t> order;
     try {
       order = detail::numpy_object_quick_argsort(present.size(), [&](std::size_t a, std::size_t b) {
-        return python::compare(*rows[present[a]].sorting_cell, *rows[present[b]].sorting_cell);
+        return python::compare(*sorting_cells[present[a]], *sorting_cells[present[b]]);
       });
     } catch (const python::TypeError& error) {
       throw std::invalid_argument(std::string("TypeError: ") + error.what());
     }
     std::vector<Row> sorted;
     sorted.reserve(rows.size());
-    for (const auto i : order) sorted.push_back(std::move(rows[present[i]]));
-    for (const auto i : missing) sorted.push_back(std::move(rows[i]));
+    for (const auto i : order) sorted.push_back(rows[present[i]]);
+    for (const auto i : missing) sorted.push_back(rows[i]);
     rows = std::move(sorted);
-    check_merge_keys(out, in, out_cells, in_cells);
+    check_merge_keys(*out, *in, out_cells, one_column ? out_cells : own_in_cells);
     using T = DataFrameColumnType;
-    const auto lt = out.type.value_or(T::kString), rt = in.type.value_or(T::kString);
+    const auto lt = out->type.value_or(T::kString), rt = in->type.value_or(T::kString);
     const auto numeric_type = [](T t) { return t == T::kInt64 || t == T::kFloat64 || t == T::kBool || t == T::kDate; };
     // int, float, bool and datetime keys merge as numbers, a bool beside an
     // int or float as objects (dr/la mo1, la3).
     merge_numeric = numeric_type(lt) && numeric_type(rt) && ((lt == T::kBool) == (rt == T::kBool));
     out_dates = lt == T::kDate;
     in_dates = rt == T::kDate;
-    for (auto& row : rows) {
-      const auto& cell_out = out_cells[row.input_index];
-      const auto& cell_in = in_cells[row.input_index];
-      row.out_key = merge_key(cell_out);
-      row.in_key = merge_key(cell_in);
-      row.out_cell = cell_out;
-      row.in_cell = cell_in;
-      row.out_value = cell_text(cell_out, out);
-      row.in_value = cell_text(cell_in, in);
+  } else {
+    std::vector<std::string> sorting_values;
+    for (const auto& row : rows) {
+      out_values.push_back(value_for(*row.trace, *row.event, row.event_index, options.out_column));
+      in_values.push_back(value_for(*row.trace, *row.event, row.event_index, options.in_column));
+      sorting_values.push_back(value_for(*row.trace, *row.event, row.event_index, options.sorting_column));
     }
+    const auto timestamp_sort = options.sorting_column == "timestamp" ||
+                                options.sorting_column == "time:timestamp";
+    std::stable_sort(rows.begin(), rows.end(), [&](const Row& left_row, const Row& right_row) {
+      const auto& left = sorting_values[left_row.input_index];
+      const auto& right = sorting_values[right_row.input_index];
+      if (timestamp_sort) {
+        const auto left_time = parse_timestamp(left);
+        const auto right_time = parse_timestamp(right);
+        if (left_time && right_time && *left_time != *right_time)
+          return *left_time < *right_time;
+        if (left_time.has_value() != right_time.has_value())
+          return left_time.has_value();
+      }
+      if (left != right) return left < right;
+      return left_row.input_index < right_row.input_index;
+    });
   }
-
-  const auto timestamp_sort = options.sorting_column == "timestamp" ||
-                              options.sorting_column == "time:timestamp";
-  if (!frame) std::stable_sort(rows.begin(), rows.end(), [&](const Row& left,
-                                                const Row& right) {
-    if (timestamp_sort) {
-      const auto left_time = parse_timestamp(left.sorting_value);
-      const auto right_time = parse_timestamp(right.sorting_value);
-      if (left_time && right_time && *left_time != *right_time)
-        return *left_time < *right_time;
-      if (left_time.has_value() != right_time.has_value())
-        return left_time.has_value();
-    }
-    if (left.sorting_value != right.sorting_value)
-      return left.sorting_value < right.sorting_value;
-    return left.input_index < right.input_index;
-  });
+  const auto& in_cells = one_column ? out_cells : own_in_cells;
   for (std::size_t index = 0; index < rows.size(); ++index)
     rows[index].index = index;
 
@@ -510,30 +506,43 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
   // that order. Its links come from a second merge of the frame with the
   // (source, target) rows in the sources' first-appearance order (ascending
   // with keep first occurrence), a CPython set's order within a source.
-  std::vector<detail::PandasMergeKey> out_keys, in_keys;
-  const auto key_of = [&](const Row& row, bool out) -> detail::PandasMergeKey {
-    if (!frame) return out ? row.out_key : row.in_key;
-    const auto& cell = out ? row.out_cell : row.in_cell;
-    if (!cell || python::is_missing(*cell)) {
-      // A datetime key's NaT is an ordinary label (dr/la mo4).
-      if (out ? out_dates : in_dates) return std::string("NaT");
-      return std::nullopt;
+  // A key is the number its text was given when it was first seen.
+  using Key = std::optional<std::size_t>;
+  std::unordered_map<std::string, std::size_t> numbers;
+  const auto keys_of = [&](bool out_side) {
+    const auto& values = out_side ? out_values : in_values;
+    const auto& cells = out_side ? out_cells : in_cells;
+    std::vector<std::optional<std::string>> texts(frame ? rows.size() : 0);
+    detail::in_parallel_parts(texts.size(), kRowsPerThread, [&](std::size_t first, std::size_t last) {
+      for (std::size_t i = first; i < last; ++i) {
+        const auto& cell = cells[i];
+        if (cell && !python::is_missing(*cell)) texts[i] = python::identity(*cell);
+        // A datetime key's NaT is an ordinary label (dr/la mo4).
+        else if (out_side ? out_dates : in_dates) texts[i] = "NaT";
+      }
+    });
+    std::vector<Key> keys;
+    keys.reserve(rows.size());
+    const auto number = [&](std::string text) { return numbers.try_emplace(std::move(text), numbers.size()).first->second; };
+    for (const auto& row : rows) {
+      if (!frame) keys.emplace_back(number(values[row.input_index]));
+      else if (auto& text = texts[row.input_index]) keys.emplace_back(number(std::move(*text)));
+      else keys.emplace_back();
     }
-    return out ? row.out_key : row.in_key;
+    return keys;
   };
-  for (const auto& row : rows) {
-    out_keys.push_back(key_of(row, true));
-    in_keys.push_back(key_of(row, false));
-  }
-  const auto monotonic = [&](bool out) {
+  const auto out_keys = keys_of(true);
+  const auto own_in_keys = one_column ? std::vector<Key>{} : keys_of(false);
+  const auto& in_keys = one_column ? out_keys : own_in_keys;
+  const auto monotonic = [&](bool out_side) {
     if (!frame) {
       std::vector<const std::string*> values;
-      for (const auto& row : rows) values.push_back(out ? &row.out_key : &row.in_key);
+      for (const auto& row : rows) values.push_back(&(out_side ? out_values : in_values)[row.input_index]);
       return detail::pandas_keys_monotonic(values, [](const std::string*) { return false; },
                                            [](const std::string* a, const std::string* b) { return a->compare(*b); });
     }
     std::vector<const std::optional<python::Scalar>*> values;
-    for (const auto& row : rows) values.push_back(out ? &row.out_cell : &row.in_cell);
+    for (const auto& row : rows) values.push_back(&(out_side ? out_cells : in_cells)[row.input_index]);
     return detail::pandas_keys_monotonic(
         values, [](const std::optional<python::Scalar>* cell) { return !*cell || python::is_missing(**cell); },
         [](const std::optional<python::Scalar>* a, const std::optional<python::Scalar>* b) { return python::compare(**a, **b); });
@@ -616,11 +625,11 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
       for (const auto i : python::number_set_order(values)) relation.emplace_back(source, targets[i]);
     }
   }
-  std::vector<detail::PandasMergeKey> row_keys, relation_keys;
-  for (std::size_t index = 0; index < rows.size(); ++index) row_keys.push_back(std::to_string(index));
+  std::vector<Key> row_keys, relation_keys;
+  for (std::size_t index = 0; index < rows.size(); ++index) row_keys.emplace_back(index);
   bool relation_monotonic = true;
   for (std::size_t r = 0; r < relation.size(); ++r) {
-    relation_keys.push_back(std::to_string(relation[r].first));
+    relation_keys.emplace_back(relation[r].first);
     if (r && relation[r].first < relation[r - 1].first) relation_monotonic = false;
   }
   const auto linked = detail::pandas_inner_merge_order(row_keys, relation_keys, true, true, relation_monotonic);
@@ -628,15 +637,21 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
   LinkAnalysisResult result;
   result.options = options;
   result.event_count = rows.size();
-  for (const auto& [row, r] : linked) {
-    (void)row;
-    const auto& source = rows[relation[r].first];
-    const auto& target = rows[relation[r].second];
-    if (result.links.size() >= options.max_links)
-      throw std::invalid_argument("link analysis exceeded max_links");
-    result.links.push_back({event_ref(source, source.out_value),
-                            event_ref(target, target.in_value)});
-  }
+  if (linked.size() > options.max_links)
+    throw std::invalid_argument("link analysis exceeded max_links");
+  const auto value_of = [&](const Row& row, bool out_side) {
+    if (!frame) return (out_side ? out_values : in_values)[row.input_index];
+    return cell_text((out_side ? out_cells : in_cells)[row.input_index], out_side ? *out : *in);
+  };
+  result.links.resize(linked.size());
+  detail::in_parallel_parts(linked.size(), kRowsPerThread, [&](std::size_t first, std::size_t last) {
+    for (std::size_t at = first; at < last; ++at) {
+      const auto& [source_row, target_row] = relation[linked[at].second];
+      const auto& source = rows[source_row];
+      const auto& target = rows[target_row];
+      result.links[at] = {event_ref(source, value_of(source, true)), event_ref(target, value_of(target, false))};
+    }
+  });
   return result;
 }
 
@@ -653,32 +668,48 @@ std::string link_analysis_json(const LinkAnalysisResult& result) {
     if (!valid_event(link.source) || !valid_event(link.target))
       throw std::invalid_argument("link analysis result contains an invalid endpoint");
   }
-  std::ostringstream out;
-  out << "{\"family\":\"LINK_ANALYSIS\",\"variant\":\"CLASSIC\""
-      << ",\"out_column\":";
+  std::string out = "{\"family\":\"LINK_ANALYSIS\",\"variant\":\"CLASSIC\",\"out_column\":";
   write_json_string(out, result.options.out_column);
-  out << ",\"in_column\":";
+  out += ",\"in_column\":";
   write_json_string(out, result.options.in_column);
-  out << ",\"sorting_column\":";
+  out += ",\"sorting_column\":";
   write_json_string(out, result.options.sorting_column);
-  out << ",\"index_column\":";
+  out += ",\"index_column\":";
   write_json_string(out, result.options.index_column);
-  out << ",\"look_forward\":"
-      << (result.options.look_forward ? "true" : "false")
-      << ",\"keep_first_occurrence\":"
-      << (result.options.keep_first_occurrence ? "true" : "false")
-      << ",\"propagate\":" << (result.options.propagate ? "true" : "false")
-      << ",\"event_count\":" << result.event_count << ",\"links\":[";
-  for (std::size_t i = 0; i < result.links.size(); ++i) {
-    if (i != 0) out << ',';
-    out << "{\"source\":";
-    write_event(out, result.links[i].source, result.options.index_column);
-    out << ",\"target\":";
-    write_event(out, result.links[i].target, result.options.index_column);
-    out << '}';
+  const auto flag = [&](const char* name, bool value) {
+    out += name;
+    out += value ? "true" : "false";
+  };
+  flag(",\"look_forward\":", result.options.look_forward);
+  flag(",\"keep_first_occurrence\":", result.options.keep_first_occurrence);
+  flag(",\"propagate\":", result.options.propagate);
+  out += ",\"event_count\":" + std::to_string(result.event_count) + ",\"links\":[";
+  // The links are written in parts (round MZ), each with a comma before every
+  // link but the first of all.
+  constexpr std::size_t kPart = 32768;
+  std::vector<std::string> parts((result.links.size() + kPart - 1) / kPart);
+  detail::in_parallel_parts(parts.size(), 1, [&](std::size_t first, std::size_t last) {
+    for (std::size_t part = first; part < last; ++part) {
+      auto& text = parts[part];
+      for (std::size_t i = part * kPart; i < std::min(result.links.size(), (part + 1) * kPart); ++i) {
+        if (i != 0) text += ',';
+        text += "{\"source\":";
+        write_event(text, result.links[i].source, result.options.index_column);
+        text += ",\"target\":";
+        write_event(text, result.links[i].target, result.options.index_column);
+        text += '}';
+      }
+    }
+  });
+  std::size_t size = out.size() + 2;
+  for (const auto& part : parts) size += part.size();
+  out.reserve(size);
+  for (auto& part : parts) {
+    out += part;
+    std::string().swap(part);
   }
-  out << "]}";
-  return out.str();
+  out += "]}";
+  return out;
 }
 
 }  // namespace minera

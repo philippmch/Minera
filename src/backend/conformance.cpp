@@ -1272,6 +1272,7 @@ class Replayer {
     std::vector<std::size_t> order;
     std::vector<std::size_t> pair_ids;  // by transition
     std::size_t pair_count = 0;
+    bool selection_ordered = false;     // the order of the selected ones matters
     // The flat search's per-net tables for markings of `flat_places` slots
     // (see flat_forward_enabled), indexed by `order` position.
     std::size_t flat_places = std::numeric_limits<std::size_t>::max();
@@ -1284,9 +1285,23 @@ class Replayer {
     std::vector<std::uint64_t> empty_enabled;              // a bit per position
     std::size_t empty_enabled_count = 0;
     std::vector<std::vector<std::uint32_t>> flat_readers;  // by place: positions whose enabling reads it
+    // By place: whether each of those needs one token of it (no inhibitor, no
+    // other count), and then those positions as bits.
+    std::vector<char> flat_single;
+    std::vector<std::uint64_t> flat_single_readers;
     std::vector<std::vector<std::uint32_t>> flat_touched;  // by position: places its firing may change
     std::vector<std::uint32_t> flat_pair;                  // by position: pair id
     std::vector<char> flat_silent;                         // by position
+    // What a search finds at most and at least (bound_visible): by position,
+    // how many places must hold a token before it can fire at all, the places
+    // a silent firing may fill, and the transitions that firing enables
+    // whatever else the marking holds.
+    std::vector<std::uint32_t> flat_waiting;
+    std::vector<std::vector<std::uint32_t>> flat_waiting_on;  // by place: positions that wait for it
+    std::vector<std::vector<std::uint32_t>> flat_fills;       // by position; empty for a visible one
+    std::vector<std::uint32_t> flat_waitless;                 // positions that wait for no place
+    std::vector<std::vector<std::uint32_t>> flat_enables;     // by position; empty for a visible one
+    bool flat_plain = false;  // no negative weight, and no two transitions of one name and label
   };
 
   [[nodiscard]] ForwardEnabledPlan forward_enabled_plan(const TokenReplayOptions& options) const {
@@ -1296,6 +1311,7 @@ class Replayer {
     ForwardEnabledPlan plan;
     auto& hashes = plan.hashes;
     hashes.resize(net_.transitions().size());
+    plan.selection_ordered = options.transition_identity_hashes.has_value();
     if (options.transition_identity_hashes) hashes = *options.transition_identity_hashes;
     else for (std::size_t t = 0; t < hashes.size(); ++t) hashes[t] = static_cast<std::int64_t>(t);
     auto& order = plan.order;
@@ -1657,11 +1673,12 @@ class Replayer {
         ranked_path_cache_steps_ = 0;
         ranked_path_cache_rank_ = *place_name_rank;
       }
-      if (const auto found = ranked_path_cache_.find(PlaceKeysView{&source_keys, &target_keys});
+      auto sources = place_path_index_->path_sources(source_keys, target_keys);
+      if (const auto found = ranked_path_cache_.find(PlaceKeysView{&sources, &target_keys});
           found != ranked_path_cache_.end())
         return found->second;
       auto paths = std::make_shared<const std::vector<detail::HiddenPlacePath>>(
-          place_path_index_->ranked_paths(source_keys, target_keys, *place_name_rank));
+          place_path_index_->ranked_paths(sources, target_keys, *place_name_rank));
       std::size_t steps = 1;
       for (const auto& path : *paths) steps += path.transitions.size() + 2;
       if (ranked_path_cache_steps_ + steps > kRankedPathCacheSteps) {
@@ -1669,7 +1686,7 @@ class Replayer {
         ranked_path_cache_steps_ = 0;
       }
       ranked_path_cache_steps_ += steps;
-      ranked_path_cache_.emplace(PlaceKeysPair{source_keys, target_keys}, paths);
+      ranked_path_cache_.emplace(PlaceKeysPair{std::move(sources), target_keys}, paths);
       return paths;
     }
     std::vector<detail::HiddenPlacePath> result;
@@ -2315,6 +2332,10 @@ class Replayer {
       plan.flat_touched.assign(transition_count, {});
       plan.flat_pair.resize(transition_count);
       plan.flat_silent.resize(transition_count);
+      plan.flat_waiting.assign(transition_count, 0);
+      plan.flat_waiting_on.assign(places, {});
+      plan.flat_fills.assign(transition_count, {});
+      plan.flat_waitless.clear();
       plan.empty_hash = 0;
       for (std::size_t place = 0; place < places; ++place) plan.empty_hash += flat_mix(place, 0);
       plan.empty_enabled.assign((transition_count + 63) / 64, 0);
@@ -2324,6 +2345,24 @@ class Replayer {
         const auto& transition = *plan.flat[position];
         plan.flat_pair[position] = static_cast<std::uint32_t>(plan.pair_ids[order[position]]);
         plan.flat_silent[position] = net_.transitions()[order[position]].silent() ? 1 : 0;
+        if (!transition.never) {
+          std::vector<std::uint32_t> waits, fills;
+          for (const auto& [place, required] : transition.checks)
+            if (required > 0) waits.push_back(place);
+          std::sort(waits.begin(), waits.end());
+          waits.erase(std::unique(waits.begin(), waits.end()), waits.end());
+          plan.flat_waiting[position] = static_cast<std::uint32_t>(waits.size());
+          for (const auto place : waits)
+            plan.flat_waiting_on[place].push_back(static_cast<std::uint32_t>(position));
+          if (waits.empty()) plan.flat_waitless.push_back(static_cast<std::uint32_t>(position));
+          if (plan.flat_silent[position]) {
+            for (const auto& [place, weight] : transition.outputs)
+              if (weight > 0) fills.push_back(place);
+            for (const auto& [place, weight] : transition.inputs)
+              if (weight < 0) fills.push_back(place);
+          }
+          plan.flat_fills[position] = std::move(fills);
+        }
         if (flat_enabled(transition, empty.data())) {
           plan.empty_enabled[position / 64] |= std::uint64_t{1} << (position % 64);
           ++plan.empty_enabled_count;
@@ -2343,6 +2382,49 @@ class Replayer {
         read.erase(std::unique(read.begin(), read.end()), read.end());
         for (const auto place : read)
           plan.flat_readers[place].push_back(static_cast<std::uint32_t>(position));
+      }
+      plan.flat_plain = plan.pair_count == transition_count &&
+          std::all_of(plan.flat.begin(), plan.flat.end(), [](const FlatTransition* transition) {
+            const auto unsigned_weight = [](const auto& arc) { return arc.second >= 0; };
+            return std::all_of(transition->inputs.begin(), transition->inputs.end(), unsigned_weight) &&
+                   std::all_of(transition->outputs.begin(), transition->outputs.end(), unsigned_weight);
+          });
+      const std::size_t words = plan.empty_enabled.size();
+      plan.flat_single.assign(places, 1);
+      plan.flat_single_readers.assign(places * words, 0);
+      for (std::size_t place = 0; place < places; ++place)
+        for (const auto position : plan.flat_readers[place]) {
+          const auto& reader = *plan.flat[position];
+          if (!reader.inhibitors.empty() ||
+              std::any_of(reader.checks.begin(), reader.checks.end(), [&](const auto& check) {
+                return check.first == place && check.second != 1;
+              }))
+            plan.flat_single[place] = 0;
+          plan.flat_single_readers[place * words + position / 64] |= std::uint64_t{1} << (position % 64);
+        }
+      plan.flat_enables.assign(transition_count, {});
+      if (plan.flat_plain) {
+        std::vector<std::int64_t> produced(places, 0);
+        for (std::size_t position = 0; position < transition_count; ++position) {
+          if (!plan.flat_silent[position]) continue;
+          const auto& outputs = plan.flat[position]->outputs;
+          for (const auto& [place, weight] : outputs) produced[place] += weight;
+          auto& enables = plan.flat_enables[position];
+          for (const auto& [filled, unused] : outputs) {
+            (void)unused;
+            for (const auto other : plan.flat_waiting_on[filled]) {
+              const auto& reader = *plan.flat[other];
+              if (reader.inhibitors.empty() &&
+                  std::all_of(reader.checks.begin(), reader.checks.end(), [&](const auto& check) {
+                    return produced[check.first] >= check.second;
+                  }))
+                enables.push_back(other);
+            }
+          }
+          std::sort(enables.begin(), enables.end());
+          enables.erase(std::unique(enables.begin(), enables.end()), enables.end());
+          for (const auto& output : outputs) produced[output.first] = 0;
+        }
       }
     }
     if (!plan.flat_usable) return false;
@@ -2378,6 +2460,67 @@ class Replayer {
     }
     return flat_forward_search<std::int32_t>(marking, plan, budget, worklist_cap, selected) ==
            FlatSearch::kDone;
+  }
+
+  // The visible transitions a search from the marking in pool row 0 selects,
+  // bounded from both sides (a bit per position). At most those that fire
+  // once every place that ever gets a token keeps it. At least those enabled
+  // in a marking the search is sure to reach: every transition enabled in a
+  // reached marking is processed, a silent one from the last marking that
+  // enabled it, and the marking its firing leaves enables whatever needs only
+  // the tokens it produced. False when the lower bound does not hold for this
+  // net or marking (it is left empty then).
+  template <class Cell>
+  bool bound_visible(const ForwardEnabledPlan& plan, const Cell* row, const std::uint64_t* enabled,
+                     std::size_t words) const {
+    auto& s = flat_enabled_scratch_;
+    auto& waiting = s.waiting;
+    auto& filled = s.filled;
+    auto& ahead = s.ahead;
+    waiting = plan.flat_waiting;
+    filled.assign(plan.flat_places, 0);
+    ahead.clear();
+    s.most.assign(words, 0);
+    s.least.assign(words, 0);
+    bool plain = plan.flat_plain;
+    const auto fill = [&](std::uint32_t place) {
+      if (filled[place]) return;
+      filled[place] = 1;
+      ahead.push_back(place);
+    };
+    const auto fires = [&](std::uint32_t position) {
+      if (!plan.flat_silent[position]) s.most[position / 64] |= std::uint64_t{1} << (position % 64);
+      else for (const auto place : plan.flat_fills[position]) fill(place);
+    };
+    for (const auto place : s.occupied) {
+      if (row[place] > 0) fill(place);
+      else if (row[place] < 0) plain = false;
+    }
+    for (const auto position : plan.flat_waitless) fires(position);
+    for (std::size_t next = 0; next < ahead.size(); ++next)
+      for (const auto position : plan.flat_waiting_on[ahead[next]])
+        if (--waiting[position] == 0) fires(position);
+    if (!plain) return false;
+    auto& sure = s.sure;
+    sure.assign(enabled, enabled + words);
+    ahead.clear();
+    for (std::size_t word = 0; word < words; ++word)
+      for (auto bits = sure[word]; bits != 0; bits &= bits - 1)
+        ahead.push_back(static_cast<std::uint32_t>(word * 64 + static_cast<std::size_t>(std::countr_zero(bits))));
+    for (std::size_t next = 0; next < ahead.size(); ++next) {
+      const auto position = ahead[next];
+      if (!plan.flat_silent[position]) {
+        s.least[position / 64] |= std::uint64_t{1} << (position % 64);
+        continue;
+      }
+      for (const auto other : plan.flat_enables[position]) {
+        const std::uint64_t mask = std::uint64_t{1} << (other % 64);
+        if (sure[other / 64] & mask) continue;
+        sure[other / 64] |= mask;
+        ahead.push_back(other);
+      }
+    }
+    return true;
   }
 
   enum class FlatSearch { kDone, kDeclined, kOverflow };
@@ -2650,11 +2793,40 @@ class Replayer {
           if (was) --count; else ++count;
         }
       enabled_count[id] = static_cast<std::uint32_t>(count);
-      discover(id);
     }
 
+    // The search is over once it has selected all it can select. Where the
+    // order of the selected ones does not matter, those it is sure to select
+    // later count as well.
+    const bool bounded = bound_visible(plan, pool.data(), enabled_rows.data(), words);
+    const auto& most = s.most;
+    auto& chosen = s.chosen;  // a bit per position selected, or sure to be
+    if (bounded && !plan.selection_ordered) chosen = s.least;
+    else chosen.assign(words, 0);
+    std::size_t open = 0;  // positions that may still be selected
+    for (std::size_t word = 0; word < words; ++word) open += std::popcount(most[word] & ~chosen[word]);
+    if (open == 0 && !plan.selection_ordered) {
+      for (std::size_t word = 0; word < words; ++word)
+        for (auto bits = most[word]; bits != 0; bits &= bits - 1)
+          selected.push_back(order[word * 64 + static_cast<std::size_t>(std::countr_zero(bits))]);
+      return FlatSearch::kDone;
+    }
+    // A visible transition only matters while it may still be selected: the
+    // silent ones and the open ones are all the search has to keep track of.
+    auto& tracked = s.tracked;
+    tracked.assign(words, 0);
+    for (std::size_t position = 0; position < transition_count; ++position)
+      if (silent_at[position] || ((most[position / 64] & ~chosen[position / 64]) >> (position % 64)) & 1)
+        tracked[position / 64] |= std::uint64_t{1} << (position % 64);
+    {
+      std::size_t count = 0;
+      for (std::size_t word = 0; word < words; ++word)
+        count += static_cast<std::size_t>(std::popcount(enabled_rows[word] &= tracked[word]));
+      enabled_count[0] = static_cast<std::uint32_t>(count);
+      discover(0);
+    }
     std::size_t expanded = 0;
-    while (true) {
+    while (open != 0) {
       // The next live entry in FIFO order: later in the head's batch, or the
       // first in the next batch with a live row.
       std::size_t position = 0;
@@ -2699,7 +2871,13 @@ class Replayer {
       const std::uint64_t bit = std::uint64_t{1} << (pair % 64);
       if (word & bit) continue;
       word |= bit;
-      if (!silent_at[position]) { selected.push_back(order[position]); continue; }
+      if (!silent_at[position]) {
+        selected.push_back(order[position]);
+        const std::uint64_t mask = std::uint64_t{1} << (position % 64);
+        if (!(chosen[position / 64] & mask)) --open;
+        chosen[position / 64] |= mask;
+        continue;
+      }
       if (budget && expanded >= *budget) throw detail::SilentSearchBudgetExhausted();
       if (expanded++ >= kSilentSearchCap && !budget)
         throw std::runtime_error("enabled transition diagnostic search exceeded limit");
@@ -2720,8 +2898,30 @@ class Replayer {
         for (std::size_t word = 0; word < words; ++word) enabled[word] = inherited[word];
         std::size_t count = enabled_count[id];
         for (const auto place : touched_places[position]) {
+          if (plan.flat_single[place]) {
+            // Its readers need one token of it, so only a place that was
+            // emptied or filled matters to them.
+            const bool held = parent[place] > 0, holds_now = row[place] > 0;
+            if (held == holds_now) continue;
+            const std::uint64_t* reading = plan.flat_single_readers.data() + std::size_t(place) * words;
+            for (std::size_t word = 0; word < words; ++word) {
+              if (!holds_now) {
+                count -= static_cast<std::size_t>(std::popcount(enabled[word] & reading[word]));
+                enabled[word] &= ~reading[word];
+                continue;
+              }
+              for (auto bits = reading[word] & tracked[word] & ~enabled[word]; bits != 0; bits &= bits - 1) {
+                const auto bit = static_cast<std::size_t>(std::countr_zero(bits));
+                if (!flat_enabled(*flat[word * 64 + bit], row)) continue;
+                enabled[word] |= std::uint64_t{1} << bit;
+                ++count;
+              }
+            }
+            continue;
+          }
           for (const auto other : readers[place]) {
             const std::uint64_t mask = std::uint64_t{1} << (other % 64);
+            if (!(tracked[other / 64] & mask)) continue;
             const bool was = (enabled[other / 64] & mask) != 0;
             if (flat_enabled(*flat[other], row) == was) continue;
             enabled[other / 64] ^= mask;
@@ -2731,6 +2931,13 @@ class Replayer {
         enabled_count[reached] = static_cast<std::uint32_t>(count);
       }
       discover(reached);
+    }
+    if (!plan.selection_ordered) {
+      // With the sure ones, which the search did not keep track of.
+      selected.clear();
+      for (std::size_t word = 0; word < words; ++word)
+        for (auto bits = chosen[word]; bits != 0; bits &= bits - 1)
+          selected.push_back(order[word * 64 + static_cast<std::size_t>(std::countr_zero(bits))]);
     }
     return FlatSearch::kDone;
   }
@@ -3256,6 +3463,9 @@ class Replayer {
     std::vector<std::size_t> batch_start, block_column;
     std::vector<std::uint32_t> batch_marking, enabled_count, table, grown;
     std::vector<std::size_t> table_used;  // slots of `table` holding a row id
+    std::vector<std::uint64_t> most, least, sure, chosen, tracked;
+    std::vector<std::uint32_t> waiting, ahead;
+    std::vector<char> filled;
   };
   mutable FlatEnabledScratch flat_enabled_scratch_;
 };

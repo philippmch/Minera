@@ -8,11 +8,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <unordered_set>
 #include <iomanip>
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <random>
 #include <set>
@@ -1031,53 +1033,152 @@ double dot(const std::vector<double>& a, const std::vector<double>& b) {
   return sum;
 }
 
-}  // namespace
+// Rows are worked on up to four threads where each row's value is its own
+// (the same numbers in any order); sums over the rows run in row order for
+// each feature on its own, so there the features are shared out.
+constexpr std::size_t kRowsPerThread = 8192;
 
-ReferenceKMeansResult reference_kmeans_labels(
-    std::vector<std::vector<double>> rows, const ReferenceProfileClusteringOptions& options) {
+template <typename Part>
+void by_features(std::size_t rows, std::size_t features, const Part& part) {
+  detail::in_parallel_parts(features, rows * features >= (std::size_t{1} << 20) ? 1 : features, part);
+}
+
+// `add(sum, feature, value)` for every row in order, where a row's sums, one
+// for each feature, begin at sums_of(row).
+template <typename SumsOf, typename Add>
+void over_rows(const PackedFeatureRows& rows, const SumsOf& sums_of, const Add& add) {
+  by_features(rows.rows, rows.features, [&](std::size_t from, std::size_t to) {
+    const auto& wide = rows.wide;
+    const auto wide_from = static_cast<std::size_t>(std::lower_bound(wide.begin(), wide.end(), from) - wide.begin());
+    const auto wide_to = static_cast<std::size_t>(std::lower_bound(wide.begin(), wide.end(), to) - wide.begin());
+    for (std::size_t i = 0; i < rows.rows; ++i) {
+      double* const sum = sums_of(i);
+      const auto* const code = rows.codes_of(i);
+      const auto* const number = rows.wide_of(i);
+      std::size_t j = from;
+      for (std::size_t w = wide_from; w <= wide_to; ++w) {
+        const std::size_t until = w < wide_to ? wide[w] : to;
+        for (; j < until; ++j) add(sum[j], j, rows.values[2 * j + code[j]]);
+        if (w < wide_to) {
+          add(sum[j], j, number[w]);
+          ++j;
+        }
+      }
+    }
+  });
+}
+
+std::vector<double> feature_means(const PackedFeatureRows& rows) {
+  std::vector<double> mean(rows.features, 0.0);
+  over_rows(rows, [&](std::size_t) { return mean.data(); },
+            [](double& sum, std::size_t, double value) { sum += value; });
+  for (auto& value : mean) value /= static_cast<double>(rows.rows);
+  return mean;
+}
+
+bool same_rows(const PackedFeatureRows& rows, std::size_t a, std::size_t b) {
+  return std::equal(rows.codes_of(a), rows.codes_of(a) + rows.features, rows.codes_of(b)) &&
+         std::equal(rows.wide_of(a), rows.wide_of(a) + rows.wide.size(), rows.wide_of(b));
+}
+
+// `take(row, sum)` for the rows [first, last), where a row's sum adds up, in
+// feature order, `terms` of its code for a feature of two values and
+// `wide_term(w, value)` for the w-th wide one. Four rows go side by side: the
+// additions of one row wait for each other, those of four do not.
+template <typename WideTerm, typename Take>
+void row_sums(const PackedFeatureRows& rows, const std::vector<double>& terms, std::size_t first, std::size_t last,
+              const WideTerm& wide_term, const Take& take) {
+  constexpr std::size_t kTogether = 4;
+  const double* const term = terms.data();
+  for (std::size_t i = first; i < last; i += kTogether) {
+    // The last rows go beside copies of the last one.
+    const std::uint8_t* code[kTogether];
+    const double* cell[kTogether];
+    for (std::size_t r = 0; r < kTogether; ++r) {
+      code[r] = rows.codes_of(std::min(i + r, last - 1));
+      cell[r] = rows.wide_of(std::min(i + r, last - 1));
+    }
+    double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+    const auto narrow = [&](std::size_t from, std::size_t to) {
+      for (std::size_t j = from; j < to; ++j) {
+        const double* const both = term + 2 * j;
+        s0 += both[code[0][j]];
+        s1 += both[code[1][j]];
+        s2 += both[code[2][j]];
+        s3 += both[code[3][j]];
+      }
+    };
+    std::size_t from = 0;
+    for (std::size_t w = 0; w < rows.wide.size(); ++w) {
+      narrow(from, rows.wide[w]);
+      s0 += wide_term(w, cell[0][w]);
+      s1 += wide_term(w, cell[1][w]);
+      s2 += wide_term(w, cell[2][w]);
+      s3 += wide_term(w, cell[3][w]);
+      from = rows.wide[w] + 1;
+    }
+    narrow(from, rows.features);
+    const double sums[kTogether] = {s0, s1, s2, s3};
+    for (std::size_t r = 0; r < kTogether && i + r < last; ++r) take(i + r, sums[r]);
+  }
+}
+
+// `take(row, dot(a, row))` for the rows [first, last); `terms` are a's
+// products with the two values of each feature (see products_of).
+template <typename Take>
+void dots(const PackedFeatureRows& rows, const std::vector<double>& a, const std::vector<double>& terms,
+          std::size_t first, std::size_t last, const Take& take) {
+  row_sums(rows, terms, first, last,
+           [&](std::size_t w, double value) { return a[rows.wide[w]] * value; }, take);
+}
+
+std::vector<double> products_of(const PackedFeatureRows& rows, const std::vector<double>& a) {
+  std::vector<double> terms(2 * rows.features);
+  for (std::size_t j = 0; j < 2 * rows.features; ++j) terms[j] = a[j / 2] * rows.values[j];
+  return terms;
+}
+
+ReferenceKMeansResult packed_kmeans_labels(const PackedFeatureRows& given,
+                                           const ReferenceProfileClusteringOptions& options) {
   ReferenceKMeansResult result;
   // Decisions closer than this to a tie depend on the reference's BLAS
   // rounding rather than on the data.
   const auto near = [](double a, double b) {
     return std::fabs(a - b) <= 1e-9 * (1.0 + std::max(std::fabs(a), std::fabs(b)));
   };
-  const std::size_t n = rows.size(), k = options.cluster_count;
+  const std::size_t n = given.rows, k = options.cluster_count;
   if (k == 0) throw std::invalid_argument("k-means: cluster_count must be positive");
   if (n < k) throw std::invalid_argument("k-means: fewer samples than clusters");
-  const std::size_t d = rows.front().size();
+  const std::size_t d = given.features;
 
   // Centre the features, then derive the tolerance from their variances.
-  std::vector<double> mean(d, 0.0);
-  for (const auto& row : rows)
-    for (std::size_t j = 0; j < d; ++j) mean[j] += row[j];
-  for (auto& value : mean) value /= static_cast<double>(n);
-  for (auto& row : rows)
-    for (std::size_t j = 0; j < d; ++j) row[j] -= mean[j];
-  // Round MG: each feature's sums run over the rows in the same order as
-  // before, all features in one pass over the rows (a pass a feature read
-  // every row's own block again: Road Traffic Fines' 150,370 rows).
-  std::vector<double> centres_of(d, 0.0), squares_of(d, 0.0);
-  for (const auto& row : rows)
-    for (std::size_t j = 0; j < d; ++j) centres_of[j] += row[j];
-  for (auto& value : centres_of) value /= static_cast<double>(n);
-  for (const auto& row : rows)
-    for (std::size_t j = 0; j < d; ++j) squares_of[j] += (row[j] - centres_of[j]) * (row[j] - centres_of[j]);
+  PackedFeatureRows rows = given;
+  const auto mean = feature_means(given);
+  for (std::size_t j = 0; j < 2 * d; ++j) rows.values[j] -= mean[j / 2];
+  for (std::size_t at = 0; at < rows.wide_values.size(); ++at) rows.wide_values[at] -= mean[rows.wide[at % rows.wide.size()]];
+  const auto centres_of = feature_means(rows);
+  std::vector<double> squares_of(d, 0.0);
+  over_rows(rows, [&](std::size_t) { return squares_of.data(); }, [&](double& sum, std::size_t j, double value) {
+    sum += (value - centres_of[j]) * (value - centres_of[j]);
+  });
   double variance_sum = 0.0;
   for (std::size_t j = 0; j < d; ++j) variance_sum += squares_of[j] / static_cast<double>(n);
   const double tolerance = d ? variance_sum / static_cast<double>(d) * options.tolerance : 0.0;
 
-  // Rows are worked on up to four threads where each row's value is its
-  // own (the same numbers in any order); sums over rows stay in row order.
-  constexpr std::size_t kRowsPerThread = 8192;
-  std::vector<double> norms(n);
+  std::vector<double> norms(n), squares(2 * d);
+  for (std::size_t j = 0; j < 2 * d; ++j) squares[j] = rows.values[j] * rows.values[j];
   detail::in_parallel_parts(n, kRowsPerThread, [&](std::size_t first, std::size_t last) {
-    for (std::size_t i = first; i < last; ++i) norms[i] = dot(rows[i], rows[i]);
+    row_sums(rows, squares, first, last, [](std::size_t, double value) { return value * value; },
+             [&](std::size_t i, double sum) { norms[i] = sum; });
   });
   const auto squared_distances = [&](std::size_t centre) {
     std::vector<double> out(n);
+    const auto own = rows.row(centre);
+    const auto terms = products_of(rows, own);
     detail::in_parallel_parts(n, kRowsPerThread, [&](std::size_t first, std::size_t last) {
-      for (std::size_t i = first; i < last; ++i)
-        out[i] = std::max(-2.0 * dot(rows[centre], rows[i]) + norms[centre] + norms[i], 0.0);
+      dots(rows, own, terms, first, last, [&](std::size_t i, double product) {
+        out[i] = std::max(-2.0 * product + norms[centre] + norms[i], 0.0);
+      });
     });
     return out;
   };
@@ -1093,7 +1194,7 @@ ReferenceKMeansResult reference_kmeans_labels(
     result.tie_dependent = true;
   const auto first_centre = static_cast<std::size_t>(
       std::upper_bound(cdf.begin(), cdf.end(), first) - cdf.begin());
-  std::vector<std::vector<double>> centres{rows.at(std::min(first_centre, n - 1))};
+  std::vector<std::vector<double>> centres{rows.row(std::min(first_centre, n - 1))};
   auto closest = squared_distances(std::min(first_centre, n - 1));
   double potential = std::accumulate(closest.begin(), closest.end(), 0.0);
   const auto trials = 2 + static_cast<std::size_t>(std::log(static_cast<double>(k)));
@@ -1116,7 +1217,7 @@ ReferenceKMeansResult reference_kmeans_labels(
       auto distances = squared_distances(candidate);
       for (std::size_t i = 0; i < n; ++i) distances[i] = std::min(closest[i], distances[i]);
       const double candidate_potential = std::accumulate(distances.begin(), distances.end(), 0.0);
-      if (best_potential && rows[candidate] != rows[best_centre] &&
+      if (best_potential && !same_rows(rows, candidate, best_centre) &&
           near(candidate_potential, *best_potential))
         result.tie_dependent = true;
       if (!best_potential || candidate_potential < *best_potential) {
@@ -1127,21 +1228,31 @@ ReferenceKMeansResult reference_kmeans_labels(
     }
     potential = *best_potential;
     closest = std::move(best_closest);
-    centres.push_back(rows[best_centre]);
+    centres.push_back(rows.row(best_centre));
   }
 
   // Lloyd iterations.
   const auto assign = [&](const std::vector<std::vector<double>>& current) {
     std::vector<double> centre_norms(k);
     for (std::size_t c = 0; c < k; ++c) centre_norms[c] = dot(current[c], current[c]);
+    std::vector<std::vector<double>> terms;
+    for (const auto& centre : current) terms.push_back(products_of(rows, centre));
     std::vector<std::size_t> labels(n);
     std::atomic<bool> ties{false};
     detail::in_parallel_parts(n, kRowsPerThread, [&](std::size_t first, std::size_t last) {
       bool tie = false;
-      std::vector<double> distances(k);
+      // The distances of a few rows at a time, so that a row is still at hand
+      // for the next centre.
+      constexpr std::size_t kRowsAtOnce = 16;
+      std::vector<double> held(kRowsAtOnce * k);
       for (std::size_t i = first; i < last; ++i) {
-        for (std::size_t c = 0; c < k; ++c)
-          distances[c] = centre_norms[c] - 2.0 * dot(current[c], rows[i]);
+        const std::size_t within = (i - first) % kRowsAtOnce;
+        if (within == 0)
+          for (std::size_t c = 0; c < k; ++c)
+            dots(rows, current[c], terms[c], i, std::min(last, i + kRowsAtOnce), [&](std::size_t row, double product) {
+              held[(row - i) * k + c] = centre_norms[c] - 2.0 * product;
+            });
+        const double* const distances = held.data() + within * k;
         double best = distances[0];
         for (std::size_t c = 1; c < k; ++c) {
           const double distance = distances[c];
@@ -1164,10 +1275,9 @@ ReferenceKMeansResult reference_kmeans_labels(
     labels = assign(centres);
     std::vector<std::vector<double>> sums(k, std::vector<double>(d, 0.0));
     std::vector<std::size_t> weights(k, 0);
-    for (std::size_t i = 0; i < n; ++i) {
-      ++weights[labels[i]];
-      for (std::size_t j = 0; j < d; ++j) sums[labels[i]][j] += rows[i][j];
-    }
+    for (const auto label : labels) ++weights[label];
+    over_rows(rows, [&](std::size_t i) { return sums[labels[i]].data(); },
+              [](double& sum, std::size_t, double value) { sum += value; });
     // Empty clusters take the points farthest from their centres.
     std::vector<std::size_t> empty;
     for (std::size_t c = 0; c < k; ++c)
@@ -1175,9 +1285,10 @@ ReferenceKMeansResult reference_kmeans_labels(
     if (!empty.empty()) {
       std::vector<double> far(n);
       for (std::size_t i = 0; i < n; ++i) {
+        const auto row = rows.row(i);
+        const auto& centre = centres[labels[i]];
         double sum = 0.0;
-        for (std::size_t j = 0; j < d; ++j)
-          sum += (rows[i][j] - centres[labels[i]][j]) * (rows[i][j] - centres[labels[i]][j]);
+        for (std::size_t j = 0; j < d; ++j) sum += (row[j] - centre[j]) * (row[j] - centre[j]);
         far[i] = sum;
       }
       std::vector<std::size_t> order(n);
@@ -1188,9 +1299,10 @@ ReferenceKMeansResult reference_kmeans_labels(
         const auto point = order[e];
         --weights[labels[point]];
         ++weights[empty[e]];
+        const auto row = rows.row(point);
         for (std::size_t j = 0; j < d; ++j) {
-          sums[labels[point]][j] -= rows[point][j];
-          sums[empty[e]][j] = rows[point][j];
+          sums[labels[point]][j] -= row[j];
+          sums[empty[e]][j] = row[j];
         }
       }
     }
@@ -1223,6 +1335,63 @@ ReferenceKMeansResult reference_kmeans_labels(
   return result;
 }
 
+}  // namespace
+
+std::vector<double> PackedFeatureRows::row(std::size_t at) const {
+  std::vector<double> out(features);
+  const auto* const code = codes_of(at);
+  for (std::size_t j = 0; j < features; ++j) out[j] = values[2 * j + code[j]];
+  for (std::size_t w = 0; w < wide.size(); ++w) out[wide[w]] = wide_of(at)[w];
+  return out;
+}
+
+PackedFeatureRows pack_feature_rows(const std::vector<std::vector<double>>& rows) {
+  PackedFeatureRows out;
+  const std::size_t n = rows.size(), d = rows.empty() ? 0 : rows.front().size();
+  out.rows = n;
+  out.features = d;
+  auto codes = std::make_shared<std::vector<std::uint8_t>>(n * d);
+  out.values.resize(2 * d);
+  std::vector<std::uint8_t> many(d, 0);
+  by_features(n, d, [&](std::size_t from, std::size_t to) {
+    if (n == 0) return;
+    std::vector<std::uint8_t> two(to - from, 0);
+    for (std::size_t j = from; j < to; ++j) out.values[2 * j] = out.values[2 * j + 1] = rows.front()[j];
+    for (std::size_t i = 0; i < n; ++i) {
+      const double* const row = rows[i].data();
+      std::uint8_t* const code = codes->data() + i * d;
+      for (std::size_t j = from; j < to; ++j) {
+        if (row[j] == out.values[2 * j]) continue;
+        if (!two[j - from]) {
+          two[j - from] = 1;
+          out.values[2 * j + 1] = row[j];
+        }
+        if (row[j] == out.values[2 * j + 1]) code[j] = 1;
+        else many[j] = 1;
+      }
+    }
+  });
+  for (std::size_t j = 0; j < d; ++j)
+    if (many[j]) out.wide.push_back(j);
+  const auto& wide = out.wide;
+  out.wide_values.resize(n * wide.size());
+  if (!wide.empty())
+    detail::in_parallel_parts(n, kRowsPerThread, [&](std::size_t first, std::size_t last) {
+      for (std::size_t i = first; i < last; ++i)
+        for (std::size_t w = 0; w < wide.size(); ++w) {
+          (*codes)[i * d + wide[w]] = 0;
+          out.wide_values[i * wide.size() + w] = rows[i][wide[w]];
+        }
+    });
+  out.codes = std::move(codes);
+  return out;
+}
+
+ReferenceKMeansResult reference_kmeans_labels(
+    const std::vector<std::vector<double>>& rows, const ReferenceProfileClusteringOptions& options) {
+  return packed_kmeans_labels(pack_feature_rows(rows), options);
+}
+
 ReferenceProfileClusteringResult reference_profile_clustering(
     const EventLog& log, const ReferenceProfileClusteringOptions& options) {
   if (log.traces.size() < options.cluster_count)
@@ -1235,7 +1404,7 @@ ReferenceProfileClusteringResult reference_profile_clustering(
       row.push_back(std::holds_alternative<double>(cell) ? std::get<double>(cell) : 0.0);
     rows.push_back(std::move(row));
   }
-  const auto kmeans = reference_kmeans_labels(std::move(rows), options);
+  const auto kmeans = reference_kmeans_labels(rows, options);
   ReferenceProfileClusteringResult result;
   result.tie_dependent = kmeans.tie_dependent;
   result.clusters.resize(options.cluster_count);
@@ -1385,8 +1554,7 @@ ProfileClusteringFeatures read_profile_clustering_features(const EventLog& log,
     drop_identifier_features(features, result.identifiers);
     drop_gapped_features(features, result.gapped);
   }
-  auto& rows = result.rows;
-  rows = std::move(features.trace_numbers);
+  auto& rows = features.trace_numbers;
   for (const auto& row : rows)
     for (const double value : row)
       // scikit-learn rejects such input with ValueError.
@@ -1409,6 +1577,7 @@ ProfileClusteringFeatures read_profile_clustering_features(const EventLog& log,
         if (j < row.size()) row[j] = span > 0.0 && std::isfinite(span) ? (row[j] - low) / span : 0.0;
     }
   }
+  result.rows = pack_feature_rows(rows);
   result.feature_names = std::move(features.feature_names);
   return result;
 }
@@ -1419,7 +1588,7 @@ ProfileClusteringResult cluster_profile_features(const ProfileClusteringFeatures
   const auto& [names, rows, identifiers, gapped, extracted] = features;
   if (extracted > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");
-  const auto fitted = reference_kmeans_labels(rows, kmeans);
+  const auto fitted = packed_kmeans_labels(rows, kmeans);
 
   ProfileClusteringResult result;
   result.variant = options.variant;
@@ -1436,19 +1605,21 @@ ProfileClusteringResult cluster_profile_features(const ProfileClusteringFeatures
     result.clusters.push_back(std::move(members));
   }
   const std::size_t d = result.feature_names.size();
-  for (const auto& members : result.clusters) {
-    std::vector<double> centre(d, 0.0);
-    for (const auto i : members)
-      for (std::size_t j = 0; j < d && j < rows[i].size(); ++j) centre[j] += rows[i][j];
-    for (auto& value : centre) value /= static_cast<double>(members.size());
-    for (const auto i : members)
-      for (std::size_t j = 0; j < d && j < rows[i].size(); ++j)
-        result.inertia += (rows[i][j] - centre[j]) * (rows[i][j] - centre[j]);
-    result.centroids.push_back(std::move(centre));
+  // A cluster's sums run over its cases in log order.
+  result.centroids.assign(result.clusters.size(), std::vector<double>(d, 0.0));
+  over_rows(rows, [&](std::size_t i) { return result.centroids[static_cast<std::size_t>(result.labels[i])].data(); },
+            [](double& sum, std::size_t, double value) { sum += value; });
+  for (std::size_t c = 0; c < result.clusters.size(); ++c) {
+    auto& centre = result.centroids[c];
+    for (auto& value : centre) value /= static_cast<double>(result.clusters[c].size());
+    for (const auto i : result.clusters[c]) {
+      const auto row = rows.row(i);
+      for (std::size_t j = 0; j < d; ++j) result.inertia += (row[j] - centre[j]) * (row[j] - centre[j]);
+    }
   }
   result.diagnostics.computed = true;
   result.diagnostics.converged = fitted.converged;
-  result.diagnostics.trace_count = rows.size();
+  result.diagnostics.trace_count = rows.rows;
   result.diagnostics.feature_count = d;
   result.diagnostics.cluster_count = result.clusters.size();
   result.diagnostics.iterations = fitted.iterations;
@@ -1512,8 +1683,7 @@ ProfileClusteringResult reference_profile_clustering_result(
     features = std::make_shared<const ProfileClusteringFeatures>(read_profile_clustering_features(log, options));
     const std::lock_guard<std::mutex> lock(cache.mutex);
     // A table past the bound is worked out again on each request.
-    if (features->rows.size() * (features->feature_names.size() * sizeof(double) + sizeof(std::vector<double>)) <=
-        ProfileFeatureCache::kMaxBytes) {
+    if (features->rows.bytes() <= ProfileFeatureCache::kMaxBytes) {
       cache.key = key;
       cache.features = features;
     } else {
