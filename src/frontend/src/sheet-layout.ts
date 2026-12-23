@@ -32,6 +32,8 @@ export interface SheetLayoutNote {
   beside: string[];
   /** The columns made of the titles over the blocks, and how many blocks there are. */
   blocks?: { columns: string[]; count: number };
+  /** Round LM-C121: the column whose numbers are days of the month over them, or of the one their sheet is named for. */
+  monthDays?: { column: string; sheets?: boolean };
   /** Round LM-C120: how many tables stood on the one sheet. */
   tables?: number;
   /** Round LM-C120: the columns made of what a form says over its table ("Order no.: O-12"). */
@@ -82,6 +84,28 @@ function tableColumns(rows: Rows): { columns: number[]; beside: string[] } | nul
 function dayOf(title: string): string | null {
   const day = title.replace(/[ T]00:00(:00(\.0+)?)?$/, "").trim(), plain = day.replace(/^\p{L}{2,12}\.?,?\s+(?=\d)/u, "");
   return looksLikeDateOnly(plain) ? plain : /\d:\d/.test(day) || !/\d/.test(day) ? null : looseTimeText(day, true)?.slice(0, 10) ?? null;
+}
+
+/** Round LM-C121: "January", "March 2025", "Mrz 25": the month and its year, where it has one. */
+function monthTitle(title: string): { month: number; year: number | null } | null {
+  const match = /^(\p{L}{3,10})\.?(?:[\s'’/_-]+(\d{4}|\d\d))?$/u.exec(title.trim()), month = match ? monthOf(match[1]) : 0;
+  return month ? { month, year: match![2] ? Number(match![2]) + (match![2].length === 2 ? 2000 : 0) : null } : null;
+}
+const DAY_NAME = /^(?:day|tag|dag|jour|d[ií]a|giorno|dzie[nń]|date|datum|data|fecha|day of month)\.?$/i, SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/**
+ * Round LM-C121: a logbook with only the number of the day on its rows, the month standing over them or on the sheet's tab: the
+ * rows of each month with whole dates (without a year where it names none, which csv-hand-times.ts finds). Null for any other.
+ */
+export function monthDays(header: readonly string[], months: readonly { title: string; rows: Rows }[]): { column: string; rows: string[][][] } | null {
+  const named = months.map(({ title }) => monthTitle(title)), at = header.findIndex((name) => DAY_NAME.test(name.trim()));
+  if (at < 0 || !named.length || named.some((month) => month === null)) return null;
+  const days = months.flatMap(({ rows }) => rows.map((row) => text(row, at)).filter(Boolean));
+  if (days.length < 3 || !days.every((day) => /^\d{1,2}\.?$/.test(day) && Number.parseInt(day, 10) >= 1 && Number.parseInt(day, 10) <= 31)) return null;
+  const two = (value: number) => String(value).padStart(2, "0");
+  return { column: header[at].trim(), rows: months.map(({ rows }, index) => rows.map((row) => row.map((cell, column) => {
+    const day = Number.parseInt(cell, 10), { month, year } = named[index]!;
+    return column !== at || !cell.trim() ? cell : year ? `${year}-${two(month)}-${two(day)}` : `${day}-${SHORT[month - 1]}`;
+  }))) };
 }
 
 /** What stands over a block: "Machine M-001", "Machine: M-001" or "Machine:", "M-001" beside each other. */
@@ -160,8 +184,10 @@ function titleColumns(blocks: readonly Block[]): { names: string[]; values: stri
   };
 }
 
-function blockTable(rows: Rows): { rows: string[][]; blocks: NonNullable<SheetLayoutNote["blocks"]> } | null {
+function blockTable(rows: Rows): { rows: string[][]; blocks?: SheetLayoutNote["blocks"]; monthDays?: SheetLayoutNote["monthDays"] } | null {
   const found = blocksOf(rows);
+  const dated = found && found.blocks.length > 1 ? monthDays(found.header, found.blocks.map((block) => ({ title: block.titles.length === 1 && !block.titles[0].label ? block.titles[0].value : "", rows: block.rows.filter((row) => !TOTAL.test(text(row, filledAt(row)[0]))) }))) : null;
+  if (dated) return { rows: [...found!.above, found!.header, ...dated.rows.flat()], monthDays: { column: dated.column } };
   if (!found || found.blocks.length < 3) return null;
   const { above, header, blocks } = found, full = blocks.filter((block) => block.rows.length);
   if (full.length < 3 || full.length < blocks.length * 0.6 || full.reduce((sum, block) => sum + block.rows.length, 0) < full.length * 1.5) return null;
@@ -204,7 +230,7 @@ function laidOut(rows: Rows): { rows: string[][]; note: SheetLayoutNote } | null
   if (form) return { rows: form.rows, note: { beside: found?.beside ?? [], form: form.form } };
   if (!found && !made) return null;
   // A title above the table that stood in a column left out is no remark of a row.
-  return { rows: made?.rows ?? inner as string[][], note: { beside: found?.beside ?? [], ...(made ? { blocks: made.blocks } : {}) } };
+  return { rows: made?.rows ?? inner as string[][], note: { beside: found?.beside ?? [], ...(made?.blocks ? { blocks: made.blocks } : {}), ...(made?.monthDays ? { monthDays: made.monthDays } : {}) } };
 }
 
 /** The one table of a sheet laid out for people, and what was left out of it; null for a sheet that is a table already. */
@@ -357,6 +383,7 @@ export function sheetLayoutText(file: File | null | undefined): string {
     const names = note.blocks.columns.map((name) => `“${name}”`), list = names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
     told.push(`This sheet holds ${note.blocks.count.toLocaleString("en-US")} blocks, each with a title of its own. They are read as one table, with the titles in ${names.length > 1 ? "the columns" : "the column"} ${list}.`);
   }
+  if (note.monthDays) told.push(`The numbers in “${note.monthDays.column}” are the days of the month ${note.monthDays.sheets ? "their sheet is named for" : "that stands over them"}.`);
   if (note.tables) told.push(`There are ${note.tables} tables here, each with columns of its own. They are read as if each stood on a sheet of its own.`);
   if (note.form) told.push(`What is written over the table (${note.form.slice(0, 4).map((name) => `“${name}”`).join(", ")}${note.form.length > 4 ? ", …" : ""}) is in columns of its own, on each of its rows.`);
   if (note.tabs) told.push(`The ${note.tabs.files ? "files" : "sheets"} have the same columns and are read as one table; which ${note.tabs.files ? "file" : "sheet"} each row is from (${note.tabs.names.slice(0, 3).map((name) => `“${name}”`).join(", ")}${note.tabs.names.length > 3 ? ", …" : ""}) is in the column “${note.tabs.column}”.`);

@@ -47,9 +47,10 @@ function stepsOf(texts: Iterable<string>): (text: string) => string {
 
 /**
  * Ids a text can name: "SHOP-224", "#4711", "order 4711". The words before a number that measure something name none.
+ * Round LM-C121: one letter is enough before three digits ("O-012").
  * Round LM-C110: "Update record 71 (week_12_arm_1)" names one of fewer digits, said by its word ("after 12 days" names none).
  */
-const NAMED = /\b([A-Z][A-Z\d]{1,9})-(\d+)\b|(\p{L}{3,})\s*(?:(?:no|nr|number|id)\.?\s*)?[#:]?\s*(\d+)\b/gu;
+const NAMED = /\b([A-Z][A-Z\d]{1,9}|[A-Z](?=-\d{3}))-(\d+)\b|(\p{L}{3,})\s*(?:(?:no|nr|number|id)\.?\s*)?[#:]?\s*(\d+)\b/gu;
 const COUNTED = /^(?:record|order|ticket|case|patient|participant|subject|request|claim|issue|incident)$/i;
 /** What the texts are about: the id most of them name, each of several texts; null where they name none. */
 export function aboutTexts(texts: readonly string[]): ((text: string) => string) | null {

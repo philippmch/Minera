@@ -17,6 +17,7 @@ import { keepOpenedDownload } from "./log-setups";
 import { isCompoundHead, xlsSheets } from "./xls-sheets";
 import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
+import { documentParts } from "./docx-tables";
 import { isMxmlHead, mxmlLogFile } from "./mxml-log";
 import { fileWithoutWrappedRows } from "./csv-wrapped-rows";
 import { fileWithoutPadding } from "./csv-padded";
@@ -156,8 +157,12 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "this is a calendar or a mailbox, not an event log: it does not say which entries belong to one case. Export the appointments or tickets behind it as CSV or Excel, with a column for the case and one for the step.";
   if (/\.(feather|arrow|orc|avro|pkl|pickle|rds|rda|rdata|sav|dta|sas7bdat|h5|hdf5?|dbf)$/i.test(name))
     return "this kind of data file cannot be opened directly (CSV, Excel, Parquet, JSON and SQLite can). Write the table as CSV or Parquet with the program that made it, in Python as df.to_csv(\"log.csv\", index=False), and open that file.";
-  if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg)$/i.test(name))
-    return "this is not an event log. Open a CSV, XES or OCEL file.";
+  if (/\.pdf$/i.test(name))
+    return "a PDF cannot be opened directly. If the program it came from can also export CSV or Excel, use that. Otherwise select its list in the PDF, copy it and paste it here, or let Excel read it (Data, Get Data, From File, From PDF) and open that sheet.";
+  if (/\.(doc|odt|rtf|pages)$/i.test(name))
+    return "this kind of document cannot be opened directly (.docx can). Save it as .docx, or copy its table into a spreadsheet, and open that file.";
+  if (/\.(pptx?|png|jpe?g|heic|webp|gif|svg)$/i.test(name))
+    return "this is not an event log. Open a CSV, Excel, XES or OCEL file.";
   if (/\.(7z|rar|bz2|xz)$/i.test(name))
     return "this archive format cannot be opened directly (.zip, .tar.gz and .gz can). Extract the log from it and open that file.";
   return null;
@@ -337,6 +342,18 @@ async function sheetsOf(file: File, signal?: AbortSignal): Promise<{ sheets: Wor
   return { sheets, page: kind !== "spreadsheetml" };
 }
 
+/** Round LM-C121: a Word document's tables, or the notes in one without any, as the file it would be in a program made for them. */
+async function documentLog(file: File, signal?: AbortSignal): Promise<{ sheets: WorkbookSheet[] } | File> {
+  let xml = "";
+  try { xml = await partText(file, (await workbookParts(file)).get("word/document.xml"), signal); } catch (cause) { if (signal?.aborted) throw cause; }
+  if (!xml) throw new Error("this is no Word document Minera can read (it may be protected by a password). Copy its table into a spreadsheet and open that file.");
+  const { sheets, lines } = documentParts(xml);
+  if (sheets.some((sheet) => sheet.rows.length > 2)) return { sheets };
+  const notes = await programLogFile(new File([lines.join("\n")], `${file.name}.txt`, { type: "text/plain", lastModified: file.lastModified }), false, signal, file);
+  if (notes) return notes;
+  throw new Error("this document holds no table, and no lines with a day and the order or case they are about. Open a CSV, Excel, XES or OCEL file.");
+}
+
 /** Text saved under a workbook's name (SAP and many web applications write tabs between fields as ".xls"), as a table. */
 async function textWorkbook(file: File): Promise<File> {
   const text = await utf8TableFile(file), head = await text.slice(0, 1 << 16).text();
@@ -437,6 +454,9 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     if (table) return table;
   }
   if (isHl7Name(file.name)) throw new Error("this file holds no HL7 version 2 messages (“MSH|^~\\&|…”). Open the messages as text, or a CSV, XES or OCEL file.");
+  // Round LM-C121: a table or a printed report under a name of its program's own ("history.prn", "export.dat", "result.rpt").
+  if (/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text)$/i.test(file.name) && !(await file.slice(0, 1 << 12).text()).includes("\0"))
+    return convertedLogFile(keepEncodingPick(file, new File([file], `${file.name}.txt`, { type: "text/plain", lastModified: file.lastModified })), signal);
   // Round LM-C79: the text log a program or a web server writes; its lines are read into a table.
   if (isProgramLogName(file.name)) {
     const picked = file;
@@ -479,10 +499,12 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   const tableName = /\.(csv|tsv|txt)$/i.test(file.name);
   const head = tableName ? new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer()) : null;
   // Round LM-C82: Excel saves its "XML Spreadsheet 2003" as ".xml".
+  const document = /\.docx$/i.test(file.name) ? await documentLog(file, signal) : null;
+  if (document instanceof File) return document;
   const sheetXml = /\.xml$/i.test(file.name) && markupKind(await file.slice(0, 1 << 14).text()) === "spreadsheetml";
-  if (WORKBOOK_NAME.test(file.name) || sheetXml || head && (isWorkbookBytes(head) || /^\s*<(!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(head)))) {
+  if (document || WORKBOOK_NAME.test(file.name) || sheetXml || head && (isWorkbookBytes(head) || /^\s*<(!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(head)))) {
     // The sheet with the log (round LM-C12: not just the first sheet with data), as the CSV it would be saved as.
-    const found = await sheetsOf(file, signal);
+    const found = document ? { ...document, page: true } : await sheetsOf(file, signal);
     signal?.throwIfAborted();
     if (!found) return textTable(await textWorkbook(file), signal);
     const table = await inSlices(sheetsTableSlices(found.sheets, sheetPicks.get(file), found.page ? "table" : "sheet"), signal);
@@ -712,7 +734,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|msg|er7)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
+export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xls|xlt|ods|docx|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|msg|er7)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text)\.txt$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }

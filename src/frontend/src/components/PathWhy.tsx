@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { SpanMeasure } from "../attribute-breakdown";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { caseEndings } from "../open-cases";
 import { pathWaitReasonSlices, startWaitReasonSlices, stepDurationReasonSlices, stepEnding, type PathWaitReason } from "../path-reasons";
 import { caseSteps, findStartSource, type StartSource } from "../step-durations";
@@ -173,11 +174,12 @@ export function EndingWhy({ cases, name, end, here, withStep }: {
   const load = useTraces(cases.data, unusual);
   const traces = loadedTraces(load);
   const names = useMemo(() => cases.data.activities.map((activity) => activity.name), [cases.data.activities]);
+  const marked = useShownEndMarks();
   const split = useMemo(() => {
     if (!unusual || load.status !== "ready") return null;
     const step = names.indexOf(name);
     return step < 0 ? null : stepEnding(traces, step, end, caseEndings(traces, names, cases.logSpan));
-  }, [unusual, load.status, traces, names, name, end, cases.logSpan]);
+  }, [unusual, load.status, traces, names, name, end, cases.logSpan, marked]);
   if (!unusual || withStep === null) return null;
   const count = numberFormat.format;
   const parts: string[] = [];
@@ -185,13 +187,25 @@ export function EndingWhy({ cases, name, end, here, withStep }: {
   if (split && end && split.stopped) parts.push(`${lead(split.stopped)} stop long before the log ends: they may have been closed outside the log, cancelled or left unfinished`);
   if (split && split.open) parts.push(`${count(split.open)} ${split.open === 1 ? "was" : "were"} probably ${end ? "still running when the log ends" : "already running when the log begins"}`);
   return (
-    <p className="map-details-note map-details-ending">
+    <><p className="map-details-note map-details-ending">
       {end ? <>Most cases go on from “{name}”: only {count(here)} of the {count(withStep)} cases with it ({percent(here, withStep)}) end here.</>
         : <>Most cases come to “{name}” from another step: only {count(here)} of the {count(withStep)} cases with it ({percent(here, withStep)}) start here.</>}
       {parts.length > 0 && <> {parts.join("; ")}.</>}
       {(load.status === "loading" || load.status === "idle") && <> <span className="map-details-loading">Looking at when they {end ? "end" : "start"}…</span></>}
     </p>
+    {end && <EndMark name={name} here={here} withStep={withStep} />}</>
   );
+}
+
+/**
+ * Round LM-C121: a step some cases end with though most go on from it ("Loan funded", and 40% are sold on) can be said to be
+ * an end where one looks for it, on the map; the Event log offers that for the commonest of them only, below its notes.
+ */
+export function EndMark({ name, here, withStep }: { name: string; here: number; withStep: number | null }) {
+  const marked = useShownEndMarks().includes(name);
+  if (marked) return <p className="map-details-note">Cases that end here count as finished, as you said. <button type="button" className="link-button" aria-label={`“${name}” is no end`} title="Tell cases that end here as stopped or still running again" onClick={() => unmarkEnd(name)}>Take back</button></p>;
+  if (withStep === null || here <= 0 || 2 * here >= withStep) return null;
+  return <p className="map-details-note">Is a case finished here? <button type="button" className="link-button" title="Though most cases go on from here, count those that end here as finished, on every view. You can take it back here" onClick={() => markEnd(name)}>Count {here === 1 ? "the one" : `the ${numberFormat.format(here)}`} that end{here === 1 ? "s" : ""} here as finished</button></p>;
 }
 
 /**

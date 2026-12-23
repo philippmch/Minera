@@ -11,7 +11,7 @@ import type { StartSource } from "../step-durations";
 import { amountShare, amountShort, amountText } from "../case-amounts";
 import type { MapAmount } from "./MapAmounts";
 import { MapCaseList } from "./MapCaseList";
-import { EndingWhy, PathWhy, StepCounts, StepSpanFromStep, StepStayLine, StepWhy, type MapCases } from "./PathWhy";
+import { EndingWhy, EndMark, PathWhy, StepCounts, StepSpanFromStep, StepStayLine, StepWhy, type MapCases } from "./PathWhy";
 
 interface Highlight {
   edges: Set<string>;
@@ -104,6 +104,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
           {!info.service && source.cases && <StepStayLine cases={source.cases} step={info.name} format={format} measure={measure} />}
           {info.service && <><dt>Takes</dt><dd>{formatDuration(info.service.median)} typically, {formatDuration(info.service.mean)} on average{format !== formatDuration ? " (calendar time)" : ""}</dd></>}
         </dl>
+        {source.cases && <EndMark name={info.name} here={info.ends} withStep={info.cases} />}
         {source.cases && <MapCaseList key={`cases-${info.name}`} cases={source.cases} source={null} target={picked.id} name={`“${info.name}”`} count={info.cases} ownTime={Boolean(info.service)} format={info.service ? formatDuration : format} measure={info.service ? undefined : measure} byAmount={amount !== undefined} />}
         {source.cases && info.service && info.service.max > 0 && <StepWhy cases={source.cases} step={info.name} onFilter={filter} busy={source.busy} />}
         {/* Round LM-C57: from this step to another, picked here (as Timing's "From one step to another"). */}

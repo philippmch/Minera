@@ -10,7 +10,7 @@
 // column (its case id, or a customer id a case table brought in) adds its other
 // columns to every event with that id.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
-import { guessCsvRoles } from "./csv-column-guess";
+import { guessCsvRoles, STEP_CODE } from "./csv-column-guess";
 import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { gatheredLines, holdsLines } from "./case-lines";
@@ -204,6 +204,13 @@ export function keyColumns(table: ParsedTable): KeyColumn[] {
   return keys;
 }
 
+/** Whether a column of the table says in words what each key stands for. */
+const saysWords = (table: ParsedTable, key: number): boolean => table.names.some((name, index) => {
+  if (index === key || !name.trim() || table.records) return false;
+  const texts = table.rows.map((row) => (row[index] ?? "").trim()).filter(Boolean);
+  return texts.length >= 2 && texts.length >= table.rows.length * 0.8 && texts.every((text) => /\p{L}{3}/u.test(text)) && new Set(texts).size >= texts.length * 0.8;
+});
+
 /**
  * Which tables add columns to the events, and by which columns. `names` and
  * `rows` are the event table's header and its first rows. A table joins by a
@@ -218,7 +225,9 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
   const roles = guessCsvRoles(own, rows.slice(0, 200)), caseColumn = roles.caseColumn;
   // Columns to look ids up in: the events' own, then those the added tables bring. Not the activity or the time:
   // a report's count per activity ("Summary") describes the log, not its events.
-  const columns = own.map((name, index) => ({ name, values: name === roles.activityColumn || name === roles.timestampColumn ? [] : rows.map((row) => idText(row[index])) }));
+  // Round LM-C121: but a sheet that says what its codes mean ("S10", "Received") names the steps.
+  const codes = roles.activityColumn === undefined ? -1 : own.indexOf(roles.activityColumn), coded = codes >= 0 && rows.length > 0 && rows.every((row) => !idText(row[codes]) || STEP_CODE.test(idText(row[codes])));
+  const columns = own.map((name, index) => ({ name, values: name === roles.activityColumn && !coded || name === roles.timestampColumn ? [] : rows.map((row) => idText(row[index])) }));
   const plan: LookupPlan = { names: own, steps: [], skipped: [] };
   const taken = new Set(own);
   const ownNames = new Set(own.map(plain).filter(Boolean));
@@ -251,6 +260,7 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
           // Round LM-C74: two tables' own "id" (machines and products, each numbered from 1) name nothing in each other.
           const ownId = numeric && ID_WORD.test(plain(column.name)) && ID_WORD.test(plain(table.names[key])) && index < own.length && new Set(filled).size === filled.length && tableStem(eventsName) !== tableStem(table.name);
           const named = !ownId && namesTheKey(column.name, table.names[key], table.name);
+          if (index === codes && !(named && saysWords(table, key))) return;
           // Plain numbers match by chance (an order number against a product number): only under a name that says so,
           // or a case table's (cases.csv, "Case number") numbers against the case column.
           // Round LM-C89: or long ones that nearly all of the events' rows share ("run_id" of jobs.csv and the "databaseId" of runs.csv).

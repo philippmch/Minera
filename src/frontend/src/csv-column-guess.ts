@@ -511,7 +511,7 @@ function stepMarksColumn(names: readonly string[], rows: readonly string[][], ac
 }
 
 /** A step written as a code: a number, up to three capitals, or capitals with digits ("10", "E", "A04", "ME-21"). */
-const STEP_CODE = /^(?:\d+|[A-Z]{1,3}|(?=.*\d)[A-Z0-9._-]{1,10})$/;
+export const STEP_CODE = /^(?:\d+|[A-Z]{1,3}|(?=.*\d)[A-Z0-9._-]{1,10})$/;
 const CODE_TEXT_HINT = /name|text|txt|desc|label|title|bezeichnung|beschreibung|benennung|omschrijving|naam|libelle|(^|[^a-z])nom([^a-z]|$)|nombre|meaning/;
 
 /**

@@ -80,6 +80,20 @@ export function handTimes(names: readonly string[], rows: readonly (readonly str
   return yearless.length || clocks.length || weekdays.length ? { yearless, dayFirst, clocks, weekdays } : null;
 }
 
+/** Round LM-C121: "✓ 12/03/2025", "ok 12.03.", "12.03.2025 done": the tick says no more than the date beside it. */
+const DONE = "[✓✔☑✅√x×]|\\[x\\]|ok|done|yes|ja|erledigt|fertig|gereed|klaar|fait|hecho|fatto|sent|complete[d]?";
+const TICK_BEFORE = new RegExp(`^(?:${DONE})[\\s:,;.(–-]*(?=\\d)`, "i"), TICK_AFTER = new RegExp(`(?<=[\\d.])[\\s:,;(–-]+(?:${DONE})\\)?$`, "i"), TICK_ALONE = new RegExp(`^(?:${DONE}|no|nein|nee|✗|✘|❌|☐|\\[ ?\\])$`, "i");
+/** The value without its tick; "" where it is nothing but one. */
+export const withoutTick = (value: string): string => { const text = value.trim(); return TICK_ALONE.test(text) ? "" : text.replace(TICK_BEFORE, "").replace(TICK_AFTER, "").replace(/^(\d[^()]*)\)$/, "$1"); };
+const isDay = (value: string) => looksLikeDate(value) || yearlessDate(value) !== null;
+/** The columns of days most of which are ticked. */
+export function tickedColumns(names: readonly string[], rows: readonly (readonly string[])[]): number[] {
+  return names.flatMap((_, at) => {
+    const values = rows.map((row) => (row[at] ?? "").trim()).filter((value) => value && !NO_DAY.test(value) && !TICK_ALONE.test(value)), ticked = values.filter((value) => !isDay(value) && isDay(withoutTick(value)));
+    return ticked.length >= 3 && ticked.length >= values.length * 0.3 && values.filter((value) => isDay(withoutTick(value))).length >= values.length * 0.95 ? [at] : [];
+  });
+}
+
 const headings = new WeakMap<File, readonly string[]>();
 /** Remembers the lines that stood above a table's header. */
 export const markHeading = (file: File, lines: readonly string[]): void => { headings.set(file, lines); };
@@ -121,7 +135,7 @@ export function withYears(rows: readonly string[][], columns: readonly number[],
   });
 }
 
-interface HandNote { yearless: string[]; year?: string; clocks: string[] }
+interface HandNote { yearless: string[]; year?: string; clocks: string[]; ticked?: string[] }
 const read = new WeakMap<File, HandNote>();
 export function keepHandTimes(from: File, to: File): void {
   const found = read.get(from), above = headings.get(from);
@@ -136,10 +150,12 @@ export async function fileWithHandTimes(file: File, sample: string, truncated: b
   const header = csvHeaderLine(sample);
   if (!header || file.size > LARGEST) return null;
   const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
-  const names = csvHeaderNames(header, delimiter), found = handTimes(names, lines.map((row) => csvHeaderNames(row, delimiter)));
-  if (!found) return null;
+  const names = csvHeaderNames(header, delimiter), first = lines.map((row) => [...csvHeaderNames(row, delimiter)]), ticked = tickedColumns(names, first);
+  const unticked = (row: string[]) => { for (const at of ticked) row[at] = withoutTick(row[at] ?? ""); return row; };
+  const times = handTimes(names, ticked.length ? first.map(unticked) : first), found = times ?? { yearless: [], dayFirst: false, clocks: [], weekdays: [] };
+  if (!times && !ticked.length) return null;
   let rows: string[][] = [];
-  await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) rows.push([...csvHeaderNames(record, delimiter)]); });
+  await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) rows.push(unticked([...csvHeaderNames(record, delimiter)])); });
   const titled = yearIn(headings.get(file) ?? []), named = titled ?? yearIn([file.name]), saved = file.lastModified || Date.now();
   for (const row of rows) for (const at of [...found.yearless, ...found.clocks, ...found.weekdays]) if (NO_DAY.test((row[at] ?? "").trim())) row[at] = "";
   if (found.yearless.length) rows = withYears(rows, found.yearless, found.dayFirst, named, saved);
@@ -150,15 +166,18 @@ export async function fileWithHandTimes(file: File, sample: string, truncated: b
   const cell = (value: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
   const written = new File([[names, ...rows].map((row) => row.map(cell).join(delimiter)).join("\n"), "\n"], file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
   const by = titled !== null ? "the one in the title" : named !== null ? "the one in the file's name" : "the one the file was last saved in";
-  read.set(written, { yearless: found.yearless.map((at) => names[at].trim()), year: `${named ?? new Date(saved).getUTCFullYear()} is taken, ${by}`, clocks: found.clocks.map((at) => names[at].trim()) });
+  read.set(written, { yearless: found.yearless.map((at) => names[at].trim()), year: `${named ?? new Date(saved).getUTCFullYear()} is taken, ${by}`, clocks: found.clocks.map((at) => names[at].trim()), ...(ticked.length ? { ticked: ticked.map((at) => names[at].trim()) } : {}) });
   return written;
 }
 
+const listed = (names: readonly string[]): string => {
+  const shown = names.slice(0, 4).map((name) => `“${name}”`), rest = names.length - shown.length, list = [...shown, ...(rest > 0 ? [`${rest} more`] : [])];
+  return list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+};
 /** What is said of a table read so, "" for any other. */
 export function handTimesText(file: File | null | undefined): string {
   const found = file && read.get(file);
-  if (!found?.yearless.length) return "";
-  const shown = found.yearless.slice(0, 4).map((name) => `“${name}”`), rest = found.yearless.length - shown.length;
-  const list = [...shown, ...(rest ? [`${rest} more`] : [])], words = list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
-  return `The dates in ${words} name no year: ${found.year}, and a date that goes back by half a year or more from the one before it is in the next.`;
+  if (!found) return "";
+  return [found.ticked ? `The ticks beside the dates in ${listed(found.ticked)} are left out; a cell with a mark and no date is read as empty.` : "",
+    found.yearless.length ? `The dates in ${listed(found.yearless)} name no year: ${found.year}, and a date that goes back by half a year or more from the one before it is in the next.` : ""].filter(Boolean).join(" ");
 }

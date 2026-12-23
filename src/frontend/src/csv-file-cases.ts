@@ -19,7 +19,7 @@ const NOT_CASES = /(^|[^a-z])(step|event|activity|task|station|machine|equipment
 const PERIOD = /(^|\D)(19|20)\d\d[-_. ]?(0[1-9]|1[0-2]|q[1-4]|w\d\d?)([-_. ]?\d\d)?(\D|$)|(^|\D)\d\d[-_. ]\d\d[-_. ](19|20)\d\d(\D|$)|(^|[^a-z])(jan|feb|m(ar|är|rz)|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz])[a-z]*[-_. ]*(19|20)?\d\d(\D|$)/i;
 
 /** What a file is called without its ending: "batches/B-1042.csv" is "B-1042". */
-export const fileCaseName = (name: string): string => name.replace(/^.*[\\/]/, "").replace(/(\.(csv|tsv|txt|json|jsonl|ndjson|xml|xlsx|xlsm|xls|ods|parquet|html?|gz))+$/i, "");
+export const fileCaseName = (name: string): string => name.replace(/^.*[\\/]/, "").replace(/(\.(csv|tsv|txt|json|jsonl|ndjson|xml|xlsx|xlsm|xls|ods|docx|prn|rpt|parquet|html?|gz))+$/i, "");
 
 const mostOf = (count: number, all: number, share: number) => count >= all * share;
 

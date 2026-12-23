@@ -463,7 +463,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
   const times = timed ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
-  const next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS);
+  const next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration }) },
@@ -490,6 +490,11 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "subheading" as const, text: "What kind of cases they are" },
       { kind: "text" as const, small: true, text: ["The share of the cases with a column's value, where the two differ beyond chance."] },
       { kind: "table" as const, columns: [{ header: "Column" }, { header: "Value" }, ...heads], rows: kinds.map((item) => [item.label, item.value, shareCell(item.cases[0], item.of[0]), shareCell(item.cases[1], item.of[1])]) },
+    ] : []),
+    ...(ends.steps.some(({ notable }) => notable) ? [
+      { kind: "subheading" as const, text: "How they end" },
+      { kind: "text" as const, small: true, text: [`The share of the cases that are over${ends.running[0] + ends.running[1] ? ` (${count(ends.running[0])} and ${count(ends.running[1])} probably still run)` : ""}, by the step they end with.`] },
+      { kind: "table" as const, columns: [{ header: "Ends with" }, ...heads], rows: ends.steps.slice(0, ROWS).map(({ step, cases }) => [steps[step], shareCell(cases[0], ends.over[0]), shareCell(cases[1], ends.over[1])]) },
     ] : []),
     ...(taken.length ? [
       { kind: "subheading" as const, text: "What each does" },

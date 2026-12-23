@@ -16,7 +16,7 @@ import { brokenApart, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { errorsAmong } from "./chance";
 import { NO_VALUE } from "./case-columns";
-import { MET, MISSED, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
+import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { FlatCases } from "./flat-cases";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
 import type { SheetTable } from "./sheet-export";
@@ -102,6 +102,8 @@ export interface Comparison {
   targets: readonly { target: CaseTarget; kept: Pair<TargetCount> }[];
   /** Round LM-C110: the rules set, how many cases of each group keep and break them, and whether one breaks it more often beyond chance. */
   rules: readonly RuleShare[];
+  /** Round LM-C121: how the cases that are over end. */
+  ends: CaseEnds;
   /** Round LM-C94: what the cases of each are worth, and whether a typical case of one is worth notably more. */
   amount?: { label: string; groups: Pair<AmountFigures>; apart: boolean };
 }
@@ -114,6 +116,35 @@ const middle = (values: readonly number[]) => {
 
 /** Cases a group needs before a difference is called one. */
 const FEWEST = 5;
+
+/**
+ * Round LM-C121: what comes of the cases of each group. "17% of them go through “Declined”" counts the applications nobody
+ * has decided on yet as not declined, so of two groups the one with more of them looked the milder: only cases that are over
+ * are told apart by the step they end with.
+ */
+export interface CaseEnds {
+  /** The steps cases end with, the widest difference first; one when they all end alike. */
+  steps: readonly { step: number; cases: Pair<number>; notable: boolean }[];
+  /** Cases of each group that are over, and that probably still run. */
+  over: Pair<number>;
+  running: Pair<number>;
+  /** More of the one group still run: the quick endings came first, and how the rest ends may change the shares. */
+  early: boolean;
+}
+
+/** Cases end with a step when this share of those over does. */
+const AN_END = 0.02;
+/** How much more often the cases of one group may still run. */
+const EARLY = 0.1;
+
+function endsOf(last: Pair<Int32Array>, running: Pair<number>, cases: Pair<number>): CaseEnds {
+  const over: Pair<number> = [cases[0] - running[0], cases[1] - running[1]], early = Math.abs(running[0] / cases[0] - running[1] / cases[1]) > EARLY;
+  const share = (step: number, side: 0 | 1) => last[side][step] / Math.max(1, over[side]);
+  const steps = [...last[0].keys()].filter((step) => last[0][step] + last[1][step] > 0 && Math.max(share(step, 0), share(step, 1)) >= AN_END);
+  const errors = errorsAmong(steps.length);
+  return { over, running, early, steps: steps.map((step) => ({ step, cases: [last[0][step], last[1][step]] as const, notable: !early && sharesApart(last[0][step], over[0], last[1][step], over[1], errors) }))
+    .sort((a, b) => Math.abs(share(b.step, 0) - share(b.step, 1)) - Math.abs(share(a.step, 0) - share(a.step, 1))) };
+}
 
 /** Whether two shares differ by 5 points or more, beyond chance (three standard errors of their difference; more among many, chance.ts). */
 export function sharesApart(a: number, ofA: number, b: number, ofB: number, errors = 3): boolean {
@@ -187,7 +218,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const kept = targets.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const held = rules.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const { names, offsets, steps, starts } = table, count = names.length;
-  const cases = [0, 0], events = [0, 0], repeating = [0, 0];
+  const cases = [0, 0], events = [0, 0], repeating = [0, 0], open = [0, 0], last = [new Int32Array(count), new Int32Array(count)] as const;
   const durations: [number[], number[]] = [[], []];
   const through = [new Int32Array(count), new Int32Array(count)], again = [new Int32Array(count), new Int32Array(count)];
   // Times by from * (count + 1) + to; from === count for a step's own time.
@@ -221,6 +252,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
         else if (repeated[step] !== index) { repeated[step] = index; again[side][step]++; repeats = true; }
       }
       if (repeats) repeating[side]++;
+      if (running?.[index] === RUNNING || begin === end) open[side]++; else last[side][steps[end - 1]]++;
       const seconds = walk(index, (from, to, shown, own, part) => { if (part === "wait") overlapping = true; if (part !== "piece") add(index, side, from, to, shown, own); });
       if (!Number.isNaN(seconds)) durations[side].push(seconds);
       targets.forEach(({ met }, place) => { if (met[index] === MET) kept[place][side].met++; else if (met[index] === MISSED) kept[place][side].missed++; });
@@ -283,7 +315,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const kinds = yield* kindSlices(table, sides, by), next = yield* nextStepSlices(table, sides, running);
   const ruled = rules.map(({ rule }, place) => ({ rule, kept: held[place] })).filter(({ kept: [a, b] }) => a.met + a.missed > 0 && b.met + b.missed > 0);
   return {
-    names, groups: [figures[0], figures[1]], kinds, next,
+    names, groups: [figures[0], figures[1]], kinds, next, ends: endsOf(last, [open[0], open[1]], [cases[0], cases[1]]),
     durationsApart: compareMedians(together, sorted[0]) !== null,
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
     steps: shares, times, overlapping, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })), rules: ruled.map((item) => ({ ...item, notable: brokenApart(...item.kept, ruled.length) })),
@@ -386,8 +418,15 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // LM-C106), and where "Documents requested" stands, "Documents checked" does too (round LM-C113).
   const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);
   const told: StepShare[][] = [];
+  // Round LM-C121: what comes of them, before what they do on the way there.
+  const ended = toldEnds(compared.ends, options.given), { over, running } = compared.ends;
+  for (const { step, cases } of ended) out.push([
+    { b: share(cases[0], over[0]) }, ` of ${running[0] + running[1] ? "those that are over" : "them"} end with `, { b: `“${names[step]}”` }, `, ${share(cases[1], over[1])} of ${others}.`,
+  ]);
+  // Every case that goes through the step ends with it, or with the one right after: said already.
+  const endSaid = (step: StepShare) => ended.some((end) => { const own = compared.steps.find((item) => item.step === end.step); return own && (own === step || alike(own.cases, step.cases)) && alike(own.cases, end.cases); });
   for (const step of compared.steps) {
-    if (!step.notable || step.step === options.given) continue;
+    if (!step.notable || step.step === options.given || endSaid(step)) continue;
     const same = told.find(([first]) => alike(first.cases, step.cases));
     if (same) same.push(step); else if (told.length < STEPS) told.push([step]);
   }
@@ -404,7 +443,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const ways = toldNext(compared.next, options.given, WAYS)
     // Where nearly all come to the step, going on from it says what going through the next one said.
     .filter(({ to, cases, of }) => !told.some((steps) => steps.some(({ step }) => step === to) && alike(steps[0].cases, cases)
-      && of.every((come, side) => Math.abs(cases[side] / come - steps[0].cases[side] / compared.groups[side].cases) <= 0.1)));
+      && of.every((come, side) => Math.abs(cases[side] / come - steps[0].cases[side] / compared.groups[side].cases) <= 0.1)))
+    // As many of those that come to it as end there.
+    .filter(({ to, cases, of }) => !ended.some((end) => end.step === to && of.every((come, side) => Math.abs(cases[side] / come - end.cases[side] / over[side]) <= 0.1)));
   for (const { from, to, cases, of } of ways) out.push([
     { b: share(cases[0], of[0]) }, ` of those that come to “${names[from]}” go on to `, { b: `“${names[to]}”` }, `, ${share(cases[1], of[1])} of ${others}.`,
   ]);
@@ -419,10 +460,22 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     { b: share(steps[0].again[0], a.cases) }, ` of them do `, ...[...steps].sort(inOrder).flatMap(({ step }, place): ComparisonText[] => [...(place ? [" and "] : []), { b: `“${names[step]}”` }]), ` more than once, ${share(steps[0].again[1], b.cases)} of ${others}.`,
   ]);
   const [path] = compared.paths;
-  if (!told.length && !again.length && !ways.length) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
+  if (!told.length && !again.length && !ways.length && !ended.length) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
     ? `They go through the same steps about as often, but not in the same order.` : `They go through the same steps about as often as ${others}.`]);
   // "over 99%" and "under 1%" begin a sentence like any other word.
   return out.map(([run, ...rest]) => [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest]);
+}
+
+/** Ends told in a sentence at most. */
+const ENDS = 2;
+
+/** Round LM-C121: the ends the first group comes to more often, else the one it comes to less often; not the step it was picked by, nor what all of one and none of the other do. */
+function toldEnds({ steps, over }: CaseEnds, given: number | null | undefined): CaseEnds["steps"] {
+  const gap = ({ cases }: CaseEnds["steps"][number]) => cases[0] / over[0] - cases[1] / over[1];
+  const apart = steps.filter((end) => end.notable && Math.abs(gap(end)) < 1);
+  if (steps.some(({ step }) => step === given)) return [];
+  const more = apart.filter((end) => gap(end) > 0);
+  return more.length ? more.slice(0, ENDS) : apart.slice(0, 1);
 }
 
 /** Rules told in a sentence at most. */
@@ -465,6 +518,9 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
       rows: compared.kinds.map(({ label, value, cases, of, notable }) => [label, value, cases[0], cases[1], cases[0] / of[0], cases[1] / of[1], notable ? "yes" : "no"]) }] : []),
     ...(compared.rules.length ? [{ name: "Rules compared", columns: [{ header: "Rule" }, ...[one, two].flatMap((name) => [{ header: `Cases it is for, ${name}`, kind: "count" as const }, { header: `Broken, ${name}`, kind: "count" as const }, { header: `Share broken, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],
       rows: compared.rules.map(({ rule, kept, notable }) => [ruleWords(rule), ...kept.flatMap((own) => [own.met + own.missed, own.missed, brokenShare(own)]), notable ? "yes" : "no"]) }] : []),
+    ...(compared.ends.steps.length > 1 ? [{ name: "How they end", columns: [{ header: "Ends with" }, ...[one, two].flatMap((name) => [{ header: `Cases, ${name}`, kind: "count" as const }, { header: `Share of those over, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],
+      rows: [...compared.ends.steps.map(({ step, cases, notable }) => [names[step], ...cases.flatMap((own, side) => [own, own / Math.max(1, compared.ends.over[side])]), notable ? "yes" : "no"]),
+        ...(compared.ends.running[0] + compared.ends.running[1] ? [["(probably still running)", compared.ends.running[0], null, compared.ends.running[1], null, ""]] : [])] }] : []),
     { name: "Steps taken", columns: [{ header: "Step" }, { header: `Cases, ${one}`, kind: "count" }, { header: `Cases, ${two}`, kind: "count" }, { header: `Share, ${one}`, kind: "percent" }, { header: `Share, ${two}`, kind: "percent" },
       { header: "Beyond chance" }, { header: `More than once, ${one}`, kind: "percent" }, { header: `More than once, ${two}`, kind: "percent" }],
       rows: compared.steps.map((step) => [names[step.step], step.cases[0], step.cases[1], step.cases[0] / a.cases, step.cases[1] / b.cases, step.notable || step.notableAgain ? "yes" : "no", step.again[0] / a.cases, step.again[1] / b.cases]) },

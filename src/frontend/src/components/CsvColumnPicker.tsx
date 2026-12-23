@@ -182,6 +182,10 @@ export function rolesByFile(names: readonly string[], rows: readonly string[][],
  */
 export function ownColumnRoles(names: readonly string[], rows: readonly string[][], own: number, byFile?: string): Partial<Record<CsvPickerRole, string>> {
   const guessed = rolesByFile(names.slice(0, own), rows.map(row => row.slice(0, own)), byFile);
+  // Round LM-C121: but what the steps' codes mean ("S10", "Received"), from the sheet that lists them, names the steps.
+  const step = guessed.activityColumn === undefined ? -1 : names.indexOf(guessed.activityColumn);
+  const meant = step < 0 ? undefined : names.slice(own).find((_, at) => codeNameColumn(["code", "code text"], rows.map(row => [row[step] ?? "", row[own + at] ?? ""]), "code") !== undefined);
+  if (meant !== undefined) guessed.activityColumn = meant;
   return Object.fromEntries(CSV_PICKER_ROLES.map(role => [role.key, guessed[role.key] ?? ""]));
 }
 

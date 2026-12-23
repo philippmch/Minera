@@ -13,6 +13,7 @@
 import { csvHeaderNames } from "./app-logic";
 import { jsonPick, jsonPickFile } from "./json-table";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
+import { notedText, SIGNED, type NotedText } from "./text-notes";
 
 const NAME = /\.(log|out|err|trace|syslog)(\.gz)?$|\.log[._-][\w.-]*?(\.gz)?$|^(syslog|messages|catalina\.out|access_log|error_log)([._-][\w.-]*)?$/i;
 /** A name programs give their logs: "shop.log", rotated "shop.log.2.gz" and "shop.log-20250303", "access_log". */
@@ -190,6 +191,9 @@ function readText(line: string, time: string, known: ReadonlyMap<string, string>
   rest = rest.replace(NAMED_ID, (all: string, before: string | undefined, noun: string, id: string, at: number, whole: string) => {
     const name = idName(noun);
     // "Completed 201 Created": a short number behind any word is a count or a code.
+    // Round LM-C121: "Prüfung O-012", "Versand O-012": the words before these ids say what was done.
+    const shape = idShape(id);
+    if (known.get(shape) === shape) { if (!fields.has(shape)) fields.set(shape, id); return `${before ? ` ${before}` : ""} ${noun} `; }
     if (NO_NOUN.has(name) || /^\d{1,3}$/.test(id) && !CASE_WORD.test(name) && !/[:#=]/.test(all)) return all;
     if (!fields.has(name)) fields.set(name, id);
     // "Order 17 shipped" keeps its noun, "shipped for order 17" does not need it.
@@ -281,6 +285,8 @@ export interface ProgramLogNote {
   aside: number;
   /** Round LM-C80: the ids by which lines that do not name the case are put with it ("request": those of a request that names it elsewhere). */
   through?: string[];
+  /** Round LM-C121: the lines are a chat's, or stand under the days of a journal. */
+  noted?: NotedText["kind"];
   /** Other ids the lines could be put together by, null for visits. */
   others: (string | null)[];
 }
@@ -298,12 +304,12 @@ export const caseWord = (by: string) => /^[A-Z]{1,8}$/.test(by) ? `${by}-…` : 
 export function programLogNoteText(note: ProgramLogNote): string {
   const how = note.by === null
     ? `This web server log was read as visits: the ${count(note.cases, "case")} are the pages one visitor opened without a pause of half an hour, and a step is a page.`
-    : `This log was read line by line: a case is all lines with the same “${caseWord(note.by)}” (${note.cases.toLocaleString("en-US")} of them), and a step is what a line says without its numbers and ids.`;
+    : `${note.noted === "chat" ? "This chat was read message by message, with who wrote it as who did the step" : note.noted === "journal" ? "This journal was read line by line, each with the day over it" : "This log was read line by line"}: a case is all lines with the same “${caseWord(note.by)}” (${note.cases.toLocaleString("en-US")} of them), and a step is what a line says without its numbers and ids.`;
   const through = note.through?.length ? ` Lines that name only a ${note.through.map((name) => `“${caseWord(name)}”`).join(" or ")} are put with the “${caseWord(note.by!)}” it is about.` : "";
   const out = [
-    note.without ? `${count(note.without, "line")} without ${note.by === null ? "a visitor" : `“${caseWord(note.by)}”`}` : "",
+    note.without ? `${count(note.without, note.noted === "chat" ? "message" : "line")} without ${note.by === null ? "a visitor" : `“${caseWord(note.by)}”`}` : "",
     note.aside ? `${count(note.aside, "request")} for pictures and scripts or by robots` : "",
-    note.continued ? `${count(note.continued, "line")} without a time (such as error details)` : "",
+    note.continued && note.noted !== "journal" ? `${count(note.continued, "line")} without a time${note.noted ? "" : " (such as error details)"}` : "",
   ].filter(Boolean);
   return out.length ? `${how}${through} Left out: ${out.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : how + through;
 }
@@ -484,7 +490,7 @@ function readerOf(lines: readonly string[], known: ReadonlyMap<string, string>, 
  */
 const NOTED = /^[\s[(*•–-]{0,4}(\d{4}-\d\d?-\d\d?|\d{1,2}([./-])\d{1,2}\2(?:\d{4}|\d\d))(?:(?:,?\s+|T)(\d{1,2})[:.]([0-5]\d)(?:\s?(?:uhr|h)\b|\s?([ap])\.?m\b\.?)?)?(?=[\s:,;\])–-])[\s:,;\])–-]*/i;
 function noteReader(lines: readonly string[], known: ReadonlyMap<string, string>): Reader | null {
-  const noted = lines.flatMap((line) => NOTED.exec(line) ?? []).length >= lines.length * 0.8;
+  const noted = lines.filter((line) => NOTED.test(line)).length >= lines.length * 0.8;
   if (!noted) return null;
   const days = lines.flatMap((line) => { const day = NOTED.exec(line)?.[1]; return day ? [day] : []; }), dayFirst = dayFirstColumn(days);
   return (line) => {
@@ -494,12 +500,21 @@ function noteReader(lines: readonly string[], known: ReadonlyMap<string, string>
     const at = new Date(parseStartTime(`${day.replace(/^(\d{1,2}[./-]\d{1,2}[./-])(\d\d)$/, (_, before: string, year: string) => `${before}20${year}`)} ${clock}:00`, dayFirst));
     if (Number.isNaN(at.getTime())) return null;
     // Who did it, in brackets or behind a dash at the end.
-    const rest = line.slice(all.length), by = /^(.*\S)\s*(?:[([](\p{Lu}[\p{L}.' -]{1,30})[)\]]|\s[–-]\s(\p{Lu}[\p{L}.']{1,20}(?: \p{Lu}[\p{L}.']+)?))\s*$/u.exec(rest), who = by?.[2] ?? by?.[3];
+    const rest = line.slice(all.length), by = SIGNED.exec(rest), who = by?.[2] ?? by?.[3];
     const entry = readText(by ? by[1] : rest, iso(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate(), `${clock}:00`), known);
     if (who && !entry.fields.has("user")) entry.fields.set("user", who);
     return entry;
   };
 }
+
+/** Round LM-C121: a chat's or a journal's lines, each with who wrote it. */
+const notedReader = ({ read }: NotedText, known: ReadonlyMap<string, string>): Reader => (line) => {
+  const noted = read(line);
+  if (!noted) return null;
+  const entry = readText(noted.text, noted.time, known);
+  if (noted.who && !entry.fields.has("user")) entry.fields.set("user", noted.who);
+  return entry;
+};
 
 const NO_CASE = "its lines share no order, request or other id, so they cannot be put together into cases. Open a log whose lines name what they are about (“order=4711”, “for order 4711”), or a CSV with a column for it.";
 
@@ -512,7 +527,8 @@ export async function programLogFile(file: File, sure: boolean, signal?: AbortSi
   if (file.size > SAMPLE_BYTES) lines.pop();
   if (head.includes("\0")) { if (sure) throw new Error("this file is not a text log. Open a CSV, XES or OCEL file, or a program's log as text."); return null; }
   const filled = lines.filter((line) => line.trim() !== "");
-  const read = filled.length > 1 ? readerOf(filled.slice(0, 2000), known, file.lastModified || Date.now()) ?? noteReader(filled.slice(0, 2000), known) : null;
+  const noted = sure ? null : notedText(filled.slice(0, 2000));
+  const read = noted ? notedReader(noted, known) : filled.length > 1 ? readerOf(filled.slice(0, 2000), known, file.lastModified || Date.now()) ?? noteReader(filled.slice(0, 2000), known) : null;
   if (read === "json") {
     if (!sure) return null;
     // Records that are a program's lines are put together as those are; any others are a table of their own.
@@ -523,13 +539,13 @@ export async function programLogFile(file: File, sure: boolean, signal?: AbortSi
     await forEachLine(file, (line) => { const record = jsonOf(line); if (record === null) return; written += `${record}\n`; if (written.length > 1 << 22) { parts.push(written); written = ""; } }, signal);
     return new File([...parts, written], `${file.name}.jsonl`, { type: "application/json", lastModified: file.lastModified });
   }
-  if (isTabular(filled) && !ACCESS.test(filled[0])) return sure ? new File([file], `${file.name}.csv`, { type: "text/csv", lastModified: file.lastModified }) : null;
+  if (!noted && isTabular(filled) && !ACCESS.test(filled[0])) return sure ? new File([file], `${file.name}.csv`, { type: "text/csv", lastModified: file.lastModified }) : null;
   if (!read) { if (sure) throw new Error("this file is not an event log Minera can read: its lines have no date and time. Open a CSV, XES or OCEL file, or a program's log whose lines begin with their time."); return null; }
-  return linesTable(file, filled, read, known, sure, signal, source);
+  return linesTable(file, filled, read, known, sure, signal, source, noted?.kind);
 }
 
 /** The table of a log whose lines `read` understands; null (or, for one that is `sure` a log, an error) where nothing says which belong together. */
-async function linesTable(file: File, filled: readonly string[], read: Reader, known: Map<string, string>, sure: boolean, signal: AbortSignal | undefined, source: File): Promise<File | null> {
+async function linesTable(file: File, filled: readonly string[], read: Reader, known: Map<string, string>, sure: boolean, signal: AbortSignal | undefined, source: File, noted?: NotedText["kind"]): Promise<File | null> {
   const sampled = () => filled.map(read).filter((entry): entry is Entry => entry !== null && entry !== "aside");
   let entries = sampled();
   // "order ORD-1000" on one line names the "ORD-1000" of the others.
@@ -540,7 +556,11 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
     const names = called.get(shape) ?? new Map<string, number>();
     called.set(shape, names.set(name, (names.get(name) ?? 0) + 1));
   }
-  for (const [shape, names] of called) known.set(shape, [...names].sort((a, b) => b[1] - a[1])[0][0]);
+  for (const [shape, names] of called) {
+    const often = [...names].sort((a, b) => b[1] - a[1]), all = often.reduce((sum, [, count]) => sum + count, 0);
+    // Several words before the ids of one kind, none of them the usual one, are steps and no name for it.
+    known.set(shape, often.length > 1 && often[0][1] < all * 0.6 && !often.some(([name]) => CASE_WORD.test(idName(name)) || idName(name).split("_").some((word) => CASE_WORD.test(word)) || name !== idName(name)) ? shape : often[0][0]);
+  }
   if (known.size) entries = sampled();
   const visits = entries.some(({ fields }) => fields.has(VISIT)), names = caseNames(entries), picked = jsonPick(source);
   const by = visits && (picked === undefined || picked === VISITS || !names.includes(picked)) ? null : picked !== undefined && names.includes(picked) ? picked : names.length ? caseBehind(entries, names[0], names) : undefined;
@@ -596,7 +616,7 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   const table = new File(parts, `${file.name}.csv`, { type: "text/csv", lastModified: file.lastModified });
-  notes.set(table, { source, by, cases: cases.size, rows, without, continued, aside, ...(links.length ? { through: links } : {}), others: [...visits && by !== null ? [null] : [], ...names.filter((name) => name !== by)].slice(0, 3) });
+  notes.set(table, { source, by, cases: cases.size, rows, without, continued, aside, ...(noted ? { noted } : {}), ...(links.length ? { through: links } : {}), others: [...visits && by !== null ? [null] : [], ...names.filter((name) => name !== by)].slice(0, 3) });
   return table;
 }
 

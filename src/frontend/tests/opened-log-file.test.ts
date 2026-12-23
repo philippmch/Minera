@@ -119,7 +119,7 @@ describe("opened log files with pm4py extensions", () => {
     expect(unsupportedLogFileMessage("Orders.XLSB")).toMatch(/spreadsheet format.*\.ods can/);
     expect(unsupportedLogFileMessage("model.pnml")).toMatch(/process model, not an event log/);
     expect(unsupportedLogFileMessage("diagram.bpmn")).toMatch(/process model/);
-    expect(unsupportedLogFileMessage("report.pdf")).toMatch(/not an event log/);
+    expect(unsupportedLogFileMessage("report.pdf")).toMatch(/PDF cannot be opened directly.*paste it here/);
     for (const name of ["log.csv", "log.xes", "log.xes.gz", "log.jsonocel", "export.json", "log.txt"])
       expect(unsupportedLogFileMessage(name)).toBeNull();
     await expect(openableLogFile(new File(["PK"], "orders.xlsx"))).rejects.toThrow(/Save the sheet as CSV/);

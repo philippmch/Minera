@@ -161,7 +161,7 @@ function JoinedNote({ names, joined, same, onSame }: {
 function Findings({ compared, rulesLeft, names, both, given, byDuration, byStart, duration, working }: {
   compared: Comparison; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
 }) {
-  const [a, b] = compared.groups, steps = compared.names;
+  const [a, b] = compared.groups, steps = compared.names, { ends } = compared;
   const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration }), [compared, names, duration, given, byDuration]);
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds), spent = (seconds: number) => seconds < 1 ? "0" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0);
@@ -171,6 +171,7 @@ function Findings({ compared, rulesLeft, names, both, given, byDuration, byStart
     ["Steps per case", oneDecimal(a.steps), oneDecimal(b.steps)],
     ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
     ["Different paths", count(a.paths), count(b.paths)],
+    ...(ends.running[0] + ends.running[1] ? [["Probably still running", shareCell(ends.running[0], a.cases), shareCell(ends.running[1], b.cases)]] as [string, string, string][] : []),
     ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(({ met, missed }) => met + missed ? shareCell(met, met + missed) : "–")] as [string, string, string]),
     ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountText(of(own)))] as [string, string, string]) : []),
   ];
@@ -212,6 +213,13 @@ function Findings({ compared, rulesLeft, names, both, given, byDuration, byStart
         row={(item) => <tr key={`${item.id}\u0000${item.value}`} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "No more apart than chance would have them"}>
           <td>{item.label}</td><td className="compare-label">{item.value}</td><td className="num compare-a">{shareCell(item.cases[0], item.of[0])}</td><td className="num">{shareCell(item.cases[1], item.of[1])}</td>
           <td className="compare-shares"><i style={{ width: `${100 * item.cases[0] / item.of[0]}%` }} /><i style={{ width: `${100 * item.cases[1] / item.of[1]}%` }} /></td></tr>} />
+      {/* Round LM-C121: what comes of the cases of each. */}
+      {ends.steps.length > 1 && ends.over[0] > 0 && ends.over[1] > 0 && <More title="How they end" meta="share of the cases that are over" rows={ends.steps}
+        intro={`The step cases end with, the widest difference first.${ends.running[0] + ends.running[1] ? " Cases that probably still run are not counted." : ""}${ends.early ? ` More of ${ends.running[0] / a.cases > ends.running[1] / b.cases ? names[0].words : names[1].words} still run: what ends quickly came first there, so the shares may change.` : ""}`}
+        head={<tr><th>Ends with</th>{heads}<th aria-label="Shares as bars" /></tr>}
+        row={({ step, cases, notable }) => <tr key={step} className={notable ? undefined : "compare-chance"} title={notable ? undefined : ends.early ? "Too many of one group still run to tell" : "No more apart than chance would have them"}>
+          <td className="compare-label">{steps[step]}</td>{cases.map((own, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(own)} of ${counted(ends.over[side])}`}>{shareCell(own, ends.over[side])}</td>)}
+          <td className="compare-shares">{cases.map((own, side) => <i key={side} style={{ width: `${100 * own / ends.over[side]}%` }} />)}</td></tr>} />}
       <More title="What each does" meta="share of the cases with the step" rows={compared.steps.filter((item) => item.step !== given)}
         intro="The steps the two take most differently first."
         head={<tr><th>Step</th>{heads}<th aria-label="Shares as bars" /><th className="num">More than once, {names[0].short}</th><th className="num">More than once, {names[1].short}</th></tr>}

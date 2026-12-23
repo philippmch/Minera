@@ -18349,6 +18349,36 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C121, the import/filter/statistics/export line after LM-C120: chats, journals, Word documents and printed reports open right, and Compare says what comes of the cases
+of each group. 26 files as people keep them (60 cases each, the truth printed by the generator) were opened: 15 of them wrongly or not at all; now all but two, an appointment
+calendar that is refused in words and a sheet whose struck-through rows count. An American lender's loan applications (6,000 cases, 54,107 events; planted: refinances wait twice as long
+for underwriting since April 2025, brokers' applications are declined more often above all from the self-employed, appraisals of over 21 days end in a withdrawal) and a German wind
+farm operator's repairs (4,000, 30,349 events with starts and ends; planted: gearboxes wait for the crane at one site, more repeat failures with one supplier's parts since July 2025) were
+looked at as their managers would: each planted effect is told. Frontend only.
+
+- **How the cases of two groups end** (`CaseEnds` in `compare.ts`; Compare, its Excel sheet "How they end", the report): "20% of those that are over end with “Declined”, 8% of the other
+  cases", by the last step of the cases that are over. "Go through" counted the undecided ones as not declined. "Probably still running" is a row of the figures; where 10 points more of
+  one group still run the shares are shown but none is called a difference. Told once: not again as a step they go through or as what comes next.
+- **A step as an end on the process map** (`EndMark` in `PathWhy.tsx`): the details of a step that some cases end with though most go on from it, and of its path to END, offer "Count the 147
+  that end here as finished", with the way back. The Event log offers that only for the commonest of such steps.
+- **Chats and journals** (`text-notes.ts`, read by `program-log.ts`): "[03.03.25, 08:15:10] Ann: O-12 received" as WhatsApp writes it on an iPhone and on Android, and a journal with the day over its
+  lines, with or without times. Lines that name no order are left out and counted. A program's "2025-03-03 08:15:10 - INFO: …" is no chat. A noun before the ids of several kinds stays in the step.
+- **Word documents** (`docx-tables.ts`): the tables of a .docx are read as a workbook's sheets, named by the line over them; without a table its lines are read as a text's.
+- **Printed reports** (`underNames`, `copiedList` in `blank-table.ts`): columns that blanks alone keep apart, with a title and "Page 3 of 6" over the names again on every page, numbers at the
+  right of their column; and the same list copied out of a PDF, its blanks run together. ".prn", ".lst", ".rpt", ".asc", ".tab" and ".dat" open as ".txt" does. A chat, a journal or such a list can be
+  pasted on the start page, and the message for a PDF says so.
+- **Codes explained on another sheet** (`planLookups`, `ownColumnRoles`): "S10" in the log and "S10, Received" on the sheet "Codes" name the steps.
+- **More hand-kept sheets**: only the number of the day on the rows, the month over them or on the sheet's tab (`monthDays`); "✓ 12/03/2025" and "x" beside dates (`csv-hand-times.ts`); a list for
+  each step side by side with "O-012 (03.03.2025)" in it (`stageLists` in `csv-across.ts`); "O-012 Picking 3h" in a plan; two people's lists of the same orders, each with its own words for the
+  columns (`csv-union.ts`: at least half of the orders of each must be on another); mails of which only some name an order.
+
+Tests: `usability-lmc121.test.ts` (16); full vitest 12,757 of 12,757 (three shards; one after a correction). No C++ change, so no native tests and no fixture replay. What opens of 918 older samples (columns, steps, notes) is the same. The wind farm's CSV,
+Excel and XES downloads open again with the same cases and events; Resources, Compare and the report fit a phone.
+
+LM-C122 ideas: rows struck through or coloured in a workbook (left out? they are what is done as often as what was cancelled, so ask); messages copied out of Teams or Slack (the name and the time on a line of
+their own); a chat's replies that name no order but answer one that does; how the cases end by the month (Timing tells the steps they go through); an "ends with" group on Compare to start from; appointments
+(.ics) whose titles name an order; Cerner's event table, Mambu's transactions and checkmk's states (rare).
+
 Round LM-C120, the import/filter/statistics/export line after LM-C119: more of what people keep by hand opens right, and long waits say where they lie. 37 files
 as people keep them (60 cases each, the truth printed by the generator) were opened: 22 of them wrongly or not at all, all 37 with the right cases and events now. A
 German insurer's motor claims (6,500 cases, 42,026 events, a cp1252 CSV; planted: surveys twice as long for liability claims in the south, more refusals online since

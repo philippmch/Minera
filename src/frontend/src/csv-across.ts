@@ -73,11 +73,27 @@ export interface PathCell { kind: "path"; at: number; name: string; separator: s
 export interface TurnedTable { kind: "turned"; caseName: string; steps: number }
 /** Round LM-C120: a plan with the orders in the cells: a row for each machine (or none), a column for each day, "O-012" or "O-012 Packing" where they meet. */
 export interface PlannedCells { kind: "cells"; kept: number[]; days: Array<{ at: number; date: string }>; year: number | null; caseName: string; /** Null: the cells hold the orders alone, and the first column says where each was. */ step: string | null; time: string }
-export type AcrossPlan = DayColumns | PathCell | TurnedTable | PlannedCells;
+/** Round LM-C121: a list for each step, side by side: what came to it, below each other, with the day ("O-012 (03.03.2025)"). */
+export interface StageLists { kind: "lists"; caseName: string; steps: number }
+export type AcrossPlan = DayColumns | PathCell | TurnedTable | PlannedCells | StageLists;
+
+/** "O-012 (03.03.2025)", "O-012 – 3 Mar 2025 08:15", "O-012, 03/03/2025": the case and the day it came there. */
+const DATED_CARD = /^((?=\S*\d)[\p{L}\d][\p{L}\d./_#-]*)(?:\s*[:,;–-]\s*|\s+|\s*\n\s*)\(?([^()]{6,30})\)?$/u;
+const datedCard = (value: string): { id: string; date: string } | null => { const match = DATED_CARD.exec(value.trim()); return match && !looksLikeDate(match[1]) && looksLikeDate(match[2].trim()) ? { id: match[1], date: match[2].trim() } : null; };
+function stageLists(names: readonly string[], rows: readonly string[][]): StageLists | null {
+  if (names.length < 2 || names.some((name) => !LETTER.test(name) || looksLikeDate(name)) || new Set(names).size < names.length) return null;
+  const columns = names.map((_, at) => filledCells(rows, at)), cards = columns.map((cells) => cells.map(datedCard));
+  if (columns.some((cells, at) => cells.length < 1 || cards[at].filter(Boolean).length < cells.length * 0.9) || columns.flat().length < 6) return null;
+  // What stands in one list comes to the others: the rows themselves mean nothing.
+  const lists = cards.map((list) => new Set(list.flatMap((card) => card?.id ?? []))), all = new Set(lists.flatMap((list) => [...list]));
+  return [...all].filter((id) => lists.filter((list) => list.has(id)).length > 1).length >= all.size * 0.3 ? { kind: "lists", caseName: freeName(names, "Case ID", "Case number"), steps: names.length } : null;
+}
 
 /** "O-012 Packing", "4711: Sägen", "O-012": which case and what was done, or null. */
 const PLANNED = /^((?=\S*\d)[\p{L}\d][\p{L}\d./_#-]*?)(?:\s*[:,–-]\s+|\s+|\s*\n\s*|$)(\p{L}[^\n]*)?$/u;
-const plannedCell = (value: string): { id: string; step: string } | null => { const match = PLANNED.exec(value.trim()); return match && !looksLikeDate(match[1]) ? { id: match[1], step: (match[2] ?? "").trim() } : null; };
+/** Round LM-C121: the hours that went into it, as a timesheet has them ("O-012 Picking 3h"). */
+const HOURS_AFTER = /(?<=\S)[\s,;(–-]+\d+(?:[.,]\d+)?\s?(?:h|hrs?|hours?|std\.?|stunden|min\.?|uur)\)?$/i;
+const plannedCell = (value: string): { id: string; step: string } | null => { const match = PLANNED.exec(value.trim()); return match && !looksLikeDate(match[1]) ? { id: match[1], step: (match[2] ?? "").replace(HOURS_AFTER, "").trim() } : null; };
 /** A cell with several orders, one a line or parted by a comma or semicolon. */
 const plannedCells = (value: string) => value.split(/\n|;|,(?=\s*[\p{L}\d./_#-]*\d)/u).map((part) => part.trim()).filter(Boolean).map(plannedCell);
 
@@ -178,7 +194,7 @@ function turnedTable(names: readonly string[], rows: readonly string[][], whole:
 
 /** How the steps of a table run across the page, or null for one with a row an event (or a date column a step). */
 export function acrossPlan(names: readonly string[], rows: readonly string[][], whole = true, thisYear = new Date().getUTCFullYear()): AcrossPlan | null {
-  return dayColumns(names, rows, thisYear) ?? pathCell(names, rows) ?? turnedTable(names, rows, whole);
+  return dayColumns(names, rows, thisYear) ?? stageLists(names, rows) ?? pathCell(names, rows) ?? turnedTable(names, rows, whole);
 }
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -190,6 +206,9 @@ export function withStepsDown(text: string, delimiter: string, plan: AcrossPlan)
   if (plan.kind === "turned") {
     add([plan.caseName, ...rows.map((row) => row[0].trim())]);
     names.slice(1).forEach((name, at) => add([name, ...rows.map((row) => row[at + 1] ?? "")]));
+  } else if (plan.kind === "lists") {
+    add([plan.caseName, "Step", "Date"]);
+    names.forEach((name, at) => { for (const row of rows) { const card = datedCard(row[at] ?? ""); if (card) add([card.id, name.trim(), card.date]); } });
   } else if (plan.kind === "path") {
     const rest = (values: readonly string[]) => names.map((_, at) => values[at] ?? "").filter((_, at) => at !== plan.at);
     add([...rest(names), plan.step, plan.position]);
@@ -241,6 +260,7 @@ export function stepsAcrossText(file: File | null | undefined): string | null {
   const plan = file && read.get(file);
   if (!plan) return null;
   if (plan.kind === "turned") return `This table has its steps down the side and a case in each column. It is read the other way round: a row for each case, with the dates of its steps.`;
+  if (plan.kind === "lists") return `This table has a list for each of its ${plan.steps} steps, side by side. Each entry is read as an event: the case, the step it stands under and its date.`;
   if (plan.kind === "path") return `“${plan.name}” holds all steps of a case in one cell. Each of them is read as an event of its own, in that order; the file says nothing about when each one happened.`;
   const { days, year } = plan;
   if (plan.kind === "cells") return `This plan has a column for each day (${days.length} from ${days[0].date} to ${days[days.length - 1].date}) and the cases in its cells. Each is read as an event of the case “${plan.caseName}” on that day${plan.step === null ? "" : `, with what the cell says after it as the step`}; the same one on the days after it is not counted again.${year === null ? "" : ` The columns name no year: ${year} is taken, the year the file was last saved.`}`;
