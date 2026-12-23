@@ -12789,11 +12789,31 @@ std::string duckdb_query_body(const minera::LogQueryTable& table,std::string_vie
 }
 #include "exact_log_query_route.hpp"
 
+// The columns a CSV upload was opened with (round MY): the tools that read the
+// query table guessed them from the headers, and refused a log whose headers
+// say nothing. Null for a role no column holds, and for an XES upload, whose
+// columns carry the standard names.
+std::string source_column_roles_json(const MinedSession& session,const std::vector<std::string>& columns){
+ if(!session.log_ready)return "null";
+ const auto& log=require_prepared_log(session);
+ if(!log.dataframe_columns||!log.dataframe_columns->csv_text)return "null";
+ const minera::Trace* trace=nullptr;
+ for(const auto& candidate:log.traces)if(!candidate.events.empty()){trace=&candidate;break;}
+ if(!trace)return "null";
+ const auto& event=trace->events.front();
+ const auto role=[&](std::string_view name){
+  const std::string key(name);
+  return key.empty()||std::find(columns.begin(),columns.end(),key)==columns.end()?std::string("null"):minera::embedding_runtime::detail::escape_json(key);
+ };
+ return "{\"case\":"+role(trace->case_id_source_key)+",\"activity\":"+role(event.activity_source_key)+",\"timestamp\":"+role(event.timestamp_source_key)+",\"resource\":"+role(event.resource_source_key)+"}";
+}
 void handle_log_query_schema(const httplib::Request& request,httplib::Response& response){
  try{
   const auto session=query_session(request);const auto table=source_query_schema(*session);const auto quote=minera::embedding_runtime::detail::escape_json;
   std::string body="{\"family\":\"LOG_QUERY_SCHEMA\",\"source_id\":"+quote(std::to_string(session->query_source_id))+",\"dataset\":"+quote(session->dataset)+",\"event_count\":"+std::to_string(table.row_count)+",\"case_count\":"+(session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null"))+",\"table_name\":\"dataframe\",\"event_index_column\":"+quote(table.event_index_column)+",\"sqlite_available\":"+(minera::sqlite_log_query_available()?"true":"false")+",\"duckdb_configured\":"+(!g_query_runtime_url.empty()?"true":"false")+",\"columns\":[";
-  for(std::size_t c=0;c<table.columns.size();++c){if(c)body+=',';body+=quote(table.columns[c]);}body+="],\"cluster_runtime_configured\":"+std::string(!g_query_runtime_url.empty()?"true":"false")+"}";response.set_content(body,"application/json");
+  for(std::size_t c=0;c<table.columns.size();++c){if(c)body+=',';body+=quote(table.columns[c]);}body+="],\"cluster_runtime_configured\":"+std::string(!g_query_runtime_url.empty()?"true":"false");
+  if(request.has_param("roles")&&request.get_param_value("roles")=="true")body+=",\"roles\":"+source_column_roles_json(*session,table.columns);
+  body+='}';response.set_content(body,"application/json");
  }catch(const std::exception& error){response.status=400;response.set_content(error_json(error.what()),"application/json");}
 }
 void handle_log_query(const httplib::Request& request,httplib::Response& response){
@@ -18549,7 +18569,8 @@ minera::DecisionMiningOptions decision_mining_options(
     if (!allowed.contains(key) &&
         !(allow_table_lookback && key == "decision_lookback") &&
         !(allow_workspace && (key == "source_id" || key == "include_workspace" ||
-                              key == "include_decision_diagnostics")))
+                              key == "include_decision_diagnostics" ||
+                              key == "preview_rows" || key == "table_csv")))
       throw std::invalid_argument("unknown decision parameter: " + key);
   }
   minera::DecisionMiningOptions options;
@@ -18590,6 +18611,17 @@ std::size_t decision_table_lookback(const httplib::Request& request) {
         "decision_lookback must be an integer from 1 through 64");
   return lookback;
 }
+
+// `preview_rows=N` (the app sends it): encoded tables too large to look at
+// come by attribute with their first N rows (round MY).
+std::optional<std::size_t> decision_preview_rows(const httplib::Request& request) {
+  if (!request.has_param("preview_rows")) return std::nullopt;
+  return ocel_query_size(request, "preview_rows", 0);
+}
+
+// An encoded cell takes 16 bytes in its table and about two in the answer,
+// whose text may double as it grows.
+constexpr std::uint64_t kBytesPerDecisionCell = 24;
 
 // On-demand decision mining of one model from the most recent mine: which
 // attribute values steer a case down which branch of the net. Expects a
@@ -19005,6 +19037,8 @@ void handle_decision_tables(const httplib::Request& request,
     options.include_trace_attributes = mining.include_trace_attributes;
     options.attributes = mining.attributes;
     options.lookback = decision_table_lookback(request);
+    options.preview_rows = decision_preview_rows(request);
+    options.max_cells = std::max<std::uint64_t>(1, mine_memory_budget() / kBytesPerDecisionCell);
     std::optional<minera::EventLog> projected_powl_log;
     const minera::EventLog* decision_log =
         &cached_model_log(*session, miner);
@@ -19013,6 +19047,14 @@ void handle_decision_tables(const httplib::Request& request,
           require_prepared_log(*session), mining.activity_attribute,
           session->powl_timestamp_key, session->powl_case_id_key);
       decision_log = &*projected_powl_log;
+    }
+    // `table_csv=PLACE`: every row of that place's table by attribute, for a
+    // download of what the preview shows the start of.
+    if (request.has_param("table_csv")) {
+      response.set_content(minera::decision_table_csv(*decision_log, selected, options,
+                                                      ocel_query_size(request, "table_csv", 0)),
+                           "text/csv; charset=utf-8");
+      return;
     }
     const auto result =
         minera::mine_decision_tables(*decision_log, selected, options);
@@ -19052,12 +19094,15 @@ void handle_data_petri_net(const httplib::Request& request,
     const bool workspace=decision_workspace_requested(request,*session);
     const auto key_field = model_key_field(request, *session, miner, "decision_activity_attribute");
     options.decision_options = decision_mining_options(request, true, true, &key_field);
+    if (request.has_param("table_csv")) throw std::invalid_argument("table_csv requires decision tables");
     if(request.has_param("include_decision_diagnostics"))options.include_decision_diagnostics=ocel_query_bool(request,"include_decision_diagnostics",true);
     const bool use_default_powl_decision_selector =
         miner == "powl" && !supplies_model_field(request, key_field, "decision_activity_attribute");
     if (use_default_powl_decision_selector)
       options.decision_options.activity_attribute = session->powl_activity_key;
     options.decision_table_lookback = decision_table_lookback(request);
+    options.decision_table_preview_rows = decision_preview_rows(request);
+    options.decision_table_max_cells = std::max<std::uint64_t>(1, mine_memory_budget() / kBytesPerDecisionCell);
     std::optional<minera::EventLog> projected_powl_log;
     const minera::EventLog* decision_log =
         &cached_model_log(*session, miner);

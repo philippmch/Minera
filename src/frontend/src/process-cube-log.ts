@@ -2,7 +2,7 @@
 // row per case with measures (events, duration, ...) and case attributes,
 // turned into the cube table the native /api/process-cube reads.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForHeader, suggestCsvColumns } from "./app-logic";
-import { requestLogQuery, type LogQueryResult, type LogQuerySchema, type QueryCell } from "./log-query";
+import { requestLogQuery, type LogColumnRoles, type LogQueryResult, type LogQuerySchema, type QueryCell } from "./log-query";
 import { type ProcessCubeTable } from "./types";
 
 export interface CubeLogRoles {
@@ -12,8 +12,10 @@ export interface CubeLogRoles {
   resourceColumn?: string;
 }
 
-/** The case, activity, timestamp and resource columns of the open log's query table. */
-export function cubeLogRoles(columns: readonly string[]): CubeLogRoles | null {
+/** The case, activity, timestamp and resource columns of the open log's query table: those it was opened with where the server names them, else guessed. */
+export function cubeLogRoles(columns: readonly string[], known?: LogColumnRoles | null): CubeLogRoles | null {
+  if (known?.case && known.activity)
+    return { caseColumn: known.case, activityColumn: known.activity, timestampColumn: known.timestamp ?? undefined, resourceColumn: known.resource ?? undefined };
   const pick = (names: readonly string[], suggested?: string) =>
     names.find((name) => columns.includes(name)) ?? (suggested && columns.includes(suggested) ? suggested : undefined);
   const suggested = suggestCsvColumns(columns);
@@ -126,7 +128,7 @@ export function cubeTableFromRows(columns: readonly string[], rows: readonly (re
 
 /** Runs the per-case query on the open log and builds its cube table. */
 export async function cubeTableFromOpenLog(schema: LogQuerySchema, signal?: AbortSignal): Promise<CubeTableBuild & { query: LogQueryResult }> {
-  const roles = cubeLogRoles(schema.columns);
+  const roles = cubeLogRoles(schema.columns, schema.roles);
   if (!roles) throw new Error("Could not tell which column of the open log holds the case IDs.");
   const sql = cubeLogSql(schema.columns, roles, schema.event_index_column);
   const limit = Math.min(1000000, Math.max(1, (schema.case_count ?? schema.event_count) + 1));

@@ -91,7 +91,16 @@ void handle_inductive_input_discovery(const httplib::Request& request,
           if (unnamed && text) throw std::invalid_argument("TypeError: '<' not supported between instances of 'str' and 'float'");
         }
       } else {
-        auto imported = minera::import_csv_event_data(input, params.csv);
+        // Only the copies of the log in the answer can tell shared cells from
+        // cells of their own, and a big log's are left out (round MY).
+        auto csv = params.csv;
+        const auto lines = std::count(file.content.begin(), file.content.end(), '\n');
+        csv.share_cells = !log_copies_left_out(request, static_cast<std::size_t>(lines)).empty();
+        auto imported = minera::import_csv_event_data(input, csv);
+        if (csv.share_cells && log_copies_left_out(request, imported.log.event_count()).empty()) {
+          std::istringstream again(file.content);
+          imported = minera::import_csv_event_data(again, params.csv);
+        }
         source_log = std::move(imported.log); table = std::move(imported.table);
         format = "csv"; origin = "uploaded_csv_rows";
         if (!supplied("inductive_activity_key")) params.inductive.activity_key = params.csv.activity_column;
@@ -178,7 +187,12 @@ void handle_inductive_input_discovery(const httplib::Request& request,
             ? csv_typed_frame_view_any_key(*csv_session, params.inductive.activity_key, nullptr, true, true)
             : std::nullopt;
         std::vector<std::string> tree_display;
-        if (typed) {
+        if (!typed && data.kind() == minera::EventDataKind::kEventLog) {
+          // The tree is mined from the prepared log, which the answer lists
+          // too: prepared once (round MY).
+          prepared = minera::prepare_inductive_event_log(*data.log(), params.inductive);
+          tree = minera::detail::discover_process_tree_view_prepared(*prepared, params.inductive);
+        } else if (typed) {
           tree = minera::discover_process_tree_xes_frame(*typed, params.inductive, &tree_display);
           if (!tree_display.empty()) tree = minera::ProcessTree(tree_display, tree->root());
         } else
@@ -187,8 +201,9 @@ void handle_inductive_input_discovery(const httplib::Request& request,
         // Reuse the exact native adapter for supplemental preparation; errors
         // here cannot discard a completed discovery or its complete tree.
         try {
-          prepared = xes_polars ? minera::prepare_inductive_event_log_xes_frame(data, params.inductive)
-                                : minera::prepare_inductive_event_log(data, params.inductive);
+          if (!prepared)
+            prepared = xes_polars ? minera::prepare_inductive_event_log_xes_frame(data, params.inductive)
+                                  : minera::prepare_inductive_event_log(data, params.inductive);
           prepared_events = prepared->event_count(); prepared_cases = prepared->trace_count();
           if (!left_out.empty()) prepared_error = left_out;
           else {

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +22,9 @@ struct DataPetriNetOptions {
   // The nested encoded tables use the same context history as a direct table
   // request; the decision-tree diagnostics remain a single pre-choice row.
   std::size_t decision_table_lookback = 1;
+  // DecisionTableOptions::preview_rows and max_cells for them.
+  std::optional<std::size_t> decision_table_preview_rows;
+  std::uint64_t decision_table_max_cells = 0;
 };
 
 struct DataPetriNetTransition {

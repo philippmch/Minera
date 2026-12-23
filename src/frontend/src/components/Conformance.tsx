@@ -65,6 +65,7 @@ import {
   CONFORMANCE_METHODS,
   deviatingActivities,
   flattenDecisionRules,
+  rulesTellMore,
 } from "../conformance";
 import { MINER_GROUPS } from "../miners";
 import { evaluationModelIds, optionalNumber } from "../app-logic";
@@ -2048,7 +2049,7 @@ function DecisionsResultView({
         </p>
       )}
       {decisions.decision_points.map((point, index) => {
-        const explains = point.accuracy > point.majority_share + 1e-9;
+        const explains = rulesTellMore(point);
         return (
           <section className="panel conf-panel" key={point.place}>
             <div className="panel-head">

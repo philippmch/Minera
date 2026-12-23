@@ -201,6 +201,7 @@ add_library(minera_core
   src/backend/frame_dfg.cpp
   src/backend/frame_times.cpp
   src/backend/token_replay_result_json.cpp
+  src/backend/decision_choices.cpp
   src/backend/decision_replay.cpp
   src/backend/decision_table.cpp
   src/backend/dfg_playout.cpp
@@ -1033,6 +1034,15 @@ if(MINERA_BUILD_TESTS)
   target_compile_features(minera_review_mq_tests PRIVATE cxx_std_20)
   target_compile_options(minera_review_mq_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_mq_tests COMMAND minera_review_mq_tests)
+
+  add_executable(minera_review_my_tests
+    src/backend/tests/test_review_my.cpp
+  )
+  target_include_directories(minera_review_my_tests PRIVATE src/backend)
+  target_link_libraries(minera_review_my_tests PRIVATE minera::core)
+  target_compile_features(minera_review_my_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_my_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_my_tests COMMAND minera_review_my_tests)
 
   add_executable(minera_review_mx_tests
     src/backend/tests/test_review_mx.cpp
@@ -4195,6 +4205,14 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_kz_tests minera_server)
     add_test(NAME minera_server_review_kz_tests
              COMMAND minera_server_review_kz_tests $<TARGET_FILE:minera_server>)
+    add_executable(minera_server_review_my_tests
+      src/backend/tests/test_server_review_my.cpp)
+    target_include_directories(minera_server_review_my_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_my_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_my_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_my_tests minera_server)
+    add_test(NAME minera_server_review_my_tests
+             COMMAND minera_server_review_my_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_review_mw_tests
       src/backend/tests/test_server_review_mw.cpp)
     target_include_directories(minera_server_review_mw_tests PRIVATE third_party)
@@ -6581,4 +6599,18 @@ if(MINERA_BUILD_TESTS)
   target_compile_features(minera_llm_context_tests PRIVATE cxx_std_20)
   target_compile_options(minera_llm_context_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_llm_context_tests COMMAND minera_llm_context_tests)
+
+  # The server tests are HTTP clients: optimizing them checks nothing more and
+  # took over a minute for each (round MY).
+  if(MINERA_TEST_OPTIMIZATION)
+    get_property(minera_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(minera_target IN LISTS minera_targets)
+      get_target_property(minera_sources ${minera_target} SOURCES)
+      if(minera_sources MATCHES "tests/test_server_[^;]*[.]cpp")
+        target_compile_options(${minera_target} PRIVATE
+          $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:${MINERA_TEST_OPTIMIZATION}>
+          $<$<CXX_COMPILER_ID:MSVC>:/Od>)
+      endif()
+    endforeach()
+  endif()
 endif()

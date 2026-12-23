@@ -3357,6 +3357,23 @@ std::optional<LegacyInductiveOutcome> legacy_inductive_outcome(const EventLog& e
 
 }  // namespace
 
+namespace {
+
+// Whether `key` is the text column a CSV upload's activities came from, with
+// a value on every row: frame_keyed_activities would copy the log twice only
+// to find text (round MY).
+bool reads_csv_text_activities(const EventLog& log, const std::string& key) {
+  if (!log.dataframe_columns || !log.dataframe_columns->csv_text ||
+      log.dataframe_columns->activity_type != DataFrameColumnType::kString || key.empty())
+    return false;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events)
+      if (event.activity_source_key != key || !event.has_activity() || event.activity.empty()) return false;
+  return true;
+}
+
+}  // namespace
+
 EventLog prepare_inductive_event_log(const EventLog& event_log,
                                      const InductiveMinerOptions& options) {
   validate_options(options);
@@ -3368,6 +3385,7 @@ EventLog prepare_inductive_event_log(const EventLog& event_log,
   // pm4py's Inductive miner keyed by a typed column of an upload's frame
   // reads each activity as the cell's Python object and raises TypeError on
   // any that is no str (round BS).
+  if (reads_csv_text_activities(event_log, options.activity_key)) return select_event_log_fields(event_log, options);
   if (const auto keyed = frame_keyed_activities(event_log, options.activity_key); keyed && keyed->non_text)
     throw std::invalid_argument("inductive miner: " + frame_keyed_inductive_error(*keyed));
   return select_event_log_fields(event_log, options);

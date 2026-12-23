@@ -10,6 +10,7 @@
 #include <string_view>
 #include <utility>
 
+#include "decision_choices.hpp"
 #include "minera/json_export.hpp"
 
 namespace minera {
@@ -135,8 +136,10 @@ DataPetriNet mine_data_petri_net(const EventLog& log, const PetriNet& net,
                                  const DataPetriNetOptions& options) {
   DataPetriNet result;
   result.net = net;
-  const auto learned_decisions =
-      mine_decisions(log, net, options.decision_options);
+  // The rules and the tables read the same replay of the log.
+  detail::check_decision_mining_options(options.decision_options);
+  const auto paths = detail::collect_decision_replay_paths(log, net, options.decision_options.activity_attribute);
+  const auto learned_decisions = detail::mine_decisions(log, net, options.decision_options, paths);
   result.decisions = learned_decisions;
   DecisionTableOptions table_options;
   table_options.mining = options.decision_options;
@@ -144,7 +147,10 @@ DataPetriNet mine_data_petri_net(const EventLog& log, const PetriNet& net,
       options.decision_options.include_trace_attributes;
   table_options.attributes = options.decision_options.attributes;
   table_options.lookback = options.decision_table_lookback;
-  result.decision_tables = mine_decision_tables(log, net, table_options);
+  table_options.preview_rows = options.decision_table_preview_rows;
+  table_options.max_cells = options.decision_table_max_cells;
+  detail::check_decision_table_options(net, table_options);
+  result.decision_tables = detail::mine_decision_tables(log, net, table_options, paths);
 
   std::vector<std::vector<std::size_t>> outgoing(net.place_count());
   for (std::size_t transition = 0; transition < net.transitions().size();

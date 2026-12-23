@@ -98,6 +98,15 @@ export interface DecisionRule {
   total: number;
 }
 
+/**
+ * Whether a choice's rules tell more than always guessing its most frequent
+ * branch, by a share that shows (round MY): on a big log the split search
+ * always finds an order number whose five cases went one way.
+ */
+export function rulesTellMore(point: { accuracy: number; majority_share: number }): boolean {
+  return Math.round(point.accuracy * 1000) > Math.round(point.majority_share * 1000);
+}
+
 /** Renders one split's condition: "amount ≤ 1150" or "channel = web". */
 export function splitCondition(node: DecisionTreeNode): string {
   if (node.threshold !== undefined) return `${node.key} ≤ ${node.threshold}`;

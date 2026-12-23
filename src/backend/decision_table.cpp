@@ -1,31 +1,24 @@
 #include "minera/decision_table.hpp"
-#include "minera/petri_reference_arcs.hpp"
 
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
-#include <iomanip>
 #include <map>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "minera/conformance.hpp"
 #include "minera/decision_mining.hpp"
-#include "decision_replay.hpp"
+#include "decision_choices.hpp"
 
 namespace minera {
 namespace {
-
-struct RawRow {
-  std::map<std::string, std::string> features;
-  std::size_t target = 0;
-};
 
 std::optional<double> parse_number(std::string_view text) {
   if (text.empty()) return std::nullopt;
@@ -39,302 +32,340 @@ std::optional<double> parse_number(std::string_view text) {
   return value;
 }
 
-void write_json_string(std::ostream& out, std::string_view value) {
-  out << '"';
+void write_json_string(std::string& out, std::string_view value) {
+  constexpr char hex[] = "0123456789abcdef";
+  out += '"';
   for (const unsigned char c : value) {
     switch (c) {
-      case '"': out << "\\\""; break;
-      case '\\': out << "\\\\"; break;
-      case '\n': out << "\\n"; break;
-      case '\r': out << "\\r"; break;
-      case '\t': out << "\\t"; break;
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
       default:
         if (c < 0x20) {
-          out << "\\u" << std::hex << std::setw(4) << std::setfill('0')
-              << static_cast<unsigned int>(c) << std::dec << std::setfill(' ');
+          out += "\\u00";
+          out += hex[c >> 4];
+          out += hex[c & 15];
         } else {
-          out << static_cast<char>(c);
+          out += static_cast<char>(c);
         }
     }
   }
-  out << '"';
+  out += '"';
 }
 
-struct RawTables {
-  std::uint64_t observed_traces = 0;
-  std::uint64_t replayed_traces = 0;
-  std::uint64_t aligned_traces = 0;
-  std::uint64_t alignment_failures = 0;
-  std::vector<std::size_t> decision_places;
-  std::vector<std::vector<RawRow>> rows;
-};
-
-RawTables collect_rows(const EventLog& log, const PetriNet& net,
-                       const DecisionTableOptions& options) {
-  if (options.lookback == 0)
-    throw std::invalid_argument("decision table lookback must be positive");
-  if (options.lookback > kMaxDecisionLookback)
-    throw std::invalid_argument("decision table lookback exceeds safety limit");
-
-  std::vector<std::vector<std::size_t>> outgoing(net.place_count());
-  for (std::size_t transition = 0; transition < net.transitions().size();
-       ++transition) {
-    for (const auto place : net.transitions()[transition].inputs)
-      if (place >= outgoing.size())
-        throw std::invalid_argument("decision table transition place is invalid");
-    // One entry per arc object (a weight-2 arc once, parallel arcs twice).
-    for (const auto& arc : petri_reference_arcs(net.transitions()[transition], true))
-      outgoing[arc.place].push_back(transition);
-  }
-  std::vector<int> decision_index(net.place_count(), -1);
-  std::vector<std::size_t> decision_places;
-  for (std::size_t place = 0; place < outgoing.size(); ++place) {
-    if (outgoing[place].size() >= 2) {
-      decision_index[place] = static_cast<int>(decision_places.size());
-      decision_places.push_back(place);
-    }
-  }
-
-  const auto paths = detail::collect_decision_replay_paths(
-      log, net, options.mining.activity_attribute);
-  std::vector<std::vector<RawRow>> rows(decision_places.size());
-  std::uint64_t observed = 0;
-  for (std::size_t trace_index = 0; trace_index < log.traces.size();
-       ++trace_index) {
-    const auto& trace = log.traces[trace_index];
-    const auto& path = paths.paths[paths.variant_of[trace_index]];
-    if (!path.available) continue;
-    ++observed;
-
-    std::map<std::string, std::string> trace_context;
-    if (options.include_trace_attributes) {
-      for (const auto& attribute : trace.attributes)
-        if (!attribute.is_null)
-          trace_context[attribute.key] = attribute.value;
-    }
-    std::vector<std::optional<std::map<std::string, std::string>>> context_slots(
-        options.lookback);
-    std::size_t event_index = 0;
-    const auto remember_event = [&](const Event& event) {
-      std::map<std::string, std::string> snapshot;
-      for (const auto& [key, value] : trace_context) {
-        if (!options.attributes.empty() &&
-            std::find(options.attributes.begin(), options.attributes.end(), key) ==
-                options.attributes.end())
-          continue;
-        snapshot.emplace(key, value);
-      }
-      if (!event.resource.empty() &&
-          (options.attributes.empty() ||
-           std::find(options.attributes.begin(), options.attributes.end(),
-                     "resource") != options.attributes.end()))
-        snapshot["resource"] = event.resource;
-      for (const auto& attribute : event.attributes) {
-        if (attribute.is_null) continue;
-        if (options.attributes.empty() ||
-            std::find(options.attributes.begin(), options.attributes.end(),
-                      attribute.key) != options.attributes.end())
-          snapshot[attribute.key] = attribute.value;
-      }
-      const auto slot = event_index % options.lookback;
-      context_slots[slot] = std::move(snapshot);
-      ++event_index;
-    };
-    for (const auto& move : path.moves) {
-      if (move.transition != static_cast<std::size_t>(-1) &&
-          move.transition < net.transitions().size()) {
-        const std::size_t transition = move.transition;
-        // One row set per firing and decision place, however many arcs join them.
-        std::vector<std::size_t> input_places;
-        for (const auto& arc : petri_reference_arcs(net.transitions()[transition], true))
-          if (std::find(input_places.begin(), input_places.end(), arc.place) == input_places.end())
-            input_places.push_back(arc.place);
-        for (const std::size_t place : input_places) {
-          const int decision = decision_index[place];
-          if (decision < 0) continue;
-          const auto& choices = outgoing[place];
-          const auto choice = std::find(choices.begin(), choices.end(), transition);
-          if (choice == choices.end())
-            throw std::logic_error("decision table transition is not outgoing");
-          const auto target = static_cast<std::size_t>(
-              std::distance(choices.begin(), choice));
-          for (const auto& snapshot : context_slots) {
-            if (!snapshot) continue;
-            RawRow row;
-            row.features = *snapshot;
-            row.target = target;
-            rows[static_cast<std::size_t>(decision)].push_back(std::move(row));
-          }
-        }
-      }
-      if (move.type == AlignmentMoveType::kSynchronous ||
-          move.type == AlignmentMoveType::kLog) {
-        if (event_index < trace.events.size())
-          remember_event(trace.events[event_index]);
-      }
-    }
-  }
-  return RawTables{observed,
-                   paths.replayed_traces,
-                   paths.aligned_traces,
-                   paths.alignment_failures,
-                   std::move(decision_places),
-                   std::move(rows)};
+detail::DecisionChoices table_choices(const EventLog& log, const PetriNet& net,
+                                      const DecisionTableOptions& options,
+                                      const detail::DecisionReplayPaths& paths) {
+  detail::DecisionChoiceOptions scope;
+  scope.scope = detail::DecisionScope::kLastEvents;
+  scope.include_trace_attributes = options.include_trace_attributes;
+  scope.attributes = options.attributes;
+  scope.lookback = options.lookback;
+  return detail::collect_decision_choices(log, net, paths, scope);
 }
 
-struct Column {
-  std::string name;
-  std::string key;
-  std::optional<std::string> category;
+// An attribute as one table's rows hold it.
+struct TableAttribute {
+  const detail::DecisionColumn* column = nullptr;
+  bool numeric = false;
+  std::vector<std::uint32_t> cells;       // the values the rows hold, by text
+  std::vector<std::uint32_t> position_of; // by cell: its place in `cells`
+  [[nodiscard]] std::size_t encoded_columns() const { return numeric ? 1 : cells.size(); }
 };
 
-EncodedDecisionTable encode_table(std::size_t place,
-                                   const std::vector<std::string>& classes,
-                                   const std::vector<RawRow>& rows,
-                                   const DecisionTableOptions& options) {
+std::vector<TableAttribute> table_attributes(const detail::DecisionChoices& observed, std::size_t decision,
+                                             const DecisionTableOptions& options) {
+  std::vector<TableAttribute> out;
+  for (const auto& column : observed.columns) {
+    if (!options.attributes.empty() && column.key.empty()) continue;
+    TableAttribute attribute{&column, true, {}, {}};
+    attribute.position_of.assign(column.values.size() + 1, 0);
+    for (const auto& choice : observed.choices[decision]) {
+      const auto cell = column.cell(choice.context);
+      if (cell == 0 || attribute.position_of[cell] != 0) continue;
+      attribute.position_of[cell] = 1;
+      attribute.cells.push_back(cell);
+      attribute.numeric = attribute.numeric && parse_number(column.values[cell - 1]).has_value();
+    }
+    if (attribute.cells.empty()) continue;
+    std::sort(attribute.cells.begin(), attribute.cells.end(),
+              [&](std::uint32_t a, std::uint32_t b) { return column.values[a - 1] < column.values[b - 1]; });
+    for (std::size_t i = 0; i < attribute.cells.size(); ++i)
+      attribute.position_of[attribute.cells[i]] = static_cast<std::uint32_t>(i);
+    out.push_back(std::move(attribute));
+  }
+  return out;
+}
+
+EncodedDecisionTable encode_table(const detail::DecisionChoices& observed, std::size_t decision,
+                                  std::vector<std::string> classes,
+                                  const std::vector<TableAttribute>& attributes) {
   EncodedDecisionTable result;
-  result.place = place;
-  result.classes = classes;
-  if (rows.empty()) return result;
-
-  std::set<std::string> selected;
-  if (options.attributes.empty()) {
-    for (const auto& row : rows)
-      for (const auto& [key, value] : row.features) selected.insert(key);
-  } else {
-    selected.insert(options.attributes.begin(), options.attributes.end());
-    selected.erase("");
-  }
-
-  std::vector<Column> columns;
-  for (const auto& key : selected) {
-    std::set<std::string> categories;
-    bool all_numeric = true;
-    bool present = false;
-    for (const auto& row : rows) {
-      const auto it = row.features.find(key);
-      if (it == row.features.end()) continue;
-      present = true;
-      if (!parse_number(it->second)) all_numeric = false;
-      categories.insert(it->second);
-    }
-    if (!present) continue;
-    if (all_numeric) {
-      columns.push_back(Column{key, key, std::nullopt});
+  result.place = observed.places[decision];
+  result.classes = std::move(classes);
+  std::vector<std::vector<std::optional<double>>> numbers(attributes.size());
+  for (std::size_t a = 0; a < attributes.size(); ++a) {
+    const auto& column = *attributes[a].column;
+    if (attributes[a].numeric) {
+      result.feature_names.push_back(column.key);
+      numbers[a].resize(column.values.size() + 1);
+      for (const auto cell : attributes[a].cells) numbers[a][cell] = parse_number(column.values[cell - 1]);
     } else {
-      for (const auto& category : categories)
-        columns.push_back(Column{key + "=" + category, key, category});
+      for (const auto cell : attributes[a].cells)
+        result.feature_names.push_back(column.key + "=" + std::string(column.values[cell - 1]));
     }
   }
-  for (const auto& column : columns) result.feature_names.push_back(column.name);
-
-  for (const auto& raw : rows) {
+  const auto& choices = observed.choices[decision];
+  result.rows.reserve(choices.size());
+  for (const auto& choice : choices) {
     DecisionTableRow row;
-    row.target = raw.target;
-    if (row.target >= result.classes.size())
-      throw std::invalid_argument("decision table target branch is invalid");
-    row.features.reserve(columns.size());
-    for (const auto& column : columns) {
-      const auto it = raw.features.find(column.key);
-      if (!column.category) {
-        row.features.push_back(it == raw.features.end()
-                                  ? std::nullopt
-                                  : parse_number(it->second));
-      } else {
-        row.features.push_back(
-            it != raw.features.end() && it->second == *column.category ? 1.0 : 0.0);
-      }
+    row.target = choice.branch;
+    row.features.assign(result.feature_names.size(), 0.0);
+    std::size_t at = 0;
+    for (std::size_t a = 0; a < attributes.size(); ++a) {
+      const auto cell = attributes[a].column->cell(choice.context);
+      if (attributes[a].numeric) row.features[at] = cell == 0 ? std::nullopt : numbers[a][cell];
+      else if (cell != 0) row.features[at + attributes[a].position_of[cell]] = 1.0;
+      at += attributes[a].encoded_columns();
     }
     result.rows.push_back(std::move(row));
   }
   return result;
 }
 
+std::optional<std::string> cell_text(const detail::DecisionColumn& column, std::size_t context) {
+  const auto cell = column.cell(context);
+  if (cell == 0) return std::nullopt;
+  return std::string(column.values[cell - 1]);
+}
+
+std::vector<std::string> branch_labels(const PetriNet& net, const std::vector<std::size_t>& transitions) {
+  std::vector<std::string> out;
+  for (const auto transition : transitions) out.push_back(detail::decision_branch_label(net, transition));
+  return out;
+}
+
+std::string grouped(std::uint64_t number) {
+  auto text = std::to_string(number);
+  for (std::size_t at = text.size(); at > 3; at -= 3) text.insert(at - 3, 1, ',');
+  return text;
+}
+
 }  // namespace
 
-DecisionTablesResult mine_decision_tables(const EventLog& log,
-                                          const PetriNet& net,
-                                          const DecisionTableOptions& options) {
-  const auto raw = collect_rows(log, net, options);
-  const auto decisions = mine_decisions(log, net, options.mining);
+namespace detail {
+
+void check_decision_table_options(const PetriNet& net, const DecisionTableOptions& options) {
+  if (options.lookback == 0)
+    throw std::invalid_argument("decision table lookback must be positive");
+  if (options.lookback > kMaxDecisionLookback)
+    throw std::invalid_argument("decision table lookback exceeds safety limit");
+  for (const auto& transition : net.transitions())
+    for (const auto place : transition.inputs)
+      if (place >= net.place_count())
+        throw std::invalid_argument("decision table transition place is invalid");
+}
+
+DecisionTablesResult mine_decision_tables(const EventLog& log, const PetriNet& net,
+                                          const DecisionTableOptions& options,
+                                          const DecisionReplayPaths& paths) {
+  const auto observed = table_choices(log, net, options, paths);
   DecisionTablesResult result;
-  result.observed_traces = raw.observed_traces;
-  result.replayed_traces = raw.replayed_traces;
-  result.aligned_traces = raw.aligned_traces;
-  result.alignment_failures = raw.alignment_failures;
+  result.observed_traces = paths.observed_traces();
+  result.replayed_traces = paths.replayed_traces;
+  result.aligned_traces = paths.aligned_traces;
+  result.alignment_failures = paths.alignment_failures;
   result.trace_count = log.trace_count();
   result.activity_attribute = options.mining.activity_attribute.empty()
                                  ? "concept:name"
                                  : options.mining.activity_attribute;
-  std::map<std::size_t, const DecisionPoint*> points;
-  for (const auto& point : decisions.decision_points) points[point.place] = &point;
-  for (std::size_t i = 0; i < raw.decision_places.size(); ++i) {
-    if (raw.rows[i].empty()) continue;
-    const auto point_it = points.find(raw.decision_places[i]);
-    if (point_it == points.end()) continue;
-    result.tables.push_back(encode_table(raw.decision_places[i],
-                                          point_it->second->branches,
-                                          raw.rows[i], options));
+  // The places come in order, so the tables do.
+  std::vector<std::pair<std::size_t, std::vector<TableAttribute>>> tables;
+  std::uint64_t cells = 0;
+  for (std::size_t d = 0; d < observed.places.size(); ++d) {
+    if (observed.choices[d].empty()) continue;
+    tables.push_back({d, table_attributes(observed, d, options)});
+    std::uint64_t width = 0;
+    for (const auto& attribute : tables.back().second) width += attribute.encoded_columns();
+    cells += width * observed.choices[d].size();
   }
-  std::sort(result.tables.begin(), result.tables.end(),
-            [](const auto& left, const auto& right) {
-              return left.place < right.place;
-            });
+  if (options.preview_rows && cells > kDecisionPreviewCells) {
+    for (const auto& [d, attributes] : tables) {
+      DecisionAttributeTable table;
+      table.place = observed.places[d];
+      table.classes = branch_labels(net, observed.outgoing[d]);
+      for (const auto& attribute : attributes)
+        table.attributes.push_back({attribute.column->key, attribute.numeric, attribute.cells.size()});
+      const auto& choices = observed.choices[d];
+      table.row_count = choices.size();
+      for (std::size_t i = 0; i < std::min(choices.size(), *options.preview_rows); ++i) {
+        DecisionAttributeRow row;
+        row.target = choices[i].branch;
+        for (const auto& attribute : attributes)
+          row.values.push_back(cell_text(*attribute.column, choices[i].context));
+        table.rows.push_back(std::move(row));
+      }
+      result.attribute_tables.push_back(std::move(table));
+    }
+    return result;
+  }
+  if (options.max_cells != 0 && cells > options.max_cells)
+    throw std::invalid_argument(
+        "the encoded decision tables would hold " + grouped(cells) +
+        " cells, one column for every different value, which is more than fits in memory: "
+        "name the attributes to encode, without order numbers and other values of single cases");
+  for (const auto& [d, attributes] : tables)
+    result.tables.push_back(encode_table(observed, d, branch_labels(net, observed.outgoing[d]), attributes));
   return result;
+}
+
+}  // namespace detail
+
+DecisionTablesResult mine_decision_tables(const EventLog& log, const PetriNet& net,
+                                          const DecisionTableOptions& options) {
+  detail::check_decision_table_options(net, options);
+  const auto paths = detail::collect_decision_replay_paths(log, net, options.mining.activity_attribute);
+  detail::check_decision_mining_options(options.mining);
+  return detail::mine_decision_tables(log, net, options, paths);
+}
+
+std::string decision_table_csv(const EventLog& log, const PetriNet& net,
+                               const DecisionTableOptions& options, std::size_t place) {
+  detail::check_decision_table_options(net, options);
+  const auto paths = detail::collect_decision_replay_paths(log, net, options.mining.activity_attribute);
+  const auto observed = table_choices(log, net, options, paths);
+  const auto at = std::find(observed.places.begin(), observed.places.end(), place);
+  const auto d = static_cast<std::size_t>(at - observed.places.begin());
+  if (at == observed.places.end() || observed.choices[d].empty())
+    throw std::invalid_argument("the log makes no choice at place " + std::to_string(place));
+  std::string out;
+  const auto field = [&](std::string_view text) {
+    if (text.find_first_of(",\"\r\n") == std::string_view::npos) {
+      out += text;
+      return;
+    }
+    out += '"';
+    for (const char c : text) {
+      if (c == '"') out += '"';
+      out += c;
+    }
+    out += '"';
+  };
+  const auto attributes = table_attributes(observed, d, options);
+  const auto classes = branch_labels(net, observed.outgoing[d]);
+  out += "row_position,target,class";
+  for (const auto& attribute : attributes) {
+    out += ',';
+    field(attribute.column->key);
+  }
+  out += "\r\n";
+  std::size_t position = 0;
+  for (const auto& choice : observed.choices[d]) {
+    out += std::to_string(position++);
+    out += ',';
+    out += std::to_string(choice.branch);
+    out += ',';
+    field(classes[choice.branch]);
+    for (const auto& attribute : attributes) {
+      out += ',';
+      if (const auto cell = attribute.column->cell(choice.context)) field(attribute.column->values[cell - 1]);
+    }
+    out += "\r\n";
+  }
+  return out;
 }
 
 std::string serialize_decision_tables_json(const DecisionTablesResult& result) {
   if (result.observed_traces > result.trace_count)
     throw std::invalid_argument("decision table observed trace count is invalid");
-  std::ostringstream out;
-  out << "{\"family\":\"DECISION_TABLES\",\"variant\":\"encoded\","
-      << "\"activity_attribute\":";
+  const bool by_attribute = !result.attribute_tables.empty();
+  std::string out = "{\"family\":\"DECISION_TABLES\",\"variant\":";
+  out += by_attribute ? "\"attributes\"" : "\"encoded\"";
+  out += ",\"activity_attribute\":";
   write_json_string(out, result.activity_attribute.empty()
                             ? "concept:name"
                             : result.activity_attribute);
-  out << ","
-      << "\"trace_count\":" << result.trace_count
-      << ",\"observed_traces\":" << result.observed_traces
-      << ",\"replayed_traces\":" << result.replayed_traces
-      << ",\"aligned_traces\":" << result.aligned_traces
-      << ",\"alignment_failures\":" << result.alignment_failures
-      << ",\"tables\":[";
-  for (std::size_t ti = 0; ti < result.tables.size(); ++ti) {
-    if (ti != 0) out << ',';
-    const auto& table = result.tables[ti];
-    out << "{\"place\":" << table.place << ",\"classes\":[";
-    for (std::size_t i = 0; i < table.classes.size(); ++i) {
-      if (i != 0) out << ',';
-      write_json_string(out, table.classes[i]);
+  const auto count = [&](std::string_view name, std::uint64_t value) {
+    out += name;
+    out += std::to_string(value);
+  };
+  count(",\"trace_count\":", result.trace_count);
+  count(",\"observed_traces\":", result.observed_traces);
+  count(",\"replayed_traces\":", result.replayed_traces);
+  count(",\"aligned_traces\":", result.aligned_traces);
+  count(",\"alignment_failures\":", result.alignment_failures);
+  const auto list = [&](std::string_view name, const auto& items, const auto& write) {
+    out += name;
+    out += '[';
+    bool first = true;
+    for (const auto& item : items) {
+      if (!first) out += ',';
+      first = false;
+      write(item);
     }
-    out << "],\"feature_names\":[";
-    for (std::size_t i = 0; i < table.feature_names.size(); ++i) {
-      if (i != 0) out << ',';
-      write_json_string(out, table.feature_names[i]);
-    }
-    out << "],\"rows\":[";
-    for (std::size_t ri = 0; ri < table.rows.size(); ++ri) {
-      if (ri != 0) out << ',';
-      const auto& row = table.rows[ri];
+    out += ']';
+  };
+  const auto text = [&](const std::string& value) { write_json_string(out, value); };
+  if (by_attribute) {
+    list(",\"tables\":", result.attribute_tables, [&](const DecisionAttributeTable& table) {
+      count("{\"place\":", table.place);
+      list(",\"classes\":", table.classes, text);
+      list(",\"attributes\":", table.attributes, [&](const DecisionAttribute& attribute) {
+        out += "{\"key\":";
+        text(attribute.key);
+        out += attribute.numeric ? ",\"numeric\":true" : ",\"numeric\":false";
+        count(",\"value_count\":", attribute.value_count);
+        out += '}';
+      });
+      count(",\"row_count\":", table.row_count);
+      list(",\"rows\":", table.rows, [&](const DecisionAttributeRow& row) {
+        if (row.values.size() != table.attributes.size())
+          throw std::invalid_argument("decision table row width differs");
+        if (row.target >= table.classes.size())
+          throw std::invalid_argument("decision table target is out of range");
+        list("{\"values\":", row.values, [&](const std::optional<std::string>& value) {
+          if (value) text(*value);
+          else out += "null";
+        });
+        count(",\"target\":", row.target);
+        out += '}';
+      });
+      out += '}';
+    });
+    out += '}';
+    return out;
+  }
+  list(",\"tables\":", result.tables, [&](const EncodedDecisionTable& table) {
+    count("{\"place\":", table.place);
+    list(",\"classes\":", table.classes, text);
+    list(",\"feature_names\":", table.feature_names, text);
+    list(",\"rows\":", table.rows, [&](const DecisionTableRow& row) {
       if (row.features.size() != table.feature_names.size())
         throw std::invalid_argument("decision table row width differs");
-      out << "{\"features\":[";
-      for (std::size_t fi = 0; fi < row.features.size(); ++fi) {
-        if (fi != 0) out << ',';
-        if (!row.features[fi]) {
-          out << "null";
+      list("{\"features\":", row.features, [&](const std::optional<double>& value) {
+        if (!value) {
+          out += "null";
+        } else if (*value == 1.0) {
+          out += '1';
+        } else if (*value == 0.0 && !std::signbit(*value)) {
+          out += '0';
         } else {
-          out << std::setprecision(17) << *row.features[fi];
+          char number[40];
+          std::snprintf(number, sizeof number, "%.17g", *value);
+          out += number;
         }
-      }
+      });
       if (row.target >= table.classes.size())
         throw std::invalid_argument("decision table target is out of range");
-      out << "],\"target\":" << row.target << '}';
-    }
-    out << "]}";
-  }
-  out << "]}";
-  return out.str();
+      count(",\"target\":", row.target);
+      out += '}';
+    });
+    out += '}';
+  });
+  out += '}';
+  return out;
 }
 
 namespace {
@@ -419,18 +450,14 @@ ReferenceDecisionTable reference_decision_table(
   for (const auto& row : result.traces)
     if (row.trace_index < fired.size()) fired[row.trace_index] = row.activated_transitions;
 
-  std::vector<std::vector<std::string>> variant_keys;
+  std::map<std::vector<std::string>, std::size_t> variant_of;
   std::vector<std::vector<std::size_t>> variant_traces;
   for (std::size_t index = 0; index < log.traces.size(); ++index) {
     std::vector<std::string> key;
     for (const auto& event : log.traces[index].events) key.push_back(event.activity);
-    const auto found = std::find(variant_keys.begin(), variant_keys.end(), key);
-    if (found == variant_keys.end()) {
-      variant_keys.push_back(std::move(key));
-      variant_traces.push_back({index});
-    } else {
-      variant_traces[static_cast<std::size_t>(found - variant_keys.begin())].push_back(index);
-    }
+    const auto [found, added] = variant_of.emplace(std::move(key), variant_traces.size());
+    if (added) variant_traces.emplace_back();
+    variant_traces[found->second].push_back(index);
   }
 
   struct Observation {

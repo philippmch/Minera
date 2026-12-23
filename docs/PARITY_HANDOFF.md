@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MX (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–MY (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,61 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round MY, the seventy-first usability round: the tool pages and the decision
+rules on big logs (big logs/speed/memory line, beside LM-C120). MX's CI run
+51336793646: all six green. Backend and frontend.
+
+Every tool page was opened beside a log of 523,856 events (80,000 cases, 14
+columns), and every view on 1.16 million events. Four cores:
+
+| 523,856 events | before | now |
+|---|---|---|
+| open a tool page while a log is open | the page stopped, the log was lost | works |
+| decision rules (Conformance, More conformance tools) | 39.5 s, peak 2.6 GB | 1.4-1.8 s, 1.4 GB |
+| decision tables, guarded model | not tried (10,000 cases of it: 648 MB, peak 7.1 GB) | 0.7 s, 1.7 s |
+| Inductive tool page | 18-19 s, peak 3.3 GB | 7.3 s, 1.3 GB |
+| Event streams, "Use the open log" | refused where the headers do not say which column is which | works |
+
+- The crash came with round MW (a hook below an early return in `App.tsx`,
+  React error 300). Fixed at once in b4e2458e. `hook-order.test.ts` parses every
+  component and fails on a hook after a return or inside a condition.
+- `decision_choices.hpp`: what was known at each choice is kept by column as
+  numbers of its values, where every choice carried a map of texts. The split
+  search counts each value once a node, one attribute a thread. The rules are
+  byte for byte the old ones (2,232 answers on random CSV logs), except beside
+  "nan" and "inf": the old search sorted them among the numbers and printed
+  "<= null". No threshold lies beside them now, and such a cell goes the else
+  way, as one without the attribute does.
+- `preview_rows=N` on `/api/decision-tables` and `/api/data-petri-net` (the app
+  sends 200): tables of more than two million encoded cells come by attribute,
+  with their first rows (`"variant": "attributes"`). `table_csv=PLACE` writes a
+  whole one as CSV. Without the parameter the answer is the old one, and a table
+  larger than the memory the server may use is refused in words.
+- `/api/discover-inductive-input` prepares the log once instead of twice, shares
+  the cells of a log whose copies are left out of the answer, and does not frame
+  a column known to be text. 1,980 old and new answers are the same.
+- `/api/log-query/schema?roles=true` names the columns a CSV was opened with.
+  Event streams, process cubes and Saved structures ask for them, and guess by
+  the headers only for other logs.
+- The rules of a choice are listed only where they tell more than guessing its
+  most frequent branch, by a share that shows. On 80,000 cases they split off the
+  five cases of one order number before (86.2% against 86.2%).
+
+The server tests (168 programs) compile without optimisation now, as the other
+tests do: 14 s each instead of 75.
+
+Tests: `minera_review_my_tests` (the rules against a plain search, tables,
+CSV, refusals), `minera_server_review_my_tests`, `usability-my.test.ts`,
+`hook-order.test.ts`.
+
+Round MZ leads:
+- Find links (`/api/link-analysis`) takes 9-14 s on 523,856 events: a dozen texts
+  and values a row, sorted by comparing Python values.
+- Clustering takes 5 s on 1.16 million events, Report 8 s (in slices), the
+  Inductive models 2.7 s, Timing holds the page for 0.6 s.
+- Decision rules on a table of 100 columns take 3.4 s.
+- MX's, MW's, MV's and MS's leads stand (reading XES ahead, `/api/traces`).
 
 Round MX, the seventieth usability round: tables of a hundred columns and more,
 and cases of many attributes, open and answer in seconds (big logs/speed/memory

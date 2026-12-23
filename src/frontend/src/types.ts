@@ -6963,6 +6963,22 @@ export interface DecisionTablesResult {
   tables: EncodedDecisionTable[];
 }
 
+/** A decision table too large to encode (a column for every different value),
+ * by attribute and with its first rows (`preview_rows`). */
+export interface DecisionAttributeTable {
+  place: number;
+  classes: string[];
+  attributes: Array<{ key: string; numeric: boolean; value_count: number }>;
+  /** Rows of the whole table; `rows` holds the first ones. */
+  row_count: number;
+  rows: Array<{ values: Array<string | null>; target: number }>;
+}
+
+export interface DecisionAttributeTablesResult extends Omit<DecisionTablesResult, "variant" | "tables"> {
+  variant: "attributes";
+  tables: DecisionAttributeTable[];
+}
+
 function validDecisionDiagnostics(
   value: Record<string, unknown>,
   traceCount: number,
@@ -7015,6 +7031,23 @@ export function isDecisionTablesResult(value: unknown): value is DecisionTablesR
   });
 }
 
+export function isDecisionAttributeTablesResult(value: unknown): value is DecisionAttributeTablesResult {
+  if (!isOcelRecord(value) || value.variant !== "attributes" || !Array.isArray(value.tables) ||
+      !isDecisionTablesResult({ ...value, variant: "encoded", tables: [] })) return false;
+  const count = (entry: unknown): entry is number => Number.isSafeInteger(entry) && (entry as number) >= 0;
+  return value.tables.every((table) => {
+    if (!isOcelRecord(table) || !count(table.place) || !count(table.row_count) ||
+        !Array.isArray(table.classes) || !table.classes.every((entry) => typeof entry === "string") ||
+        !Array.isArray(table.attributes) || !Array.isArray(table.rows) || table.rows.length > table.row_count) return false;
+    const width = table.attributes.length, classes = table.classes.length;
+    return table.attributes.every((entry) => isOcelRecord(entry) && typeof entry.key === "string" &&
+        typeof entry.numeric === "boolean" && count(entry.value_count)) &&
+      table.rows.every((row) => isOcelRecord(row) && count(row.target) && row.target < classes &&
+        Array.isArray(row.values) && row.values.length === width &&
+        row.values.every((entry) => entry === null || typeof entry === "string"));
+  });
+}
+
 export interface DataPetriNetResult {
   family: "DATA_PETRI_NET";
   variant: string;
@@ -7025,7 +7058,7 @@ export interface DataPetriNetResult {
   activities: string[];
   transitions: DataPetriNetTransition[];
   decisions: Decisions;
-  decision_tables?: DecisionTablesResult;
+  decision_tables?: DecisionTablesResult | DecisionAttributeTablesResult;
 }
 
 /** What a mining response without its traces says about them. */
@@ -7466,7 +7499,8 @@ export function isDataPetriNetResult(value: unknown): value is DataPetriNetResul
       !Array.isArray(value.decisions.decision_points) ||
       (value.decisions.activity_attribute !== undefined &&
         typeof value.decisions.activity_attribute !== "string") ||
-      (value.decision_tables !== undefined && !isDecisionTablesResult(value.decision_tables))) return false;
+      (value.decision_tables !== undefined && !isDecisionTablesResult(value.decision_tables) &&
+        !isDecisionAttributeTablesResult(value.decision_tables))) return false;
   return value.transitions.every((transition) => isOcelRecord(transition) &&
     Number.isSafeInteger(transition.index) && (transition.index as number) >= 0 &&
     (typeof transition.activity === "string" || transition.activity === null) &&

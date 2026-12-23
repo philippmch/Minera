@@ -17,7 +17,7 @@ describe('native encoded decisions and guarded model workspace',()=>{
   let s=parse();s.underlying_pnml='';expect(validDecisionWorkspace(s)).toBe(false);s=parse();s.source_id='';expect(validDecisionWorkspace(s)).toBe(false);s=parse();s.result.family='DECISION_TABLES';expect(validDecisionWorkspace(s)).toBe(false);const t=parse(tables);if(t.result.family==='DECISION_TABLES')t.result.tables[0].rows[0].target=999;expect(validDecisionWorkspace(t)).toBe(false);
  });
  it('keeps native defaults omitted and binds source/model/envelope explicitly',()=>{
-  const f=defaultDecisionForm('alpha'),q=decisionQuery(f,schema());expect(Object.fromEntries(q)).toEqual({miner:'alpha',source_id:schema().source_id,include_workspace:'true'});
+  const f=defaultDecisionForm('alpha'),q=decisionQuery(f,schema());expect(Object.fromEntries(q)).toEqual({miner:'alpha',source_id:schema().source_id,include_workspace:'true',preview_rows:'200'});
  });
  it('serializes every native tree, context and diagnostics option for guarded output',()=>{
   const f=defaultDecisionForm('alpha');Object.assign(f,{activity:'phase',attributes:'amount,region',caseAttributes:'false',lookback:'2',depth:'3',split:'4',leaf:'2',categories:'5',thresholds:'6',gain:'0.1',diagnostics:'false'});const q=decisionQuery(f,schema());expect(q.get('decision_activity_attribute')).toBe('phase');expect(q.get('decision_attributes')).toBe('amount,region');expect(q.get('decision_include_trace_attributes')).toBe('false');expect(q.get('decision_lookback')).toBe('2');expect(q.get('decision_max_categories')).toBe('5');expect(q.get('decision_max_thresholds')).toBe('6');expect(q.get('include_decision_diagnostics')).toBe('false');
@@ -41,7 +41,7 @@ describe('native encoded decisions and guarded model workspace',()=>{
   const s=parse();s.source_id='changed';vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify(s))));await expect(runDecisionWorkspace(defaultDecisionForm('alpha'),schema())).rejects.toThrow(/selected source/);vi.stubGlobal('fetch',vi.fn(async()=>new Response('{"error":"the source log changed"}',{status:400})));await expect(runDecisionWorkspace(defaultDecisionForm('alpha'),schema())).rejects.toThrow(/source log changed/);
  });
  it('opens encoded CLI tables for offline inspection without inventing a native source ID or PNML',()=>{
-  const s=parse(tables);if(s.result.family!=='DECISION_TABLES')throw new Error('wrong fixture');const run=embeddedDecisionRun(s.result,'loaded.json',60,180);expect(run.value.source_id).toBe('');expect(run.value.underlying_pnml).toBe('');expect(run.tables.training_0.count).toBe(60);expect(JSON.parse(run.report).origin).toBe('loaded_export');expect(nativeJson(JSON.parse(run.raw))).toBe(nativeJson(s.result));
+  const s=parse(tables);if(s.result.family!=="DECISION_TABLES"||s.result.variant!=="encoded")throw new Error('wrong fixture');const run=embeddedDecisionRun(s.result,'loaded.json',60,180);expect(run.value.source_id).toBe('');expect(run.value.underlying_pnml).toBe('');expect(run.tables.training_0.count).toBe(60);expect(JSON.parse(run.report).origin).toBe('loaded_export');expect(nativeJson(JSON.parse(run.raw))).toBe(nativeJson(s.result));
  });
 });
 describe('decision cell preview',()=>{

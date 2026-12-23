@@ -13,8 +13,8 @@ function csvCell(cell: QueryCell): string {
 
 /** case_id, activity, timestamp (and resource) of every event of the open log, ordered by time. */
 export async function openLogEventCsv(signal?: AbortSignal): Promise<File> {
-  const schema = await requestLogQuerySchema(signal);
-  const roles = cubeLogRoles(schema.columns);
+  const schema = await requestLogQuerySchema(signal, true);
+  const roles = cubeLogRoles(schema.columns, schema.roles);
   if (!roles || !roles.activityColumn) throw new Error("Could not tell which columns of the open log hold the case IDs and activities.");
   const select = [`CAST(${quote(roles.caseColumn)} AS TEXT)`, `CAST(${quote(roles.activityColumn)} AS TEXT)`];
   const header = ["case_id", "activity"];

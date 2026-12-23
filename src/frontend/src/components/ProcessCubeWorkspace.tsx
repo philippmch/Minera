@@ -68,7 +68,7 @@ export function ProcessCubeWorkspace({ initialFile = null, busy = false, availab
     cancel(); const version = ++uploadVersion.current; const controller = new AbortController(); request.current = controller;
     setPending(true); setError(null); setRun(null); setFile(null); setBuild(null); setPreview(null);
     try {
-      const schema = await requestLogQuerySchema(controller.signal);
+      const schema = await requestLogQuerySchema(controller.signal, true);
       const built = await cubeTableFromOpenLog(schema, controller.signal);
       if (version !== uploadVersion.current || controller.signal.aborted) return;
       const chosen = adopt(built, (dataset ?? schema.dataset ?? "open log") + " cases.json");

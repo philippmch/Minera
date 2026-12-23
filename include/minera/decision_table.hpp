@@ -33,7 +33,17 @@ struct DecisionTableOptions {
   // Empty means all attributes observed in the decision contexts. When set,
   // only these event/context keys are encoded, in lexical order.
   std::vector<std::string> attributes;
+  // A one-hot column for every different value makes a table of a big log
+  // larger than any memory (80,000 cases with an order number each: billions
+  // of cells). With preview_rows, tables of more than kDecisionPreviewCells
+  // cells in all are given by attribute instead, with their first rows:
+  // DecisionTablesResult::attribute_tables (round MY).
+  std::optional<std::size_t> preview_rows;
+  // Refuses, saying so, to encode more cells than this; 0 for no bound.
+  std::uint64_t max_cells = 0;
 };
+
+inline constexpr std::uint64_t kDecisionPreviewCells = 2'000'000;
 
 struct DecisionTableRow {
   // Numeric columns contain a value or null for a missing attribute. One-hot
@@ -49,6 +59,26 @@ struct EncodedDecisionTable {
   std::vector<DecisionTableRow> rows;
 };
 
+// A decision table before its encoding: one value per attribute.
+struct DecisionAttribute {
+  std::string key;
+  bool numeric = false;          // every value is a number: one encoded column
+  std::size_t value_count = 0;   // different values; else a column for each
+};
+
+struct DecisionAttributeRow {
+  std::vector<std::optional<std::string>> values;  // by attribute
+  std::size_t target = 0;
+};
+
+struct DecisionAttributeTable {
+  std::size_t place = 0;
+  std::vector<std::string> classes;
+  std::vector<DecisionAttribute> attributes;
+  std::size_t row_count = 0;               // of the whole table
+  std::vector<DecisionAttributeRow> rows;  // the first ones
+};
+
 struct DecisionTablesResult {
   std::uint64_t observed_traces = 0;
   std::uint64_t replayed_traces = 0;
@@ -58,6 +88,8 @@ struct DecisionTablesResult {
   std::vector<EncodedDecisionTable> tables;
   // Field used to form replay variants, retained for export provenance.
   std::string activity_attribute = "concept:name";
+  // In place of `tables` where DecisionTableOptions::preview_rows asked so.
+  std::vector<DecisionAttributeTable> attribute_tables;
 };
 
 [[nodiscard]] DecisionTablesResult mine_decision_tables(
@@ -72,6 +104,11 @@ struct DecisionTablesResult {
 
 [[nodiscard]] std::string serialize_decision_tables_json(
     const DecisionTablesResult& result);
+
+// All rows of one place's table by attribute, as CSV: row_position, target,
+// class and the attributes. Throws when the log makes no choice at the place.
+[[nodiscard]] std::string decision_table_csv(const EventLog& log, const PetriNet& net,
+                                             const DecisionTableOptions& options, std::size_t place);
 
 // Column storage of the reference-shaped table: one-hot string columns are
 // bool, numeric columns int64 when every row carries an integer, else float64.
