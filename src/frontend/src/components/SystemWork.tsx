@@ -6,7 +6,7 @@ import { shownLogName } from "../opened-log-file";
 import { logCasesSlices } from "../over-time";
 import { shareText } from "../share-words";
 import { SLICED_EVENTS } from "../slices";
-import { NO_PERSON, onlyGroup, plainName, systemsAmong, systemSentences, systemWorkSlices, systemWorkTable, useSystemMarks, withMark } from "../system-work";
+import { type Doer, handWords, NO_PERSON, onlyGroup, OUTSIDE, outsideAmong, plainName, systemsAmong, systemSentences, systemWorkSlices, systemWorkTable, useSystemMarks, withMark } from "../system-work";
 import { calendarSeconds, dayDuration, longDuration, workingDuration } from "../timing-overview";
 import type { MineraExport } from "../types";
 import { useWorkingHours, workingSchedule } from "../working-hours";
@@ -15,9 +15,9 @@ import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
 
 const count = (value: number) => value.toLocaleString("en-US");
-const SHOWN = 10;
+const SHOWN = 10, CHIPS = 12;
 
-/** Round LM-C112: what systems do and what people do, the cases that need nobody, and the steps that keep the others from it. */
+/** Round LM-C112: what systems do and what people do, the cases that need nobody, and the steps that keep the others from it. Round LM-C113: beside what the customers do. */
 export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, onCompare }: {
   data: MineraExport; logSpan?: readonly [number, number] | null; busy?: boolean; fileBase?: string;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
@@ -27,49 +27,51 @@ export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, 
   const resources = useMemo(() => [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), [data.resources]);
   const traces = loadedTraces(useTraces(data, resources.length > 0)), names = useMemo(() => (data.activities ?? []).map((activity) => activity.name), [data.activities]), small = !(data.event_count >= SLICED_EVENTS);
   const [marks, setMarks] = useSystemMarks(shownLogName(data.dataset)), [working] = useWorkingHours();
-  const systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), nobodyIs = marks[""] === true;
+  const systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), outsiders = useMemo(() => outsideAmong(resources, marks), [resources, marks]), nobodyIs = marks[""] === true;
   const clock = useMemo(() => dataClock(data, traces), [data, traces]), schedule = useMemo(() => workingSchedule(working, clock), [working, clock]), measure = schedule?.measure ?? calendarSeconds;
   const dateOnly = useMemo(() => traces.length > 0 && logDateOnly(traces, clock), [traces, clock]), duration = (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds);
-  const work = useSliced(function* () { return traces.length && (systems.length || nobodyIs) ? { value: yield* systemWorkSlices(yield* logCasesSlices(traces, names, logSpan?.[1] ?? null), systems, nobodyIs, clock, measure) } : null; }, [traces, names, systems, nobodyIs, clock, measure, logSpan?.[1]], small);
+  const work = useSliced(function* () { return traces.length && (systems.length || outsiders.length || nobodyIs) ? { value: yield* systemWorkSlices(yield* logCasesSlices(traces, names, logSpan?.[1] ?? null), systems, nobodyIs, clock, measure, outsiders) } : null; }, [traces, names, systems, outsiders, nobodyIs, clock, measure, logSpan?.[1]], small);
   const blank = useSliced(function* () { let steps = 0; for (const trace of traces) for (const event of trace.events) if (!event.resource?.trim()) steps++; return steps; }, [traces], small) ?? 0;
   const [all, setAll] = useState(false);
   if (!resources.length) return null;
-  const others = resources.filter((name) => !systems.includes(name));
-  const mark = (label: string) => <label className="system-mark">{label}{" "}<select aria-label="A resource that is a system" value="" onChange={(event) => { const name = event.target.value; if (name) setMarks(name === " " ? { ...marks, "": true } : withMark(marks, name, true)); }}>
-    <option value="">pick one…</option>{blank > 0 && !nobodyIs && <option value=" ">steps that name nobody ({count(blank)})</option>}{others.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>;
-  if (!systems.length && !nobodyIs) return <section className="panel reveal resources-wide system-work" aria-label="People and systems">
+  const told = new Set([...systems, ...outsiders]), others = resources.filter((name) => !told.has(name));
+  const mark = (label: string, as: Doer = "system") => <label className="system-mark">{label}{" "}<select aria-label={as === "system" ? "A resource that is a system" : "A resource outside, such as the customer"} value="" onChange={(event) => { const name = event.target.value; if (name) setMarks(name === " " ? { ...marks, "": true } : withMark(marks, name, as)); }}>
+    <option value="">pick one…</option>{as === "system" && blank > 0 && !nobodyIs && <option value=" ">steps that name nobody ({count(blank)})</option>}{others.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>;
+  const chips = (all: readonly string[], as: string) => <>{all.slice(0, CHIPS).map((name) => <span key={name} className="system-chip">{name}<button type="button" aria-label={`“${name}” is ${as}`} title="This is a person or a team of yours" onClick={() => setMarks(withMark(marks, name, "person"))}>×</button></span>)}{all.length > CHIPS && ` and ${count(all.length - CHIPS)} more `}</>;
+  if (!told.size && !nobodyIs) return <section className="panel reveal resources-wide system-work" aria-label="People and systems">
     <div className="panel-head"><h2>People and systems</h2></div>
-    <p className="filters-hint">None of the resources is named like a system. If one is (a bot, a batch job, an interface), mark it to see how much runs without a person. {mark("A system is")}</p>
+    <p className="filters-hint">None of the resources is named like a system. If one is (a bot, a batch job, an interface), mark it to see how much runs without a person. {mark("A system is")} Steps the customer or a supplier does are told apart too. {mark("Someone outside is", OUTSIDE)}</p>
   </section>;
   const value = work?.value ?? null, groupIds = (holds: (index: number) => boolean) => traces.filter((_, index) => holds(index)).map((trace) => trace.case_id);
   const keep = (holds: (index: number) => boolean, text: string) => onFilterCases?.(groupIds(holds), true, text);
-  const parts = value ? value.cases - value.without : 0;
+  const said = handWords(value ?? { outside: 0 }), parts = value ? value.cases - value.without : 0;
   return <section className="panel reveal resources-wide system-work" aria-label="People and systems">
     <div className="panel-head"><h2>People and systems</h2>
-      {value && fileBase !== undefined && <TableExport file={`${fileBase} - people and systems`} label="every step with how often people and systems do it" tables={() => [systemWorkTable(value, names)]} />}</div>
-    {!work ? <p className="empty-note" role="status">Counting who did each step…</p> : !value ? <p className="empty-note">None of the systems did a step of the cases shown.</p> : <>
+      {value && fileBase !== undefined && <TableExport file={`${fileBase} - people and systems`} label={`every step with how often ${said.people} and systems do it`} tables={() => [systemWorkTable(value, names)]} />}</div>
+    {!work ? <p className="empty-note" role="status">Counting who did each step…</p> : !value ? <p className="empty-note">None of them did a step of the cases shown.</p> : <>
       <div className="rule-why">
-        {value.periods && value.without > 0 && <ChangeBars since={value.change?.at ?? value.periods.length} values={value.periods.map(({ name, cases, held, usable }) => ({ label: `${name}: ${shareText(held, cases)} without a person (${count(held)} of ${count(cases)} finished cases${usable ? "" : ", many still running and not counted"})`, value: cases ? held / cases : 0, counted: usable }))} />}
-        <ul className="compare-sentences">{systemSentences(value, [...systems, ...(nobodyIs && systems.length ? ["steps that name nobody"] : [])], names, duration).map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</li>)}</ul>
+        {value.periods && value.without > 0 && <ChangeBars since={value.change?.at ?? value.periods.length} values={value.periods.map(({ name, cases, held, usable }) => ({ label: `${name}: ${shareText(held, cases)} ${said.without} (${count(held)} of ${count(cases)} finished cases${usable ? "" : ", many still running and not counted"})`, value: cases ? held / cases : 0, counted: usable }))} />}
+        <ul className="compare-sentences">{systemSentences(value, [...systems, ...(nobodyIs && systems.length ? ["steps that name nobody"] : [])], names, duration, outsiders).map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</li>)}</ul>
       </div>
       <div className="query-actions">
-        {onFilterCases && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to the cases no person worked on, on every view" onClick={() => keep((index) => value.touched[index] === 0, "cases no person worked on")}>Keep only the {count(value.without)} without a person</button>}
-        {onFilterCases && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to the cases a person worked on, on every view" onClick={() => keep((index) => value.touched[index] > 0, "cases a person worked on")}>Keep only the {count(parts)} with a person</button>}
-        {onCompare && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" title="The cases without a person beside those with one: what kind of cases they are, how long they take, what each does" onClick={() => onCompare(NO_PERSON)}>Compare the two</button>}
+        {onFilterCases && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${said.none}, on every view`} onClick={() => keep((index) => value.touched[index] === 0, said.none)}>Keep only the {count(value.without)} {said.without}</button>}
+        {onFilterCases && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${said.some}, on every view`} onClick={() => keep((index) => value.touched[index] > 0, said.some)}>Keep only the {count(parts)} {said.with}</button>}
+        {onCompare && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" title="The two beside each other: what kind of cases they are, how long they take, what each does" onClick={() => onCompare(NO_PERSON)}>Compare the two</button>}
       </div>
       <div className="activity-table-scroll"><table className="activity-table" aria-label="Who does each step">
-        <thead><tr><th>Step</th><th className="num">By people</th><th className="num">By systems</th>{value.nobody > 0 && <th className="num">Names nobody</th>}<th className="num">Systems' share</th><th className="bar-col" /><th className="num" title="Finished cases in which people did this step and no other: with a system doing it, they would go through without a person">Only this by people</th>{(onFilterCases || onCompare) && <th aria-label="Actions" />}</tr></thead>
-        <tbody>{(all ? value.steps : value.steps.slice(0, SHOWN)).map(({ step, people, system, nobody, only }) => { const done = people + system + nobody; return <tr key={step}>
-          <td>{names[step]}</td><td className="num">{count(people)}</td><td className="num">{count(system)}</td>{value.nobody > 0 && <td className="num">{count(nobody)}</td>}
-          <td className="num">{people + system ? shareText(system, done) : "–"}</td><td className="bar-col"><div className="freq-bar"><i style={{ width: `${(100 * system / done).toFixed(1)}%` }} /></div></td><td className="num">{only ? `${count(only)} ${only === 1 ? "case" : "cases"}` : "–"}</td>
-          {(onFilterCases || onCompare) && <td className="attribute-breakdown-actions">{only > 0 && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} aria-label={`Keep the cases people did only “${names[step]}” of`} title={`Keep only the cases in which people did “${names[step]}” and no other step`} onClick={() => keep((index) => value.onlyStep[index] === step, `cases people did only “${names[step]}” of`)}>Keep</button>}
-            {only > 0 && value.without > 0 && onCompare && value.compared.includes(step) && <button type="button" className="btn-ghost" aria-label={`Compare the cases people did only “${names[step]}” of with those without a person`} title={`The cases in which people did only “${names[step]}” beside those without a person: why they needed one`} onClick={() => onCompare(onlyGroup(names[step]))}>Compare</button>}</td>}
+        <thead><tr><th>Step</th><th className="num">By {said.people}</th><th className="num">By systems</th>{value.outside > 0 && <th className="num">By people outside</th>}{value.nobody > 0 && <th className="num">Names nobody</th>}<th className="num">Systems' share</th><th className="bar-col" /><th className="num" title={`Finished cases in which ${said.people} did this step and no other: with a system doing it, they would go through ${said.without}`}>Only this by {said.people}</th>{(onFilterCases || onCompare) && <th aria-label="Actions" />}</tr></thead>
+        <tbody>{(all ? value.steps : value.steps.slice(0, SHOWN)).map(({ step, people, system, outside, nobody, only }) => { const done = people + system + outside + nobody; return <tr key={step}>
+          <td>{names[step]}</td><td className="num">{count(people)}</td><td className="num">{count(system)}</td>{value.outside > 0 && <td className="num">{count(outside)}</td>}{value.nobody > 0 && <td className="num">{count(nobody)}</td>}
+          <td className="num">{done > nobody ? shareText(system, done) : "–"}</td><td className="bar-col"><div className="freq-bar"><i style={{ width: `${(100 * system / done).toFixed(1)}%` }} /></div></td><td className="num">{only ? `${count(only)} ${only === 1 ? "case" : "cases"}` : "–"}</td>
+          {(onFilterCases || onCompare) && <td className="attribute-breakdown-actions">{only > 0 && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} aria-label={`Keep the ${said.only(names[step])}`} title={`Keep only the cases in which ${said.people} did “${names[step]}” and no other step`} onClick={() => keep((index) => value.onlyStep[index] === step, said.only(names[step]))}>Keep</button>}
+            {only > 0 && value.without > 0 && onCompare && value.compared.includes(step) && <button type="button" className="btn-ghost" aria-label={`Compare the ${said.only(names[step])} with those ${said.without}`} title={`The cases in which ${said.people} did only “${names[step]}” beside those ${said.without}: why they needed someone`} onClick={() => onCompare(onlyGroup(names[step]))}>Compare</button>}</td>}
         </tr>; })}</tbody></table></div>
       {value.steps.length > SHOWN && <button type="button" className="btn-ghost" onClick={() => setAll(!all)}>{all ? `Show the first ${SHOWN}` : `Show all ${value.steps.length} steps`}</button>}
       {(value.running > 0 || value.unclear > 0) && <p className="filters-hint">Not counted among the cases: {[value.running > 0 && `${count(value.running)} still running`, value.unclear > 0 && `${count(value.unclear)} with steps that name nobody`].filter(Boolean).join(" and ")}.</p>}
     </>}
-    <p className="filters-hint system-marks">Counted as systems: {systems.map((name) => <span key={name} className="system-chip">{name}<button type="button" aria-label={`“${name}” is no system`} title="This is a person or a team, not a system" onClick={() => setMarks(withMark(marks, name, false))}>×</button></span>)}
-      {nobodyIs && <span className="system-chip">steps that name nobody<button type="button" aria-label="Steps that name nobody are not a system's" onClick={() => { const { "": _, ...rest } = marks; setMarks(rest); }}>×</button></span>} {mark("Another is")}
-      {Object.keys(marks).some((name) => name !== "" && !marks[name] && resources.some((resource) => plainName(resource) === name)) && <> <button type="button" className="link-button" onClick={() => setMarks({})}>Tell them by name again</button></>}</p>
+    <p className="filters-hint system-marks">{(systems.length > 0 || nobodyIs) && <>Counted as systems: </>}{chips(systems, "no system")}
+      {nobodyIs && <span className="system-chip">steps that name nobody<button type="button" aria-label="Steps that name nobody are not a system's" onClick={() => { const { "": _, ...rest } = marks; setMarks(rest); }}>×</button></span>} {mark(systems.length || nobodyIs ? "Another is" : "A system is")}<br />
+      {outsiders.length > 0 && <>Counted as outside, such as customers: </>}{chips(outsiders, "not outside")} {mark(outsiders.length ? "Another is" : "Outside, such as a customer or supplier, is", OUTSIDE)}
+      {Object.keys(marks).some((name) => name !== "" && marks[name] === false && resources.some((resource) => plainName(resource) === name)) && <> <button type="button" className="link-button" onClick={() => setMarks({})}>Tell them by name again</button></>}</p>
   </section>;
 }

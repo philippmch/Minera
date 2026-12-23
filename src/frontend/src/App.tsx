@@ -25,7 +25,7 @@ import { breakdownFilters, handoverCaseFilters, resourceCaseFilters, type Breakd
 import { stoppedCasesFiltered } from "./open-cases";
 import { withoutOwnFilters, type CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
-import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
+import { csvNeedsColumnChoice, guessLifecycleColumn, resourceBeside } from "./csv-column-guess";
 import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
 import { dateOrderOf, dateOrderText, fileWithDatesRead, fileWithDatesTurned } from "./csv-date-order";
 import { withoutPreamble } from "./csv-preamble";
@@ -933,7 +933,10 @@ export default function App() {
           setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined, repeated: repeated?.joined, initial, alike,
             ...(before && made ? {initial: before.chosen.roles, ...madeColumns(made), before: before.log, auto: before.certain} : {})});
           return;
-        } else options = {...options, ...suggestCsvColumns(names)};
+        } else {
+          const suggested = suggestCsvColumns(names), resourceColumn = options.resourceColumn ? null : resourceBeside(names, guessRows, suggested);
+          options = {...options, ...suggested, ...(resourceColumn ? {resourceColumn} : {})};
+        }
         // A lifecycle column under another name (Lebenszyklus, Event type) is found by its start/complete values.
         if (!options.lifecycleColumn && !before) {
           const taken = new Set([options.caseColumn, options.activityColumn, options.timestampColumn, options.resourceColumn, "case_id", "activity", "timestamp", "resource", "case:concept:name", "concept:name", "time:timestamp", "org:resource"].filter((name): name is string => !!name));

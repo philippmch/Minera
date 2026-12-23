@@ -18228,6 +18228,41 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C113, the import/filter/statistics/export line after LM-C112: the steps of those a process is done for told from the staff's, job
+histories opened by the run, and a Compare that says each thing once. A lender's log (5,000 loans, 42,354 events; planted: applicants do
+their own steps, brokers get slower in July, machines approve small loans since September) and a housing company's repairs (3,200, German,
+an Excel sheet with title lines) were looked at as their managers would, and 26 exports of tools no round had tried were opened.
+Frontend only.
+
+- **People outside** (`system-work.ts`): "Applicant", "Kunde", "Mieterportal", "Supplier 1042" are neither staff nor systems. Resources, Compare, the
+  report, Word and Excel tell their steps apart, count a case only they and machines worked on as gone through without staff, and say
+  whom the time goes by waiting for: "Of the time cases take, 53% goes by waiting for “Applicant”, 47% for staff." Anyone can be marked as
+  outside by hand (kept per log and in a saved analysis). "Buyer" and "Requester" are not taken for outsiders: at many a company they
+  are colleagues. The Resources headline about "a person on the slow cases" speaks of staff only, and no rule asks a customer for a
+  second pair of eyes.
+- **Compare says a thing once** (`comparisonSentences`): steps (nearly) the same cases go through share a sentence, in the order they come:
+  "18% of them go through “Mangel reklamiert” and “Nachbesserung”, 6% of the other cases." What comes next is left out where it repeats such a
+  sentence.
+- **Runs of scheduled jobs** (`csv-run-numbers.ts`): SQL Server Agent's sysjobhistory has no number for a run, so a run begins where the
+  steps start over, latest first or oldest first, and is called by its job and when it began; Control-M's jobs are the steps of a folder's
+  day. The run column is the case. `run_duration` ("1212") is read as a clock and gives the steps their duration.
+- **Who did it, where a table opens without the picker** (`resourceBeside`): the housing log's other columns have known names, so it opened at once
+  and "Ausgeführt von" was no resource. A column whose name says a person is taken along now; so is a claims log's "Handler".
+- **Nested JSON** (`json-table.ts`): the events in a list of one record (FedEx's trackResults) and those timed by "startTs" (Harness) are found.
+- **Exports by the right columns**: airlines' "05SEP25 0900" and "20250905 1405"; bag tags, record locators and waybills as cases; ServiceNow's SLA
+  table by its ticket; a chat by its conversation with who wrote as the step; "Freigegeben von", "Durchgeführt von" and their like. SAP's
+  company codes and plants are not offered to be added up. The 758 older sample tables are guessed as before.
+
+Both logs were followed through resources, compare, rules, timing and report, on a phone's width too; saved as CSV, Excel and XES both open
+again with the same figures. Tests: `usability-lmc113.test.ts`; full vitest 12,599 of 12,600 (the one, an expectation of this round, corrected and run again). No C++ change, so no native tests and no fixture replay.
+
+LM-C114 ideas: Timing's "What changed" names two neighbouring ranges of an amount one by one, and could say that more cases go through without
+staff; what is waited for could be said per step ("“Documents sent” waits for the applicant 6 days"); SQL Server Agent's "(Job outcome)" stands
+at the run's start, where it is written; Compare's lines about kinds of cases could join too ("Gewerk “Sanitär”" and what always goes
+with it); rules and Timing's targets could point at each other; and from before: Dagster's STEP_START/STEP_SUCCESS, Prefect's
+"extract_orders-0", Power Automate's start time, the date order of a 64 MB file (2.3 s), a CSV download in another browser, a browser's
+performance trace, views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C112, the import/filter/statistics/export line after LM-C111: how much of the work systems do and what is left to people, logs
 sorted by time, and dates as long-lived systems write them. An accounts-payable log (6,000 invoices, 38,160 events; planted: a robot
 approves small invoices since April) and a shop's returns (4,000, German, cp1252) were looked at as their managers would, and 26 exports

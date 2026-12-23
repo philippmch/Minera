@@ -104,7 +104,7 @@ const whichCase = (name: string) => caseNamed(name) && !KIND_OF_CASE.test(folded
 /** Round LM-C112: where an event lies (Front's "inbox" beside its "type") is no step where another text could be. */
 const LIES_IN = /^(?:inbox|mailbox|posteingang|channel|kanal|queue|warteschlange)$/;
 /** Round LM-C88: what a process is about, by its plain name ("patient", "Which request is this about?"): the case where no column is named as an id. */
-const SUBJECT_HINT = /(^|[^a-z])(deal|opportunity|permit|parcel|patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|lot|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|tail[ _-]?num)([^a-z]|$)/;
+const SUBJECT_HINT = /(^|[^a-z])(deal|opportunity|permit|parcel|patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|lot|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|tail[ _-]?num|(?:bag|baggage|luggage|asset)[ _-]?tag|pnr|record[ _-]?locator|[mh]?awb|(?:air[ _-]?)?waybill|consignment)([^a-z]|$)/;
 /** An amount, a price or a count tells no case, however many different ones there are. */
 const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|weight|score|rating|duration|age|percent|betrag|preis|kosten|summe|menge|wert|gewicht|dauer|alter|montant|prix|importe|precio|eur|usd|gbp|chf)([^a-z]|$)/;
 /** Whether a column is named for an amount, a price or a count ("Total cost"). */
@@ -124,6 +124,8 @@ export function measures(rows: readonly string[][], index: number, name: string)
 }
 /** Round LM-C91: what is bought, looked at or stored ("product_id" of a shop's clicks beside "user_session"): it comes back, too, but other steps' cases are told by their own id. */
 const THING_NAME = /(^|[^a-z])(product|produkt|category|kategorie|article|artikel|sku|material|store|filiale|warehouse|lager)([^a-z]|$)/;
+/** Round LM-C113: who speaks in a chat's messages ("sender_type": visitor, bot, agent), the step where nothing else tells one. */
+const SPEAKER = /^(?:sender|author|speaker|participant|message|actor|from|user)[ _-]?(?:type|role|kind)$|^role$/, SPOKEN = /^(?:(?:message|chat)[ _-]?)?(?:message|text|body|content|utterance|transcript|nachricht)$/;
 /** Values that read as numbers of something ("REQ-001", "PO 4711"). */
 const NUMBERED = /^\p{L}{1,8}[-_ /]?\d{2,}$/u;
 /** Round LM-C93: whether a column is named for what a process is about, and whether nearly all its values are numbered. */
@@ -140,8 +142,8 @@ const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|
  * column of who did it was taken for the step, as neither was known and names are the longer texts.
  */
 const STEP_WORD = /(^|[^a-z])((?:proces|werk)?stap|processtap|proces?steg|procestrin|cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
-/** Round LM-C69: and who did it. Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". */
-const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer)([^a-z]|$)|(^|[^a-z])(door|durch|par)$|(geandert|erstellt|bearbeitet|erfasst|angelegt|genehmigt|gebucht|erledigt) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
+/** Round LM-C69: and who did it. Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". Round LM-C113: "Ausgeführt von", "Freigegeben von". */
+const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer)([^a-z]|$)|(^|[^a-z])(door|durch|par)$|(^|[^a-z])(?!verschoben|umgezogen)(ge|be|er|ver|ent|an|auf|aus|ab|durch|ein|frei|fertig|uber|unter|vor|zu)[a-z]+(t|en) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
 /**
  * Round LM-C107: "CareProvider" of an emergency department, the "Kürzel" of who worked on a sample, a permit's "Instructeur".
  * Round LM-C88: a hospital's and an office's columns ("Maßnahme" beside "Arzt"): the doctors were taken for the steps, as
@@ -188,7 +190,7 @@ const DOER_HINT = /(^|[^a-z])by$|edby(id)?$|perform|actor|author|updater/;
 export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
 // Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
-const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|adjuster|assessor|inspector|examiner|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])(sender|absender|speaker|who|person|member|recruiter|adjuster|assessor|inspector|examiner|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Round LM-C98: roles without the columns that are empty on nearly every row, whatever their names say (Toggl's "Task",
@@ -206,9 +208,21 @@ export function withoutHollow<Roles extends Partial<Record<string, string>>>(rol
  * another one on each row: the case is the one they all follow.
  */
 export function withoutOther(roles: CsvRoleColumns, names: readonly string[], rows: readonly string[][]): CsvRoleColumns {
+  // Round LM-C113: the column of a job's runs that csv-run-numbers.ts adds last; beside a folder's day the steps are its jobs.
+  const runs = names.at(-1) ?? "", [job, run] = runs.split(" + ");
+  if (run && names.includes(job) && (run === "run" || names.includes(run)) && new Set(rows.map(row => row[names.length - 1])).size < rows.length) {
+    const step = /^(?:folder|\w*[_ ]?table)/i.test(job) ? names.find(name => /^job[_ ]?name$/i.test(name.trim())) : undefined, rest = Object.fromEntries(Object.entries(roles).filter(([, name]) => name !== step)) as CsvRoleColumns;
+    return {...rest, caseColumn: runs, ...(step ? {activityColumn: step} : {})};
+  }
   const {lifecycleColumn: lifecycle, ...others} = roles, at = lifecycle === undefined ? -1 : names.indexOf(lifecycle);
   const own = at >= 0 && rows.length >= 3 && /^transition$/i.test(lifecycle!.trim()) && !rows.some(row => LIFECYCLE_VALUE.test((row[at] ?? "").trim()) || stepMark(row[at] ?? "") !== null);
   const flow = names.find(name => /^vbelv$/i.test(name.trim()));
+  // Round LM-C113: "task" of ServiceNow's list of SLAs holds the ticket ("INC0010200"), not what was done.
+  const task = roles.caseColumn || !roles.activityColumn || !/^(?:task|parent)$/i.test(roles.activityColumn.trim()) ? -1 : names.indexOf(roles.activityColumn!);
+  if (task >= 0 && rows.length >= 20 && numberedValues(rows, task)) {
+    const distinct = new Set(rows.map(row => (row[task] ?? "").trim())).size;
+    if (distinct >= Math.max(10, rows.length * 0.1) && distinct < rows.length) { const {activityColumn: ticket, ...rest} = roles; const sla = names.find(name => /^sla(?:[ _-]?(?:definition|name))?$/i.test(name.trim())); return {...rest, caseColumn: ticket, ...(sla ? {activityColumn: sla} : {})}; }
+  }
   const kept = own ? {...others, activityColumn: roles.activityColumn ?? lifecycle} : roles;
   // "Vorgang" holds what was done ("Ware eingegangen") where its few texts have no number and another column's all do
   // ("Retourennummer"), be it that few of those came back yet.
@@ -367,8 +381,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const most = Math.max(...labels.map(column => column.filled));
     // Round LM-C108: what an event came with is not called for it ("event_properties.Subject" beside "metric.name").
     const own = (name: string) => name.replace(/^event[_ ]?(?:properties|params|data|attributes|details)\./i, "");
+    const chat = names.some(name => SPOKEN.test(folded(name).trim()));
     const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : LIES_IN.test(folded(column.name).trim()) ? -0.5 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : chat && SPEAKER.test(folded(column.name).trim()) && column.distinct <= 8 ? 1.4 : person(column) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : LIES_IN.test(folded(column.name).trim()) ? -0.5 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
@@ -585,6 +600,17 @@ export function guessLifecycleColumn(names: readonly string[], rows: readonly st
     if (!best || score > best.score) best = {name, score};
   });
   return best?.name;
+}
+
+/**
+ * Round LM-C113: a table whose case, step and time go by the usual names opens without the picker; who did each step may
+ * stand under a name of its own there ("Ausgeführt von"), which the picker would have found. Null where none does.
+ */
+export function resourceBeside(names: readonly string[], rows: readonly string[][], roles: CsvRoleColumns): string | null {
+  if (roles.resourceColumn || names.includes("org:resource") || names.includes("resource")) return null;
+  const found = guessCsvRoles(names, rows).resourceColumn;
+  // "Case Owner" is whose case it is, not who did the step.
+  return found && personNamed(found) && !/^case\b/i.test(found) && !Object.values(roles).includes(found) ? found : null;
 }
 
 /**

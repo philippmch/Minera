@@ -31,7 +31,7 @@ import { activityTable, caseDurationTable, pathTable, resourceTable, stepDuratio
 import { caseDurationsWithStarts, caseDurationWithStartSlices, caseSteps, findStartSource, stepTiming, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStays, stepStaySlices, stepStayTable } from "./step-stays";
-import { systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
+import { outsideAmong, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
 import { calendarSeconds, caseDurations, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaits, workingSchedule, type WorkingSetting } from "./working-hours";
@@ -112,8 +112,8 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const spans = yield* stepSpansSlices(cases.table, measure);
   const plan = amount && cases.table.amounts ? againstPlan(cases.table.amounts, amount) : null;
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
-  const marks = request.systemMarks ?? {}, named = systemsAmong([...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), marks), nobodyIs = marks[""] === true;
-  const systemWork = named.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure) : null;
+  const marks = request.systemMarks ?? {}, everyone = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), named = systemsAmong(everyone, marks), outsiders = outsideAmong(everyone, marks), nobodyIs = marks[""] === true;
+  const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
@@ -125,7 +125,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     rules.push({ result, often: brokenMostOften(result, traces, cases.table), over: yield* brokenOverTimeSlices(result, cases.table, clock), latest: latest.map(({ index, what, at }) => ({ id: traces[index].case_id, what, when: Number.isNaN(at) ? "" : sentenceTime(clock, at, dateOnly) })) });
   }
   return {
-    data, clock, dateOnly, duration, fromStarts, rules, systems: systemWork && { work: systemWork, named }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    data, clock, dateOnly, duration, fromStarts, rules, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workingHours: schedule ? request.working.text.trim() : null,

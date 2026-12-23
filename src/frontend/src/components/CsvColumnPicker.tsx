@@ -4,7 +4,7 @@ import type {MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
 import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
-import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
+import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
 import {mendedNote, mendedText} from "../csv-mended";
@@ -437,7 +437,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // Round LM-C64: a start (or an end) with how long the step took beside it, the date and time joined where they are apart.
   const joinedTime = combined && split && !split.start;
   const timedNames = joinedTime ? [...preview.names, split.name] : preview.names;
-  const timedRows = joinedTime ? sampleRows.map(row => [...preview.names.map((_, index) => row[index] ?? ""), `${row[preview.names.indexOf(split.date)] ?? ""} ${row[preview.names.indexOf(split.time)] ?? ""}`]) : sampleRows;
+  const timedRows = joinedTime ? sampleRows.map(row => [...preview.names.map((_, index) => row[index] ?? ""), joinedDayClock((row[preview.names.indexOf(split.date)] ?? "").trim(), (row[preview.names.indexOf(split.time)] ?? "").trim())]) : sampleRows;
   const timeName = joinedTime ? split.name : picked.timestampColumn;
   const tookColumns = stepsFromDates || stepsFromStatuses || combined && !joinedTime ? [] : stepDurationColumns(timedNames, timedRows, timeName, picked.caseColumn);
   const tookOf = (name: string): StepDurationChoice | null => { const column = tookColumns.find(item => item.name === name); return column ? {column: name, side: column.side, unit: column.written && !column.twoPart ? null : column.reading.unit ?? (column.written ? "h" : "s"), dayHours: column.reading.dayHours} : null; };

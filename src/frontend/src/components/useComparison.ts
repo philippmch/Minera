@@ -13,7 +13,7 @@ import { begunCaseSlices, caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { shownLogName } from "../opened-log-file";
 import { known, SLICED_EVENTS, type Slices } from "../slices";
-import { handsGrouping, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
+import { handsGrouping, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
 import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
 import { useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
@@ -106,8 +106,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const begun = useSliced(function* () { return flat && ruled ? filtered && all?.begun ? begunOf(flat.ids, all) : yield* begunCaseSlices(traces, activities) : null; }, [flat, ruled, filtered, all, traces, activities], small);
   const ruleResults = useSliced(function* (): Slices<RuleResult[] | null> { return !flat || !running ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun)); }, [flat, running, ruled, begun, rules, traces], small);
   // Round LM-C112: the cases that went through without a person.
-  const [marks] = useSystemMarks(name), systems = useMemo(() => systemsAmong((data.resources?.resources ?? []).map((resource) => resource.name), marks), [data.resources, marks]);
-  const hands = useSliced(function* () { const work = flat && running && (systems.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running }, systems, marks[""] === true, clock, measure) : null; return flat && running ? { grouping: work && handsGrouping(work, activities) } : null; }, [flat, running, systems, marks, clock, measure, activities], small);
+  const [marks] = useSystemMarks(name), resources = useMemo(() => (data.resources?.resources ?? []).map((resource) => resource.name), [data.resources]), systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), outsiders = useMemo(() => outsideAmong(resources, marks), [resources, marks]);
+  const hands = useSliced(function* () { const work = flat && running && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running ? { grouping: work && handsGrouping(work, activities) } : null; }, [flat, running, systems, outsiders, marks, clock, measure, activities], small);
   const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since, targets: results, rules: ruleResults, hands: hands.grouping }) : known(null),
     [traces, flat, breakdowns, results, ruleResults, hands, measure, clock, duration, choice.since], small);
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);

@@ -7,6 +7,8 @@ import { useSliced } from "./useSliced";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
 import { SystemWorkPanel } from "./SystemWork";
+import { doerOf, useSystemMarks } from "../system-work";
+import { shownLogName } from "../opened-log-file";
 import { GroupWorkPanel } from "./GroupWork";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { Trace } from "../types";
@@ -72,6 +74,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const activityNames = useMemo(() => (data.activities ?? []).map((activity) => activity.name), [data]);
   // Round MM: in slices on a big log (the table shows its events first, these columns a moment later).
   const work = useSliced(() => traces.length ? resourceWorkSlices(traces, activityNames) : known(null), [traces, activityNames], !(data.event_count >= SLICED_EVENTS));
+  const [marks] = useSystemMarks(shownLogName(data.dataset ?? ""));
   const [order, setOrder] = useState<"events" | "cases" | "time">("events");
   if (!network || network.resources.length === 0) {
     return (
@@ -99,7 +102,9 @@ export function Resources({ data, available = false, mining = false, fileBase, o
       <button type="button" className="btn-ghost resource-sort" title={`${title}; click to put the highest first`} aria-pressed={order === key} onClick={() => setOrder(key)}>{label}{order === key ? " ↓" : ""}</button>
     </th>
   );
-  const longer = work ? byEvents.map((resource) => work.get(resource.name)).filter((row) => row?.versus && row.versus.median > row.versus.othersMedian)
+  const longer = work ? byEvents.map((resource) => work.get(resource.name)).filter((row) => row?.versus && row.versus.median > row.versus.othersMedian
+    // Round LM-C113: what is said of "a person on the slow cases" is said of the staff: a tenant's complaint or a mail server holds nobody up.
+    && doerOf(row.name, marks) === "person")
     .sort((a, b) => (b!.versus!.median - b!.versus!.othersMedian) - (a!.versus!.median - a!.versus!.othersMedian)) : [];
 
   const handovers = network.handovers

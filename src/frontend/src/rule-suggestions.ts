@@ -10,7 +10,7 @@ import { columnLabel } from "./case-target";
 import { amountNamed } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
 import { inChunks, type Slices } from "./slices";
-import { systemNamed } from "./system-work";
+import { outsideNamed, systemNamed } from "./system-work";
 import type { Trace } from "./types";
 
 /** Steps looked at, the most common; cases a step, or the cases a rule is for, must have. */
@@ -28,7 +28,8 @@ const PAYMENT = /(?<!\p{L})(?:pay|paid|payment|payout|disburs|refund)|zahl(?:t|u
 const FINAL = /ship|dispatch|deliver|send|sent|clos|issue|publish|deploy|post(?:ed|ing)?(?!\p{L})|versand|versend|geliefert|gebucht|abgeschl|ausgestellt|livr|envoy|envi|verzond|verstuur|geboekt/iu;
 const SYSTEM = /^(?:system|sys|auto|automatic|automated|batch|bot|robot|rpa|job|scheduler|workflow|api|service|nobody|none|unknown|n\/?a|-)(?![\p{L}])/iu;
 
-const aSystem = (name: string) => SYSTEM.test(name) || systemNamed(name);
+/** Nobody of the house: "never by the same person" is no rule for a robot, nor for the customer. */
+const aSystem = (name: string) => SYSTEM.test(name) || systemNamed(name) || outsideNamed(name);
 
 interface Found { rule: CaseRule; broken: readonly number[]; weight: number; }
 

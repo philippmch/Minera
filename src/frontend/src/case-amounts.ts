@@ -85,6 +85,8 @@ const QUANTITY = /^(?:quantity|quantities|qty|units|pieces|pcs|weight|volume|hou
 /** Adding these up says nothing: a measurement or a questionnaire's score (round LM-C99), one unit's price, a share, an average, a limit, a number that names something. */
 const NO_SUM = /^(?:hourly|daily|weekly|monthly|per|pro|each|unit|rate|rates|ratio|percent|percentage|pct|%|prozent|avg|average|mean|median|scores?|ratings?|punktzahl|temp|temperatures?|temperatur|pressure|druck|humidity|feuchte|speed|geschwindigkeit|voltage|spannung|ph|pulse|puls|bpm|bmi|spo|phq|gad|mmse|moca|gcs|sofa|nps|csat|min|max|minimum|maximum|limit|threshold|target|exchange|discount|interest|tax|vat|mwst|ust|steuersatz|index|factor|einzelpreis|stückpreis|einheitspreis|durchschnitt\p{L}*)$/u;
 const NAMES = /^(?:at|ts|type|typ|kind|class|category|block|lot|epoch|timestamp|id|ids|uid|uuid|guid|parent|no|nr|num|number|nummer|numéro|numero|code|codes|room|bed|zimmer|raum|bett|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|latitude|longitude|lat|lon|lng|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|step|status|flag|documents?|dokument|beleg|belegnummer|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
+/** Round LM-C113: SAP's columns of numbers that name something: a company code "1000", a plant, a fiscal year, a vendor. */
+const SAP_KEY = /^(?:mandt|bukrs|werks|gjahr|vkorg|vtweg|spart|ekorg|ekgrp|kokrs|gsber|kostl|prctr|hkont|saknr|lifnr|kunnr|matnr|ebeln|ebelp|vbeln|posnr|belnr|buzei|aufnr|banfn|bnfpo|bwart|lgort|objnr|vgbel|vgpos|cpudt|cputm)$/u;
 /** Amounts that come one by one, each on its own event. */
 const FLOWS = /^(?:costs?|fees?|expenses?|payments?|paid|charges?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|\p{L}*(?:kosten|gebühr|gebühren|zahlung|zahlungen)|co[uû]ts?|costes?|costos?|costo|hours|stunden|effort|aufwand)$/u;
 /** Amounts that already are the sum so far, or what is left. */
@@ -155,7 +157,7 @@ type Kind = 0 | 1 | 2;
 /** 2 for money, 1 for a quantity, 0 for another number; null for one that names something or cannot be added up. */
 export function amountKind(label: string): Kind | null {
   const words = wordsOf(label);
-  if (words.some((word) => NO_SUM.test(word))) return null;
+  if (words.some((word) => NO_SUM.test(word) || SAP_KEY.test(word))) return null;
   // "Cost code" and "Payment no", but "Line total": the last word, before any unit in brackets, is what the column is.
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
   if (NAMES.test(end) || /#\s*$/u.test(label)) return null;

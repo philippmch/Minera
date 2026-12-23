@@ -320,6 +320,8 @@ export type ComparisonText = string | { b: string };
 
 /** Ways on from a step told in a sentence at most. */
 const WAYS = 3;
+/** Sentences about steps at most, and steps named in one of them. */
+const STEPS = 3, TOGETHER = 3;
 /** Kinds of cases told in a sentence at most. */
 const KINDS = 2;
 
@@ -372,19 +374,35 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     if (!kinds.some((other) => other.id === kind.id || other.cases[0] === cases[0] && other.cases[1] === cases[1])) kinds.push(kind);
   }
   for (const { label, value, cases, of } of kinds) out.push([{ b: share(cases[0], of[0]) }, " of them are cases with ", { b: `${label} “${value}”` }, `, ${share(cases[1], of[1])} of ${others}.`]);
-  const told = compared.steps.filter((step) => step.notable && step.step !== options.given).slice(0, 3);
-  for (const step of told) out.push([
-    { b: share(step.cases[0], a.cases) }, ` of them go through `, { b: `“${names[step.step]}”` }, `, ${share(step.cases[1], b.cases)} of ${others}.`,
-  ]);
+  // What (nearly) as many of both do is one thing: whoever goes through "Reopened" does "Closed" more than once (round
+  // LM-C106), and where "Documents requested" stands, "Documents checked" does too (round LM-C113).
+  const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);
+  const told: StepShare[][] = [];
+  for (const step of compared.steps) {
+    if (!step.notable || step.step === options.given) continue;
+    const same = told.find(([first]) => alike(first.cases, step.cases));
+    if (same) same.push(step); else if (told.length < STEPS) told.push([step]);
+  }
+  // Named in the order a path through both has them: "Invoice received" before "Invoice paid".
+  const inOrder = (x: StepShare, y: StepShare) => { const path = compared.paths.find(({ steps }) => steps.includes(x.step) && steps.includes(y.step)); return path ? path.steps.indexOf(x.step) - path.steps.indexOf(y.step) : 0; };
+  for (const all of told) {
+    const [first] = all, steps = [...all].sort(inOrder), more = steps.length > TOGETHER ? steps.length - TOGETHER + 1 : 0, named = more ? steps.slice(0, TOGETHER - 1) : steps;
+    const line: ComparisonText[] = [{ b: share(first.cases[0], a.cases) }, ` of them go through `];
+    named.forEach((step, index) => line.push(...(index ? [!more && index === named.length - 1 ? " and " : ", "] : []), { b: `“${names[step.step]}”` }));
+    if (more) line.push(` and ${more} more steps`);
+    out.push([...line, `, ${share(first.cases[1], b.cases)} of ${others}.`]);
+  }
   // Round LM-C111: and of those that come to a step, where they go on: a share of all cases also counts how many come so far.
-  const ways = toldNext(compared.next, options.given, WAYS).filter(({ to, of }) => !(told.some(({ step }) => step === to) && of[0] >= 0.95 * a.cases && of[1] >= 0.95 * b.cases));
+  const ways = toldNext(compared.next, options.given, WAYS)
+    // Where nearly all come to the step, going on from it says what going through the next one said.
+    .filter(({ to, cases, of }) => !told.some((steps) => steps.some(({ step }) => step === to) && alike(steps[0].cases, cases)
+      && of.every((come, side) => Math.abs(cases[side] / come - steps[0].cases[side] / compared.groups[side].cases) <= 0.1)));
   for (const { from, to, cases, of } of ways) out.push([
     { b: share(cases[0], of[0]) }, ` of those that come to “${names[from]}” go on to `, { b: `“${names[to]}”` }, `, ${share(cases[1], of[1])} of ${others}.`,
   ]);
-  // Round LM-C106: what (nearly) as many of both do is one thing: whoever goes through "Reopened" does "Closed" more than once.
-  const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1), again: StepShare[] = [];
+  const again: StepShare[] = [];
   for (const step of compared.steps.filter((step) => step.notableAgain && step.step !== options.given).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases)))
-    if (again.length < 2 && !told.some(({ cases }) => alike(cases, step.again)) && !again.some((other) => alike(other.again, step.again)) && !ways.some(({ cases }) => alike(cases, step.again))) again.push(step);
+    if (again.length < 2 && !told.some(([{ cases }]) => alike(cases, step.again)) && !again.some((other) => alike(other.again, step.again)) && !ways.some(({ cases }) => alike(cases, step.again))) again.push(step);
   for (const step of again) out.push([
     { b: share(step.again[0], a.cases) }, ` of them do `, { b: `“${names[step.step]}”` }, ` more than once, ${share(step.again[1], b.cases)} of ${others}.`,
   ]);

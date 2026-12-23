@@ -24,7 +24,7 @@ import { mostStop, type CaseEndings } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
-import { systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
+import { handWords, systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
 import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
 import type { MineraExport } from "./types";
@@ -133,7 +133,7 @@ export interface ReportFindings {
   /** Round LM-C109: the rules set, how many cases keep them, who breaks them most often and since when, and the latest that do. */
   rules?: readonly { result: RuleResult; often: OftenBroken | null; over: BrokenOverTime | null; latest: readonly { id: string; what: string; when: string }[] }[];
   /** Round LM-C112: what systems do and what is left to people, where the log has systems. */
-  systems?: { work: SystemWork; named: readonly string[] } | null;
+  systems?: { work: SystemWork; named: readonly string[]; outsiders: readonly string[] } | null;
   /** Of the figures' list of cases: how each did against each target. */
   targetColumns?: readonly TargetColumn[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
@@ -415,13 +415,13 @@ export function reportSections(f: ReportFindings): ReportSection[] {
 /** Round LM-C112: what systems do of each step, those most left to people first. */
 function systemBlocks(f: ReportFindings): ReportBlock[] {
   if (!f.systems) return [];
-  const { work, named } = f.systems, names = f.data.activities.map((activity) => activity.name), shown = work.steps.slice(0, ROWS);
+  const { work, named, outsiders } = f.systems, said = handWords(work), names = f.data.activities.map((activity) => activity.name), shown = work.steps.slice(0, ROWS);
   return [
     { kind: "subheading", text: "People and systems" },
-    { kind: "list", items: systemSentences(work, named, names, f.duration) },
-    { kind: "table", columns: [{ header: "Step" }, { header: "By people", right: true }, { header: "By systems", right: true }, { header: "Systems' share", right: true }, { header: "Cases people did only this step of", right: true }],
-      rows: shown.map(({ step, people, system, nobody, only }) => [names[step], count(people), count(system), shareCell(system, people + system + nobody), only ? count(only) : "–"]) },
-    ...(work.steps.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} steps people do most often, of ${count(work.steps.length)}.`] }] : []),
+    { kind: "list", items: systemSentences(work, named, names, f.duration, outsiders) },
+    { kind: "table", columns: [{ header: "Step" }, { header: `By ${said.people}`, right: true }, { header: "By systems", right: true }, ...(work.outside ? [{ header: "By people outside", right: true }] : []), { header: "Systems' share", right: true }, { header: `Cases ${said.people} did only this step of`, right: true }],
+      rows: shown.map(({ step, people, system, outside, nobody, only }) => [names[step], count(people), count(system), ...(work.outside ? [count(outside)] : []), shareCell(system, people + system + outside + nobody), only ? count(only) : "–"]) },
+    ...(work.steps.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} steps ${said.people} do most often, of ${count(work.steps.length)}.`] }] : []),
   ];
 }
 

@@ -8,6 +8,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { fileRewrittenInPieces, looksLikeDateOnly } from "./csv-date-time";
 import { midnightDay } from "./csv-day-clocks";
 import { spanName } from "./csv-durations";
+import { monthOf } from "./loose-times";
 
 export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock";
 export interface OldDateColumn { at: number; kind: OldDate }
@@ -37,7 +38,14 @@ const READ: Record<OldDate, (value: string) => string | null> = {
   // From 1990 to 2050, so that an identifier of as many digits is seldom taken for one.
   filetime: (value) => /^1[23]\d{16}$/.test(value) ? `${moment(BigInt(value) - 116_444_736_000_000_000n)}Z` : null,
   ticks: (value) => /^6[2-4]\d{16}$/.test(value) ? moment(BigInt(value) - 621_355_968_000_000_000n) : null,
-  "no-colon": (value) => { const found = /^(\d{1,4}([/.-])\d{1,2}\2\d{1,4}) +([01]\d|2[0-3])([0-5]\d)$/.exec(value); return found && `${found[1]} ${found[3]}:${found[4]}`; },
+  // Round LM-C113: an airline's "05SEP25 0900" and "20250905 1405" as well.
+  "no-colon": (value) => {
+    const found = /^(\d{1,4}([/.-])\d{1,2}\2\d{1,4}|\d{1,2}[ -]?[a-z]{3}[ -]?(?:\d{4}|\d{2})|(?:19|20)\d{6})[ /]+([01]\d|2[0-3])([0-5]\d)([0-5]\d)?(Z?)$/i.exec(value);
+    if (!found) return null;
+    const [, date, , hour, minute, second, zone] = found, clock = `${hour}:${minute}${second ? `:${second}` : ""}`, digits = /^(\d{4})(\d\d)(\d\d)$/.exec(date), named = /^(\d{1,2})[ -]?([a-z]{3})[ -]?(\d+)$/i.exec(date);
+    const read = digits ? day(Number(digits[1]), Number(digits[2]), Number(digits[3])) : named ? monthOf(named[2]) ? day(Number(named[3]) + (named[3].length === 2 ? 2000 : 0), monthOf(named[2]), Number(named[1])) : null : date;
+    return read && `${read} ${clock}${zone && (digits || named) ? "Z" : ""}`;
+  },
   buddhist: (value) => {
     const last = /^(\d{1,2})([/.-])(\d{1,2})\2(25[4-9]\d|26[0-3]\d)(?=$|[ T,])/.exec(value), first = last ? null : /^(25[4-9]\d|26[0-3]\d)([/.-])(\d{1,2})\2(\d{1,2})(?=$|[ T])/.exec(value);
     const found = last ?? first, date = last ? day(Number(last[4]) - 543, Number(last[3]), Number(last[1])) : first && day(Number(first[1]) - 543, Number(first[3]), Number(first[4]));
@@ -81,6 +89,9 @@ export function oldDateColumns(names: readonly string[], rows: readonly (readonl
   const clocks = names.flatMap((name, at): OldDateColumn[] => TIME_NAME.test(name) && !SPAN_NAME.test(name) && !spanName(name) && !all.some((column) => column.at === at)
     && most(cells[at], (value) => READ.clock(value) !== null) && cells[at].filter((value) => value.replace(/\..*/, "").length >= 5).length >= cells[at].length * 0.5
     && cells[at].some((value) => value.replace(/\..*/, "").length < 6) ? [{ at, kind: "clock" }] : []);
+  // Round LM-C113: SQL Server Agent writes how long a step ran the same way: "1212" is twelve minutes and twelve seconds.
+  const ran = names.findIndex((name) => /^run_duration$/i.test(name.trim()));
+  if (ran >= 0 && clocks.some(({ at }) => /^run_time$/i.test(names[at].trim())) && cells[ran].length && cells[ran].every((value) => READ.clock(value) !== null)) clocks.push({ at: ran, kind: "clock" });
   return [...all, ...clocks];
 }
 
@@ -102,7 +113,7 @@ export async function fileWithOldDates(file: File, sample: string, truncated: bo
     return values.map(cell).join(delimiter);
   }).join("\n") + "\n");
   const [{ at, kind }] = found, example = rows.map((row) => (row[at] ?? "").trim()).find((value) => value && !EMPTY.test(value))!;
-  read.set(written, { columns: found.filter((column) => column.kind === kind).map((column) => names[column.at]), kind, example: [example, oldDate(example, kind)] });
+  read.set(written, { columns: found.filter((column) => column.kind === kind && !/^run_duration$/i.test(names[column.at].trim())).map((column) => names[column.at]), kind, example: [example, oldDate(example, kind)] });
   return written;
 }
 

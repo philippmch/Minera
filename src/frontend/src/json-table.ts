@@ -230,6 +230,12 @@ function unwrapLists(record: JsonObject): JsonObject {
   for (const [key, value] of Object.entries(record)) {
     const list = isObject(value) ? wrappedList(key, value) : null;
     if (list) own = { ...own, [key]: list };
+    // Round LM-C113: a list of one record that holds the events (FedEx: "trackResults": [{"scanEvents": […], …}]) gives way to it.
+    const [only, ...more] = Array.isArray(value) ? value : [];
+    if (isObject(only) && !more.length && !timed(only) && Object.values(only).some((held) => Array.isArray(held) && held.length > 1 && held.every(isObject) && timed(held[0] as JsonObject))) {
+      const { [key]: _, ...rest } = own;
+      own = { ...only, ...rest };
+    }
   }
   return own;
 }
@@ -250,7 +256,7 @@ const timed = (record: JsonObject): boolean => Object.entries(record).some(([key
   (typeof value === "string" && DATE_TEXT.test(value)) ||
   (/time|date|zeit|datum/i.test(key) && (typeof value === "number" || typeof value === "string" || isObject(value))) ||
   // Round LM-C98: seconds or milliseconds since 1970 ("created_at": 1740742200).
-  (typeof value === "number" && value > 1e9 && value < 1e14 && /(?:[a-z\d]A|_a|^a)t$|(?:^|_)ts$/.test(key)));
+  (typeof value === "number" && value > 1e9 && value < 1e14 && /(?:[a-z\d]A|_a|^a)t$|(?:^|_)ts$|[a-z\d]Ts$/.test(key)));
 
 /**
  * The key under which most records hold a list of timed records (a case's events),

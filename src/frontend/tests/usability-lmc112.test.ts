@@ -42,6 +42,7 @@ describe("people and systems", () => {
       "25% of the cases (150 of 600) go through without a person, typically in 5 days; the others take 8 days.",
       "Since Jul 2025 50% of the cases do, under 1% before.",
       "In another 390 cases people do only one step, “Approved”.",
+      "Of the time cases take, 69% goes by waiting for systems, 31% for people.",
       "Since Jul 2025 systems do 50% of “Approved”, under 1% before.",
     ]);
     expect(words(withoutPersonSentence(work, longDuration)!)).toContain("150 of");
@@ -53,12 +54,12 @@ describe("people and systems", () => {
     expect(keys).toContain(onlyGroup("Approved"));
   });
   it("keeps what is marked by hand, for the next export and in a saved analysis", () => {
-    setSystemMarks("a.csv", withMark(withMark({}, "User_7", true), "Mail Bot", false));
+    setSystemMarks("a.csv", withMark(withMark({}, "User_7", "system"), "Mail Bot", "person"));
     expect(systemsAmong(["User_7", "Mail Bot", "RPA_1", "Tom"], systemMarksOf("a.csv"))).toEqual(["User_7", "RPA_1"]);
     carrySystemMarks("a.csv", "b.csv");
     expect(systemMarksOf("b.csv")).toEqual(systemMarksOf("a.csv"));
     // Marked back to what its name says, nothing is left to keep.
-    expect(withMark(withMark({}, "Tom", true), "Tom", false)).toEqual({});
+    expect(withMark(withMark({}, "Tom", "system"), "Tom", "person")).toEqual({});
     expect(readAnalysisSetup(JSON.stringify({ minera: "analysis", version: 1, log: "a.csv", systems: { user_7: true, "mail bot": false, other: "yes" } }))).toMatchObject({ systems: { user_7: true, "mail bot": false } });
   });
 });
@@ -81,8 +82,10 @@ describe("dates as long-lived systems write them", () => {
     // Six digits that are all a year, a month and a day are no days of the year.
     expect(oldDateColumns(["Order Date"], rows((i) => [`1212${10 + i % 20}`]))).toEqual([]);
   });
-  it("reads a clock without its zeros beside a day, not how long something ran", () => {
-    expect(oldDateColumns(["run_date", "run_time", "run_duration"], rows((i) => ["20250901", `${10000 + i}`.replace(/[6-9]\d$/, "10"), `${10000 + i % 60}`]))).toEqual([{ at: 1, kind: "clock" }]);
+  it("reads a clock without its zeros beside a day", () => {
+    expect(oldDateColumns(["run_date", "run_time", "run_duration"], rows((i) => ["20250901", `${10000 + i}`.replace(/[6-9]\d$/, "10"), `${10000 + i % 60}`]))).toEqual([{ at: 1, kind: "clock" }, { at: 2, kind: "clock" }]);
+    // How long something ran is a clock only as SQL Server Agent writes it.
+    expect(oldDateColumns(["run_date", "run_time", "elapsed"], rows((i) => ["20250901", `${10000 + i}`.replace(/[6-9]\d$/, "10"), `${10000 + i % 60}`]))).toEqual([{ at: 1, kind: "clock" }]);
   });
   it("writes JD Edwards' ledger as any table, joined and said", async () => {
     const text = ["Order Number,Status,Date Updated,Time Updated,User ID", ...rows((i) => [`${40100 + i % 10}`, ["Enter Order", "Ship, Confirm"][i % 2], `${125240 + i}`, `${80000 + i}`, "KLEE"]).map(([a, b, ...rest]) => [a, `"${b}"`, ...rest].join(","))].join("\n");
