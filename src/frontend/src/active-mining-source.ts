@@ -101,7 +101,16 @@ export function suggestMiningSourceForm(table: MiningInputTable): MiningSourceFo
   return form;
 }
 export type MiningJsonClassification = {kind: "offline"; data: MineraExport} | {kind: "ocel"} | {kind: "table"; table: MiningInputTable};
-export function classifyMiningJson(raw: string): MiningJsonClassification {const value = parseNativeJson(raw); expandCompactAnalysis(value); if (isMineraExport(value)) return {kind: "offline", data: value}; if (isOcelJsonDocument(value)) return {kind: "ocel"}; if (isMiningInputTable(value)) return {kind: "table", table: value}; throw new Error("The JSON file is not a Minera analysis, OCEL document or native EventTable.");}
+/** Whether a JSON value holds nothing at all: an empty list, or an answer whose lists are empty. */
+const holdsNothing = (value: unknown): boolean => Array.isArray(value) ? value.every(holdsNothing) : typeof value === "object" && value !== null && (Object.values(value).some((own) => typeof own === "object" && own !== null) || !Object.keys(value).length) && Object.values(value).every((own) => typeof own !== "object" || own === null || holdsNothing(own));
+/**
+ * Round LM-C128: "[]", the answer of a search that found nothing, was "not a Minera analysis, OCEL document or native
+ * EventTable", told on the Source inspector, which reads no other JSON either.
+ */
+export const noEventsMessage = (value: unknown): string => holdsNothing(value)
+  ? "this file holds no records: the export or search that wrote it found nothing. Export it again, over a time with something in it, and open that file."
+  : "this JSON holds no list of events. Minera opens a list of records, each with a time (what most services and databases export as JSON), an OCEL document, or an analysis saved by Minera.";
+export function classifyMiningJson(raw: string): MiningJsonClassification {const value = parseNativeJson(raw); expandCompactAnalysis(value); if (isMineraExport(value)) return {kind: "offline", data: value}; if (isOcelJsonDocument(value)) return {kind: "ocel"}; if (isMiningInputTable(value)) return {kind: "table", table: value}; throw new Error(noEventsMessage(value));}
 const sourceHashes = new WeakMap<File, Promise<string>>();
 /** The SHA-256 of a file, worked out once for each. */
 export function miningSourceHash(file: File): Promise<string> {

@@ -108,7 +108,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
         {source.cases && <MapCaseList key={`cases-${info.name}`} cases={source.cases} source={null} target={picked.id} name={`“${info.name}”`} count={info.cases} ownTime={Boolean(info.service)} format={info.service ? formatDuration : format} measure={info.service ? undefined : measure} byAmount={amount !== undefined} />}
         {source.cases && info.service && info.service.max > 0 && <StepWhy cases={source.cases} step={info.name} onFilter={filter} busy={source.busy} />}
         {/* Round LM-C57: from this step to another, picked here (as Timing's "From one step to another"). */}
-        {source.cases && <StepSpanFromStep key={`to-${info.name}`} cases={source.cases} step={info.name} format={format} measure={measure} onFilter={filter} busy={source.busy} />}
+        {source.cases && <StepSpanFromStep key={`to-${info.name}`} cases={source.cases} step={info.name} format={format} measure={measure} dayHours={workingDayHours} onFilter={filter} busy={source.busy} />}
         {filter && (
           <div className="map-details-actions">
             <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "activity", name: info.name, keep: true })}>Keep cases with it</button>

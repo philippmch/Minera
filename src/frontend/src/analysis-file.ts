@@ -14,7 +14,7 @@ import type { ReportWords } from "./report-words";
 import { zipBlob } from "./sheet-export";
 import { readEndMarks } from "./end-marks";
 import { readSystemMarks, type SystemMarks } from "./system-work";
-import type { WorkingSetting } from "./working-hours";
+import { readCalendar, type KeptCalendar, type WorkingSetting } from "./working-hours";
 import { archiveEntries, extractEntry } from "./zip-archive";
 
 /** The file in the archive that says how the log was set up. */
@@ -41,6 +41,8 @@ export interface AnalysisSetup {
   /** Round LM-C118: the steps marked as an end of the process. */
   ends?: readonly string[];
   workingHours: WorkingSetting | null;
+  /** Round LM-C128: the hours the log is worked in and its days off, which a filtered log cannot tell. */
+  calendar?: KeptCalendar;
   compare: CompareChoice | null;
   report: ReportWords | null;
   /** Round LM-C75: the sheet, table or list of the file that was open. */
@@ -96,7 +98,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
   if (!isPlain(value) || value.minera !== "analysis" || typeof value.log !== "string") return { error: "its setup cannot be read. Extract the log from it and open that file." };
   if (typeof value.version !== "number" || value.version > VERSION) return { error: "it was saved by a newer version of Minera. Update Minera, or extract the log from it and open that file." };
   const options = <T>(entry: unknown) => isPlain(entry) && Object.keys(entry).length ? entry as T : undefined;
-  const hours = isPlain(value.workingHours) && typeof value.workingHours.text === "string" ? { on: value.workingHours.on === true, text: value.workingHours.text } : null;
+  const hours = isPlain(value.workingHours) && typeof value.workingHours.text === "string" ? { on: value.workingHours.on === true, text: value.workingHours.text, ...(value.workingHours.everyDay === true ? { everyDay: true } : {}) } : null, calendar = readCalendar(value.calendar);
   const words = isPlain(value.report) ? { title: text(value.report.title) ?? null, notes: text(value.report.notes) ?? "" } : null;
   const readPick = (entry: unknown): FilePick | undefined => {
     if (!isPlain(entry)) return undefined;
@@ -111,6 +113,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
   return {
     ...(tablePath?.startsWith(TABLE) && tableChosen ? { from: { path: tablePath, chosen: tableChosen } } : {}),
     ...(columns.length ? { columns, ...(chosen ? { chosen } : {}) } : {}),
+    ...(calendar ? { calendar } : {}),
     ...(pick ? { pick } : {}), ...(made.length ? { made } : {}),
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),

@@ -7,42 +7,80 @@ import { clockOffset, eventInstants, type LogClock } from "./log-clock";
 import { inChunks, wholly, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import { type Measure } from "./timing-overview";
+import { NO_CALENDAR, type WorkCalendar } from "./work-calendar";
 import { formatDuration, type DurationStats, type Trace } from "./types";
 import { edgeKey } from "./layout";
 
 export const WORKING_KEY = "minera.timing.workingHours";
 export const DEFAULT_WORKING_HOURS = "Mon-Fri 09:00-17:00";
 
-export interface WorkingSetting { on: boolean; text: string; }
+export interface WorkingSetting {
+  on: boolean; text: string;
+  /** Round LM-C128: days off count as working days all the same. */
+  everyDay?: boolean;
+}
+/** The setting with the days off of the log shown, which it keeps from counting. */
+export interface WorkingNow extends WorkingSetting { daysOff?: readonly string[]; }
 
 function storedWorkingHours(): WorkingSetting {
   try {
-    const value = JSON.parse(readStored(WORKING_KEY) ?? "null") as { on?: unknown; text?: unknown } | null;
-    return { on: value?.on === true, text: typeof value?.text === "string" && value.text.trim() ? value.text : DEFAULT_WORKING_HOURS };
+    const value = JSON.parse(readStored(WORKING_KEY) ?? "null") as { on?: unknown; text?: unknown; everyDay?: unknown } | null;
+    return { on: value?.on === true, text: typeof value?.text === "string" && value.text.trim() ? value.text : DEFAULT_WORKING_HOURS, ...(value?.everyDay === true ? { everyDay: true } : {}) };
   } catch {
     return { on: false, text: DEFAULT_WORKING_HOURS };
   }
 }
 
-let current: WorkingSetting | null = null;
+let current: WorkingNow | null = null;
 const listeners = new Set<() => void>();
-const snapshot = () => (current ??= storedWorkingHours());
+const told = () => { for (const listener of listeners) listener(); };
+const withDaysOff = ({ on, text, everyDay }: WorkingSetting): WorkingNow => ({ on, text, ...(everyDay ? { everyDay } : shown.daysOff.length ? { daysOff: shown.daysOff } : {}) });
+const snapshot = () => (current ??= withDaysOff(storedWorkingHours()));
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
-export function setWorkingHours(next: WorkingSetting): void {
-  current = next;
+export function setWorkingHours({ on, text, everyDay }: WorkingSetting): void {
+  const next = { on, text, ...(everyDay ? { everyDay } : {}) };
+  current = withDaysOff(next);
   writeStored(WORKING_KEY, JSON.stringify(next));
-  for (const listener of listeners) listener();
+  told();
 }
 
+/** Round LM-C128: the hours and days off of the log shown (work-calendar.ts), and of which log they are: a filtered log's cases are too few to tell them. */
+let shown: WorkCalendar = NO_CALENDAR, shownOf: string | undefined;
+const CALENDARS_KEY = "minera.workCalendars", CALENDARS_KEPT = 12;
+/** A calendar with the log it is of, as it is kept and saved with an analysis. */
+export interface KeptCalendar extends WorkCalendar { id: string; }
+/** The calendar of the log `id` names, once it is known: read from it, or kept from before the page was loaded again. */
+export function showWorkCalendar(id: string | undefined, calendar?: WorkCalendar): void {
+  if (calendar && id !== undefined) keepWorkCalendar({ id, ...calendar });
+  else if (id === shownOf) return;
+  shown = calendar ?? keptCalendars().find((kept) => kept.id === id) ?? NO_CALENDAR; shownOf = id;
+  current = withDaysOff(snapshot());
+  told();
+}
+export function keepWorkCalendar(calendar: KeptCalendar): void {
+  writeStored(CALENDARS_KEY, JSON.stringify([calendar, ...keptCalendars().filter((kept) => kept.id !== calendar.id)].slice(0, CALENDARS_KEPT)));
+}
+/** That of the log shown, for an analysis saved as a file. */
+export const shownCalendar = (): KeptCalendar | undefined => shownOf === undefined || shown === NO_CALENDAR ? undefined : { id: shownOf, hours: shown.hours, always: shown.always, daysOff: shown.daysOff };
+export function readCalendar(value: unknown): KeptCalendar | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, hours, always, daysOff } = value as Record<keyof KeptCalendar, unknown>;
+  return typeof id !== "string" ? undefined : { id, hours: typeof hours === "string" ? hours : null, always: always === true, daysOff: Array.isArray(daysOff) ? daysOff.filter((day): day is string => typeof day === "string" && /^\d{4}-\d\d-\d\d$/.test(day)).sort() : [] };
+}
+function keptCalendars(): KeptCalendar[] {
+  try { const kept: unknown = JSON.parse(readStored(CALENDARS_KEY) ?? "[]"); return Array.isArray(kept) ? kept.flatMap((value) => readCalendar(value) ?? []) : []; } catch { return []; }
+}
+export const useWorkCalendar = (): WorkCalendar => useSyncExternalStore(subscribe, () => shown, () => shown);
+
 /** The remembered setting, outside a component. */
-export const workingHours = (): WorkingSetting => snapshot();
+export const workingHours = (): WorkingNow => snapshot();
 
 /** Forgets the setting read so far (tests start each case from storage). */
-export function resetWorkingHours(): void { current = null; }
+export function resetWorkingHours(): void { current = null; shown = NO_CALENDAR; shownOf = undefined; }
 
 /** The remembered working-hours setting and its setter, the same in every view. */
-export function useWorkingHours(): [WorkingSetting, (next: WorkingSetting) => void] {
+export function useWorkingHours(): [WorkingNow, (next: WorkingSetting) => void] {
   return [useSyncExternalStore(subscribe, snapshot, snapshot), setWorkingHours];
 }
 
@@ -60,30 +98,30 @@ export function scheduleDayHours(slots: WeeklySlots): number {
 }
 
 /** The schedule a setting puts in effect, read on the log's clock; null when off or unreadable. */
-export function workingSchedule(setting: WorkingSetting, clock: LogClock): WorkingSchedule | null {
+export function workingSchedule(setting: WorkingNow, clock: LogClock): WorkingSchedule | null {
   if (!setting.on) return null;
   const parsed = parseBusinessHours(setting.text);
   if ("error" in parsed || !parsed.slots.length) return null;
   // Round MV: one schedule for the views of a log: what one of them worked out by its measure answers the others.
   const known = schedules.get(clock);
-  if (known?.text === setting.text) return known.schedule;
-  const schedule = { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time)), dayHours: scheduleDayHours(parsed.slots) };
-  schedules.set(clock, { text: setting.text, schedule });
+  if (known?.text === setting.text && known.daysOff === setting.daysOff) return known.schedule;
+  const schedule = { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time), setting.daysOff), dayHours: scheduleDayHours(parsed.slots) };
+  schedules.set(clock, { text: setting.text, daysOff: setting.daysOff, schedule });
   return schedule;
 }
-const schedules = new WeakMap<LogClock, { text: string; schedule: WorkingSchedule }>();
+const schedules = new WeakMap<LogClock, { text: string; daysOff: WorkingNow["daysOff"]; schedule: WorkingSchedule }>();
 
 /**
  * The schedule the case-duration filter counts in (round LM-C10): the weekly
- * seconds the server takes, the hours of a working day and the schedule in
+ * seconds the server takes (with the days off), the hours of a working day and the schedule in
  * words, or why the text is no schedule (whether or not the views count
  * working hours: the filter's unit asks for it).
  */
-export function workingFilterSchedule(text: string): { wire: string; dayHours: number; words: string } | { error: string } {
+export function workingFilterSchedule({ text, daysOff = [] }: Pick<WorkingNow, "text" | "daysOff">): { wire: string; dayHours: number; words: string } | { error: string } {
   const parsed = parseBusinessHours(text.trim() ? text : DEFAULT_WORKING_HOURS);
   if ("error" in parsed) return { error: parsed.error };
   if (!parsed.slots.length) return { error: "The working hours are empty, so every case would last 0 working hours." };
-  return { wire: weeklySecondsText(parsed.slots), dayHours: scheduleDayHours(parsed.slots), words: businessHoursText(parsed.slots) };
+  return { wire: `${weeklySecondsText(parsed.slots)}${daysOff.length ? ` except ${daysOff.join(",")}` : ""}`, dayHours: scheduleDayHours(parsed.slots), words: businessHoursText(parsed.slots) };
 }
 
 /** Count, total, mean, median (middle of two), min and max of some durations; null for none. */

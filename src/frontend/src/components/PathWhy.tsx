@@ -212,10 +212,12 @@ export function EndMark({ name, here, withStep }: { name: string; here: number; 
  * Round LM-C57: the time from a step clicked on the Process map to another step picked in its details (Timing's
  * "From one step to another", the bands with Keep), on the cases loaded for the card.
  */
-export function StepSpanFromStep({ cases, step, format = formatDuration, measure, onFilter, busy }: {
+export function StepSpanFromStep({ cases, step, format = formatDuration, measure, dayHours, onFilter, busy }: {
   cases: MapCases; step: string;
   format?: (seconds: number) => string;
   measure?: SpanMeasure;
+  /** Hours of a working day, with working hours counted. */
+  dayHours?: number;
   onFilter?: (request: MapFilterRequest) => void;
   busy?: boolean;
 }) {
@@ -224,7 +226,7 @@ export function StepSpanFromStep({ cases, step, format = formatDuration, measure
   const names = useMemo(() => cases.data.activities.map((activity) => activity.name), [cases.data.activities]);
   const dateOnly = useMemo(() => load.status === "ready" && logDateOnly(traces, dataClock(cases.data, traces)), [load.status, traces, cases.data]);
   if (load.status !== "ready") return null;
-  return <StepSpanToAnother traces={traces} activities={names} from={step} measure={measure} dateOnly={dateOnly} shown={format} onFilter={onFilter} busy={busy} />;
+  return <StepSpanToAnother traces={traces} activities={names} from={step} measure={measure} dayHours={dayHours} dateOnly={dateOnly} shown={format} onFilter={onFilter} busy={busy} />;
 }
 
 /**

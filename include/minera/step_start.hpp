@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -28,8 +29,10 @@ struct StepClockPoint {
 
 // Working seconds between two clock points in weekly slots (seconds from
 // Monday 00:00 on each point's own wall clock); 0 when `last` is not later.
+// `days_off` as for working_seconds_between.
 [[nodiscard]] double working_seconds_between_clock_points(
     const StepClockPoint& first, const StepClockPoint& last,
-    const std::vector<std::pair<double, double>>& slots);
+    const std::vector<std::pair<double, double>>& slots,
+    const std::vector<std::int64_t>& days_off = {});
 
 }  // namespace minera

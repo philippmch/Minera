@@ -26,7 +26,7 @@ import { rowHash } from "./row-hash";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
-import { archiveLogFiles, isOpenMarker, isZipName } from "./zip-archive";
+import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-archive";
 import { keepMended, mendedNote, mendedTable, noteMended, tableFaults } from "./csv-mended";
 import { partColumns, underOneHeader, unionTells, unionText, type UnionNote } from "./csv-union";
 
@@ -52,6 +52,8 @@ export interface CombinedLog {
   fileCases?: string;
   /** Round LM-C81: files beside them that hold something else. */
   left?: string[];
+  /** Round LM-C128: files with nothing in them. */
+  empty?: string[];
 }
 
 const combined = new WeakMap<File, CombinedLog>();
@@ -145,8 +147,15 @@ export async function jsonPartsLog(files: readonly File[], name: string, all: bo
  */
 export async function combinedLogFile(all: readonly File[], signal?: AbortSignal): Promise<File> {
   // Round LM-C127: a folder's workbooks picked together, one of them open in Excel.
-  const real = all.filter(({ name }) => !isOpenMarker(name)), files = real.length ? real : all;
+  // Round LM-C128: nor does a month in which nothing was written keep the others from opening.
+  const blank = await Promise.all(all.map(isBlankFile)), real = all.filter(({ name }, index) => !isOpenMarker(name) && !blank[index]), files = real.length ? real : all;
   if (files.length === 1 && all.length > 1) return files[0];
+  const log = await joinedFiles(files, signal), info = combined.get(log), empty = files === real ? all.filter((_, index) => blank[index]) : [];
+  if (info && empty.length) info.empty = empty.map(({ name }) => name);
+  return log;
+}
+
+async function joinedFiles(files: readonly File[], signal?: AbortSignal): Promise<File> {
   const mode = lookupModeOf(files);
   // Round LM-C26: a zip among them (a zip a month) gives its log.
   const unpacked: File[] = [];
@@ -486,6 +495,10 @@ export function eventsOnlyFile(log: CombinedLog): File | undefined {
 
 /** The Event log's note on a log opened from several files. */
 export function combinedNotice(log: CombinedLog, left: readonly string[] = []): string {
+  const empty = log.empty?.length ? ` ${log.empty.slice(0, 5).join(", ")}${log.empty.length > 5 ? ` and ${log.empty.length - 5} more` : ""} ${log.empty.length === 1 ? "is" : "are"} empty.` : "";
+  return combinedText(log, left) + empty;
+}
+function combinedText(log: CombinedLog, left: readonly string[]): string {
   const unit = log.kind === "xes" ? "events" : log.records ? "records" : "rows";
   const one = (n: number, what: string) => `${count(n)} ${n === 1 ? what.slice(0, -1) : what}`;
   const listed = (file: {name: string; rows: number}) => `${file.name} (${one(file.rows, unit)})`;

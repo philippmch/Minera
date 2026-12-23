@@ -2891,6 +2891,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .timing-working-hours { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin: 0 0 .75rem; font-size: .86rem; }
 .timing-working-hours input[type="text"] { min-width: 16rem; padding: .25rem .45rem; }
 .timing-working-hours .business-hours-note { flex-basis: 100%; margin-top: 0; }
+.timing-working-hours .working-days-off { flex-basis: 100%; align-items: flex-start; color: var(--ink-muted); font-size: .82rem; }
 .map-working { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; padding: .35rem 1rem 0; }
 .map-working .timing-working-hours { margin: 0; }
 .event-log-working { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; margin: 0 0 .75rem; }

@@ -127,7 +127,7 @@ import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-cho
 import { keepEarlierLog, otherLogs } from "./flat-cases";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords } from "./report-words";
-import { setWorkingHours, workingHours } from "./working-hours";
+import { keepWorkCalendar, setWorkingHours, shownCalendar, showWorkCalendar, workingHours } from "./working-hours";
 import { brokenGroup, EVERY, HANDS, keptGroup, LOGS, NO_CHOICE, OTHERS, RULES, type CompareChoice } from "./case-groups";
 import { reportMapNote } from "./report";
 import { Resources } from "./components/Resources";
@@ -1095,7 +1095,7 @@ export default function App() {
         if (accepts() && cause instanceof MendedTable) {failSourceLoad(sourceRequest.current); loadFile(keepLeftOutColumns(opened, cause.file), xesActivityAttribute, xesOptions, miningOptions, columnsAs); return;}
         // Round LM-C76: a table that does not open with the columns chosen before is asked about the next time.
         if (accepts() && columnsAs !== undefined && !(cause instanceof MineLimitError)) forgetChosenColumns(columnsAs);
-        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = tooManyValuesMessage(columnNotFoundMessage(cause.message, csvHeader, usedDelimiter), usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message && !TOO_MANY_VALUES.test(cause.message)) setInspectableFile(opened); if (/\.json$/i.test(picked.name) && /not a Minera analysis/.test(cause.message)) setTool("active-source");
+        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = tooManyValuesMessage(columnNotFoundMessage(cause.message, csvHeader, usedDelimiter), usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message && !TOO_MANY_VALUES.test(cause.message)) setInspectableFile(opened);
           // Round LM-C7: too large for the backend: offer the share of the cases that fits.
           const upload = posted;
           if (cause instanceof MineLimitError && upload && upload.options.miningInputFormat !== "table" && samplesLog(upload.file.name)) {
@@ -1174,6 +1174,7 @@ export default function App() {
     if (analysis.systems && Object.keys(analysis.systems).length) setSystemMarks(analysis.dataset, analysis.systems);
     if (analysis.ends?.length) setEndMarks(analysis.dataset, analysis.ends);
     if (analysis.workingHours) setWorkingHours(analysis.workingHours);
+    if (analysis.calendar) keepWorkCalendar(analysis.calendar);
     if (analysis.report) keepReportWords(exportBaseName(analysis.dataset, false), analysis.report);
     // Round LM-C76: the next export of the process is offered this one's setup, on this computer too.
     if (analysis.columns) keepLogSetup({log: analysis.dataset, columns: analysis.columns, steps: [], chosen: analysis.chosen, filters: analysis.filters, compare: analysis.compare});
@@ -1187,7 +1188,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1742,6 +1743,7 @@ export default function App() {
   }, [lastLogSaved, casesKept]);
   // Names the log as opened (the file and how it was read): what is kept of it for its filtered views goes by it.
   const wholeId = useMemo(() => source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined, [source]);
+  useEffect(() => showWorkCalendar(wholeId), [wholeId]);
   const showOverTime = (level: WorkSplitRequest["level"], key: string, value?: string) => { setSplitRequest({ level, key, value, serial: ++caseSerial.current }); selectView("dotted"); };
   // Round LM-C52: a person's or group's work on the Process map (a picked variant gives way to it).
   const showOnMap = (who: MapWho, value: string) => { setSelectedVariant(null); setMapFocus({ who, value, serial: ++caseSerial.current }); selectView("dfg"); };

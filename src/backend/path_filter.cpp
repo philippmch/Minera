@@ -106,7 +106,8 @@ bool trace_matches(const Trace& trace,
         wait = options.working_slots.empty()
                    ? start.instant - end->instant
                    : working_seconds_between_clock_points(*end, start,
-                                                          options.working_slots);
+                                                          options.working_slots,
+                                                          options.working_days_off);
       if (wait < options.min_elapsed_seconds.value_or(0.0)) continue;
       if (options.max_elapsed_seconds && wait > *options.max_elapsed_seconds)
         continue;
@@ -119,7 +120,8 @@ bool trace_matches(const Trace& trace,
               ? std::nullopt
               : working_seconds_between(*predecessor_timestamp,
                                         *successor_timestamp,
-                                        options.working_slots);
+                                        options.working_slots,
+                                        options.working_days_off);
       if (!working) {
         throw std::invalid_argument(
             "adjacent path filter: matching path has an invalid timestamp");

@@ -11,12 +11,12 @@ import { SampleFrameChooser } from "../src/components/SampleFrameChooser";
 
 describe("case duration bounds in working time (round LM-C10)", () => {
   it("reads the schedule the filter counts", () => {
-    expect(workingFilterSchedule("Mon-Fri 09:00-17:00")).toEqual({wire: "32400-61200,118800-147600,205200-234000,291600-320400,378000-406800", dayHours: 8, words: "Mon–Fri 09:00–17:00 (40 h a week)"});
-    expect(workingFilterSchedule("Mo-Fr 8-12, 13-17; Sa 10-14")).toMatchObject({dayHours: 44 / 6});
-    expect(workingFilterSchedule("Mon-Fri 8:00-15:00")).toMatchObject({dayHours: 7});
-    expect(workingFilterSchedule("")).toMatchObject({dayHours: 8});
-    expect(workingFilterSchedule("Funday 9-17")).toHaveProperty("error");
-    expect(workingFilterSchedule("none")).toEqual({error: "The working hours are empty, so every case would last 0 working hours."});
+    expect(workingFilterSchedule({ text: "Mon-Fri 09:00-17:00" })).toEqual({wire: "32400-61200,118800-147600,205200-234000,291600-320400,378000-406800", dayHours: 8, words: "Mon–Fri 09:00–17:00 (40 h a week)"});
+    expect(workingFilterSchedule({ text: "Mo-Fr 8-12, 13-17; Sa 10-14" })).toMatchObject({dayHours: 44 / 6});
+    expect(workingFilterSchedule({ text: "Mon-Fri 8:00-15:00" })).toMatchObject({dayHours: 7});
+    expect(workingFilterSchedule({ text: "" })).toMatchObject({dayHours: 8});
+    expect(workingFilterSchedule({ text: "Funday 9-17" })).toHaveProperty("error");
+    expect(workingFilterSchedule({ text: "none" })).toEqual({error: "The working hours are empty, so every case would last 0 working hours."});
   });
 
   it("turns working days into the schedule's seconds", () => {

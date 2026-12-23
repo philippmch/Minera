@@ -1474,9 +1474,9 @@ export function Filters({
   });
   // Round LM-C10: bounds in working hours or days count the shared working-hours schedule.
   const [workingSetting, setWorkingSetting] = useWorkingHours();
-  const durationWorking = isWorkingUnit(caseDurationUnit) ? workingFilterSchedule(workingSetting.text) : null;
+  const durationWorking = isWorkingUnit(caseDurationUnit) ? workingFilterSchedule(workingSetting) : null;
   const durationSchedule = durationWorking && !("error" in durationWorking) ? durationWorking : null;
-  const spanWorking = isWorkingUnit(spanUnit) ? workingFilterSchedule(workingSetting.text) : null;
+  const spanWorking = isWorkingUnit(spanUnit) ? workingFilterSchedule(workingSetting) : null;
   const spanSchedule = spanWorking && !("error" in spanWorking) ? spanWorking : null;
   const spanBounded = Boolean(spanFrom && spanTo && (spanMin.trim() || spanMax.trim()));
   const spanValidationError = (spanFrom || spanTo) && !(spanFrom && spanTo) ? "Time from one step to another: pick both steps."
@@ -1487,7 +1487,7 @@ export function Filters({
     max: caseDurationMax,
   }) ?? ((caseDurationMin.trim() || caseDurationMax.trim()) && durationWorking && "error" in durationWorking
     ? `Working hours: ${durationWorking.error}` : null) ?? spanValidationError;
-  const pathWorking = isWorkingUnit(pathWaitUnit) ? workingFilterSchedule(workingSetting.text) : null;
+  const pathWorking = isWorkingUnit(pathWaitUnit) ? workingFilterSchedule(workingSetting) : null;
   const pathSchedule = pathWorking && !("error" in pathWorking) ? pathWorking : null;
   const pathBounded = Boolean(pathPredecessor && pathSuccessor && (pathMinPerformance.trim() || pathMaxPerformance.trim()));
   const pathWorkingError = pathBounded && pathWorking && "error" in pathWorking ? `Working hours: ${pathWorking.error}` : null;
@@ -2274,7 +2274,7 @@ export function Filters({
     // Round LM-C25: cases by id go straight to the filters (App), not through this form; so do renames (LM-C73).
     if (request.kind === "cases" || request.kind === "rename") return;
     // The hours of a working day of the shared schedule (whatever unit the form shows now).
-    const schedule = workingFilterSchedule(workingSetting.text);
+    const schedule = workingFilterSchedule(workingSetting);
     const workingDayHours = "error" in schedule ? 8 : schedule.dayHours;
     if (request.kind === "activity") {
       setActivityMode(request.keep ? "keep_cases" : "remove_cases");

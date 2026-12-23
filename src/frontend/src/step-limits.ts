@@ -10,7 +10,7 @@ import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
 /** A step taken by the cases with `from` or more of a column (`above`), or by those with less. */
-export interface StepLimit { step: number; from: number; above: boolean; /** Round LM-C127: of a limit that moved: the one before, and when the first case began that this one held for. */ was?: number; since?: number; }
+export interface StepLimit { step: number; from: number; above: boolean; /** Round LM-C127: of a limit that moved: the one before, and when the first case began that this one held for. Round LM-C128: without one before, the step came with its limit. */ was?: number; since?: number; /** Round LM-C128: it had moved to that one before: from which number, and when. */ first?: { was: number; since: number }; }
 
 /** Cases on each side of a limit, and different numbers on each: a column that is nothing but 0 or 1 says what the step says. */
 export const LIMIT_CASES = 30;
@@ -33,9 +33,15 @@ function limitBetween(low: number, high: number, whole: boolean): number {
   return digits(low) < digits(round) && next > low && next <= high ? next : round;
 }
 
-/** "June 2025" where a limit moved about the turn of a month, as they mostly do, else the day. */
+/** A limit as it is told: "1,000". */
+export const limitText = (value: number): string => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/** The month a limit moved at the turn of, as they mostly do. */
+export const movedMonth = (since: number): number | undefined => [0, 1].map((later) => { const date = new Date(since); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + later, 1); }).find((month) => Math.abs(month - since) <= 7 * 86_400_000);
+
+/** "June 2025" where a limit moved about the turn of a month, else the day. */
 export function movedWords(since: number): string {
-  const near = [0, 1].map((later) => { const date = new Date(since); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + later, 1); }).find((month) => Math.abs(month - since) <= 7 * 86_400_000);
+  const near = movedMonth(since);
   return new Date(near ?? since).toLocaleDateString("en-GB", { ...(near === undefined ? { day: "numeric" } : {}), month: "long", year: "numeric", timeZone: "UTC" });
 }
 
@@ -120,11 +126,11 @@ function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, a
     all[cell]++;
     for (let one = read.from[index]; one < read.from[index + 1]; one++) { const step = place.get(read.did[one]); if (step !== undefined) held[step][cell]++; }
   } });
-  /** The fewest cases on the wrong side of a limit among those that began before each time (`forward`), or from it on. */
-  const fewest = (own: Float64Array, above: boolean, forward: boolean) => {
+  /** The fewest cases on the wrong side of a limit among those that began in a part of the time up to each time (`forward`), or from it on. */
+  const fewest = (own: Float64Array, above: boolean, [first, until]: Span, forward: boolean) => {
     const does = new Float64Array(PARTS), not = new Float64Array(PARTS), out = new Float64Array(TIMES + 1).fill(Infinity);
-    for (let step = 0; step < TIMES; step++) {
-      const time = forward ? step : TIMES - 1 - step;
+    for (let step = 0; step < until - first; step++) {
+      const time = forward ? first + step : until - 1 - step;
       for (let part = 0; part < PARTS; part++) { const cell = time * PARTS + part; does[part] += own[cell]; not[part] += all[cell] - own[cell]; }
       // All are over the limit at first, then one range after another is below it.
       let wrong = (above ? not : does).reduce((sum, count) => sum + count, 0), least = wrong;
@@ -133,27 +139,49 @@ function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, a
     }
     return out;
   };
+  /** Where the time parts best into one limit and another. */
+  const parted = (own: Float64Array, above: boolean, span: Span) => {
+    const before = fewest(own, above, span, true), after = fewest(own, above, span, false);
+    let cut = span[0] + 1;
+    for (let time = cut; time < span[1]; time++) if (before[time] + after[time] < before[cut] + after[cut]) cut = time;
+    return { once: before[span[1]], cut, wrong: before[cut] + after[cut] };
+  };
   const found: Found[] = [];
   for (const [at, step] of asked.entries()) for (const above of [true, false]) {
     yield;
-    const before = fewest(held[at], above, true), after = fewest(held[at], above, false), once = before[TIMES];
-    let cut = 0;
-    for (let time = 1; time < TIMES; time++) if (cut === 0 || before[time] + after[time] < before[cut] + after[cut]) cut = time;
+    const whole = parted(held[at], above, [0, TIMES]);
+    if (whole.once - whole.wrong < BETWEEN) continue;
+    const limitOf = function* ([from, until]: Span) { return (yield* limitsAmong(read, order.filter((index) => { const time = timeOf(index); return time >= from && time < until; }), [step], MOVING)).find((limit) => limit.above === above); };
+    /** A step nobody takes yet: its limit is beyond every number. */
+    const unknown = ([from, until]: Span): Found | undefined => { let cases = 0, own = 0; for (let cell = from * PARTS; cell < until * PARTS; cell++) { cases += all[cell]; own += held[at][cell]; } return cases >= LIMIT_CASES && own <= ELSEWHERE * cases ? { step, above, from: above ? Infinity : -Infinity, parts: cases } : undefined; };
+    // Round LM-C128: from 5,000 on, then 10,000, then 15,000: the half that has no limit of its own has two.
+    const spans: Span[] = [[0, whole.cut], [whole.cut, TIMES]], limits = [(yield* limitOf(spans[0])) ?? unknown(spans[0]), yield* limitOf(spans[1])];
+    let { wrong } = whole;
+    if (!limits[0] !== !limits[1]) {
+      const place = limits[0] ? 1 : 0, half = spans[place];
+      if (half[1] - half[0] < 2) continue;
+      const again = parted(held[at], above, half), halves: Span[] = [[half[0], again.cut], [again.cut, half[1]]];
+      wrong -= again.once - again.wrong;
+      spans.splice(place, 1, ...halves); limits.splice(place, 1, (yield* limitOf(halves[0])) ?? (place ? undefined : unknown(halves[0])), yield* limitOf(halves[1]));
+    }
     // Two limits explain what one does not: half of what is on the wrong side of it.
-    if (before[cut] + after[cut] > 0.5 * once || once - before[cut] - after[cut] < BETWEEN) continue;
-    const early = order.filter((index) => timeOf(index) < cut), late = order.filter((index) => timeOf(index) >= cut);
-    const [was] = (yield* limitsAmong(read, early, [step], MOVING)).filter((limit) => limit.above === above), [now] = (yield* limitsAmong(read, late, [step], MOVING)).filter((limit) => limit.above === above);
-    if (!was || !now || was.from === now.from) continue;
-    // Those between the two limits did it before and do not since, or the other way round: they say when.
-    const low = Math.min(was.from, now.from), high = Math.max(was.from, now.from), between = order.filter((index) => read.values[index] >= low && read.values[index] < high && !Number.isNaN(starts[index])).sort((a, b) => starts[a] - starts[b]);
-    const does = (index: number) => { for (let one = read.from[index]; one < read.from[index + 1]; one++) if (read.did[one] === step) return true; return false; }, then = above === was.from < now.from;
-    let wrong = between.reduce((sum, index) => sum + Number(does(index) === then), 0), least = wrong, moved = 0;
-    between.forEach((index, place) => { wrong += does(index) === then ? -1 : 1; if (wrong < least) { least = wrong; moved = place + 1; } });
-    if (moved < BETWEEN || between.length - moved < BETWEEN || least > WITHOUT * between.length) continue;
-    found.push({ ...now, parts: Math.min(was.parts, now.parts), was: was.from, since: starts[between[moved]] });
+    if (wrong > 0.5 * whole.once || !limits.every((limit): limit is Found => limit !== undefined)) continue;
+    // Those between two limits did it before and do not since, or the other way round: they say when.
+    const does = (index: number) => { for (let one = read.from[index]; one < read.from[index + 1]; one++) if (read.did[one] === step) return true; return false; };
+    const moved = limits.slice(1).map((now, place) => {
+      const was = limits[place], low = Math.min(was.from, now.from), high = Math.max(was.from, now.from), then = above === was.from < now.from, between = order.filter((index) => { const time = timeOf(index); return read.values[index] >= low && read.values[index] < high && time >= spans[place][0] && time < spans[place + 1][1]; }).sort((a, b) => starts[a] - starts[b]);
+      let off = between.reduce((sum, index) => sum + Number(does(index) === then), 0), least = off, cut = 0;
+      between.forEach((index, at) => { off += does(index) === then ? -1 : 1; if (off < least) { least = off; cut = at + 1; } });
+      return cut < BETWEEN || between.length - cut < BETWEEN || least > WITHOUT * between.length ? NaN : starts[between[cut]];
+    });
+    if (moved.some(Number.isNaN)) continue;
+    const [last, before, first] = [...limits].reverse(), [since, sinceBefore] = [...moved].reverse();
+    found.push({ ...last, parts: Math.min(...limits.map(({ parts }) => parts)), ...(Number.isFinite(before.from) ? { was: before.from } : {}), since, ...(first && Number.isFinite(first.from) ? { first: { was: first.from, since: sinceBefore } } : {}) });
   }
   return found;
 }
+/** From one of the times to before another. */
+type Span = readonly [from: number, until: number];
 
 /** The limits of a column with one number a case, the ones that part most cases first. */
 export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">): Slices<StepLimit[]> {

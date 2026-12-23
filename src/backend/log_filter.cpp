@@ -389,7 +389,8 @@ std::optional<double> step_span_seconds(const Trace& trace, const StepSpanFilter
   }
   if (!end) return std::nullopt;
   if (span.working_slots.empty()) return end_at - start_at;
-  return working_seconds_between(start->timestamp, end->timestamp, span.working_slots);
+  return working_seconds_between(start->timestamp, end->timestamp, span.working_slots,
+                                 span.working_days_off);
 }
 
 bool meets_step_span(const Trace& trace, const std::optional<StepSpanFilter>& span) {
@@ -559,7 +560,8 @@ ClockPoint clock_point(const ParsedExactTimestamp& t) {
 
 double working_seconds_between_points(
     const ClockPoint& first, const ClockPoint& last,
-    const std::vector<std::pair<double, double>>& slots) {
+    const std::vector<std::pair<double, double>>& slots,
+    const std::vector<std::int64_t>& days_off) {
   if (!(last.instant > first.instant) || slots.empty()) return 0.0;
   constexpr double kDay = 86400.0, kWeek = 7 * kDay;
   double weekly = 0.0;
@@ -578,8 +580,18 @@ double working_seconds_between_points(
   };
   const auto [start_week, start_at] = place(first);
   const auto [end_week, end_at] = place(last);
-  return std::max(0.0, weekly * (end_week - start_week) + prefix(end_at) -
-                           prefix(start_at));
+  double worked = weekly * (end_week - start_week) + prefix(end_at) - prefix(start_at);
+  // Round LM-C128: what the schedule has on a public holiday between the two.
+  for (auto day = std::lower_bound(days_off.begin(), days_off.end(),
+                                   static_cast<std::int64_t>(std::floor(first.wall / kDay)));
+       day != days_off.end() && static_cast<double>(*day) * kDay < last.wall; ++day) {
+    const double midnight = static_cast<double>(*day) * kDay;
+    const double of_week = static_cast<double>(((*day + 3) % 7 + 7) % 7) * kDay;
+    const double from = of_week + std::max(0.0, first.wall - midnight);
+    const double to = of_week + std::min(kDay, last.wall - midnight);
+    if (to > from) worked -= prefix(to) - prefix(from);
+  }
+  return std::max(0.0, worked);
 }
 
 std::int64_t civil_days(std::int64_t year, unsigned month, unsigned day) {
@@ -713,19 +725,22 @@ std::optional<StepClockPoint> step_start_clock_point(
 
 double working_seconds_between_clock_points(
     const StepClockPoint& first, const StepClockPoint& last,
-    const std::vector<std::pair<double, double>>& slots) {
+    const std::vector<std::pair<double, double>>& slots,
+    const std::vector<std::int64_t>& days_off) {
   return working_seconds_between_points(ClockPoint{first.instant, first.wall},
-                                        ClockPoint{last.instant, last.wall}, slots);
+                                        ClockPoint{last.instant, last.wall}, slots,
+                                        days_off);
 }
 
 std::optional<double> working_seconds_between(
     std::string_view start, std::string_view end,
-    const std::vector<std::pair<double, double>>& slots) {
+    const std::vector<std::pair<double, double>>& slots,
+    const std::vector<std::int64_t>& days_off) {
   const auto first = parse_timestamp_exact(start);
   const auto last = parse_timestamp_exact(end);
   if (!first || !last) return std::nullopt;
   return working_seconds_between_points(clock_point(*first), clock_point(*last),
-                                        slots);
+                                        slots, days_off);
 }
 
 namespace {
@@ -799,14 +814,15 @@ bool case_duration_matches(const Trace& trace,
       const ClockPoint last = clock_point(*back);
       duration = options.working_slots.empty()
           ? last.instant - first.instant
-          : working_seconds_between_points(first, last, options.working_slots);
+          : working_seconds_between_points(first, last, options.working_slots,
+                                           options.working_days_off);
     }
   } else {
     duration = options.working_slots.empty() || trace.events.empty()
         ? case_duration_seconds(trace)
         : working_seconds_between(trace.events.front().timestamp,
                                   trace.events.back().timestamp,
-                                  options.working_slots);
+                                  options.working_slots, options.working_days_off);
   }
   if (!duration) return false;
   if (options.min_duration_seconds &&
@@ -1983,7 +1999,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   const CasePerformanceFilterOptions case_performance{
       options.min_case_duration_seconds, options.max_case_duration_seconds,
       options.case_duration_working_slots, options.case_duration_start_key,
-      options.case_duration_start_day_first};
+      options.case_duration_start_day_first, options.case_duration_working_days_off};
   validate_case_performance_options(case_performance);
   const bool by_case_performance =
       case_performance.min_duration_seconds.has_value() ||
@@ -2361,7 +2377,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
   const CasePerformanceFilterOptions case_performance{
       options.min_case_duration_seconds, options.max_case_duration_seconds,
       options.case_duration_working_slots, options.case_duration_start_key,
-      options.case_duration_start_day_first};
+      options.case_duration_start_day_first, options.case_duration_working_days_off};
   try {
     validate_case_performance_options(case_performance);
     validate_admitted_variants(options.admitted_variants);

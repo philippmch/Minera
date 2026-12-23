@@ -41,13 +41,13 @@ import { stepStays, stepStaySlices, stepStayTable } from "./step-stays";
 import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
 import { calendarSeconds, caseDurations, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
-import { pathWaits, workingSchedule, type WorkingSetting } from "./working-hours";
+import { pathWaits, workingSchedule, type WorkingNow } from "./working-hours";
 import { workLabel, workOverTimeSlices } from "./work-over-time";
 
 export interface ReportRequest {
   data: MineraExport;
   traces: readonly Trace[];
-  working: WorkingSetting;
+  working: WorkingNow;
   /** The first and last time (ms) of the log as opened, when the cases are a filtered part of it. */
   logSpan?: readonly [number, number] | null;
   /** The filters in words, and the cases of the log as opened. */
@@ -84,7 +84,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const source = logStartSource(traces), fromStarts = source?.kind === "column";
   const durations = yield* fromStarts ? caseDurationWithStartSlices(traces, source, measure) : caseDurationSlices(traces, measure);
   const summary = summarizeDurations(durations);
-  const buckets = schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly);
+  const buckets = schedule ? workingBuckets(durations, schedule.dayHours) : durationBuckets(durations, dateOnly);
   yield;
   const timing = source ? yield* stepTimingSlices(data, traces, source, ROWS, measure) : null;
   const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS);
@@ -138,7 +138,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     data, clock, dateOnly, duration, fromStarts, rules, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
-    workingHours: schedule ? request.working.text.trim() : null,
+    workingHours: schedule ? `${request.working.text.trim()}${request.working.daysOff?.length ? `, without the ${request.working.daysOff.length === 1 ? "day" : `${request.working.daysOff.length} days`} nobody worked` : ""}` : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits, spans,
     endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),

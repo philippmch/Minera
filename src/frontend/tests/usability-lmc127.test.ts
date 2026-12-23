@@ -39,9 +39,9 @@ describe("a limit that moved during the log", () => {
       expect(others).toEqual([]);
     }
   });
-  it("is one limit where it stayed, and none where the step came, went or follows no number", () => {
+  it("is one limit where it stayed, and none where the step came or follows no number", () => {
     expect(limits(orders(3000, (_, amount) => amount >= 1000))).toEqual([{ step: 1, above: true, from: 1000 }]);
-    for (const rule of [(day: number) => day >= 150, (day: number, amount: number) => day >= 150 && amount >= 1000, (_: number, __: number, at: number) => chance(at, 2) < 0.3, (_: number, amount: number, at: number) => chance(at, 2) < (amount > 1000 ? 0.7 : 0.1)])
+    for (const rule of [(day: number) => day >= 150, (_: number, __: number, at: number) => chance(at, 2) < 0.3, (_: number, amount: number, at: number) => chance(at, 2) < (amount > 1000 ? 0.7 : 0.1)])
       expect(limits(orders(3000, rule)), String(rule)).toEqual([]);
   });
   it("is told of the cases since then, with the limit before", () => {

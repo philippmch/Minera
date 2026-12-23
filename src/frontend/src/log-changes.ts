@@ -10,6 +10,7 @@ import type { TargetResult } from "./case-target";
 import type { ComparisonText } from "./compare";
 import { changeSentence, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
+import { limitChangeSlices, ofLimit } from "./limit-changes";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText } from "./log-parts";
 import type { LogCases } from "./over-time";
@@ -56,7 +57,10 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
     const own = yield* partReasonSlices(cases, part, change, when, measure), reasons = own.reasons?.filter((time, at) => !at || !order.some(({ deed }) => deed.kind === "order" && [time.from, time.to].some((step) => step === deed.step || step === deed.then)));
     slower.push(reasons ? { ...own, reasons } : own);
   }
-  for (const change of joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns)) steps.push(yield* shareTakesSlices(change, cases, when));
+  // Round LM-C128: a limit that moved is told as one, not as what follows for the cases it spares.
+  const limits = yield* limitChangeSlices(traces, cases, breakdowns, when);
+  steps.push(...limits);
+  for (const change of joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns)) if (!ofLimit(change, limits)) steps.push(yield* shareTakesSlices(change, cases, when));
   const ends = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns), kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step.
   for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => !step.group && sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, when));
@@ -84,8 +88,11 @@ export function wholeChangeSentence(periods: GroupOverview | null | undefined, c
   return line && (from || hands ? [...line, `${from || ""}${hands}`] : line);
 }
 
-/** The findings told as a share of the cases, in the order they are told: which cases come, what they keep and what they do. */
-export const shareChanges = ({ kinds, targets, steps, alone, order, ends }: LogChanges): readonly ShareChange[] => [...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...ends ?? [], ...steps];
+/** Round LM-C128: the limits that moved, told first: somebody decided them, and the cases they spare are quicker for it. */
+export const limitMoves = ({ steps }: LogChanges): readonly ShareChange[] => steps.filter(({ limit }) => limit);
+
+/** The other findings told as a share of the cases, in the order they are told: which cases come, what they keep and what they do. */
+export const shareChanges = ({ kinds, targets, steps, alone, order, ends }: LogChanges): readonly ShareChange[] => [...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...ends ?? [], ...steps.filter(({ limit }) => !limit)];
 
 /** Round LM-C104: the changed times that the cases' own longer or shorter durations do not name already. */
 export function furtherTimes(periods: GroupOverview | null | undefined, { parts, times }: LogChanges): readonly ValueChange[] {
@@ -110,9 +117,10 @@ export function changeTables(periods: GroupOverview | null | undefined, changes:
     const { change, rows } = periods;
     found.push({ text: plainText(whole), from: rows[change.row].from ?? null, cases: change.cases, figure: "average", values: change.mean, periods: rows.map((row) => ({ name: row.name.short, cases: row.timed, value: row.mean, counted: !row.unfinished })) });
   }
+  found.push(...limitMoves(changes).map(shareRow));
   for (const part of changes.parts) found.push({ text: plainText(partChangeSentence(part, duration, names)), from: part.from, cases: part.cases, figure: "average", values: part.mean, periods: part.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.mean, counted: row.usable })) });
   for (const item of furtherTimes(periods, changes)) found.push(valueRow(item, "typical"));
-  for (const item of shareChanges(changes)) found.push({ text: plainText(shareChangeSentence(item, names, duration)), from: item.from, cases: item.cases, figure: "share", values: [item.held[0] / item.cases[0], item.held[1] / item.cases[1]], periods: item.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.cases ? row.held / row.cases : NaN, counted: row.usable })) });
+  found.push(...shareChanges(changes).map(shareRow));
   for (const item of changes.amounts) found.push(valueRow(item, "amount"));
   // Columns nothing is told in are left out, but for those every log's workbook has.
   const label = changes.amounts.length === 1 && changes.amounts[0].value.kind === "amount" ? changes.amounts[0].value.label : "Amount";
@@ -127,6 +135,10 @@ export function changeTables(periods: GroupOverview | null | undefined, changes:
     { name: "Changes by period", columns: [{ header: "No.", kind: "count" }, { header: "Cases started in" }, { header: "Cases", kind: "count" }, ...shown.map(({ period, kind }) => ({ header: period, kind })), { header: "Counted" }],
       rows: found.flatMap((row, at) => row.periods.map((period) => [at + 1, period.name, period.cases, ...shown.map(({ figure }) => cell(row, figure, period.value)), period.counted ? "yes" : "no, too recent"])) },
   ];
+
+  function shareRow(item: ShareChange): FindingRow {
+    return { text: plainText(shareChangeSentence(item, names, duration)), from: item.from, cases: item.cases, figure: "share", values: [item.held[0] / item.cases[0], item.held[1] / item.cases[1]], periods: item.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.cases ? row.held / row.cases : NaN, counted: row.usable })) };
+  }
 
   function valueRow(item: ValueChange, figure: "typical" | "amount"): FindingRow {
     return { text: plainText(valueChangeSentence(item, names, duration)), from: item.from, cases: item.cases, figure, values: item.median, periods: item.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.median, counted: row.usable })) };

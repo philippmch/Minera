@@ -527,7 +527,9 @@ An opened log shows the raw events first; the views are:
   hours only** measures
   all of it in a weekly schedule written as it is said ("Mon-Fri 09:00-17:00",
   "Mo-Fr 8-12, 13-17; Sa 10-14"), each time read on the log's own clock, so a
-  wait from Friday 16:00 to Monday 10:00 counts 2 working hours,
+  wait from Friday 16:00 to Monday 10:00 counts 2 working hours; it starts
+  with the hours the log itself is worked in, and leaves out the days on which
+  nobody worked (public holidays),
 - **Process models** — pick a discovery algorithm (the Inductive Miner's
   process tree, the Alpha Miner's Petri net, or the Heuristic Miner's dependency
   graph) and explore the resulting model; the tree and dependency-graph
@@ -791,7 +793,9 @@ without arguments to see usage. The same filters are available on
 another: `step_span_from` and `step_span_to` name the steps (from the first
 time a case reached the first to the first time it reached the second after
 it), `step_span_min` / `step_span_max` bound it in seconds, and
-`step_span_business_hour_slots` counts working time only; the app's Timing
+`step_span_business_hour_slots` counts working time only (weekly slots in
+seconds from Monday 00:00, and days off behind them: `32400-61200,118800-147600
+except 2025-12-25,2025-12-26`); the app's Timing
 view keeps a band of it and the Event log's search sends "Triage → Resolved >
 2d" that way.
 

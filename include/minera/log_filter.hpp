@@ -109,6 +109,8 @@ struct CasePerformanceFilterOptions {
   // dates such as "05.03.2024 14:10" are day-first when start_day_first.
   std::string start_key;
   bool start_day_first = false;
+  // Round LM-C128: days off within the slots (see working_seconds_between).
+  std::vector<std::int64_t> working_days_off;
 };
 
 // Inclusive event-count bounds for complete traces. The standalone case-size
@@ -217,6 +219,8 @@ struct StepSpanFilter {
   std::optional<double> max_seconds;
   std::vector<std::pair<double, double>> working_slots;
   bool keep = true;
+  // Round LM-C128: days off within the slots (see working_seconds_between).
+  std::vector<std::int64_t> working_days_off;
 };
 
 struct LogFilterOptions {
@@ -236,6 +240,8 @@ struct LogFilterOptions {
   // Weekly working slots the case duration bounds count in (round LM-C10;
   // see CasePerformanceFilterOptions::working_slots). Empty: calendar time.
   std::vector<std::pair<double, double>> case_duration_working_slots;
+  // Round LM-C128: days off within them (see working_seconds_between).
+  std::vector<std::int64_t> case_duration_working_days_off;
   // Round LM-C41: the step-start column the case duration bounds count from
   // (see CasePerformanceFilterOptions::start_key). Empty: the first event.
   std::string case_duration_start_key;
@@ -584,9 +590,13 @@ struct LogFilterOptions {
 // Working seconds between two timestamp texts in a weekly schedule (round
 // LM-C10), each read on its own written offset; nullopt when either does not
 // parse. Zero when the end is not after the start.
+// Round LM-C128: `days_off` are days nobody works though their weekday is a
+// working day (public holidays), as days since 1970-01-01 on the same wall
+// clock, in order and each once; their hours count nothing.
 [[nodiscard]] std::optional<double> working_seconds_between(
     std::string_view start, std::string_view end,
-    const std::vector<std::pair<double, double>>& slots);
+    const std::vector<std::pair<double, double>>& slots,
+    const std::vector<std::int64_t>& days_off = {});
 
 [[nodiscard]] EventLog filter_case_size(
     const EventLog& event_log, const CaseSizeFilterOptions& options);

@@ -64,7 +64,7 @@ describe("active original native source transport", () => {
   it("keeps offline exports and both OCEL document conventions distinct even with stale source IDs", () => {
     const offline = {dataset: "saved", trace_count: 0, event_count: 0, activities: [], edges: [], variants: [], source_id: "stale"};
     expect(classifyMiningJson(JSON.stringify(offline)).kind).toBe("offline"); expect(classifyMiningJson('{"ocel:events":{},"ocel:objects":{}}').kind).toBe("ocel"); expect(classifyMiningJson('{"events":{},"objects":{}}').kind).toBe("ocel");
-    expect(() => classifyMiningJson('{"columns":["x"],"rows":[[false]]}')).toThrow(/native EventTable/);
+    expect(() => classifyMiningJson('{"columns":["x"],"rows":[[false]]}')).toThrow(/holds no list of events/);
   });
   it("suggests physical role columns including an empty case label without changing stale stored source-key metadata", () => {
     const original = table(); if (!isWorkflowInputTable(original)) throw new Error("Invalid table"); const before = nativeJson(original), form = suggestMiningSourceForm(original);

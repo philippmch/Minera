@@ -40,7 +40,7 @@ describe("Excel 97-2003 workbooks", () => {
   });
   it("says what is wrong with a damaged one", async () => {
     for (const length of [700, 5000, 40000]) expect(() => xlsSheets(excel97().slice(0, length))).toThrow(/damaged/);
-    await expect(openableLogFile(file(new Uint8Array(3000), "x.xls"))).rejects.toThrow(/not a workbook/);
+    await expect(openableLogFile(file(new Uint8Array(3000), "x.xls"))).rejects.toThrow(/this file is empty/);
   });
 });
 

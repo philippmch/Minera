@@ -188,20 +188,27 @@ export function businessHoursField(text: string): {wire?: string; words: string;
  * log's own clock (`offsetAt` gives the minutes east of UTC at an instant,
  * so a +01:00/+02:00 log works 09:00 to 17:00 in winter and in summer): the
  * weekly schedule's seconds between their places in their weeks, as the
- * miners' business hours count them.
+ * miners' business hours count them. Round LM-C128: without those of `daysOff`
+ * ("2025-12-25", in order), as the filters count them.
  */
-export function workingSeconds(slots: WeeklySlots, offsetAt: (time: number) => number = () => 0): (start: number, end: number) => number {
+export function workingSeconds(slots: WeeklySlots, offsetAt: (time: number) => number = () => 0, daysOff: readonly string[] = []): (start: number, end: number) => number {
   const weekly = slots.reduce((sum, [from, to]) => sum + to - from, 0);
   const prefix = (offset: number) => slots.reduce((sum, [from, to]) => sum + Math.max(0, Math.min(to, offset) - from), 0);
   // 1970-01-01 was a Thursday: three days on, weeks start on Monday.
-  const place = (time: number): [number, number] => {
-    const seconds = (time + offsetAt(time) * 60000) / 1000 + 3 * DAY_SECONDS;
-    const week = Math.floor(seconds / WEEK_SECONDS);
-    return [week, seconds - week * WEEK_SECONDS];
+  const wall = (time: number) => (time + offsetAt(time) * 60000) / 1000 + 3 * DAY_SECONDS;
+  // The days off, their midnights counted from that Monday, and the hours of all of them up to each.
+  const midnights = Float64Array.from(daysOff, (day) => Date.parse(day) / 1000 + 3 * DAY_SECONDS), lost = new Float64Array(midnights.length + 1);
+  const within = (index: number, until: number) => { const from = midnights[index] % WEEK_SECONDS; return prefix(from + Math.min(DAY_SECONDS, until - midnights[index])) - prefix(from); };
+  midnights.forEach((_, index) => { lost[index + 1] = lost[index] + within(index, Infinity); });
+  const lostUntil = (at: number) => {
+    let low = 0, high = midnights.length;
+    while (low < high) { const mid = (low + high) >> 1; if (midnights[mid] < at) low = mid + 1; else high = mid; }
+    return low ? lost[low - 1] + within(low - 1, at) : 0;
   };
   return (start, end) => {
     if (!(end > start) || !slots.length) return 0;
-    const [startWeek, startAt] = place(start), [endWeek, endAt] = place(end);
-    return Math.max(0, weekly * (endWeek - startWeek) + prefix(endAt) - prefix(startAt));
+    const from = wall(start), to = wall(end), startWeek = Math.floor(from / WEEK_SECONDS), endWeek = Math.floor(to / WEEK_SECONDS);
+    const worked = weekly * (endWeek - startWeek) + prefix(to - endWeek * WEEK_SECONDS) - prefix(from - startWeek * WEEK_SECONDS);
+    return Math.max(0, midnights.length ? worked - lostUntil(to) + lostUntil(from) : worked);
   };
 }

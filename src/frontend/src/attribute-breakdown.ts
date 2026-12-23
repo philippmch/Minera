@@ -6,6 +6,7 @@
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
 import { amountCell, amountShare } from "./amount-text";
+import { amountKind } from "./case-amounts";
 import { saysOutcome } from "./case-columns";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -480,7 +481,8 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     const perCase = entry.level === "case" || !entry.varies;
     // Round LM-C69: nor are those different in (nearly) every event amounts of a step (a row's id), nor texts different in each a value to split by.
     const everyRow = !perCase && tallies.length > 12 && tallies.length >= 0.9 * entry.events;
-    const idLike = numeric && (perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
+    // Round LM-C128: whole numbers of euros are as different from case to case as ids are; their name tells them.
+    const idLike = numeric && !amountKind(entry.key) && (perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
     let limits: readonly StepLimit[] = [];
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
@@ -489,7 +491,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     else if (numeric && !idLike && tallies.length > 12) {
       // On one step only, or for a filter's own column, the ranges stay those of all.
       if (perCase && activity === undefined) limits = yield* stepLimitSlices(traces, entry);
-      const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set(limits.flatMap(({ from, was = from }) => [from, was]))].sort((a, b) => a - b));
+      const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set(limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from]))].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {

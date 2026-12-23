@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -41,6 +42,8 @@ struct AdjacentPathFilterOptions {
   std::string successor_start_key;
   bool start_day_first = false;
   bool positive = true;
+  // Round LM-C128: days off within the slots (see working_seconds_between).
+  std::vector<std::int64_t> working_days_off;
 };
 
 using PathFilterOptions = AdjacentPathFilterOptions;

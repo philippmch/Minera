@@ -138,7 +138,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     if (bound && onFilter) onFilter(target.span ? { kind: "stepSpan", from: target.span[0], to: target.span[1], min: target.seconds!, working: Boolean(schedule) } : { kind: "duration", min: target.seconds!, working: Boolean(schedule) });
     else onFilterCases?.(late.map((index) => cases!.table.ids[index]), true, targetCasesWords(target, false));
   };
-  const buckets = useMemo(() => schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly), [durations, schedule, dateOnly]);
+  const buckets = useMemo(() => schedule ? workingBuckets(durations, schedule.dayHours) : durationBuckets(durations, dateOnly), [durations, schedule, dateOnly]);
   const slowest = useMemo(() => slowestCases(durations), [durations]);
   const caseWaits = useSliced(() => schedule && !startSource ? traceWaitSlices(data, traces, measure) : known(null), [data, traces, startSource, schedule, measure], small);
   const serverWaits = useMemo(() => waitingSteps(data), [data]);
@@ -224,7 +224,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
     </>}
-    {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dateOnly={dateOnly}
+    {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dayHours={schedule?.dayHours} dateOnly={dateOnly}
       shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} spans={spans} fileBase={fileBase} />}
     {standing && cases && <StandingCases rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
       endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} />}

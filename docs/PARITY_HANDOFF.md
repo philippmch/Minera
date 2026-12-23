@@ -18550,6 +18550,29 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C128, the import/filter/statistics/export line after LM-C127: working hours that know the log's own hours and the public holidays, limits that moved twice, and files with nothing in them.
+Looked at as their owners would: 3,200 building permits of a town hall (planted: closed on 31 public holidays in three years, applications come in online on any day), 5,200 loans (planted: the second approval from
+5,000 on, since September 2024 from 10,000, since May 2025 from 15,000; fraud screening for brokers since February 2025), chats as Slack and Teams export them, and empty files. Frontend and C++ (filters only).
+
+- **Working hours of the log itself** (`work-calendar.ts`): "Count working hours only" began with Monday to Friday, 09:00 to 17:00 whatever the log says, and 25 December counted as worked. Ticking it now takes the
+  hours the steps are done in ("Mon-Fri 08:00-16:00"), and "Leave out the 31 days nobody worked: 7–10 Apr, 1 May, ..." is ticked beside it. A day off is a working day on which (nearly) nothing is done though the same
+  weekday of the weeks around has work, held against chance over all days; steps that come in by themselves on every day are not read. None are found in logs without them nor in places that never close. Every view,
+  the report, a saved analysis and the filters count the same: the server's `case_duration_business_hour_slots`, `step_span_business_hour_slots` and `path_business_hour_slots` take " except 2025-12-25,2025-12-26"
+  behind the slots (`working_seconds_between(..., days_off)`). Timing's week says which days they are.
+- **Bars in working days**: "0 – 10 working days", as the figures above them say it, not "0 h – 80 h of work".
+- **Limits that moved twice, or came with their step** (`step-limits.ts`), and **one sentence for them in "What changed"** (`limit-changes.ts`): "Since May 2025 “Second approval” is for cases with amount of 15,000 or
+  more. Before, it was for those of 10,000 or more from September 2024 on, and of 5,000 or more until then." It stood there as fewer cases of 10,000 to 14,999 going through it and as fewer of all, twice.
+- **Amounts in whole euros** that differ in nearly every case were taken for ids and got no ranges; a column named as an amount is one.
+- **Files with nothing in them**: an empty file is refused on the start page in words, and passed over beside others and in a zip; "[]" and "{"total":0,"issues":[]}" say that the export found nothing, and any other
+  JSON without a list of events says what Minera opens, where the user was taken to the Source inspector and told of "native EventTables".
+
+Tests: `usability-lmc128.test.ts` (13), `minera_review_lmc128_tests`; full vitest 12,892 of 12,892 (four shards; two older ones expected the messages of before), 892 of 892 backend tests and the
+fixture replay (2,673, unchanged), all on the code joined with round NA and the recheck.
+
+LM-C129 ideas: the same value told on two steps, once would do; the ends of a target on the board; the week coloured by how long is waited, not only by how often; a target in working days that is met or missed only
+because of holidays; "What changed" where a new step explains why cases take longer (the ranges a limit spares could be one sentence with it); Slack's channel history as JSON opens with a person as the case; the days
+off drawn on the timeline; days on which only a part of the staff works.
+
 Round LM-C127, the import/filter/statistics/export line after LM-C126: when in the day and the week cases wait longer or end otherwise, a limit that was raised during the log, and dates an Excel set to another country read half.
 Looked at as their owners would: 6,000 purchase orders (planted: the board approves from 1,000 on, since June 2025 from 2,500), 9,000 visits to an emergency department (planted: longer waits and more who leave
 in the evening, CT slow at night), and fourteen odd files (locked, empty, only a header, a sign-in page saved as CSV, two exports under each other, formulas and errors in cells). Frontend only.

@@ -61,10 +61,10 @@ export function firstStepSpan(activities: readonly string[]): [string, string] |
  * to the second (half within, nine in ten within, average, longest) and in bands, and keep a band's cases. Kept as the
  * Filters panel's "Time from one step to another", which a saved filter set keeps and the next log takes.
  */
-export function StepSpanTiming({ traces, activities, measure, working, dateOnly, shown, onFilter, busy, onTarget, spans, fileBase }: {
+export function StepSpanTiming({ traces, activities, measure, working, dayHours, dateOnly, shown, onFilter, busy, onTarget, spans, fileBase }: {
   traces: readonly Trace[]; activities: readonly string[];
   /** Working time (the shared schedule's measure), or undefined for the calendar. */
-  measure?: Measure; working: boolean; dateOnly: boolean;
+  measure?: Measure; working: boolean; /** Hours of a working day. */ dayHours?: number; dateOnly: boolean;
   shown: (seconds: number) => string;
   onFilter?: (request: MapFilterRequest) => void; busy?: boolean;
   /** Round LM-C69: holds the cases to a time between the two steps; undefined once they are. */
@@ -100,7 +100,7 @@ export function StepSpanTiming({ traces, activities, measure, working, dateOnly,
           </select>
         </label>
       </div>
-      {from && to && <StepSpanFigures traces={traces} activities={activities} from={from} to={to} measure={measure} working={working} dateOnly={dateOnly}
+      {from && to && <StepSpanFigures traces={traces} activities={activities} from={from} to={to} measure={measure} working={working} dayHours={dayHours} dateOnly={dateOnly}
         shown={shown} onFilter={onFilter} busy={busy} />}
       {from && to && from !== to && onTarget?.(from, to) && <button type="button" className="link-button" title="How many cases get there in time, on Timing, Compare and in the report" onClick={onTarget(from, to)}>Set a target for this time</button>}
       {spans && spans.length > 0 && <>
@@ -120,9 +120,9 @@ export function StepSpanTiming({ traces, activities, measure, working, dateOnly,
  * The figures of the time from `from` to `to`: how many cases reached it, half / nine in ten / average / longest, and
  * the bands with Keep. Round LM-C57: shared by Timing and the Process map's details of a step ("To another step").
  */
-export function StepSpanFigures({ traces, activities, from, to, measure, working, dateOnly, shown, onFilter, busy, compact = false }: {
+export function StepSpanFigures({ traces, activities, from, to, measure, working, dayHours, dateOnly, shown, onFilter, busy, compact = false }: {
   traces: readonly Trace[]; activities: readonly string[]; from: string; to: string;
-  measure?: Measure; working: boolean; dateOnly: boolean;
+  measure?: Measure; working: boolean; /** Hours of a working day. */ dayHours?: number; dateOnly: boolean;
   shown: (seconds: number) => string;
   onFilter?: (request: MapFilterRequest) => void; busy?: boolean;
   /** The map's card: the bands with cases only. */
@@ -132,9 +132,9 @@ export function StepSpanFigures({ traces, activities, from, to, measure, working
   const counted = useSliced(() => stepSpanSlices(traces, activities, from, to, measure), [traces, activities, from, to, measure], small), result = counted ?? NOT_COUNTED;
   const summary = useMemo(() => summarizeDurations(result.durations), [result]);
   const buckets = useMemo(() => {
-    const all = !result.durations.length ? [] : working ? workingBuckets(result.durations) : durationBuckets(result.durations, dateOnly);
+    const all = !result.durations.length ? [] : working ? workingBuckets(result.durations, dayHours) : durationBuckets(result.durations, dateOnly);
     return compact ? all.filter((bucket) => bucket.count > 0) : all;
-  }, [result, working, dateOnly, compact]);
+  }, [result, working, dayHours, dateOnly, compact]);
   const peak = Math.max(1, ...buckets.map((bucket) => bucket.count));
   const total = traces.length;
   if (!counted) return <p className="step-span-reach" role="status">Counting the {count(total)} cases…</p>;
@@ -203,9 +203,9 @@ function storedTo(from: string, activities: readonly string[], after: ReadonlySe
  * Round LM-C57: in the Process map's details of a step, the time from it to another step picked there (half, nine in
  * ten, average, longest, the bands with Keep), as Timing's "From one step to another" shows it, without leaving the map.
  */
-export function StepSpanToAnother({ traces, activities, from, measure, dateOnly, shown, onFilter, busy }: {
+export function StepSpanToAnother({ traces, activities, from, measure, dayHours, dateOnly, shown, onFilter, busy }: {
   traces: readonly Trace[]; activities: readonly string[]; from: string;
-  measure?: Measure; dateOnly: boolean; shown: (seconds: number) => string;
+  measure?: Measure; dayHours?: number; dateOnly: boolean; shown: (seconds: number) => string;
   onFilter?: (request: MapFilterRequest) => void; busy?: boolean;
 }) {
   const after = useMemo(() => stepsAfter(traces, activities, from), [traces, activities, from]);
@@ -220,7 +220,7 @@ export function StepSpanToAnother({ traces, activities, from, measure, dateOnly,
           {after.map((step) => <option key={step.name} value={step.name}>{step.name} ({count(step.cases)} {step.cases === 1 ? "case" : "cases"})</option>)}
         </select>
       </label>
-      {to && <StepSpanFigures traces={traces} activities={activities} from={from} to={to} measure={measure} working={measure !== undefined} dateOnly={dateOnly}
+      {to && <StepSpanFigures traces={traces} activities={activities} from={from} to={to} measure={measure} working={measure !== undefined} dayHours={dayHours} dateOnly={dateOnly}
         shown={shown} onFilter={onFilter} busy={busy} compact />}
     </div>
   );

@@ -48,6 +48,8 @@ export interface ShareChange {
   moved?: number;
   /** Round LM-C115: of cases that go through without staff: the step systems do more often since then, and its shares. */
   systems?: { step: number; shares: readonly [number, number] };
+  /** Round LM-C128: the step is for the cases on one side of a limit, which moved then (limit-changes.ts): the column, the range since, the month in words, and the ranges before. */
+  limit?: { key: string; range: string; since: string; before: string };
 }
 
 /** Standard errors a change of all cases and one of a part must have at least, and findings about the steps at most. */
@@ -428,8 +430,10 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
   ` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => originWords(origin, names)).join(" and ")}.`;
 
 /** "Since Sep 2025 30% of the cases with Plant “Lyon” go through “Correct price”, 7% before. Of the other cases 7% do, as before." */
-export function shareChangeSentence({ deed, group, since, cases, held, others, instead, takes, origins, systems }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] {
+export function shareChangeSentence({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
+  // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
+  if (limit && deed.kind === "through") return [`Since ${limit.since} `, { b: `${quoted(deed.step, names)} is for cases with ${limit.key} ${limit.range}` }, `. Before, it was for those ${limit.before}. ${share(1)} of all cases go through it since then, ${share(0)} before.`];
   // Round LM-C105: "Since Sep 2025 cases with Channel “Broker” make up 48% of all, 20% before. They take 4.9 days longer than the others: …"
   if (deed.kind === "of") {
     const none = (text: string) => text === "0%" ? "none" : text;

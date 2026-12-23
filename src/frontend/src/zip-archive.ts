@@ -127,6 +127,9 @@ export async function archiveEntries(archive: Blob): Promise<ArchiveEntry[]> {
 
 /** Files a zip tool or an operating system adds beside the content (macOS resource forks, Finder and Explorer files). */
 interface Named { path: string; name: string; size: number; }
+/** Round LM-C128: an export that stopped before it wrote anything: no bytes, or nothing but blanks and line ends. */
+export const isBlankFile = async (file: Blob): Promise<boolean> => file.size < 1 << 12 && !(await file.text()).replace(/[\s\uFEFF\0]+/g, "");
+
 /** Round LM-C127: "~$orders.xlsx", which Excel and Word keep beside a file for as long as it is open: who has it, and none of its content. */
 export const isOpenMarker = (name: string): boolean => /^~\$/.test(name);
 const isClutter = (entry: Named) =>

@@ -7,7 +7,7 @@
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { closingOf, markClosing } from "./csv-closing";
 import { keepEveryEvent, keepsEveryEvent } from "./csv-step-marks";
-import { archiveLogFiles, isOpenMarker, isZipName } from "./zip-archive";
+import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-archive";
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { blankTableFile } from "./blank-table";
 import { isCalendarName, isMailName } from "./message-lines";
@@ -430,6 +430,8 @@ async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   // Round LM-C90: Gerrit's answers begin with a line that keeps web pages from reading them.
   if (/\.json$/i.test(file.name) && await file.slice(0, 4).text() === ")]}'") file = new File([file.slice(4)], file.name, { type: file.type, lastModified: file.lastModified });
   if (isOpenMarker(file.name)) throw new Error(`this is only the mark Excel or Word keeps beside a file that is open. Open “${file.name.slice(2)}” instead, the file without “~$” in front.`);
+  // Round LM-C128: it opened as a log of no events.
+  if (await isBlankFile(file)) throw new Error("this file is empty: whatever wrote it stopped before the first line, or found nothing to write. Export it again, over a time with something in it, and open that file.");
   const opened = await convertedLogFile(file, signal);
   // Round LM-C83: names and cells with blanks around them, in a sheet as in a text.
   if (!/\.(csv|tsv|txt)$/i.test(opened.name) || programLogNote(opened) || hl7Note(opened) || /^\uFEFF?\s*</.test(await opened.slice(0, 1 << 10).text())) return opened;
@@ -445,7 +447,9 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     const files = await archiveLogFiles(file, signal);
     if (files.length === 1) return openableLogFile(files[0], signal);
     const { combinedLogFile } = await import("./combined-log");
-    return combinedLogFile(files, signal);
+    const joined = await combinedLogFile(files, signal);
+    // The others were empty.
+    return files.includes(joined) ? openableLogFile(joined, signal) : joined;
   }
   // Round LM-C86: what "git log" prints has no cases, and as a table it was read by whatever commas its messages hold.
   if (/\.(txt|log|csv)$/i.test(file.name) && /^\uFEFF?commit [0-9a-f]{40}[^\n]*\n(?:\w+: .*\n)*Date: /.test(await file.slice(0, 1 << 12).text()))

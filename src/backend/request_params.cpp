@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <charconv>
+#include <chrono>
 #include <limits>
 #include <climits>
 #include <set>
@@ -1023,6 +1024,36 @@ std::vector<BusinessHourSlot> parse_business_hour_slots(
     slots.push_back({start, end});
   }
   return slots;
+}
+
+// Round LM-C128: "32400-61200,118800-147600 except 2025-12-25,2025-12-26":
+// the slots of a filter's working time and the days off within them, which are
+// taken off `value` and given as days since 1970-01-01, in order.
+std::vector<std::int64_t> take_days_off(std::string& value, std::string_view name) {
+  constexpr std::string_view kExcept = " except ";
+  std::vector<std::int64_t> days;
+  const auto at = value.find(kExcept);
+  if (at == std::string::npos) return days;
+  for (const auto& day : split_csv(std::string_view(value).substr(at + kExcept.size()))) {
+    int year = 0;
+    unsigned month = 0, date = 0;
+    const auto number = [&](std::size_t from, std::size_t length, auto& into) {
+      const char* end = day.data() + from + length;
+      const auto read = std::from_chars(day.data() + from, end, into);
+      return read.ec == std::errc{} && read.ptr == end;
+    };
+    const bool shaped = day.size() == 10 && day[0] != '-' && day[4] == '-' && day[7] == '-' &&
+                        number(0, 4, year) && number(5, 2, month) && number(8, 2, date);
+    const std::chrono::year_month_day read{std::chrono::year{year}, std::chrono::month{month},
+                                           std::chrono::day{date}};
+    if (!shaped || !read.ok())
+      throw std::invalid_argument(std::string(name) + ": days off must be dates like 2025-12-25, got '" + day + "'");
+    days.push_back(std::chrono::sys_days{read}.time_since_epoch().count());
+  }
+  std::sort(days.begin(), days.end());
+  days.erase(std::unique(days.begin(), days.end()), days.end());
+  value.resize(at);
+  return days;
 }
 
 std::uint64_t parse_strict_u64(std::string_view value, std::string_view name) {
@@ -2153,8 +2184,9 @@ MineParams parse_mine_params(const FieldLookup& field,
       options.positive = parse_boolean(field("path_positive"), "path_positive");
     // Round LM-C11: the wait bounds in working time ("waits over 1 working
     // day"), the weekly slots as the miners' business hours take them.
-    if (const auto value = trim_text(field("path_business_hour_slots"));
+    if (auto value = trim_text(field("path_business_hour_slots"));
         !value.empty() && value != "none") {
+      options.working_days_off = take_days_off(value, "path_business_hour_slots");
       for (const auto& slot :
            parse_business_hour_slots(value, "path_business_hour_slots"))
         options.working_slots.emplace_back(slot.start_seconds,
@@ -2398,8 +2430,10 @@ MineParams parse_mine_params(const FieldLookup& field,
   }
   // Round LM-C10: the case duration bounds in working time ("cases over 3
   // working days"), the weekly slots as the miners' business hours take them.
-  if (const auto value = trim_text(field("case_duration_business_hour_slots"));
+  if (auto value = trim_text(field("case_duration_business_hour_slots"));
       !value.empty() && value != "none") {
+    params.filter.case_duration_working_days_off =
+        take_days_off(value, "case_duration_business_hour_slots");
     for (const auto& slot :
          parse_business_hour_slots(value, "case_duration_business_hour_slots"))
       params.filter.case_duration_working_slots.emplace_back(
@@ -2679,7 +2713,8 @@ MineParams parse_mine_params(const FieldLookup& field,
         if (mode != "keep" && mode != "remove") throw std::invalid_argument("step_span_mode: expected keep or remove");
         span.keep = mode == "keep";
       }
-      if (const auto value = trim_text(field("step_span_business_hour_slots")); !value.empty() && value != "none") {
+      if (auto value = trim_text(field("step_span_business_hour_slots")); !value.empty() && value != "none") {
+        span.working_days_off = take_days_off(value, "step_span_business_hour_slots");
         for (const auto& slot : parse_business_hour_slots(value, "step_span_business_hour_slots"))
           span.working_slots.emplace_back(slot.start_seconds, slot.end_seconds);
       }

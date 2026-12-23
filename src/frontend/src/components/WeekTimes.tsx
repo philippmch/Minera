@@ -3,6 +3,8 @@ import type { LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
 import { weekCasesWords, weekCountSlices, WEEKDAYS, weekSentence, weekUnits, type WeekFinding } from "../week-times";
+import { daysOffWords } from "../work-calendar";
+import { useWorkCalendar } from "../working-hours";
 import { useSliced } from "./useSliced";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -18,7 +20,8 @@ export function WeekTimes({ items, cases, names, clock, duration, small, busy, o
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
 }) {
   const { ids } = cases.table, week = useMemo(() => weekUnits(cases.table, clock).length === 2, [cases, clock]);
-  if (!items.length && !week) return null;
+  const { daysOff } = useWorkCalendar();
+  if (!items.length && !week && !daysOff.length) return null;
   return <div className="what-changed week-times">
     <h3>When in the day and the week</h3>
     {items.length > 0 && <><ul>{items.map((item) => <li key={`${item.kind}:${"step" in item ? item.step : "to" in item ? `${item.from}:${item.to}` : ""}:${item.window.unit}`}><p>
@@ -27,6 +30,7 @@ export function WeekTimes({ items, cases, names, clock, duration, small, busy, o
     </p></li>)}</ul>
     <p className="query-intro">Compared with cases of the same kind and the same months at other times.</p></>}
     {week && <WeekGrid cases={cases} names={names} clock={clock} small={small} />}
+    {daysOff.length > 0 && <p className="query-intro">Nobody worked on {daysOff.length === 1 ? "one working day" : `${daysOff.length} working days`}, as on public holidays: {daysOffWords(daysOff)}. “Count working hours only” leaves them out.</p>}
   </div>;
 }
 

@@ -290,19 +290,20 @@ export function workingDuration(seconds: number, dayHours: number): string {
   return `${days} working day${days === "1" ? "" : "s"}`;
 }
 
-const WORKING_STEPS = [60, 5 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 4 * 3600, 8 * 3600, 16 * 3600, 40 * 3600, 80 * 3600, 160 * 3600, 400 * 3600, 800 * 3600, 2000 * 3600, 4000 * 3600];
+const WORKING_STEPS = [60, 5 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 4 * 3600], WORKING_DAYS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 
-/** Cases per band of working time, at most twelve bands of one round width ("8 – 16 working hours"). */
-export function workingBuckets(durations: readonly CaseDuration[]): DurationBucket[] {
+/** Cases per band of working time, at most twelve bands of one round width ("4 h – 8 h of work"; round LM-C128: "10 – 20 working days", as the figures above them say it). */
+export function workingBuckets(durations: readonly CaseDuration[], dayHours = 8): DurationBucket[] {
   if (!durations.length) return [];
   let min = Infinity, max = -Infinity;
   for (const d of durations) { if (d.seconds < min) min = d.seconds; if (d.seconds > max) max = d.seconds; }
-  const step = WORKING_STEPS.find(size => Math.floor(max / size) - Math.floor(min / size) + 1 <= 12) ?? WORKING_STEPS[WORKING_STEPS.length - 1];
+  const day = dayHours > 0 ? dayHours * 3600 : 8 * 3600, sizes = [...WORKING_STEPS.filter((size) => size < day), ...WORKING_DAYS.map((days) => days * day)];
+  const step = sizes.find(size => Math.floor(max / size) - Math.floor(min / size) + 1 <= 12) ?? sizes[sizes.length - 1];
   const start = Math.floor(min / step) * step, bins = Math.floor(max / step) - Math.floor(min / step) + 1;
-  const label = (seconds: number) => step < 3600 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
+  const count = (days: number) => Math.round(days).toLocaleString("en-US"), label = (seconds: number) => step < 3600 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
   const out: DurationBucket[] = Array.from({length: bins}, (_, i) => {
     const from = start + i * step, to = from + step;
-    return {label: `${label(from)} – ${label(to)}${step < 3600 ? "" : " of work"}`, from, to, count: 0};
+    return {label: step >= day ? `${count(from / day)} – ${count(to / day)} working day${to === day ? "" : "s"}` : `${label(from)} – ${label(to)}${step < 3600 ? "" : " of work"}`, from, to, count: 0};
   });
   for (const d of durations) out[Math.min(bins - 1, Math.floor((d.seconds - start) / step))].count++;
   return out;
