@@ -14,7 +14,7 @@ import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { partChangeSentence, partChangeSlices, partReasonSlices, type PartChange } from "./part-changes";
-import { kindChangeSlices, orderChangeSlices, originTimes, shareChangeSentence, shareTakesSlices, stepChangeSlices, targetChangeSlices, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, shareChangeSentence, shareTakesSlices, stepChangeSlices, targetChangeSlices, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import type { Slices } from "./slices";
 import type { Trace } from "./types";
@@ -28,7 +28,9 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
   /** Round LM-C115: since when more or fewer cases go through without staff (system-work.ts). */
   alone?: ShareChange;
   /** Round LM-C115: two steps that changed places. */
-  order?: readonly ShareChange[]; }
+  order?: readonly ShareChange[];
+  /** Round LM-C123: the steps more or fewer cases go no further than. */
+  ends?: readonly ShareChange[]; }
 
 const NONE: LogChanges = { parts: [], steps: [], targets: [], times: [], amounts: [], kinds: [], whole: [] };
 
@@ -49,11 +51,11 @@ export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, brea
     slower.push(reasons ? { ...own, reasons } : own);
   }
   for (const change of joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns)) steps.push(yield* shareTakesSlices(change, cases, when));
-  const kinds: ShareChange[] = [];
+  const ends = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns), kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step.
   for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => !step.group && sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, when));
   const found = yield* withHandsSlices(yield* withOriginsSlices({
-    parts: slower, steps, kinds, ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, when) } : {}), targets: yield* targetChangeSlices(results, columns, when),
+    parts: slower, steps, kinds, ...(ends.length ? { ends } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, when) } : {}), targets: yield* targetChangeSlices(results, columns, when),
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
     times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure, order.length ? follows : undefined),
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
@@ -77,7 +79,7 @@ export function wholeChangeSentence(periods: GroupOverview | null | undefined, c
 }
 
 /** The findings told as a share of the cases, in the order they are told: which cases come, what they keep and what they do. */
-export const shareChanges = ({ kinds, targets, steps, alone, order }: LogChanges): readonly ShareChange[] => [...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...steps];
+export const shareChanges = ({ kinds, targets, steps, alone, order, ends }: LogChanges): readonly ShareChange[] => [...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...ends ?? [], ...steps];
 
 /** Round LM-C104: the changed times that the cases' own longer or shorter durations do not name already. */
 export function furtherTimes(periods: GroupOverview | null | undefined, { parts, times }: LogChanges): readonly ValueChange[] {
@@ -89,7 +91,7 @@ export function furtherTimes(periods: GroupOverview | null | undefined, { parts,
 }
 
 export const anyChange = (periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined): boolean =>
-  Boolean(periods?.change || changes && changes.parts.length + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
+  Boolean(periods?.change || changes && changes.parts.length + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
 
 /** One finding in the workbook: its figures before and since, and by period. */
 interface FindingRow { text: string; from: string | null; cases: readonly [number, number]; figure: "average" | "typical" | "share" | "amount"; values: readonly [number, number]; periods: readonly { name: string; cases: number; value: number; counted: boolean }[]; }

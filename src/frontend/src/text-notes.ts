@@ -13,7 +13,7 @@ import { looksLikeDateOnly } from "./csv-date-time";
 import { looseTimeText } from "./loose-times";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 
-export interface NotedLine { /** "2025-03-03T08:15:00". */ time: string; who: string; text: string }
+export interface NotedLine { /** "2025-03-03T08:15:00". */ time: string; who: string; text: string; /** Round LM-C123: when an appointment ends, and what a mail or an appointment says beside its title. */ end?: string; more?: string }
 type Reader = (line: string) => NotedLine | null;
 
 const two = (value: number) => String(value).padStart(2, "0");

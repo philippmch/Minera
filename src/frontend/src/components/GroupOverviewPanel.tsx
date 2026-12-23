@@ -9,6 +9,7 @@ import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, tim
 import { dayWords } from "../case-groups";
 import { shareCell } from "../report";
 import { shareChangeSentence, type ShareChange } from "../share-changes";
+import { EndBoardSections, EndShare } from "./EndBoardSections";
 import { PeriodChart } from "./PeriodChart";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -36,7 +37,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
   onPart: (day: string) => void;
 }) {
   const [all, setAll] = useState(false);
-  const { rows, times, names } = overview, shown = all ? rows : rows.slice(0, ROWS), told = times.slice(0, TIMES);
+  const { rows, times, names, board } = overview, shown = all ? rows : rows.slice(0, ROWS), told = times.slice(0, TIMES);
   const sentences = useMemo(() => [...overviewSentences(overview, duration), ...(changes ?? []).map((item) => shareChangeSentence(item, names))], [overview, duration, changes, names]);
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
   const longest = Math.max(1, ...rows.map((row) => row.mean || 0));
@@ -56,21 +57,22 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         {change && <button type="button" className="btn-ghost compare-part" onClick={() => onPart(change.from)}>Compare the cases from {dayWords(change.from)} on with those before</button>}
         {unfinished > 0 && <p className="filters-hint">{unfinished === 1 ? `One ${byStart ? "period" : "log"} holds` : `${count(unfinished)} ${byStart ? "periods" : "logs"} hold`} many cases still running when {byStart ? "the log ends" : "it ends"}. {unfinished === 1 ? "It is" : "They are"} drawn paler, as {unfinished === 1 ? "its" : "their"} cases read shorter than they will be, and left out of what is said above.</p>}
         {targets.length > 0 && overview.all.running > 0 && <p className="filters-hint">Cases still running within the target are not counted for or against it.</p>}
-        <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>
+        {board ? null : <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>}
         {byStart && rows.length > 1 && <PeriodChart overview={overview} duration={duration} onPick={onPick} />}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>What an average case's time is made up of</th></tr></thead>
+          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>{board ? "Share of the cases that are over" : "What an average case's time is made up of"}</th></tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}>
             <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{shareCell(row.running, row.cases)} still running</small>}</td>
             <td className="num">{count(row.cases)}</td><td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}{worth(row)}
-            <td className="compare-made"><div className={row.unfinished ? "period-unfinished" : undefined} style={{ width: `${100 * (row.mean || 0) / longest}%` }}>
+            {board ? <EndShare board={board} id={row.id} /> : <td className="compare-made"><div className={row.unfinished ? "period-unfinished" : undefined} style={{ width: `${100 * (row.mean || 0) / longest}%` }}>
               {told.map((_, index) => row.perCase[index] > 0 && <i key={index} title={`${words[index]}: ${time(row.perCase[index])}`} style={{ flexGrow: row.perCase[index], background: timeColor(index) }} />)}
               {others && otherTimes(row) > 0 && <i title={`Everything else: ${time(otherTimes(row))}`} style={{ flexGrow: otherTimes(row), background: OTHER_COLOR }} />}
-            </div></td></tr>)}
+            </div></td>}</tr>)}
             <tr className="compare-total"><td>All cases</td><td className="num">{count(overview.all.cases)}</td><td className="num">{time(overview.all.median)}</td><td className="num">{time(overview.all.mean)}</td>{kept(overview.all)}{worth(overview.all)}<td /></tr>
           </tbody></table></div>
         {more}
       </section>
+      {board && <EndBoardSections board={board} />}
       {overview.rules.length > 0 && <section className="panel compare-table reveal" aria-label="How they keep the rules">
         <div className="panel-head"><h2>How they keep the rules</h2><span className="panel-meta">share of the cases that break each</span></div>
         <p className="filters-hint">Of the cases each rule is for. Marked: more or less often than the other cases, beyond what chance would have.</p>
@@ -96,7 +98,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
           </tbody></table></div>
         {more}
       </section>}
-      {told.length > 0 && <section className="panel compare-table reveal" aria-label="Where the time goes">
+      {!board && told.length > 0 && <section className="panel compare-table reveal" aria-label="Where the time goes">
         <div className="panel-head"><h2>Where the time goes</h2><span className="panel-meta">time of an average case</span></div>
         <p className="filters-hint">The {told.length === 1 ? "time" : `${told.length} times`} the groups differ most at{working ? ", in working hours" : ""}. Marked: more or less than the other cases by more than chance would have it, and by how much.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">

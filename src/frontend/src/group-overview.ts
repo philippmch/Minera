@@ -13,6 +13,7 @@ import { errorsAmong } from "./chance";
 import { brokenApart, brokenSince, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import type { FlatCases } from "./flat-cases";
+import { endBoardSentences, endBoardTables, type EndBoard } from "./how-they-end";
 import { hours, type SheetTable } from "./sheet-export";
 import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
@@ -109,6 +110,8 @@ export interface GroupOverview {
   inOrder: boolean;
   /** Of periods: when cases began to take longer or shorter, if they did. */
   change: OverviewChange | null;
+  /** Round LM-C123: of the steps cases end with: how many do, since when more, and which (how-they-end.ts). */
+  board?: EndBoard;
 }
 
 /** Groups shown at most: those with the most cases. */
@@ -314,7 +317,7 @@ export function changeSentence(overview: GroupOverview, duration: (seconds: numb
   const { change, rows } = overview;
   if (!change) return null;
   const gap = change.mean[1] - change.mean[0];
-  const line: ComparisonText[] = [{ b: `Since ${sinceName(rows[change.row])}` }, " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before`];
+  const line: ComparisonText[] = [{ b: `Since ${sinceName(rows[change.row])}` }, " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before`];
   change.reasons.forEach(({ time, gap: part }, place) => line.push(place ? " and " : ": ", `${gapWords([part, 0], duration)} ${timeWords(timeOf(overview, time), overview.names)}`));
   line.push(".");
   return line;
@@ -323,6 +326,7 @@ export function changeSentence(overview: GroupOverview, duration: (seconds: numb
 /** The groups that stand out by how long their cases take, a sentence each; of periods, first when that changed; with a target, who keeps it. */
 export function overviewSentences(overview: GroupOverview, duration: (seconds: number) => string): ComparisonText[][] {
   const { change, targets, rows } = overview, out: ComparisonText[][] = [];
+  if (overview.board) return [...endBoardSentences(overview.board, overview.names), ...ruleSentences(overview)];
   const changed = changeSentence(overview, duration);
   if (changed) out.push(changed);
   const apart = overview.standOut.map((id) => rows.find((row) => row.id === id)!);
@@ -415,6 +419,7 @@ export function overviewTables(overview: GroupOverview, label: string, working =
         ["All cases", overview.all.cases, hours(overview.all.median), hours(overview.all.mean), hours(overview.all.p90), null, "", overview.all.running, ...targetCells(overview.all.targets), ...worth(overview.all.amount)]] },
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" }, { header: `All cases (${unit})`, kind: "hours" }, ...distinct.map((head) => ({ header: `${head} (${unit})`, kind: "hours" as const }))],
       rows: times.map((time, index) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], hours(time.perCase), ...rows.map((row) => hours(row.perCase[index]))]) },
+    ...(overview.board ? endBoardTables(overview.board) : []),
     ...(overview.ends.length ? [{ name: "Ends by group", columns: [{ header: label }, { header: "Ends with" }, { header: "Cases", kind: "count" as const }, { header: "Share of those over", kind: "percent" as const }, { header: "Beyond chance" }],
       rows: overview.ends.flatMap((step, place) => [...rows.map((row) => [row.name.short, names[step], row.ends.cases[place], row.ends.over ? row.ends.cases[place] / row.ends.over : null, row.ends.apart[place] ? "yes" : "no"]),
         ["All cases", names[step], overview.all.ends.cases[place], overview.all.ends.over ? overview.all.ends.cases[place] / overview.all.ends.over : null, ""]]) }] : []),

@@ -177,7 +177,7 @@ describe("messages, mails and appointments", () => {
   it("reads the heads of mails, in the zone most were written in", () => {
     const reader = mailReader();
     for (const line of "From a@b Mon Mar 03\nDate: Mon, 3 Mar 2025 08:15:00 +0100 (CET)\nSubject: =?utf-8?Q?Best=C3=A4tigung?=\n  =?utf-8?B?IE8tMTI=?=\nFrom: \"Berg, Ann\" <a@b>\n\nbody\nFrom here on\nSubject: x\n\nFrom c@d\nDate: Mon, 03 Mar 2025 03:15:00 -0500\nSubject: RE: AW: O-12 ok\nFrom: c@d\n\n".split("\n")) reader.take(line);
-    expect(reader.end()).toEqual([{ time: "2025-03-03T08:15:00", who: "Berg, Ann", text: "Bestätigung O-12" }, { time: "2025-03-03T09:15:00", who: "c@d", text: "O-12 ok" }]);
+    expect(reader.end()).toEqual([{ time: "2025-03-03T08:15:00", who: "Berg, Ann", text: "Bestätigung O-12", more: "body \u2028 From here on \u2028 Subject: x" }, { time: "2025-03-03T09:15:00", who: "c@d", text: "O-12 ok" }]);
   });
   it("reads a calendar's appointments but the cancelled ones", () => {
     const event = (...lines: readonly string[]) => ["BEGIN:VEVENT", ...lines, "END:VEVENT"];

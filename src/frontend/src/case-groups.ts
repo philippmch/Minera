@@ -390,9 +390,22 @@ export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, 
   return found.filter((grouping): grouping is Grouping => grouping !== null);
 }
 
+/** Of the cases that are over, the share a second way to end must have for Compare to begin with how they end. */
+const SECOND_END = 0.05;
+/**
+ * Round LM-C123: what Compare shows before anything is picked: the slowest quarter beside the rest, which says little of
+ * applications that are approved, refused or withdrawn. Those begin with how they end; a target that is set goes before.
+ */
+export function startingChoice(groupings: readonly Grouping[], choice: CompareChoice): CompareChoice {
+  const ends = choice.by === null && !groupings.some(({ id, groups }) => id === "duration" && /^(?:over|within)/.test(groups[0].id)) ? groupings.find(({ id }) => id === "end") : undefined;
+  if (!ends) return choice;
+  const over = ends.groups.filter(({ id }) => id !== "\u0000running"), named = over.filter(({ given }) => given !== undefined).sort((a, b) => b.cases! - a.cases!), all = over.reduce((sum, { cases }) => sum + cases!, 0);
+  return named.length > 1 && named[1].cases! >= SECOND_END * all ? { ...choice, by: ends.id, a: manyGroups(ends) ? EVERY : named[1].id, b: OTHERS } : choice;
+}
+
 /** The groups a choice stands for among `groupings`, or null when it names none of them. */
-export function pickGroups(groupings: readonly Grouping[], choice: CompareChoice): { grouping: Grouping; a: CaseGroup; b: CaseGroup | null; every: boolean } | null {
-  const picked = pickPair(groupings, choice);
+export function pickGroups(groupings: readonly Grouping[], asked: CompareChoice): { grouping: Grouping; a: CaseGroup; b: CaseGroup | null; every: boolean } | null {
+  const choice = startingChoice(groupings, asked), picked = pickPair(groupings, choice);
   return picked && { ...picked, every: choice.a === EVERY && picked.grouping.id === choice.by && manyGroups(picked.grouping) };
 }
 

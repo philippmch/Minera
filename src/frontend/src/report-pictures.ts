@@ -10,7 +10,8 @@ import { xmlEscape } from "./sheet-export";
 import { timeWords } from "./compare";
 import { targetHead, targetInLine } from "./case-target";
 import type { GroupOverview } from "./group-overview";
-import { brokenLine, CHART_TIMES, periodChart, timeColor } from "./period-chart";
+import type { EndBoard } from "./how-they-end";
+import { brokenLine, CHART_TIMES, endBars, endColor, periodChart, timeColor } from "./period-chart";
 import type { DurationBucket } from "./timing-overview";
 import { numberFormat } from "./types";
 import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
@@ -116,6 +117,19 @@ export function periodsPicture(overview: GroupOverview, duration: (seconds: numb
     y = floor + 16;
   });
   return picture(width, y + 8, `Average duration by when cases started${targets.map((target) => `, and the share ${targetInLine(target)}`).join("")}`, parts.join(""));
+}
+
+/** Round LM-C123: how the cases started in each period ended, a full bar a period. */
+export function endsPicture(board: EndBoard): ReportPicture | null {
+  const { periods, ends } = board;
+  if (periods.length < 2) return null;
+  const width = 720, box = { left: 78, right: 712, top: 10, floor: 170 }, { bars, marks } = endBars(board, box, 8), parts: string[] = [];
+  for (const [y, words] of [[box.top, "100%"], [box.floor, "0%"]] as const) parts.push(`<line x1="${box.left}" x2="${box.right}" y1="${y}" y2="${y}" stroke="${LINE}"/>`, text(box.left - 7, y + 4, words, `text-anchor="end" font-size="11" fill="${SOFT}"`));
+  bars.forEach((bar, index) => { for (const part of bar.parts) parts.push(`<rect x="${at(bar.x)}" y="${part.y.toFixed(2)}" width="${at(bar.width)}" height="${part.height.toFixed(2)}" fill="${endColor(ends, part.end)}"${periods[index].unfinished ? ` fill-opacity="0.4"` : ""}/>`); });
+  for (const index of marks) parts.push(text(bars[index].x + bars[index].width / 2, box.floor + 16, periods[index].name, `text-anchor="middle" font-size="11" fill="${SOFT}"`));
+  let y = box.floor + 40;
+  ends.forEach(({ name }, end) => { parts.push(`<rect x="${box.left}" y="${y - 9}" width="10" height="10" fill="${endColor(ends, end)}"/>`, text(box.left + 16, y, oneLine(name), `font-size="11.5"`)); y += 17; });
+  return picture(width, y - 4, "How the cases ended, by when they started", parts.join(""));
 }
 
 /** Round LM-C103: a finding's figure for each period, those since the change in colour, as Timing draws them. */

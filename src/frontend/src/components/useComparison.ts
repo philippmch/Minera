@@ -6,6 +6,7 @@ import { ruleReady, ruleResultSlices, inTables, useCaseRules, type RuleResult } 
 import { caseTargets, runningCaseSlices, targetResultSlices, useCaseTargets, type TargetResult, type TargetSetting } from "../case-target";
 import { compareSlices, type Comparison, type GroupName, type Pair } from "../compare";
 import { casesOfLogSlices, flatSpan, joinLogSlices, otherLogs, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import { endBoardSlices, withBoard } from "../how-they-end";
 import { groupOverviewSlices, type GroupOverview } from "../group-overview";
 import { clockDay, dataClock, type LogClock } from "../log-clock";
 import { casePeriodSlices } from "../log-parts";
@@ -155,8 +156,10 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     if (byLog && picked?.every) return together && { value: together.value && { value: together.value, label: "Log" } };
     if (!picked?.every || !flat || !results || !ruleResults) return null;
     const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start", { running, targets: results, rules: ruleResults, amount: chosenAmount(flat.amounts, amountPicks), byEnd: picked.grouping.id === "end" });
-    return { value: value && { value, label: picked.grouping.label } };
-  }, [byLog, together, picked, flat, measure, running, results, ruleResults, amountPicks], small);
+    // Round LM-C123: of ends it is asked how many there are, since when, and of which cases, not where the time of those goes that never came to a step.
+    const board = value && running && picked.grouping.id === "end" ? yield* endBoardSlices(flat, running, picked.grouping, groupings!, clock, measure) : null;
+    return { value: value && { value: board ? withBoard(value, board) : value, label: picked.grouping.label } };
+  }, [byLog, together, picked, groupings, clock, flat, measure, running, results, ruleResults, amountPicks], small);
   const byStart = !byLog && picked?.every === true && picked.grouping.id === "start";
   const stepChanges = useSliced(function* () {
     if (!byStart || !flat || !running || lazy) return null;

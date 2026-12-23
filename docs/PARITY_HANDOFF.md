@@ -18404,6 +18404,32 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C123, the import/filter/statistics/export line after LM-C122: Compare says how the cases end, since when, and which of them; appointments last and repeat; a mail's order is found in its
+text. A British council's planning applications (5,500 cases, 37,574 events; planted: householder refusals double from September 2025, one ward waits for Highways since May, one officer asks for
+amended plans far more) and a broadband company's cancellations (6,500, 28,231 events; planted: since June 2025 far more offers are never answered and fewer customers kept, fibre stays more, one
+team is slow) were looked at as their managers would: each planted effect is told. Frontend only.
+
+- **"How they end" is a board of its own** (`how-they-end.ts`, `EndBoardSections.tsx`; Compare, its Excel, the report): it had told where the time of an average case of each end goes ("1.3 days less
+  between “Offer declined” and “Cancelled”" of cases that never came to either). Now: how many end how, since when that changed ("Since Jul 2025 23% of the cases with Application Type
+  “Householder extension” end with “Refused”, 10% before"), and the values that go with an end ("83% of the cases with reason “Moving house” end with “Cancelled”, 52% of the others"), each said once:
+  beside those told another value must stand out among the rest. Below: a full bar a month, and the values by their ends, marked where beyond chance. Excel: "Ends by start", "Which cases end how".
+- **Compare begins with it** (`startingChoice` in `case-groups.ts`) where the second commonest end has a twentieth of the cases that are over and no target is set; with two ends, the rarer beside the
+  other. Else the slowest quarter, as before. Of 9 older logs 6 begin with it.
+- **Since when more cases stop at a step** (`endChangeSlices` in `share-changes.ts`; Timing, the report, Excel, a filter): "Since Jun 2025 25% of the cases go no further than “Offer sent”, 7% before".
+  As many offers went out as ever and only fewer were accepted, so nothing told of it. It can be what longer or shorter cases come from (`change-origins.ts`).
+- **Shares of what changed count decided cases only**: a case that still runs and has not come to a step was among those that do not go through it ("67% go through “Approved”, 78% before", a tenth
+  still running), and could keep an echo of a finding told already. "Cases take 14 hours shorter" is "14 hours less".
+- **Appointments** (`calendarEntries`, `repeatedTimes` in `message-lines.ts`): an end or a duration makes steps with a start and an end; one that repeats takes place each time (daily, weekly on days,
+  monthly, yearly; without those left out, and moved ones where they moved to), a rule Minera does not follow once.
+- **A mail whose subject names no order** goes to the order its first 40 lines name (base64, quoted-printable, parts with a plain text; not what it answers, not attachments); the note says of how many.
+
+Tests: `usability-lmc123.test.ts` (15); full vitest 12,804 of 12,804 (three shards). No C++ change, so no native tests and no fixture replay. Timing says the same of 9 older logs but for the wording and one finding
+more (a marketplace's returns that stop at "Client informé").
+
+LM-C124 ideas: a chat's replies that name no order but answer one that does; Slack and Teams exports as JSON; clicking a month or a value of the board to compare those cases; the ends of a target
+(how many of those that end so kept it) on the board; an end's cases that took a way of their own ("of those that end “Withdrawn” 40% went through “Amended plans”"); Cerner's event table, Mambu's
+transactions and checkmk's states (rare).
+
 Round LM-C122, the import/filter/statistics/export line after LM-C121: Excel's own marks count, messages, mails and appointments open as logs, and Compare tells the cases apart by how they
 end. 22 files as people and programs hand them over (60 orders each, the truth printed by the generator) were opened: 15 were right, all 22 are now; five workbooks with crossed-out, hidden
 or coloured rows, and .xlsb. The mortgages and the wind farm of LM-C121 and 7,000 applications to an American hospital group (28,343 events; planted: offers made late are declined, the

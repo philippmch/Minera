@@ -3382,3 +3382,7 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
   .case-events-table td.case-event-time { grid-area: 2 / 3; }
   .case-events-table td.case-event-lifecycle, .case-events-table td.case-event-attrs { grid-column: 2 / -1; }
 }
+/* Round LM-C123: how many cases end how. */
+.end-share { white-space: nowrap; }
+.end-share span { display: inline-block; min-width: 72px; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.end-share div { display: inline-block; vertical-align: middle; }

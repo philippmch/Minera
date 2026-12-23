@@ -85,7 +85,7 @@ describe("round LM-C68: the months beside each other", () => {
     const { overview } = read(orders());
     expect(overview.rows[overview.change!.row].name.short).toBe("Jun 2025");
     const lines = overviewSentences(overview, longDuration).map(words);
-    expect(lines[0]).toBe("Since Jun 2025 cases take 1 day shorter: 1.3 days on average, 2.2 days before: 1 day less between “Check” and “Ship”.");
+    expect(lines[0]).toBe("Since Jun 2025 cases take 1 day less: 1.3 days on average, 2.2 days before: 1 day less between “Check” and “Ship”.");
     expect(lines.at(-1)).toBe("Since Jun 2025 100% of them do, 0% before.");
     const [sheet] = overviewTables(overview, "Started in");
     expect(JSON.stringify(sheet)).toContain("Within 2 days");

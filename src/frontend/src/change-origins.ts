@@ -64,13 +64,13 @@ function* originsOf(values: Float64Array, sides: Int8Array, causes: readonly Cau
 }
 
 /** The findings with where each comes from: which cases come (`kinds`), or what more of them do (`steps`); and the origins of the whole log's longer or shorter cases. */
-export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?: readonly ShareChange[]; kinds: readonly ShareChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; parts: readonly PartChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[] }>(changes: Changes, { table }: Pick<LogCases, "table">, when: CasePeriods, periods: GroupOverview | null, results: readonly TargetResult[], { amounts, measure, ranges }: ChangeSources): Slices<Changes & { whole: readonly ChangeOrigin[] }> {
+export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?: readonly ShareChange[]; ends?: readonly ShareChange[]; kinds: readonly ShareChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; parts: readonly PartChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[] }>(changes: Changes, { table }: Pick<LogCases, "table">, when: CasePeriods, periods: GroupOverview | null, results: readonly TargetResult[], { amounts, measure, ranges }: ChangeSources): Slices<Changes & { whole: readonly ChangeOrigin[] }> {
   const { of, seconds } = when, size = of.length, kinds: Cause[] = [], steps: Cause[] = [], whole = periods?.change;
   for (const { deed } of changes.kinds) kinds.push({ deed, does: yield* deedSlices(deed, table) });
   if (whole || changes.targets.length || changes.parts.length || changes.times.length) for (const { deed } of changes.steps) steps.push({ deed, does: yield* deedSlices(deed, table) });
   // Round LM-C115: "2.1 days of that come from more cases that go through without a person."
   const turned: Cause[] = [];
-  for (const { deed } of changes.order ?? []) turned.push({ deed, does: yield* deedSlices(deed, table) });
+  for (const { deed } of [...changes.order ?? [], ...changes.ends ?? []]) turned.push({ deed, does: yield* deedSlices(deed, table) });
   const alone = changes.alone ? [{ deed: changes.alone.deed, does: yield* deedSlices(changes.alone.deed, table) }] : [], causes = [...kinds, ...alone, ...turned, ...steps];
   if (!causes.length) return { ...changes, whole: [] };
   const sidesOf = (usable: (period: number) => boolean, since: number, counts: (index: number) => boolean) =>

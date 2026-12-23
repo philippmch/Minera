@@ -17,8 +17,8 @@ import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 
-/** What a case does or does not: goes through a step, does it more than once, or keeps a target; round LM-C105: or is one with a column's value; round LM-C115: or goes through without staff (system-work.ts; `words`: "without a person"), or does `step` before `then`. */
-export type CaseDeed = { kind: "order"; step: number; then: number } | { kind: "alone"; words: string; holds: (index: number) => boolean } | { kind: "through" | "again"; step: number } | { kind: "target"; target: CaseTarget } | { kind: "of"; group: CaseGroup };
+/** What a case does or does not: goes through a step, does it more than once, or keeps a target; round LM-C105: or is one with a column's value; round LM-C115: or goes through without staff (system-work.ts; `words`: "without a person"), or does `step` before `then`; round LM-C123: or goes no further than a step (`ends`). */
+export type CaseDeed = { kind: "ends"; step: number; /** Nearly every case that comes to the step ends there: "end with", not "go no further than". */ last?: boolean } | { kind: "order"; step: number; then: number } | { kind: "alone"; words: string; holds: (index: number) => boolean } | { kind: "through" | "again"; step: number } | { kind: "target"; target: CaseTarget } | { kind: "of"; group: CaseGroup };
 
 /** Round LM-C105: what part of a change comes from more (or fewer) cases doing something else since then, in the change's own measure. */
 export interface ChangeOrigin { deed: CaseDeed; more: boolean; part: number; /** Of the whole change; over 1 where something else went the other way. */ of: number; }
@@ -117,7 +117,7 @@ function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, 
       const spread = split.mean.reduce((total, share, side) => total + share * (1 - share) / split.cases[side], 0);
       let weight = Math.abs(gap) / Math.sqrt(spread);
       if (rest) {
-        const cases = [sum(rest.all, before), sum(rest.all, after)], shares = [shareOf(rest, deed, before), shareOf(rest, deed, after)];
+        const cases = [sum(rest.all, before), sum(rest.all, after)], shares = [shareOf(rest, deed, before, gap < 0), shareOf(rest, deed, after, gap < 0)];
         if (Math.min(...cases) < FEWEST) continue;
         const beside = shares[1] - shares[0];
         weight = Math.abs(gap - beside) / Math.sqrt(spread + shares.reduce((total, share, side) => total + share * (1 - share) / cases[side], 0));
@@ -128,13 +128,15 @@ function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, 
     }
     yield;
   }
+  /** How far the share of other cases went the same way as a finding. */
+  const change = (tally: Tally, { deed, gap, before, after }: Candidate) => Math.sign(gap) * (shareOf(tally, deed, after, gap < 0) - shareOf(tally, deed, before, gap < 0));
   // What more cases do says more than what fewer do in its place, a step they come to more than one they come back to.
   const telling = ({ deed, gap, weight }: Candidate) => weight * (gap > 0 ? deeds.deeds[deed].kind === "again" ? 1.03 : 1.05 : 1);
   const clearest = (among: readonly Candidate[]) => among.reduce<Candidate | null>((best, item) => !best || telling(item) > telling(best) ? item : best, null);
   while (found.length < most && candidates.length) {
     const first = clearest(candidates)!;
     // A part that changed by itself makes the whole log change a little: it is the part that is told.
-    const alone = candidates.filter((item) => item.deed === first.deed && item.rest && Math.sign(item.gap) === Math.sign(first.gap) && Math.sign(item.gap) * (shareOf(item.rest, item.deed, item.after) - shareOf(item.rest, item.deed, item.before)) < 0.25 * Math.abs(item.gap));
+    const alone = candidates.filter((item) => item.deed === first.deed && item.rest && Math.sign(item.gap) === Math.sign(first.gap) && change(item.rest, item) < 0.25 * Math.abs(item.gap));
     const best = clearest(alone) ?? candidates.find((item) => item.deed === first.deed && !item.part) ?? first;
     found.push(yield* described(best, deeds, when, told));
     if (found.length === most) break;
@@ -148,24 +150,26 @@ function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, 
       if (inside && item.deed === best.deed) {
         let rest = outside.get(item.part);
         if (!rest) outside.set(item.part, rest = yield* tallySlices(deeds, when, inside, item.part?.cases ?? null));
-        if (Math.min(sum(rest.all, item.before), sum(rest.all, item.after)) < HOLDERS || Math.sign(item.gap) * (shareOf(rest, item.deed, item.after) - shareOf(rest, item.deed, item.before)) < 0.5 * Math.abs(item.gap)) continue;
+        if (Math.min(sum(rest.all, item.before), sum(rest.all, item.after)) < HOLDERS || change(rest, item) < 0.5 * Math.abs(item.gap)) continue;
       }
       let others = tallies.get(item.part);
       if (!others) tallies.set(item.part, others = yield* tallySlices(deeds, when, told, item.part?.cases ?? null));
-      if (Math.min(sum(others.all, item.before), sum(others.all, item.after)) >= HOLDERS && Math.sign(item.gap) * (shareOf(others, item.deed, item.after) - shareOf(others, item.deed, item.before)) >= 0.5 * Math.abs(item.gap)) left.push(item);
+      if (Math.min(sum(others.all, item.before), sum(others.all, item.after)) >= HOLDERS && change(others, item) >= 0.5 * Math.abs(item.gap)) left.push(item);
     }
     candidates = left;
   }
   return found;
 
-  function shareOf(tally: Tally, deed: number, side: readonly number[]): number { return side.reduce((total, at) => total + tally.held[deed * count + at], 0) / sum(tally.all, side); }
+  /** Round LM-C123: `fewer`: as in the search, a case still open counts as one that does. Held against each other without it, what is left of a change looked like half of it for the cases still running alone. */
+  function shareOf(tally: Tally, deed: number, side: readonly number[], fewer = false): number { return side.reduce((total, at) => total + tally.held[deed * count + at] + (fewer ? tally.open[at] - tally.heldOpen[deed * count + at] : 0), 0) / sum(tally.all, side); }
 }
 
 /** The finding in full; the cases that do what is new are marked in `told`. */
 function* described({ deed, part, before, after, gap, usable, own, rest }: Candidate, deeds: Deeds, { periods, of }: CasePeriods, told: Uint8Array): Slices<ShareChange> {
-  const count = periods.length, start = after[0], target = deeds.deeds[deed].kind === "target";
-  // Of a target only the cases that kept or missed it count, as wherever its share is told.
-  const casesOf = ({ all, open }: Tally, at: number) => target ? all[at] - open[at] : all[at];
+  const count = periods.length, start = after[0], decided = deeds.deeds[deed].kind === "of";
+  // Only the cases of which it is known count: those that do it, and those over without it. Of a target, those that kept or missed it.
+  // Round LM-C123: of steps too; "67% go through “Approved”, 78% before" had the tenth that still ran among those that do not.
+  const casesOf = ({ all, open, heldOpen }: Tally, at: number) => decided ? all[at] : all[at] - open[at] + heldOpen[deed * count + at];
   const sides = (tally: Tally, one: number) => { const add = (value: (at: number) => number) => [before, after].map((side) => side.reduce((total, at) => total + value(at), 0)) as unknown as readonly [number, number]; return { cases: add((at) => casesOf(tally, at)), held: add((at) => tally.held[one * count + at]) }; };
   const counted = sides(own, deed), others = rest && sides(rest, deed), members = part?.cases ?? null, length = members?.length ?? of.length;
   // The step taken in its place changed as much the other way at the same time, and hardly a case that takes the new one takes the other.
@@ -224,6 +228,36 @@ export function* stepChangeSlices({ table, running }: Pick<LogCases, "table" | "
     deeds, counts: (index) => !cut[index], open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(does[at]); },
   }, parts, when, TOLD);
 }
+
+/** Of the cases that come to a step, this share or more go on from it: that a case ends there is told of no other. */
+const GO_ON = 0.2;
+/** Findings about where the cases end, at most. */
+const ENDS_TOLD = 2;
+/**
+ * Round LM-C123: the steps more or fewer cases go no further than. An offer nobody answers is as many offers as ever, and
+ * only fewer acceptances: that since June three in ten customers are never heard of again was told nowhere. Not of the
+ * steps nearly every case that comes to them ends with: those are told as steps they go through.
+ */
+export function* endChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], when: CasePeriods, told: readonly ShareChange[] = [], every = false): Slices<ShareChange[]> {
+  const { names, offsets, steps, ids } = table, size = ids.length, last = new Int32Array(size).fill(-1), ended = new Int32Array(names.length), through = new Int32Array(names.length), seen = new Int32Array(names.length).fill(-1);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    if (running[index] === RUNNING || offsets[index] === offsets[index + 1]) continue;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; through[steps[at]]++; }
+    ended[last[index] = steps[offsets[index + 1] - 1]]++;
+  } });
+  const passed = (step: number) => ended[step] <= (1 - GO_ON) * through[step], listed = names.map((_, step) => step).filter((step) => ended[step] >= HOLDERS && (every || passed(step)));
+  if (!listed.length) return [];
+  const place = new Int32Array(names.length).fill(-1);
+  listed.forEach((step, at) => { place[step] = at; });
+  const found = yield* changesOf({
+    deeds: listed.map((step): CaseDeed => ({ kind: "ends", step, ...(passed(step) ? {} : { last: true }) })), counts: () => true, open: (index) => running[index] === RUNNING, visit: (index, does) => { if (last[index] >= 0 && place[last[index]] >= 0) does(place[last[index]]); },
+  }, parts, when, ENDS_TOLD);
+  // More come to the step at all, or fewer do what follows it: said of these very cases already.
+  return found.filter((change) => !told.some((other) => other.deed.kind === "through" && change.deed.kind === "ends" && other.deed.step === change.deed.step && Math.sign(rise(other)) === Math.sign(rise(change)) && Math.abs(rise(other)) >= 0.8 * Math.abs(rise(change))));
+}
+/** The same of every step cases end with, for what is told of how they end only (how-they-end.ts). */
+export const endShiftSlices = (cases: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], when: CasePeriods): Slices<ShareChange[]> => endChangeSlices(cases, parts, when, [], true);
+const rise = ({ cases, held }: ShareChange) => held[1] / cases[1] - held[0] / cases[0];
 
 /** The targets kept more or less often since some period, one finding each. */
 export function* targetChangeSlices(results: readonly TargetResult[], parts: readonly LogPart[], when: CasePeriods): Slices<ShareChange[]> {
@@ -335,6 +369,7 @@ export function* deedSlices(deed: CaseDeed, table: LogCases["table"]): Slices<Ui
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
     if (deed.kind === "of" || deed.kind === "alone") { if (deed.kind === "of" ? deed.group.holds(index) : deed.holds(index)) does[index] = 1; continue; }
     if (deed.kind === "target") continue;
+    if (deed.kind === "ends") { if (offsets[index] < offsets[index + 1] && steps[offsets[index + 1] - 1] === deed.step) does[index] = 1; continue; }
     if (deed.kind === "order") { does[index] = orderIn(table, index, deed.step, deed.then) === 1 ? 1 : 0; continue; }
     let times = 0;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === deed.step) times++;
@@ -348,7 +383,8 @@ const TIMED = 20;
 /** Round LM-C104: the finding with what it comes to: of the cases started since then, how long those take that do it, and the others. */
 export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<LogCases, "table" | "running">, { of, seconds }: CasePeriods): Slices<ShareChange> {
   const { deed, group } = change;
-  if (deed.kind === "target" || deed.kind === "order") return change;
+  // How long a case takes that went no further is how far it came.
+  if (deed.kind === "target" || deed.kind === "order" || deed.kind === "ends") return change;
   const count = [0, 0], sums = [0, 0], squares = [0, 0], doing = yield* deedSlices(deed, table);
   yield* inChunks(doing.length, (from, to) => { for (let index = from; index < to; index++) {
     if (of[index] < change.at || running[index] === RUNNING || !change.periods[of[index]].usable || group && !group.holds(index)) continue;
@@ -360,11 +396,12 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
   return told ? { ...change, takes: [does, others] } : change;
 }
 
+const endWords = ({ last }: { last?: boolean }) => last ? "end with" : "go no further than";
 const quoted = (step: number, names: readonly string[]) => `“${names[step] ?? "?"}”`;
 
 /** "more cases with Channel “Broker”", "fewer cases going through “Quick check”". */
 export function originWords({ deed, more }: Pick<ChangeOrigin, "deed" | "more">, names: readonly string[]): string {
-  const what = deed.kind === "of" ? deed.group.name.words : deed.kind === "target" ? "cases" : deed.kind === "alone" ? `cases that go through ${deed.words}` : deed.kind === "order" ? `cases with ${quoted(deed.step, names)} before ${quoted(deed.then, names)}` : deed.kind === "through" ? `cases going through ${quoted(deed.step, names)}` : `cases doing ${quoted(deed.step, names)} more than once`;
+  const what = deed.kind === "of" ? deed.group.name.words : deed.kind === "target" ? "cases" : deed.kind === "alone" ? `cases that go through ${deed.words}` : deed.kind === "order" ? `cases with ${quoted(deed.step, names)} before ${quoted(deed.then, names)}` : deed.kind === "ends" ? `cases that ${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `cases going through ${quoted(deed.step, names)}` : `cases doing ${quoted(deed.step, names)} more than once`;
   return `${more ? "more" : "fewer"} ${what}`;
 }
 
@@ -389,7 +426,7 @@ export function shareChangeSentence({ deed, group, since, cases, held, others, i
     return [`${sinceWords(since)} `, { b: `${deed.group.name.words} make up ${none(share(1))}` }, ` of all, ${none(share(0))} before.`,
       ...(takes && duration ? [" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others: ${duration(takes[0])} on average since then, the others ${duration(takes[1])}.`] : [])];
   }
-  const what = deed.kind === "order" ? "" : deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `go through ${deed.words}` : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} more than once`;
+  const what = deed.kind === "order" ? "" : deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `go through ${deed.words}` : deed.kind === "ends" ? `${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} more than once`;
   // Round LM-C115: "Since Jun 2025 “Blood tests ordered” comes before “Seen by physician” in all cases with both steps, in none before."
   if (deed.kind === "order") {
     const [then, now] = ([0, 1] as const).map((side) => { const text = share(side); return text === "0%" ? "no" : text === "100%" ? "all" : `${text} of the`; });
@@ -412,6 +449,6 @@ export function shareChangeCases({ deed, group, since, cases, held }: ShareChang
   const more = held[1] / cases[1] > held[0] / cases[0], of = group?.name.words ?? "cases", when = sinceWords(since).replace("Since", "since");
   if (deed.kind === "of") return `${deed.group.name.words} ${when}`;
   if (deed.kind === "order") return `cases with ${quoted(deed.step, names)} before ${quoted(deed.then, names)} ${when}`;
-  const what = deed.kind === "target" ? `that ${more ? "" : "do not "}${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `${more ? "" : "not "}going through ${deed.words}` : deed.kind === "through" ? `${more ? "going" : "not going"} through ${quoted(deed.step, names)}` : `${more ? "doing" : "not doing"} ${quoted(deed.step, names)} more than once`;
+  const what = deed.kind === "target" ? `that ${more ? "" : "do not "}${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `${more ? "" : "not "}going through ${deed.words}` : deed.kind === "ends" ? `${more ? "" : "not "}ending with ${quoted(deed.step, names)}` : deed.kind === "through" ? `${more ? "going" : "not going"} through ${quoted(deed.step, names)}` : `${more ? "doing" : "not doing"} ${quoted(deed.step, names)} more than once`;
   return `${of} ${what} ${when}`;
 }

@@ -5,6 +5,7 @@
 
 import { OBJECT_TYPE_COLORS } from "./object-type-colors";
 import type { GroupOverview, OverviewRow } from "./group-overview";
+import type { EndBoard } from "./how-they-end";
 
 /** Times with a colour of their own; the others are drawn as one. */
 export const CHART_TIMES = 6;
@@ -52,6 +53,21 @@ export function periodChart(overview: GroupOverview, box: { left: number; right:
   });
   const every = Math.max(1, Math.ceil(rows.length / labels));
   return { bars, top, marks: rows.map((_, index) => index).filter((index) => index % every === 0) };
+}
+
+/** Round LM-C123: an end's colour; those that end elsewhere, and what goes past the colours, share the last one. */
+export const endColor = (ends: EndBoard["ends"], place: number) => ends[place].step === null ? OTHER_TIMES_COLOR : timeColor(place);
+
+/** How the cases started in each period ended, as shares of those that are over: a full bar a period. A period without any has no bar. */
+export function endBars({ periods }: EndBoard, box: { left: number; right: number; top: number; floor: number }, labels: number): { bars: { x: number; width: number; parts: { end: number; y: number; height: number }[] }[]; marks: number[] } {
+  const step = (box.right - box.left) / Math.max(1, periods.length), gap = Math.min(step * 0.25, 12), every = Math.max(1, Math.ceil(periods.length / labels));
+  return {
+    bars: periods.map(({ over, cases }, index) => {
+      let y = box.floor;
+      return { x: box.left + index * step + gap / 2, width: step - gap, parts: cases.flatMap((own, end) => { if (!own) return []; const height = own / over * (box.floor - box.top); y -= height; return [{ end, y, height }]; }) };
+    }),
+    marks: periods.map((_, index) => index).filter((index) => index % every === 0),
+  };
 }
 
 /** A line through the points there are, broken where one is missing. */
