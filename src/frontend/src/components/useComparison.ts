@@ -13,6 +13,7 @@ import { begunCaseSlices, caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { shownLogName } from "../opened-log-file";
 import { known, SLICED_EVENTS, type Slices } from "../slices";
+import { handsGrouping, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
 import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
 import { useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
@@ -104,8 +105,11 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const [allRules] = useCaseRules(name), rules = useMemo(() => allRules.filter(ruleReady), [allRules]), ruled = rules.length > 0, aside = byFilter || byLog;
   const begun = useSliced(function* () { return flat && ruled ? filtered && all?.begun ? begunOf(flat.ids, all) : yield* begunCaseSlices(traces, activities) : null; }, [flat, ruled, filtered, all, traces, activities], small);
   const ruleResults = useSliced(function* (): Slices<RuleResult[] | null> { return !flat || !running ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun)); }, [flat, running, ruled, begun, rules, traces], small);
-  const groupings = useSliced(() => flat && breakdowns && results && ruleResults ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since, targets: results, rules: ruleResults }) : known(null),
-    [traces, flat, breakdowns, results, ruleResults, measure, clock, duration, choice.since], small);
+  // Round LM-C112: the cases that went through without a person.
+  const [marks] = useSystemMarks(name), systems = useMemo(() => systemsAmong((data.resources?.resources ?? []).map((resource) => resource.name), marks), [data.resources, marks]);
+  const hands = useSliced(function* () { const work = flat && running && (systems.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running }, systems, marks[""] === true, clock, measure) : null; return flat && running ? { grouping: work && handsGrouping(work, activities) } : null; }, [flat, running, systems, marks, clock, measure, activities], small);
+  const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since, targets: results, rules: ruleResults, hands: hands.grouping }) : known(null),
+    [traces, flat, breakdowns, results, ruleResults, hands, measure, clock, duration, choice.since], small);
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
   const picked = useMemo(() => {
     if (byFilter) return null;

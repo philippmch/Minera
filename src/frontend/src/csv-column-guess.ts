@@ -59,7 +59,7 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
       runs,
       // Round LM-C88: in the few rows looked at a "Web, Branch" column did so by luck: beyond three standard deviations too.
       together: runs >= values.length * Math.max(0.3, chance + (1 - chance) * 0.15) && runs - values.length * chance >= 3 * Math.sqrt(values.length * chance * (1 - chance)),
-      nested: values.filter(value => NESTED.test(value)).length,
+      nested: values.filter(value => NESTED.test(value) && !UUID.test(value)).length,
       clock: values.filter(looksLikeTimeOfDay).length,
       coded: values.filter(value => ADDRESS_OR_HASH.test(value) || /\n[^]*\n/.test(value)).length,
     };
@@ -89,7 +89,7 @@ const PAGE_WORD = /(^|[^a-z])(page|screen|view|seite|pagina)([^a-z]|$)/;
 const SAID_WORD = /(^|[^a-z])(message|msg|display[ _-]?message|meldung|nachricht|mensaje)([^a-z]|$)/;
 export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP);
 /** Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
-const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|\w ?#\s*$/;
+const CASE_HINT = /case|(?:execution|correlation)id$|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|\w ?#\s*$/;
 /** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
@@ -98,8 +98,13 @@ export const caseNamed = (name: string) => {
   const own = name.replace(/^case:/i, "");
   return hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own);
 };
+/** Round LM-C112: what kind of case it is ("Order type", "Auftragsart", "Case Status"), not which one: a log of invoices opened with its two order types for cases. */
+const KIND_OF_CASE = /(?:type|typ|kind|status|state|category|kategorie|class|klasse|priority|prioritat|channel|kanal|reason|grund|(?:^|[^a-z]|[gs])art)$/;
+const whichCase = (name: string) => caseNamed(name) && !KIND_OF_CASE.test(folded(name).trim());
+/** Round LM-C112: where an event lies (Front's "inbox" beside its "type") is no step where another text could be. */
+const LIES_IN = /^(?:inbox|mailbox|posteingang|channel|kanal|queue|warteschlange)$/;
 /** Round LM-C88: what a process is about, by its plain name ("patient", "Which request is this about?"): the case where no column is named as an id. */
-const SUBJECT_HINT = /(^|[^a-z])(patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|lot|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|tail[ _-]?num)([^a-z]|$)/;
+const SUBJECT_HINT = /(^|[^a-z])(deal|opportunity|permit|parcel|patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|lot|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|tail[ _-]?num)([^a-z]|$)/;
 /** An amount, a price or a count tells no case, however many different ones there are. */
 const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|weight|score|rating|duration|age|percent|betrag|preis|kosten|summe|menge|wert|gewicht|dauer|alter|montant|prix|importe|precio|eur|usd|gbp|chf)([^a-z]|$)/;
 /** Whether a column is named for an amount, a price or a count ("Total cost"). */
@@ -196,6 +201,27 @@ export function withoutHollow<Roles extends Partial<Record<string, string>>>(rol
 }
 
 /**
+ * Round LM-C112: "TRANSITION" of an on-call report ("TRIGGERED", "PAGED", "ACKED") is what happened, not whether a step
+ * began or ended; and in SAP's document flow every row leads from a document (VBELV) to the one that followed it (VBELN),
+ * another one on each row: the case is the one they all follow.
+ */
+export function withoutOther(roles: CsvRoleColumns, names: readonly string[], rows: readonly string[][]): CsvRoleColumns {
+  const {lifecycleColumn: lifecycle, ...others} = roles, at = lifecycle === undefined ? -1 : names.indexOf(lifecycle);
+  const own = at >= 0 && rows.length >= 3 && /^transition$/i.test(lifecycle!.trim()) && !rows.some(row => LIFECYCLE_VALUE.test((row[at] ?? "").trim()) || stepMark(row[at] ?? "") !== null);
+  const flow = names.find(name => /^vbelv$/i.test(name.trim()));
+  const kept = own ? {...others, activityColumn: roles.activityColumn ?? lifecycle} : roles;
+  // "Vorgang" holds what was done ("Ware eingegangen") where its few texts have no number and another column's all do
+  // ("Retourennummer"), be it that few of those came back yet.
+  if (kept.caseColumn && !kept.activityColumn && rows.length >= 20 && /^(?:vorgang|prozess|process|operation)$/i.test(kept.caseColumn.trim())) {
+    const cells = (name: string) => { const index = names.indexOf(name); return rows.map(row => (row[index] ?? "").trim()).filter(Boolean); };
+    const done = cells(kept.caseColumn), kinds = new Set(done).size;
+    const number = names.find(name => name !== kept.caseColumn && caseNamed(name) && !personNamed(name) && !hinted(name, KIND_CODE) && (found => found.length >= rows.length * 0.9 && found.every(cell => /\d/.test(cell) && !looksLikeDate(cell)) && new Set(found).size >= 3 * kinds && new Set(found).size < found.length)(cells(name)));
+    if (number && kinds > 1 && !done.some(cell => /\d/.test(cell))) return {...kept, caseColumn: number, activityColumn: kept.caseColumn};
+  }
+  return flow && kept.caseColumn && /^vbeln$/i.test(kept.caseColumn.trim()) ? {...kept, caseColumn: flow} : kept;
+}
+
+/**
  * Round LM-C109: a number of its own on every row ("Belegnummer" of each quote, delivery note and invoice) is no case
  * where the order they belong to ("Auftragskennung") stands beside it and comes back: that column, else nothing. A
  * table of one row for each case has more than one date and stays as it is, unless a column says what each row did (Round
@@ -221,7 +247,7 @@ export function wholeCase(names: readonly string[], rows: readonly string[][], n
  * though a text with an id in it comes back now and then (Moodle's "The user with id '3' viewed the course …").
  */
 export function guessCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): CsvRoleColumns {
-  const suggested = withoutHollow(suggestCsvColumns(names), names, rows);
+  const suggested = withoutOther(withoutHollow(suggestCsvColumns(names), names, rows), names, rows);
   const guess: CsvRoleColumns = {...suggested};
   const native = (candidates: string[]) => candidates.find(name => names.includes(name));
   guess.caseColumn ??= native(["case_id"]);
@@ -297,18 +323,18 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C88: under a subject's name or with numbered values, ahead of columns that say nothing, never of an id's.
     const numbered = (column: ColumnProfile) => rows.filter(row => NUMBERED.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
     const pieces = names.filter(name => hinted(name, PART_OF_TIME)).length > 1;
-    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) || hinted(column.name, THING_NAME) ? -1 : (hinted(column.name, SUBJECT_HINT) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
+    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) || hinted(column.name, THING_NAME) ? -1 : (hinted(column.name, SUBJECT_HINT) && !KIND_OF_CASE.test(folded(column.name).trim()) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
     // Two or three values over a table ("Web", "Branch") are kinds of cases, not cases.
-    const few = (column: ColumnProfile) => column.distinct <= 3 && column.filled >= 40 && !caseNamed(column.name) ? 2 : 0;
+    const few = (column: ColumnProfile) => column.distinct <= 3 && column.filled >= 40 && !whichCase(column.name) ? 2 : 0;
     // Round LM-C101: a "state" that stays for a while in a machine's readings is what each machine goes through, not the case.
-    const state = (column: ColumnProfile) => /(^|[^a-z])(state|status|phase|mode|activity|zustand)$/.test(folded(column.name)) && column.distinct <= 20 && !caseNamed(column.name) ? 3 : 0;
+    const state = (column: ColumnProfile) => /(^|[^a-z])(state|status|stage|phase|mode|activity|zustand)$/.test(folded(column.name)) && column.distinct <= 20 && !caseNamed(column.name) ? 3 : 0;
     // Nor is what was measured then; the machine is.
     const states = repeating.some(column => state(column) > 0 && column.together);
     const measured = (column: ColumnProfile) => !caseNamed(column.name) && column.numbers >= column.filled * 0.9 && rows.filter(row => /^-?\d+[.,]\d+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.5 ? 3 : 0;
     const machine = (column: ColumnProfile) => states && hinted(column.name, MACHINE_WORD) ? 4 : 0;
     // Round LM-C111: the number of a run under its plain name ("job" 22001 beside "host_name"), not where it ran.
     const run = (column: ColumnProfile) => /^(?:job|run|build|execution|deployment)$/.test(folded(column.name).trim()) && rows.every(row => /^\d*$/.test((row[column.index] ?? "").trim()));
-    const score = (column: ColumnProfile) => machine(column) - measured(column) - state(column) + (caseNamed(column.name) || run(column) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
+    const score = (column: ColumnProfile) => machine(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     const ordered = [...repeating].filter(column => !single.includes(column)).sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
@@ -342,7 +368,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C108: what an event came with is not called for it ("event_properties.Subject" beside "metric.name").
     const own = (name: string) => name.replace(/^event[_ ]?(?:properties|params|data|attributes|details)\./i, "");
     const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : LIES_IN.test(folded(column.name).trim()) ? -0.5 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;

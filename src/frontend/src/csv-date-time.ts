@@ -41,7 +41,7 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Round LM-C69: and ISDZ beside ISDD, IEDZ beside IEDD (when a confirmed operation began and ended).
 // Round LM-C101: and "TRNTIM" beside "TRNDAT", in the six letters an AS/400 has for a name.
 // Round LM-C105: "Data inizio" beside "Ora inizio", "Data rozpoczęcia" beside "Godzina rozpoczęcia".
-const DATE_WORD = /dat$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
+const DATE_WORD = /dat$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|(?<!up)date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
 const TIME_WORD = /tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|godz(?:ina)?|(?:^|[^a-z])(?:tm|ora)(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();

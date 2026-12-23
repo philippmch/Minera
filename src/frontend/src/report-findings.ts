@@ -31,6 +31,7 @@ import { activityTable, caseDurationTable, pathTable, resourceTable, stepDuratio
 import { caseDurationsWithStarts, caseSteps, findStartSource, stepTiming } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStays, stepStayTable } from "./step-stays";
+import { systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
 import { calendarSeconds, caseDurations, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaits, workingSchedule, type WorkingSetting } from "./working-hours";
@@ -53,6 +54,8 @@ export interface ReportRequest {
   targets?: readonly TargetSetting[];
   /** Round LM-C109: the rules cases should keep. */
   rules?: readonly CaseRule[];
+  /** Round LM-C112: which resources were marked as systems by hand, or as none. */
+  systemMarks?: SystemMarks;
   /** Round LM-C94: the amounts of the log as opened, when the cases are a filtered part of it. */
   allAmounts?: CaseAmounts | null;
 }
@@ -114,6 +117,8 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const spans = yield* stepSpansSlices(cases.table, measure);
   const plan = amount && cases.table.amounts ? againstPlan(cases.table.amounts, amount) : null;
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
+  const marks = request.systemMarks ?? {}, named = systemsAmong([...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), marks), nobodyIs = marks[""] === true;
+  const systemWork = named.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
@@ -125,7 +130,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     rules.push({ result, often: brokenMostOften(result, traces, cases.table), over: yield* brokenOverTimeSlices(result, cases.table, clock), latest: latest.map(({ index, what, at }) => ({ id: traces[index].case_id, what, when: Number.isNaN(at) ? "" : sentenceTime(clock, at, dateOnly) })) });
   }
   return {
-    data, clock, dateOnly, duration, fromStarts, rules, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    data, clock, dateOnly, duration, fromStarts, rules, systems: systemWork && { work: systemWork, named }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workingHours: schedule ? request.working.text.trim() : null,
@@ -195,7 +200,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
   else if (sections.has("comparison") && findings.overview) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Side by side" ? table : { ...table, name: "Time by group" }));
   if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock, null, findings.worth && findings.amount ? { worth: findings.worth, label: findings.amount.label } : null));
-  if (sections.has("resources")) tables.push(resourceTable(data, findings.resourceWork));
+  if (sections.has("resources")) { tables.push(resourceTable(data, findings.resourceWork)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
   return tables;
 }
 

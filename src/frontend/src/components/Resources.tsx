@@ -6,6 +6,7 @@ import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
+import { SystemWorkPanel } from "./SystemWork";
 import { GroupWorkPanel } from "./GroupWork";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { Trace } from "../types";
@@ -31,7 +32,7 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
-export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime }: {
+export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime, logSpan, onFilterCases, onCompareHands }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
@@ -53,6 +54,10 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   onShowOnMap?: (who: MapWho, value: string) => void;
   /** Round LM-C52: Work over time split by resource (or a group's column) with this one alone. */
   onShowOverTime?: (level: "event" | "resource", key: string, value: string) => void;
+  /** Round LM-C112: the first and last time (ms) of the log as opened; the cases without a person kept, or set beside the others. */
+  logSpan?: readonly [number, number] | null;
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+  onCompareHands?: (group: string) => void;
 }) {
   const groups = <GroupWorkPanel data={data} mining={mining} fileBase={fileBase} onFilter={onFilterGroup} onKeepCases={onKeepCases} onShowOnMap={onShowOnMap} onShowOverTime={onShowOverTime} />;
   const network = data.resources;
@@ -177,6 +182,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         {resources.length > SHOWN && <button className="btn-ghost" onClick={() => setAllResources(!allResources)}>{allResources ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(resources.length)} resources`}</button>}
       </section>
 
+      <SystemWorkPanel data={data} logSpan={logSpan} busy={mining} fileBase={fileBase} onFilterCases={onFilterCases} onCompare={onCompareHands} />
       <section className={`panel activities-panel reveal${work ? " resources-wide" : ""}`}>
         <div className="panel-head">
           <h2>Handovers of work</h2>

@@ -2,7 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, wholeCase, withoutHollow} from "../csv-column-guess";
+import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
@@ -17,6 +17,8 @@ import {fileWithOpenEnds, hasOpenEnds} from "../csv-open-ends";
 import {jsonCellsText} from "../csv-json-cells";
 import {unknownMarksText} from "../csv-unknown-marks";
 import {dayClocksText} from "../csv-day-clocks";
+import { oldDatesText } from "../csv-old-dates";
+import { FIRST_ROWS, rowsToGuessBy } from "../csv-guess-rows";
 import {datePartsText} from "../csv-date-parts";
 import {relativeTimesText} from "../csv-relative-times";
 import {clockTimesText} from "../csv-clock-times";
@@ -123,7 +125,7 @@ export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>,
 /** The roles picked at first: recognized names (initialCsvRoles), then guesses from the values of up to 200 rows for the rest. */
 /** A date column and a time-of-day column (splitDateTimeColumns) are picked together as the timestamp. */
 export function guessedCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): Partial<Record<CsvPickerRole, string>> {
-  const named = withoutHollow(initialCsvRoles(names), names, rows), guessed = guessCsvRoles(names, rows, sentences), picked: Partial<Record<CsvPickerRole, string>> = {...named};
+  const named = withoutOther(withoutHollow(initialCsvRoles(names), names, rows), names, rows), guessed = guessCsvRoles(names, rows, sentences), picked: Partial<Record<CsvPickerRole, string>> = {...named};
   const whole = wholeCase(names, rows, named.caseColumn);
   if (whole && !Object.values(named).includes(whole)) picked.caseColumn = whole;
   const split = splitDateTimeColumns(names, rows);
@@ -283,7 +285,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       if (!live) return;
       setPreview(result);
       const delimiter = result?.delimiter ?? ",";
-      const rows = result ? csvDataRows(sample, readable.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter)) : [];
+      const rows = result ? await rowsToGuessBy(readable, result.names, csvDataRows(sample, readable.size > 1 << 16, FIRST_ROWS).map(row => csvHeaderNames(row, delimiter)), delimiter) : [];
+      if (!live) return;
       const dateTime = result ? splitDateTimeColumns(result.names, rows) : null;
       setSplit(dateTime);
       setSampleRows(rows);
@@ -509,6 +512,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {runNumbersText(file) && <p className="filters-hint">{runNumbersText(file)}</p>}
     {relativeTimesText(file) && <p className="filters-hint">{relativeTimesText(file)}</p>}
     {datePartsText(file) && <p className="filters-hint">{datePartsText(file)}</p>}
+    {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}
     {unknownMarksText(file) && <p className="filters-hint">{unknownMarksText(file)}</p>}
     {jsonCellsText(file) && <p className="filters-hint">{jsonCellsText(file)}</p>}

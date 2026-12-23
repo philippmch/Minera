@@ -18176,6 +18176,39 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C112, the import/filter/statistics/export line after LM-C111: how much of the work systems do and what is left to people, logs
+sorted by time, and dates as long-lived systems write them. An accounts-payable log (6,000 invoices, 38,160 events; planted: a robot
+approves small invoices since April) and a shop's returns (4,000, German, cp1252) were looked at as their managers would, and 26 exports
+of tools no round had tried were opened. Frontend only.
+
+- **People and systems** (`system-work.ts`, `components/SystemWork.tsx`, on Resources, in the report, Word and Excel): bots, batch users and
+  interfaces are known by their names and can be marked or unmarked by hand (kept per log, for the next export and in a saved
+  analysis). It says how many steps systems do, how many cases go through without a person and how long those take, since when more
+  do, and the one step the others still need a person for: "Since Apr 2025 systems do 41% of “Approved”, under 1% before." Each group
+  can be kept, and compared ("Whether people worked on them"). Cases dealt other start times, 100 times: no false alarm.
+- **Logs sorted by time** (`csv-guess-rows.ts`): the columns were guessed from the first 200 rows, which in a log sorted by time are the first
+  steps of many cases. The returns opened with the kind of step for the case and the kind of goods for the step. Where a number
+  named like a case hardly comes back in those rows, up to 2 MB are read and the rows of cases that do come back are looked at.
+  185 sample logs sorted by time, oldest and newest first: all but one (without column names) by the same columns as before.
+- **"Order type" is no case** (`KIND_OF_CASE`): the invoices opened with their two order types for cases, then cut at pauses.
+- **Old dates** (`csv-old-dates.ts`): JD Edwards ("125271"), AS/400 ("1250928"), clocks without their zero ("80512", SQL Server Agent too),
+  Windows FILETIME, .NET ticks, Epic's "9/28/2025 1431" and Buddhist years ("20/09/2568") are written as dates before anything
+  else reads them, and a line says so. None of the 732 older sample tables is touched. "Date Updated" and "Time Updated" are joined.
+- **Exports by the right columns**: an on-call report's TRANSITION as the step rather than the lifecycle; SAP's VBFA by the document the
+  others follow; SSIS by the execution; Front's events by their type rather than the inbox.
+
+Both logs were followed through log, map, timing, compare, rules, resources and report, on a phone's width too; the payables saved as CSV,
+Excel and XES open again with the same figures. Tests: `usability-lmc112.test.ts`; full vitest 12,567 of 12,567 (three of them after a fix,
+run again by themselves). No C++ change, so no native tests and no fixture replay.
+
+LM-C113 ideas: a customer's own steps ("Kunde") count as a person's, so no return goes through "without a person": staff and customers could
+be told apart; Timing's "What changed" names two neighbouring ranges of an amount one by one, and could say that more cases go through
+without a person; SQL Server Agent's and Control-M's runs have no id of their own (`csv-run-numbers.ts` could number them by the
+step that starts over); Dagster's STEP_START/STEP_SUCCESS beside "step_key"; rules and Timing's targets could point at each other;
+Compare names both "Part ordered" and "Part arrived" where the same cases go through both; and from before: Prefect's
+"extract_orders-0", Power Automate's start time, the date order of a 64 MB file (2.3 s), a CSV download in another browser, a browser's
+performance trace, views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C111, the import/filter/statistics/export line after LM-C110: Compare tells the wait of steps that run side by side and where
 cases go on from a step, and exports no round had tried. A company's hiring (3,600 applications; planted: agencies' applicants
 decline 45% of their offers, the others 15%) and a repair centre (3,000 repairs; planted: one bench whose repairs fail the test more

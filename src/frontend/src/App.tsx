@@ -5,6 +5,8 @@ import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
 import {fileWithoutUnknownMarks, unknownMarksText} from "./csv-unknown-marks";
 import {dayClocksText, fileWithDayClocks} from "./csv-day-clocks";
+import { fileWithOldDates, oldDatesText } from "./csv-old-dates";
+import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
 import {datePartsText, fileWithDateParts} from "./csv-date-parts";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
 import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
@@ -108,6 +110,7 @@ import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { RulesView } from "./components/RulesView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
+import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./system-work";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
 import { downloadBlob } from "./download";
@@ -116,7 +119,7 @@ import { keepEarlierLog, otherLogs } from "./flat-cases";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords } from "./report-words";
 import { setWorkingHours, workingHours } from "./working-hours";
-import { brokenGroup, EVERY, keptGroup, LOGS, NO_CHOICE, OTHERS, RULES, type CompareChoice } from "./case-groups";
+import { brokenGroup, EVERY, HANDS, keptGroup, LOGS, NO_CHOICE, OTHERS, RULES, type CompareChoice } from "./case-groups";
 import { reportMapNote } from "./report";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -867,7 +870,7 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers];
-      for (const readApart of [fileWithoutUnknownMarks, ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
+      for (const readApart of [fileWithoutUnknownMarks, fileWithOldDates, ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart(file, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -900,12 +903,15 @@ export default function App() {
         // Round LM-C76: a table with the columns of one whose columns were chosen by hand is read as that one was; steps
         // put together from several columns are put together again by the picker, which opens the log by itself.
         const names = csvHeaderNames(csvHeader, usedDelimiter ?? ","), before = compareNext.current || ownColumnCount(picked) !== undefined || ownColumnCount(file) !== undefined ? null : columnsChosenBefore(names);
+        // Round LM-C112: the rows of cases that come back, where the file starts with the first steps of many.
+        const guessRows = await rowsToGuessBy(file, names, csvDataRows(sample ?? "", file.size > 1 << 16, FIRST_ROWS).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), usedDelimiter ?? ",");
+        if (!accepts()) return;
         if (before && !before.chosen.made) {
           const roles = Object.fromEntries(Object.entries(before.chosen.roles).filter(([, name]) => name)) as MineOptions;
           columnsAs = before.log;
           options = {...options, ...roles};
           miningOptions = {...miningOptions, ...roles};
-        } else if (before || !programLogNote(file) && !hl7Note(file) && (stepTexts(file) !== undefined || runColumn(file) !== undefined || csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ","))))) {
+        } else if (before || !programLogNote(file) && !hl7Note(file) && (stepTexts(file) !== undefined || runColumn(file) !== undefined || csvNeedsColumnChoice(names, guessRows))) {
           // Nothing was posted, so the backend still holds the analysis already open: it stays live while the
           // columns are chosen.
           const pending = sourceRequest.current;
@@ -1172,6 +1178,7 @@ export default function App() {
   const openAnalysis = (analysis: Analysis, record: LastLog) => {
     if (analysis.targets.length) setCaseTargets(analysis.dataset, analysis.targets);
     if (analysis.rules?.length) setCaseRules(analysis.dataset, analysis.rules);
+    if (analysis.systems && Object.keys(analysis.systems).length) setSystemMarks(analysis.dataset, analysis.systems);
     if (analysis.workingHours) setWorkingHours(analysis.workingHours);
     if (analysis.report) keepReportWords(exportBaseName(analysis.dataset, false), analysis.report);
     // Round LM-C76: the next export of the process is offered this one's setup, on this computer too.
@@ -1186,7 +1193,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), systems: systemMarksOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1687,7 +1694,7 @@ export default function App() {
     restoredCompare.current = null;
     setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : saved ?? NO_CHOICE);
     // Round LM-C68: and its cases are held to the same target.
-    if (compare && comparedFrom.current) { carryCaseTargets(comparedFrom.current, shownLogName(source.file.name)); carryCaseRules(comparedFrom.current, shownLogName(source.file.name)); }
+    if (compare && comparedFrom.current) { carryCaseTargets(comparedFrom.current, shownLogName(source.file.name)); carryCaseRules(comparedFrom.current, shownLogName(source.file.name)); carrySystemMarks(comparedFrom.current, shownLogName(source.file.name)); }
     compareNext.current = false;
     if (compare) selectView("compare");
   }, [source?.file]);
@@ -1703,6 +1710,8 @@ export default function App() {
   const comparesCarried = (carried: CarriedFilters) => source !== null && carried.from !== shownLogName(source.file.name) && otherLogs(wholeId).some((log) => log.name === carried.from);
   /** Round LM-C110: the cases that break a rule beside those that keep it. */
   const compareRule = (rule: CaseRule) => { setCompareChoice({ ...NO_CHOICE, by: RULES, a: brokenGroup(rule), b: keptGroup(rule) }); selectView("compare"); };
+  /** Round LM-C112: the cases without a person beside those with one; or those that needed one for a single step beside those that needed none. */
+  const compareHands = (group: string) => { setCompareChoice({ ...NO_CHOICE, by: HANDS, a: group, b: group === NO_PERSON ? "people" : NO_PERSON }); selectView("compare"); };
   const compareFiltered = () => { setCompareChoice({ ...NO_CHOICE, by: "filter" }); selectView("compare"); };
   // Round LM-C76: how this log is set up now, for the next export of the process.
   const comparedNow = useCompareChoice();
@@ -2153,6 +2162,7 @@ export default function App() {
             const setup = carriedFilters.setup;
             if (setup?.targets.length) setCaseTargets(shownLogName(data.dataset), setup.targets);
             if (setup?.rules?.length) setCaseRules(shownLogName(data.dataset), setup.rules);
+            carrySystemMarks(carriedFilters.from, shownLogName(data.dataset));
             if (setup?.compare) setCompareChoice(setup.compare);
             if (!hasActiveFilters(filters) && !hasActiveMinerOptions(filters)) { setCarriedFilters(null); return; }
             setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }}
@@ -2193,6 +2203,9 @@ export default function App() {
         )}
         {datePartsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{datePartsText(source.file)}</p></div>
+        )}
+        {oldDatesText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{oldDatesText(source.file)}</p></div>
         )}
         {dayClocksText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{dayClocksText(source.file)}</p></div>
@@ -2479,7 +2492,7 @@ export default function App() {
       {shownTab === "resources" && (
         <main className="layout-log">
           <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined}
-            onShowOnMap={showOnMap} onShowOverTime={showOverTime} />
+            onShowOnMap={showOnMap} onShowOverTime={showOverTime} logSpan={source?.nearSpan ?? source?.span} onFilterCases={source ? filterCases : undefined} onCompareHands={compareHands} />
         </main>
       )}
       {shownTab === "embeddings" && (

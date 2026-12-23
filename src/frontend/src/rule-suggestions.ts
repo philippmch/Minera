@@ -10,6 +10,7 @@ import { columnLabel } from "./case-target";
 import { amountNamed } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
 import { inChunks, type Slices } from "./slices";
+import { systemNamed } from "./system-work";
 import type { Trace } from "./types";
 
 /** Steps looked at, the most common; cases a step, or the cases a rule is for, must have. */
@@ -26,6 +27,8 @@ const APPROVAL = /approv|authori[sz]|releas|sign(?:ed|ing|ature)?(?:[ _-]?off)?(
 const PAYMENT = /(?<!\p{L})(?:pay|paid|payment|payout|disburs|refund)|zahl(?:t|ung|en)(?!\p{L})|überw[ie]+s|erstatt|paiement|pay[ée](?!\p{L})|rembours|pagad|(?<!\p{L})pago|pagament|betaal|betaling|betald|utbetal|zaplac|płatno|ödeme|支払|付款|支付/iu;
 const FINAL = /ship|dispatch|deliver|send|sent|clos|issue|publish|deploy|post(?:ed|ing)?(?!\p{L})|versand|versend|geliefert|gebucht|abgeschl|ausgestellt|livr|envoy|envi|verzond|verstuur|geboekt/iu;
 const SYSTEM = /^(?:system|sys|auto|automatic|automated|batch|bot|robot|rpa|job|scheduler|workflow|api|service|nobody|none|unknown|n\/?a|-)(?![\p{L}])/iu;
+
+const aSystem = (name: string) => SYSTEM.test(name) || systemNamed(name);
 
 interface Found { rule: CaseRule; broken: readonly number[]; weight: number; }
 
@@ -206,7 +209,7 @@ function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, pl
       who.length = 0;
       for (const { activity, resource } of traces[index].events) {
         const at = of.get(activity);
-        if (at === undefined || !resource || SYSTEM.test(resource)) continue;
+        if (at === undefined || !resource || aSystem(resource)) continue;
         const name = resource.trim().toLowerCase();
         let person = people.get(name);
         if (person === undefined) people.set(name, person = people.size);

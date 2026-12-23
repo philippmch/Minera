@@ -24,6 +24,7 @@ import { mostStop, type CaseEndings } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
+import { systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
 import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
 import type { MineraExport } from "./types";
@@ -131,6 +132,8 @@ export interface ReportFindings {
   worth?: WorthOverTime | null;
   /** Round LM-C109: the rules set, how many cases keep them, who breaks them most often and since when, and the latest that do. */
   rules?: readonly { result: RuleResult; often: OftenBroken | null; over: BrokenOverTime | null; latest: readonly { id: string; what: string; when: string }[] }[];
+  /** Round LM-C112: what systems do and what is left to people, where the log has systems. */
+  systems?: { work: SystemWork; named: readonly string[] } | null;
   /** Of the figures' list of cases: how each did against each target. */
   targetColumns?: readonly TargetColumn[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
@@ -232,6 +235,8 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   for (const part of f.changes?.parts ?? []) items.push(partChangeSentence(part, duration, activityNames));
   // The first two in short; "What changed" has them all.
   for (const change of f.changes ? furtherTimes(f.periods, f.changes).slice(0, 2) : []) items.push(valueChangeSentence(change, activityNames, duration));
+  const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration) : null;
+  if (alone) items.push(alone);
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) items.push(ruleSentence(result)!);
   for (const share of f.changes ? shareChanges(f.changes) : []) items.push(shareChangeSentence(share, activityNames, duration));
@@ -401,9 +406,23 @@ export function reportSections(f: ReportFindings): ReportSection[] {
             ...(work ? [own ? count(own.cases) : "–", own?.steps.map((step) => step.name).join(", ") ?? ""] : [])];
         }) },
       ...(people.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} busiest of ${count(people.length)}; together they did ${shareText(shown.reduce((sum, person) => sum + person.event_count, 0), total)} of the events.`] }] : []),
+      ...systemBlocks(f),
     ]);
   }
   return sections.sort((a, b) => order(a.id) - order(b.id));
+}
+
+/** Round LM-C112: what systems do of each step, those most left to people first. */
+function systemBlocks(f: ReportFindings): ReportBlock[] {
+  if (!f.systems) return [];
+  const { work, named } = f.systems, names = f.data.activities.map((activity) => activity.name), shown = work.steps.slice(0, ROWS);
+  return [
+    { kind: "subheading", text: "People and systems" },
+    { kind: "list", items: systemSentences(work, named, names, f.duration) },
+    { kind: "table", columns: [{ header: "Step" }, { header: "By people", right: true }, { header: "By systems", right: true }, { header: "Systems' share", right: true }, { header: "Cases people did only this step of", right: true }],
+      rows: shown.map(({ step, people, system, nobody, only }) => [names[step], count(people), count(system), shareCell(system, people + system + nobody), only ? count(only) : "–"]) },
+    ...(work.steps.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} steps people do most often, of ${count(work.steps.length)}.`] }] : []),
+  ];
 }
 
 /** Two groups of cases side by side: the sentences and figures of the Compare view, and its first rows. */

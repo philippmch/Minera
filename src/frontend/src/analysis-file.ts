@@ -12,6 +12,7 @@ import { restorableRoute, storableOptions, type LastLog } from "./last-log";
 import type { FilePick } from "./opened-log-file";
 import type { ReportWords } from "./report-words";
 import { zipBlob } from "./sheet-export";
+import { readSystemMarks, type SystemMarks } from "./system-work";
 import type { WorkingSetting } from "./working-hours";
 import { archiveEntries, extractEntry } from "./zip-archive";
 
@@ -34,6 +35,8 @@ export interface AnalysisSetup {
   targets: readonly TargetSetting[];
   /** Round LM-C109: the rules cases should keep. */
   rules?: readonly CaseRule[];
+  /** Round LM-C112: which resources were marked as systems, or as none. */
+  systems?: SystemMarks;
   workingHours: WorkingSetting | null;
   compare: CompareChoice | null;
   report: ReportWords | null;
@@ -109,7 +112,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
-    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), workingHours: hours, compare: readCompare(value.compare), report: words,
+    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), systems: readSystemMarks(value.systems), workingHours: hours, compare: readCompare(value.compare), report: words,
   };
 }
 
