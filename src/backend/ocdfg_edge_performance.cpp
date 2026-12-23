@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <memory>
+#include <string_view>
+#include <unordered_map>
 #include <set>
 #include <tuple>
 
@@ -117,9 +120,7 @@ TimeCell time_cell(const Ocel& log,const OcelEvent& event,const std::string& key
  if(std::holds_alternative<std::int64_t>(value)){cell.kind=dtype==Dtype::kFloat64?Kind::kFloat:Kind::kInt;return cell;}
  cell.kind=Kind::kFloat;return cell;
 }
-std::vector<double> attribute_performance(const Ocel& log,const std::vector<std::pair<std::string,std::string>>& couples,
-                                          const OcdfgEdgePerformanceOptions& options,const std::string& id_key,const std::string& time_key){
- using Kind=TimeCell::Kind;
+std::map<std::string,TimeCell> attribute_cells(const Ocel& log,const std::string& id_key,const std::string& time_key){
  const auto frame=ocel_frame::event_frame(log,true);
  const auto dtype=frame.dtype(time_key);
  const auto* stats=frame.stats(time_key);
@@ -135,6 +136,11 @@ std::vector<double> attribute_performance(const Ocel& log,const std::vector<std:
   if(!identifier||cells.count(*identifier))continue;
   cells.emplace(*identifier,time_cell(log,source,time_key,dtype,str_column,csv,nan_nulls));
  }
+ return cells;
+}
+std::vector<double> attribute_performance(const std::map<std::string,TimeCell>& cells,const std::vector<std::pair<std::string,std::string>>& couples,
+                                          const OcdfgEdgePerformanceOptions& options){
+ using Kind=TimeCell::Kind;
  for(const auto& [from,to]:couples){if(!cells.count(from))missing(from);if(!cells.count(to))missing(to);}
  // The pairs measure in the order given (see finish_ocdfg_edges).
  std::optional<std::vector<BusinessHourSlot>> schedule;
@@ -161,11 +167,15 @@ std::vector<double> attribute_performance(const Ocel& log,const std::vector<std:
  }
  std::sort(result.begin(),result.end());return result;
 }
-} // namespace
-std::vector<double> calculate_ocdfg_edge_performance(const std::vector<OcdfgPerformanceEvent>& events,const std::vector<std::pair<std::string,std::string>>& couples,const OcdfgEdgePerformanceOptions& options){
+using EventTimes=std::unordered_map<std::string_view,const OcdfgPerformanceTimestamp*>;
+EventTimes times_by_event(const std::vector<OcdfgPerformanceEvent>& events){
  // Round FD: a repeated event identifier (an event id column whose values
  // repeat) times by its first event, as the reference's groupby first().
- std::map<std::string,const OcdfgPerformanceTimestamp*> times;for(const auto& event:events)times.try_emplace(event.id,&event.timestamp);
+ EventTimes times;times.reserve(events.size());
+ for(const auto& event:events)times.try_emplace(event.id,&event.timestamp);
+ return times;
+}
+std::vector<double> measure(const EventTimes& times,const std::vector<std::pair<std::string,std::string>>& couples,const OcdfgEdgePerformanceOptions& options){
  // Empty aggregation entries don't enter calendar/slot processing.
  std::optional<std::vector<BusinessHourSlot>> schedule;
  std::vector<double> result;result.reserve(couples.size());
@@ -183,8 +193,24 @@ std::vector<double> calculate_ocdfg_edge_performance(const std::vector<OcdfgPerf
  }
  std::sort(result.begin(),result.end());return result;
 }
+} // namespace
+std::vector<double> calculate_ocdfg_edge_performance(const std::vector<OcdfgPerformanceEvent>& events,const std::vector<std::pair<std::string,std::string>>& couples,const OcdfgEdgePerformanceOptions& options){
+ return measure(times_by_event(events),couples,options);
+}
+struct detail::OcdfgEdgeTimer::Times{
+ std::vector<OcdfgPerformanceEvent> events;
+ EventTimes by_event;
+ std::optional<std::map<std::string,TimeCell>> cells; // an events attribute column's
+};
+detail::OcdfgEdgeTimer::OcdfgEdgeTimer(const Ocel& log,const OcdfgEdgePerformanceOptions& options):log_(log),options_(options){}
+detail::OcdfgEdgeTimer::~OcdfgEdgeTimer()=default;
 std::vector<double> calculate_ocdfg_edge_performance(const Ocel& log,const std::vector<std::pair<std::string,std::string>>& couples,const OcdfgEdgePerformanceOptions& options){
+ return detail::OcdfgEdgeTimer(log,options)(couples);
+}
+std::vector<double> detail::OcdfgEdgeTimer::operator()(const std::vector<std::pair<std::string,std::string>>& couples){
+ const auto& log=log_;const auto& options=options_;
  const auto id_key=options.event_id_attribute.value_or("ocel:eid"),time_key=options.timestamp_attribute.value_or("ocel:timestamp");
+ if(times_)return times_->cells?attribute_performance(*times_->cells,couples,options):measure(times_->by_event,couples,options);
  if(!has_column(log,id_key))missing(id_key);if(!has_column(log,time_key))missing(time_key,true);
  // Round EH: a time column of None (Ocel::none_event_times) fails on the
  // first pair it measures: the difference of two None, or their replace()
@@ -202,9 +228,13 @@ std::vector<double> calculate_ocdfg_edge_performance(const Ocel& log,const std::
   const auto kind=[&](const std::string& id){const auto found=kinds.find(id);if(found==kinds.end())missing(id);return found->second;};
   throw ocdfg_raw_pair_error(kind(couples.front().first),kind(couples.front().second),options.business_hours);
  }
- if(time_key!="ocel:timestamp"&&time_key!="ocel:eid"&&time_key!="ocel:activity")
-  return attribute_performance(log,couples,options,id_key,time_key);
- std::vector<OcdfgPerformanceEvent> events;events.reserve(log.events.size());
+ auto times=std::make_unique<Times>();
+ if(time_key!="ocel:timestamp"&&time_key!="ocel:eid"&&time_key!="ocel:activity"){
+  times->cells=attribute_cells(log,id_key,time_key);
+  times_=std::move(times);
+  return attribute_performance(*times_->cells,couples,options);
+ }
+ auto& events=times->events;events.reserve(log.events.size());
  for(const auto& source:log.events){OcdfgPerformanceEvent event;event.id=source.id;
   const auto identifier=selected_string(source,id_key);
   if(!identifier)continue;
@@ -219,7 +249,13 @@ std::vector<double> calculate_ocdfg_edge_performance(const Ocel& log,const std::
   }
   events.push_back(std::move(event));
  }
- return calculate_ocdfg_edge_performance(events,couples,options);
+ times->by_event=times_by_event(events);
+ // A log whose times raise on the first pair (above) raises for the next
+ // couples as well only when it has some: it is asked again.
+ const bool settled=!(time_key=="ocel:timestamp"&&(log.none_event_times||ocel_raw_event_times(log)));
+ auto result=measure(times->by_event,couples,options);
+ if(settled)times_=std::move(times);
+ return result;
 }
 OcdfgPerformanceError ocdfg_raw_pair_error(OcelRawTime from,OcelRawTime to,bool business_hours){
  const std::string from_type=ocel_raw_time_type(from),to_type=ocel_raw_time_type(to);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <stdexcept>
 #include <utility>
 
@@ -45,4 +46,25 @@ class OcdfgPerformanceError : public std::invalid_argument {
     const Ocel&,
     const std::vector<std::pair<std::string, std::string>>& event_couples,
     const OcdfgEdgePerformanceOptions& = {});
+namespace detail {
+// calculate_ocdfg_edge_performance(log, couples, options) for one edge after
+// the other, the log's event times read once (round MT: read again for each
+// edge they took 0.2 s an edge with 111,000 events). The log and the options
+// have to outlive it.
+class OcdfgEdgeTimer {
+ public:
+  OcdfgEdgeTimer(const Ocel& log, const OcdfgEdgePerformanceOptions& options);
+  ~OcdfgEdgeTimer();
+  OcdfgEdgeTimer(const OcdfgEdgeTimer&) = delete;
+  OcdfgEdgeTimer& operator=(const OcdfgEdgeTimer&) = delete;
+  [[nodiscard]] std::vector<double> operator()(
+      const std::vector<std::pair<std::string, std::string>>& event_couples);
+
+ private:
+  struct Times;
+  const Ocel& log_;
+  const OcdfgEdgePerformanceOptions& options_;
+  std::unique_ptr<Times> times_;
+};
+}  // namespace detail
 }  // namespace minera

@@ -5,6 +5,8 @@ import { isOcelFilterResult,isOcelSplitResult,isOcelEnrichmentResult,type OcelFi
 import { parseNativeJson,nativeJson,nativeCell } from "./native-json";
 import { cellText } from "./transformation-workspace";
 import { isOcelJsonDocument } from "./app-logic";
+import { markObjectCentricFile } from "./json-table";
+import { ocelFileOf } from "./ocel-io";
 
 export const OCEL_PREPARATION_METHODS=[['filter','Filter events and objects'],['split','Split into parts'],['enrich','Add relations between objects'],['flatten','Flatten to a classic log']] as const;
 export type OcelPreparationMethod=typeof OCEL_PREPARATION_METHODS[number][0];
@@ -86,18 +88,36 @@ export function flattenedXesTables(raw:string):Record<string,OcelPreparedTable> 
  return {events:table(['trace_position','case_id','event_position','activity','timestamp','typed_attributes_json'],rows),cases:table(['trace_position','case_id','event_count','typed_attributes_json'],cases),metadata:table(['root_attributes_json','native_log_fields_json'],[[JSON.stringify(xmlAttrs(document.documentElement)),JSON.stringify(xesFields(document.documentElement))]])};
 }
 export function ocelPreparedCsv(selected:OcelPreparedTable):Blob {const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[selected.columns.map(quote).join(',')];for(let i=0;i<selected.count;i++)lines.push(selected.rowAt(i).map(quote).join(','));return csvBlob([lines.join('\r\n')+'\r\n']);}
-export interface OcelPreparedOutput {position:number;central_object?:string;log:Record<string,unknown>;open_log:Record<string,unknown>;tables:Record<string,OcelPreparedTable>;}
+export interface OcelPreparedOutput {position:number;central_object?:string;log:Record<string,unknown>;
+ /** The log to open; absent where only the first rows came back (round MT), and then `counts` has the sizes of the whole result. */
+ open_log?:Record<string,unknown>;counts?:OcelPreparedCounts;tables:Record<string,OcelPreparedTable>;}
 export interface OcelPreparationRun {method:OcelPreparationMethod;variant:string;source:{name:string;size:number;sha256:string};raw:string;report_json:string;result?:OcelFilterResult|OcelSplitResult|OcelEnrichmentResult;outputs:OcelPreparedOutput[];flattened?:Record<string,OcelPreparedTable>;
  /** The request's query, for the result's wording and file names. */
  query?:string;}
-export async function requestOcelPreparation(method:OcelPreparationMethod,file:File,query:string,signal?:AbortSignal):Promise<OcelPreparationRun> {
- if(method!=='flatten'){const parameters=new URLSearchParams(query);parameters.set('include_open_source','true');query=parameters.toString();}
+function preparationError(raw:string,status:number):string {try{const answer:unknown=JSON.parse(raw);if(record(answer)&&answer.error)return String(answer.error);}catch{/* not JSON: the status says it */}return `OCEL preparation returned ${status}.`;}
+const preparationFailure=async(response:Response)=>preparationError(await response.text(),response.status);
+// Round MT: a prepared log of 100,000 events came back whole twice, 300 MB of
+// JSON, and its parts around each order ran out of memory. The app asks for the
+// first rows of a large result with the sizes of its tables, and for the file
+// of a result only when it is opened or saved (preparedOcelResultFile).
+export const PREPARED_ROWS_SHOWN=500;
+/** The table sizes of one result of which only the first rows were returned. */
+export interface OcelPreparedCounts {events:number;objects:number;relations:number;object_links:number;object_changes:number;}
+export interface OcelPreparationPreview {rows:number;outputs:OcelPreparedCounts[];}
+const rowCount=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0;
+function preparationPreview(value:unknown,outputs:number):OcelPreparationPreview {const counts=record(value)&&rowCount(value.rows)&&Array.isArray(value.outputs)?value.outputs as unknown[]:null;if(!counts||counts.length!==outputs||!counts.every(entry=>record(entry)&&['events','objects','relations','object_links','object_changes'].every(key=>rowCount(entry[key]))))throw new Error('The backend returned an invalid preview of the prepared log.');return value as unknown as OcelPreparationPreview;}
+/** How many rows a table of a result has, also where only its first rows were returned. */
+export function preparedRowCount(output:OcelPreparedOutput,name:string):number {const counts=output.counts;const known:Record<string,number|undefined>=counts?{events:counts.events,objects:counts.objects,relations:counts.relations,object_links:counts.object_links,changes:counts.object_changes}:{};return known[name]??output.tables[name]?.count??0;}
+export async function requestOcelPreparation(method:OcelPreparationMethod,file:File,query:string,signal?:AbortSignal,previewRows?:number):Promise<OcelPreparationRun> {
+ if(method!=='flatten'){const parameters=new URLSearchParams(query);parameters.set('include_open_source','true');if(previewRows)parameters.set('preview_rows',String(previewRows));query=parameters.toString();}
  const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());if(signal?.aborted)throw new DOMException('Preparation cancelled','AbortError');const source={name:file.name,size:file.size,sha256:Array.from(new Uint8Array(hash)).map(v=>v.toString(16).padStart(2,'0')).join('')};const form=new FormData();form.append('log',file,file.name);const response=await backendFetch('/api/ocel/'+method+(query?'?'+query:''),{method:'POST',body:form,...(signal?{signal}:{})});const raw=await response.text();
- if(!response.ok){try{const error=JSON.parse(raw) as {error?:unknown};if(error.error)throw new Error(String(error.error));}catch(error){if(error instanceof Error&&!(error instanceof SyntaxError))throw error;}throw new Error(`OCEL preparation returned ${response.status}.`);}
+ if(!response.ok)throw new Error(preparationError(raw,response.status));
  let result:OcelPreparationRun['result'];const outputs:OcelPreparedOutput[]=[];let flattened:OcelPreparationRun['flattened'];let variant='XES';
  if(method==='flatten')flattened=flattenedXesTables(raw);else {let value:unknown;try{value=parseNativeJson(raw);}catch{throw new Error('The backend returned invalid OCEL preparation JSON.');}const valid=method==='filter'?isOcelFilterResult(value):method==='split'?isOcelSplitResult(value):isOcelEnrichmentResult(value);if(!valid)throw new Error('The backend returned an invalid OCEL preparation result.');result=value as NonNullable<OcelPreparationRun['result']>;variant=result.variant;const requested=new URLSearchParams(query).get('variant');if(requested&&requested.toLowerCase()!==variant.toLowerCase())throw new Error('The backend returned a different preparation variant.');
   const openSource=(value:unknown)=>{if(!record(value)||!isOcelJsonDocument(value)||!Array.isArray(value.events)||!Array.isArray(value.objects))throw new Error('The backend returned an invalid prepared OCEL 2.0 source.');return value;};
-  if(result.family==='OCEL_SPLIT'){if(!Array.isArray(result.open_logs)||result.open_logs.length!==result.logs.length)throw new Error('Prepared OCEL opening sources do not match the returned projections.');const splitResult=result;splitResult.logs.forEach((entry,position)=>{const log=splitResult.variant==='ANCESTORS_DESCENDANTS'?obj(entry.log):entry;outputs.push({position,...(splitResult.variant==='ANCESTORS_DESCENDANTS'?{central_object:String(entry.central_object)}:{}),log,open_log:openSource(splitResult.open_logs![position]),tables:preparedOcelTables(log)});});}else outputs.push({position:0,log:result.log,open_log:openSource(result.open_log),tables:preparedOcelTables(result.log)});
+  const partial=(result as {preview?:unknown}).preview;
+  if(partial!==undefined){const logs=result.family==='OCEL_SPLIT'?result.logs:[result.log];const preview=preparationPreview(partial,logs.length),around=result.variant==='ANCESTORS_DESCENDANTS';logs.forEach((entry,position)=>{const log=around?obj(entry.log):entry;outputs.push({position,...(around?{central_object:String(entry.central_object)}:{}),log,counts:preview.outputs[position],tables:preparedOcelTables(log)});});}
+  else if(result.family==='OCEL_SPLIT'){if(!Array.isArray(result.open_logs)||result.open_logs.length!==result.logs.length)throw new Error('Prepared OCEL opening sources do not match the returned projections.');const splitResult=result;splitResult.logs.forEach((entry,position)=>{const log=splitResult.variant==='ANCESTORS_DESCENDANTS'?obj(entry.log):entry;outputs.push({position,...(splitResult.variant==='ANCESTORS_DESCENDANTS'?{central_object:String(entry.central_object)}:{}),log,open_log:openSource(splitResult.open_logs![position]),tables:preparedOcelTables(log)});});}else outputs.push({position:0,log:result.log,open_log:openSource(result.open_log),tables:preparedOcelTables(result.log)});
  }
  const report_json=`{"family":"OCEL_PREPARATION_REPORT","request":${JSON.stringify({method,source,parameters:Object.fromEntries(new URLSearchParams(query)),query})},"response":${method==='flatten'?JSON.stringify({format:'xes',data:raw}):raw}}`;
  return {method,variant,source,raw,report_json,result,outputs,flattened,query};
@@ -111,12 +131,23 @@ export function ocelPreparationSummary(run:OcelPreparationRun,totals?:{events:nu
  const save='Save as OCEL 2.0 JSON';
  if(run.method==='split'){const result=run.result?.family==='OCEL_SPLIT'?run.result:null,parts=run.outputs.length;const more=result?.truncated?` Showing the first ${result.returned_count.toLocaleString('en-US')} of ${result.candidate_count.toLocaleString('en-US')}.`:'';
   if(!parts)return {headline:'No parts: nothing to split by these settings.',openLabel:'Open this part',saveLabel:save};
+  if(parts===1&&run.variant!=='ANCESTORS_DESCENDANTS'&&!result?.truncated)return {headline:'Only one part: all objects are connected through the events they share, so there is nothing to split.',openLabel:'Open this part',saveLabel:save};
   return {headline:(run.variant==='ANCESTORS_DESCENDANTS'?`${count(parts,'part','parts')}, one around each ${type??'chosen'} object with the objects before and after it.`:`${count(parts,'separate part','separate parts')}: groups of objects that never share an event.`)+more+' Pick one to open.',openLabel:'Open this part',saveLabel:save};}
- const out=run.outputs[0];const events=out?.tables.events?.count??0,objects=out?.tables.objects?.count??0;
- if(run.method==='enrich'){const links=out?.tables.object_links?.count??0;return {headline:`Added the relations between objects: the log now has ${count(links,'relation','relations')} between its ${count(objects,'object','objects')}.`,openLabel:'Open the enriched log',saveLabel:save};}
+ const out=run.outputs[0];const rows=(name:string)=>out?preparedRowCount(out,name):0;const events=rows('events'),objects=rows('objects');
+ if(run.method==='enrich'){const links=rows('object_links');return {headline:`Added the relations between objects: the log now has ${count(links,'relation','relations')} between its ${count(objects,'object','objects')}.`,openLabel:'Open the enriched log',saveLabel:save};}
  if(!events&&!objects)return {headline:'Nothing matches this filter: the result is empty. Change the filter and run it again.',openLabel:'Open the filtered log',saveLabel:save};
  const of=(value:number,total:number|undefined,one:string,many:string)=>total!==undefined&&total>=value?`${value.toLocaleString('en-US')} of ${count(total,one,many)}`:count(value,one,many);
  return {headline:`Kept ${of(events,totals?.events,'event','events')} and ${of(objects,totals?.objects,'object','objects')}.`,openLabel:'Open the filtered log',saveLabel:save};
 }
 // Named after the source and what was done ("orders (filtered).json", "orders (Order).xes" as an object type's log is).
-export function preparedOcelFile(run:OcelPreparationRun,position=0):File {const base=run.source.name.replace(/\.[^.]+$/,'');if(run.method==='flatten'){const type=new URLSearchParams(run.query??'').get('object_type');return new File([run.raw],type?`${base} (${type}).xes`:`flattened-${base}.xes`,{type:'application/xml'});}const output=run.outputs[position];if(!output)throw new Error('Select a returned OCEL projection.');const what=run.method==='filter'?'filtered':run.method==='enrich'?'with object relations':output.central_object!==undefined?`around ${output.central_object}`:`part ${position+1}`;return new File([nativeJson(output.open_log)],`${base} (${what}).json`,{type:'application/json'});}
+export function preparedOcelFile(run:OcelPreparationRun,position=0):File {const base=sourceBase(run);if(run.method==='flatten'){const type=new URLSearchParams(run.query??'').get('object_type');return new File([run.raw],type?`${base} (${type}).xes`:`flattened-${base}.xes`,{type:'application/xml'});}const output=run.outputs[position];if(!output)throw new Error('Select a returned OCEL projection.');if(!output.open_log)throw new Error('Only the first rows of this result were returned.');return new File([nativeJson(output.open_log)],preparedOcelName(run,output),{type:'application/json'});}
+const sourceBase=(run:OcelPreparationRun)=>run.source.name.replace(/\.gz$/i,'').replace(/\.[^.]+$/,'');
+function preparedOcelName(run:OcelPreparationRun,output:OcelPreparedOutput):string {const base=sourceBase(run);const what=run.method==='filter'?'filtered':run.method==='enrich'?'with object relations':output.central_object!==undefined?`around ${output.central_object}`:`part ${output.position+1}`;return `${base} (${what}).json`;}
+/** The file of a result to open or save: asked from the backend where only the first rows of the result came back. */
+export async function preparedOcelResultFile(run:OcelPreparationRun,position:number,source:File|null,signal?:AbortSignal):Promise<File> {
+ const output=run.outputs[position];if(run.method==='flatten'||!output||output.open_log)return preparedOcelFile(run,position);
+ if(!source)throw new Error('Open the object-centric log again to get the whole result.');
+ const parameters=new URLSearchParams(run.query);parameters.delete('include_open_source');parameters.delete('preview_rows');parameters.set('output',String(output.position));const form=new FormData();form.append('log',source,source.name);
+ const response=await backendFetch(`/api/ocel/${run.method}?${parameters}`,{method:'POST',body:form,...(signal?{signal}:{})});if(!response.ok)throw new Error(await preparationFailure(response));
+ const log=await ocelFileOf(response);signal?.throwIfAborted();if(!log)throw new Error('The backend returned an invalid prepared OCEL 2.0 source.');const file=new File([log],preparedOcelName(run,output)+(log.type==='application/gzip'?'.gz':''),{type:log.type});markObjectCentricFile(file);return file;
+}

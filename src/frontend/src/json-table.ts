@@ -609,6 +609,20 @@ function looksLikeJsonLines(head: string): boolean {
 /** Above this a .json file is not parsed whole in the browser; JSON Lines have no limit. */
 export const JSON_DOCUMENT_LIMIT = 512 << 20;
 
+// Round MT: an object-centric log of 67 MB was parsed twice as it opened, the
+// second time with every number's text kept, which held the page for almost five
+// seconds. What the first reading found is remembered for the file.
+const objectCentricFiles = new WeakSet<Blob>();
+/** Whether the file was read as an object-centric (OCEL) document when jsonRecordsTable looked at it. */
+export function isObjectCentricFile(file: Blob): boolean { return objectCentricFiles.has(file); }
+/** Marks a file the backend wrote as an object-centric log (one read from XML or SQLite). */
+export function markObjectCentricFile(file: Blob): void { objectCentricFiles.add(file); }
+function isObjectCentric(value: Json): boolean {
+  if (!isObject(value) || "trace_count" in value) return false;
+  const pair = (events: string, objects: string) => typeof value[events] === "object" && value[events] !== null && typeof value[objects] === "object" && value[objects] !== null;
+  return pair("ocel:events", "ocel:objects") || pair("events", "objects");
+}
+
 /**
  * A JSON or JSON Lines file of event records as the CSV it would be saved as,
  * or null when the file is another kind of JSON (a Minera analysis, an OCEL
@@ -631,9 +645,11 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
   }
   if (file.size > JSON_DOCUMENT_LIMIT)
     throw new Error(`${file.name} is ${Math.round(file.size / (1 << 20)).toLocaleString("en-US")} MB of JSON, more than the browser reads as one document, and its records are under a key rather than a list of their own. Save the events as JSON Lines (one record a line, e.g. with jq -c '.events[]') or as CSV and open that file.`);
-  let value: Json;
+  let value: Json, ocel: boolean;
   try {
-    value = JSON.parse((await file.text()).replace(/^\uFEFF/, "")) as Json;
+    const text = await file.text();
+    value = JSON.parse(text.replace(/^\uFEFF/, "")) as Json;
+    ocel = isObjectCentric(value) && !text.includes("\uFFFD");
   } catch (cause) {
     throw new Error(`${file.name} is not valid JSON (${cause instanceof Error ? cause.message : String(cause)}).`);
   }
@@ -647,7 +663,10 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
     notes.set(csv, { name: file.name, source: file, records: answer.rows.length, path: answer.path, others: [], answer: true });
     return csv;
   }
-  if (otherDocument(value)) return null;
+  if (otherDocument(value)) {
+    if (ocel) objectCentricFiles.add(file);
+    return null;
+  }
   return recordsTable(file, value, signal);
 }
 

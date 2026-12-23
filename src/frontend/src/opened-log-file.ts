@@ -10,7 +10,7 @@ import { archiveLogFiles, isZipName } from "./zip-archive";
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { blankTableFile } from "./blank-table";
 import { isProgramLogName, keepProgramLogNote, programLogFile, programLogNote } from "./program-log";
-import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
+import { requestOpenableOcel } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
 import { entryText, rowsCsv, sheetsTableSlices, workbookAbout, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
 import { keepOpenedDownload } from "./log-setups";
@@ -46,7 +46,7 @@ import { stepTablesText, type StepTablesInfo } from "./step-tables";
 import { DUMP_LIMIT, readDump } from "./sql-dump";
 import { countedTables, databaseSheets, isOcelDatabase, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
 import { databaseView, databaseViews, preparedLog, type DatabaseView } from "./sqlite-views";
-import { isJsonRecordsName, jsonPick, jsonPickFile, jsonRecordsTable, keepJsonTableNote, recordsTable } from "./json-table";
+import { isJsonRecordsName, jsonPick, jsonPickFile, isObjectCentricFile, jsonRecordsTable, keepJsonTableNote, markObjectCentricFile, recordsTable } from "./json-table";
 import { isKnownXml, isModelXml, xmlDocumentSlices, XML_LIMIT, xmlText } from "./xml-records";
 
 export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "gzip_mxml" | "gzip_xml" | "sql_dump" | "gzip_sql" | "mxml" | "as_is";
@@ -386,6 +386,8 @@ const readXml = async (file: File, signal?: AbortSignal) => inSlices(xmlDocument
 
 /** The file to open in place of `file`: converted when its extension (or an OCEL CSV header) needs it, otherwise itself. */
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
+  // Round MT: an object-centric log the backend wrote needs no look through its text.
+  if (isObjectCentricFile(file)) return file;
   // Round LM-C90: Gerrit's answers begin with a line that keeps web pages from reading them.
   if (/\.json$/i.test(file.name) && await file.slice(0, 4).text() === ")]}'") file = new File([file.slice(4)], file.name, { type: file.type, lastModified: file.lastModified });
   const opened = await convertedLogFile(file, signal);
@@ -493,9 +495,10 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   if (route === "mxml" || route === "as_is" && /\.xml$/i.test(file.name) && isMxmlHead(await file.slice(0, 1 << 16).text())) return mxmlLogFile(file);
   if (route === "ocel_xml" || route === "ocel_sqlite" || route === "ocel_csv") {
     const format = route === "ocel_sqlite" ? "sqlite" : route === "ocel_csv" ? "csv" : ocelXmlFormat(await file.slice(0, 1 << 16).text());
-    const run = await requestOcelIo({ ...defaultOcelIo("import"), format }, file, undefined, signal);
     // The OCEL views post their source as JSON; the name keeps the original, and the views show where it came from.
-    const converted = new File([importedOcelFile(run)], `${file.name}.json`, { type: "application/json" });
+    const log = await requestOpenableOcel(format, file, signal);
+    const converted = new File([log], `${file.name}.json${log.type === "application/gzip" ? ".gz" : ""}`, { type: log.type });
+    markObjectCentricFile(converted);
     convertedOrigins.set(converted, { name: file.name, size: file.size });
     return converted;
   }
@@ -682,10 +685,12 @@ export const shownLogName = (name: string): string => isProgramLogName(name.repl
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }
 const convertedOrigins = new WeakMap<File, ConvertedOrigin>();
+/** Has `file`, made from `source` for the upload, shown as what `source` was. */
+export function keepOrigin(file: File, source: File): void { if (file !== source) convertedOrigins.set(file, convertedOrigins.get(source) ?? { name: source.name, size: source.size }); }
 /** Where `file` came from when it was converted on opening (OCEL XML, SQLite or CSV); undefined for a file opened as uploaded. */
 export const convertedOrigin = (file: File): ConvertedOrigin | undefined => convertedOrigins.get(file);
 /** The name to show for an opened source: the uploaded file's own name, also for a converted one. */
-export const sourceDisplayName = (file: File): string => convertedOrigins.get(file)?.name ?? file.name;
+export const sourceDisplayName = (file: File): string => convertedOrigins.get(file)?.name ?? (isObjectCentricFile(file) ? file.name.replace(/\.gz$/i, "") : file.name);
 /** "name · N bytes", or for a converted source "OCEL JSON converted from name (N bytes) · M bytes". */
 export function sourceBytesLabel(file: File): string {
   const origin = convertedOrigins.get(file), bytes = (n: number) => `${n.toLocaleString("en-US")} bytes`;

@@ -25,13 +25,29 @@ export interface OcelIoArtifact {name:string;blob:Blob;binding:BoundFile;preview
 export interface OcelIoRun {mode:'import'|'export';format:OcelIoFormat;query:string;sources:Record<string,BoundFile>;report_json:string;raw?:string;result?:OcelExchangeResult|OcelSqliteResult;tables?:Record<string,OcelPreparedTable>;artifacts:OcelIoArtifact[];}
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 async function artifact(name:string,blob:Blob):Promise<OcelIoArtifact> {return {name,blob,binding:await bind(blob,name),...(name.endsWith('.sqlite')?{}:{preview:(await blob.text()).slice(0,6000)})};}
+/** The OCEL JSON of an answer, compressed ("application/gzip") when it is over the upload limit; null when it is neither. */
+export async function ocelFileOf(response:Response):Promise<Blob|null> {
+ const blob=await response.blob(),head=new Uint8Array(await blob.slice(0,2).arrayBuffer());
+ return head[0]===0x7b?new Blob([blob],{type:'application/json'}):head[0]===0x1f&&head[1]===0x8b?new Blob([blob],{type:'application/gzip'}):null;
+}
+async function exchangeError(response:Response):Promise<Error> {const raw=await response.text();let value:unknown;try{value=JSON.parse(raw);}catch{/* not JSON: the status says it */}return new Error(record(value)&&value.error?String(value.error):`OCEL file exchange returned ${response.status}.`);}
+/**
+ * The object-centric log an XML, SQLite or CSV file holds as the standard OCEL
+ * 2.0 JSON the views post, and nothing else (round MT): opening one needs no
+ * rows of it, which for 111,000 events were 200 MB more to read.
+ */
+export async function requestOpenableOcel(format:OcelIoFormat,file:File,signal?:AbortSignal):Promise<Blob> {
+ const parameters=new URLSearchParams(format==='sqlite'?{mode:'import'}:{format,mode:'import'});parameters.set('open_source_only','true');const upload=new FormData();upload.append('log',file,file.name);
+ const response=await backendFetch(`/api/ocel/${format==='sqlite'?'sqlite':'io'}?${parameters}`,{method:'POST',body:upload,...(signal?{signal}:{})});if(!response.ok)throw await exchangeError(response);
+ return await ocelFileOf(response)??Promise.reject(new Error('The backend returned an invalid imported OCEL.'));
+}
 export async function requestOcelIo(form:OcelIoForm,file:File,objects?:File,signal?:AbortSignal):Promise<OcelIoRun> {
  const query=ocelIoQuery(form);const sources:Record<string,BoundFile>={original:await bind(file,file.name)};
  if(form.mode==='import'&&form.format==='csv'&&objects)sources.objects=await bind(objects,objects.name);
  if(signal?.aborted)throw new DOMException('File exchange cancelled','AbortError');
  const upload=new FormData();upload.append('log',file,file.name);if(sources.objects)upload.append('objects',objects!,objects!.name);
  const response=await backendFetch('/api/ocel/'+(form.format==='sqlite'?'sqlite':'io')+'?'+query,{method:'POST',body:upload,...(signal?{signal}:{})});
- if(!response.ok){const raw=await response.text();let value:unknown;try{value=JSON.parse(raw);}catch{}throw new Error(record(value)&&value.error?String(value.error):`OCEL file exchange returned ${response.status}.`);}
+ if(!response.ok)throw await exchangeError(response);
  const artifacts:OcelIoArtifact[]=[];let raw:string|undefined;let result:OcelIoRun['result'];let tables:OcelIoRun['tables'];
  if(form.mode==='import'){
   raw=await response.text();const value=parseNativeJson(raw);if(!(form.format==='sqlite'?isOcelSqliteResult(value):isOcelExchangeResult(value)))throw new Error('The backend returned an invalid imported OCEL.');result=value as NonNullable<OcelIoRun['result']>;

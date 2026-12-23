@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -514,14 +515,20 @@ OcelEdgeAssociations edge_associations(
   event_by_id.reserve(log.events.size());
   for (const auto& event : log.events) event_by_id.emplace(event.id, &event);
 
+  std::unordered_map<std::string_view, std::vector<const OcelEvent*>> rows_by_id;
+  rows_by_id.reserve(log.events.size());
+  for (const auto& event : log.events) rows_by_id[event.id].push_back(&event);
+
   OcelEdgeAssociations result;
-  // Event table order is the canonical source order.
+  // Event table order is the canonical source order. Each object asks for its
+  // own events (round MT: every object walked the whole table, minutes with
+  // 111,000 events and 56,000 objects).
   for (const auto& [object_id, related_events] : object_events) {
     std::vector<const OcelEvent*> sequence;
-    for (const auto& event : log.events) {
-      const auto found = related_events.find(event.id);
-      if (found != related_events.end()) sequence.insert(sequence.end(), found->second, &event);
-    }
+    for (const auto& [event_id, count] : related_events)
+      if (const auto found = rows_by_id.find(event_id); found != rows_by_id.end())
+        for (const auto* event : found->second) sequence.insert(sequence.end(), count, event);
+    std::sort(sequence.begin(), sequence.end(), std::less<const OcelEvent*>{});
     if (sequence.size() < 2) continue;
     const auto object_type = lookups.object_types.at(object_id);
     for (std::size_t i = 1; i < sequence.size(); ++i) {
@@ -554,6 +561,22 @@ OcelEdgeAssociations edge_associations(
       throw std::invalid_argument(error.type + ": " + error.what());
     }
   }
+  // An event's time, read once for all the pairs it is in.
+  struct ReadTimes {
+    bool read = false;
+    std::optional<double> instant;
+    std::optional<ParsedExactTimestamp> exact;
+  };
+  std::vector<ReadTimes> read_times(options.use_business_hours ? 0 : log.events.size());
+  const auto times_of = [&](const OcelEvent* event) -> const ReadTimes& {
+    auto& times = read_times[static_cast<std::size_t>(event - log.events.data())];
+    if (!times.read) {
+      times.instant = parse_timestamp(event->timestamp);
+      times.exact = parse_timestamp_exact(event->timestamp);
+      times.read = true;
+    }
+    return times;
+  };
   for (auto& [type, metrics] : result) {
     (void)type;
     for (auto& [activities, metric] : metrics) {
@@ -603,22 +626,19 @@ OcelEdgeAssociations edge_associations(
             throw std::invalid_argument("ValueError: cannot convert float NaN to integer");
           return 0.0;
         }
-        const auto from = options.use_business_hours
-                              ? local_wall_instant(source_it->second->timestamp)
-                              : parse_timestamp(source_it->second->timestamp);
-        const auto to = options.use_business_hours
-                            ? local_wall_instant(target_it->second->timestamp)
-                            : parse_timestamp(target_it->second->timestamp);
-        if (!from || !to) return std::nullopt;
         if (!options.use_business_hours) {
           // As the reference's timedelta: whole seconds exact, then the
           // microsecond fraction (an epoch double difference loses
           // microseconds at present-day magnitudes).
-          const auto exact_from = parse_timestamp_exact(source_it->second->timestamp);
-          const auto exact_to = parse_timestamp_exact(target_it->second->timestamp);
-          if (exact_from && exact_to) return ocdfg_elapsed_seconds(*exact_from, *exact_to);
-          return *to - *from;
+          const auto& start = times_of(source_it->second);
+          const auto& end = times_of(target_it->second);
+          if (!start.instant || !end.instant) return std::nullopt;
+          if (start.exact && end.exact) return ocdfg_elapsed_seconds(*start.exact, *end.exact);
+          return *end.instant - *start.instant;
         }
+        const auto from = local_wall_instant(source_it->second->timestamp);
+        const auto to = local_wall_instant(target_it->second->timestamp);
+        if (!from || !to) return std::nullopt;
         const auto wall_from = local_wall_microseconds(source_it->second->timestamp);
         const auto wall_to = local_wall_microseconds(target_it->second->timestamp);
         if (wall_from && wall_to)

@@ -7,6 +7,8 @@ import type { OcelDiscoveryResult } from "./types";
 type Pair = [string, string];
 interface ActivityEntry { events?: unknown; unique_objects?: unknown; total_objects?: unknown; }
 interface EdgeEntry { source_activity?: unknown; target_activity?: unknown; performance?: unknown; event_couples?: unknown; }
+/** What one object type's activities hold together, in the answer of counts (summary=true). */
+interface TypeTotals { objects?: unknown; events?: unknown; links?: unknown; }
 
 export interface Count { name: string; count: number; }
 export interface OcelTypeRow {
@@ -52,6 +54,10 @@ const record = (value: unknown): value is Record<string, unknown> => !!value && 
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const pairs = (value: unknown): Pair[] => Array.isArray(value) ? value.filter((item): item is Pair => Array.isArray(item) && item.length >= 2) : [];
 const numbers = (value: unknown): number[] => Array.isArray(value) ? value.filter((item): item is number => typeof item === "number" && Number.isFinite(item)) : [];
+// The app asks for counts (summary=true); a graph with every id holds lists.
+const amount = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
+const listed = (value: unknown): number => amount(value) ?? strings(value).length;
+const linked = (entry: ActivityEntry & { links?: unknown }): number => amount(entry.links) ?? pairs(entry.total_objects).length;
 const byCount = (a: Count, b: Count) => b.count - a.count || a.name.localeCompare(b.name);
 
 function median(values: number[]): number {
@@ -63,7 +69,7 @@ function median(values: number[]): number {
 
 function counts(map: unknown, key: "events" | "unique_objects"): Count[] {
   if (!record(map)) return [];
-  return Object.entries(map).map(([name, entry]) => ({ name, count: strings((entry as ActivityEntry)?.[key]).length }))
+  return Object.entries(map).map(([name, entry]) => ({ name, count: listed((entry as ActivityEntry)?.[key]) }))
     .filter(item => item.count > 0).sort(byCount);
 }
 
@@ -74,14 +80,15 @@ export function ocelOverview(result: OcelDiscoveryResult | null | undefined): Oc
   const indep = record(model.activities_indep) ? model.activities_indep : {};
   const perType = record(model.activities_ot) ? model.activities_ot : {};
   const typeNames = strings(model.object_types);
+  const typeTotals = record(model.type_totals) ? model.type_totals : {};
   let events = 0;
   const activities: OcelActivityRow[] = Object.entries(indep).map(([name, entry]) => {
-    const count = strings((entry as ActivityEntry).events).length;
+    const count = listed((entry as ActivityEntry).events);
     events += count;
     const types = typeNames.flatMap(type => {
       const byActivity = perType[type];
       const item = record(byActivity) ? byActivity[name] as ActivityEntry | undefined : undefined;
-      const links = item ? pairs(item.total_objects).length : 0;
+      const links = item ? linked(item) : 0;
       return links && count ? [{ type, perEvent: links / count }] : [];
     });
     return { name, events: count, types };
@@ -91,17 +98,20 @@ export function ocelOverview(result: OcelDiscoveryResult | null | undefined): Oc
     const byActivity = record(perType[type]) ? perType[type] as Record<string, ActivityEntry> : {};
     const seenObjects = new Set<string>(), seenEvents = new Set<string>();
     let links = 0;
-    for (const entry of Object.values(byActivity)) {
+    const totals = record(typeTotals[type]) ? typeTotals[type] as TypeTotals : null;
+    if (!totals) for (const entry of Object.values(byActivity)) {
       for (const object of strings(entry.unique_objects)) seenObjects.add(object);
       for (const event of strings(entry.events)) seenEvents.add(event);
       links += pairs(entry.total_objects).length;
     }
-    objects += seenObjects.size;
+    const objectCount = amount(totals?.objects) ?? seenObjects.size, eventCount = amount(totals?.events) ?? seenEvents.size;
+    links = amount(totals?.links) ?? links;
+    objects += objectCount;
     const starts = record(model.start_activities) ? counts(model.start_activities[type], "unique_objects") : [];
     const ends = record(model.end_activities) ? counts(model.end_activities[type], "unique_objects") : [];
     return {
-      type, objects: seenObjects.size, events: seenEvents.size,
-      eventsPerObject: seenObjects.size ? links / seenObjects.size : 0,
+      type, objects: objectCount, events: eventCount,
+      eventsPerObject: objectCount ? links / objectCount : 0,
       activities: counts(byActivity, "events"), starts, ends,
     };
   }).sort((a, b) => b.objects - a.objects || a.type.localeCompare(b.type));
@@ -111,6 +121,14 @@ export function ocelOverview(result: OcelDiscoveryResult | null | undefined): Oc
     for (const [type, edges] of Object.entries(model.edges)) {
       if (!record(edges)) continue;
       for (const entry of Object.values(edges) as EdgeEntry[]) {
+        if (record(entry.performance)) {
+          const { count, total, median } = entry.performance;
+          const measured = amount(count), sum = amount(total), middle = amount(median);
+          if (!measured || sum === null || middle === null || typeof entry.source_activity !== "string" || typeof entry.target_activity !== "string") continue;
+          totalWait += sum;
+          waits.push({ type, source: entry.source_activity, target: entry.target_activity, count: Math.max(measured, listed(entry.event_couples)), median: middle, total: sum });
+          continue;
+        }
         const times = numbers(entry.performance);
         if (!times.length || typeof entry.source_activity !== "string" || typeof entry.target_activity !== "string") continue;
         const total = times.reduce((sum, value) => sum + value, 0);

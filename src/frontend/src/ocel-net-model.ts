@@ -19,6 +19,8 @@ const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === "string");
 const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+// The answer of counts (summary=true) holds how many ids there are, the full one the ids.
+const howMany = (v: unknown): number | undefined => count(v) ? v : strings(v) ? v.length : undefined;
 const name = (type: string) => type || "Unnamed object type";
 const own = (value: Record<string,unknown>, key: string): unknown => Object.hasOwn(value,key) ? value[key] : undefined;
 
@@ -73,8 +75,8 @@ export function ocelNetModels(result: OcelDiscoveryResult): OcelNetModels {
       if (!strings(types) || !strings(variable)) throw new Error("Activity bindings contain invalid object types.");
       const independent = record(graph.annotations) && record(graph.annotations.activities_indep) ? own(graph.annotations.activities_indep,activity) : undefined;
       bindings.push({ activity, objectTypes: [...new Set([...types,...variable])], variableTypes: [...variable],
-        eventCount: record(independent) && strings(independent.events) ? independent.events.length : undefined,
-        objectCount: record(independent) && strings(independent.unique_objects) ? independent.unique_objects.length : undefined });
+        eventCount: record(independent) ? howMany(independent.events) : undefined,
+        objectCount: record(independent) ? howMany(independent.unique_objects) : undefined });
     }
   } else if (result.variant === "saw") {
     if (!record(graph.ot_saw_nets)) throw new Error("The discovered model has no stochastic nets.");

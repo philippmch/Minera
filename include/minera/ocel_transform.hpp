@@ -161,6 +161,8 @@ struct OcelSplitOptions {
   // The connected-components variant can optionally remove nodes whose
   // undirected degree centrality is above this bound before splitting.
   std::optional<double> max_degree_centrality;
+  // Only the part at this position of the result, as the one log of it.
+  std::optional<std::size_t> only_part;
 };
 
 struct OcelSplitResult {
@@ -178,5 +180,34 @@ struct OcelSplitResult {
 
 [[nodiscard]] std::string serialize_ocel_split_json(
     const OcelSplitResult& result);
+
+// How many rows each table of a log has.
+struct OcelRowCounts {
+  std::size_t events = 0;
+  std::size_t objects = 0;
+  std::size_t relations = 0;
+  std::size_t object_links = 0;
+  std::size_t object_changes = 0;
+};
+[[nodiscard]] OcelRowCounts ocel_row_counts(const Ocel& log);
+
+// The first `rows` events and objects of a log with what belongs to them.
+[[nodiscard]] Ocel ocel_first_rows(const Ocel& log, std::size_t rows);
+
+// The parts split_ocel returns (at most max_objects of them), each as its
+// table sizes and its first rows: around a busy object a part holds most of
+// the log, and a log of 111,000 events has 10,000 orders to split around
+// (round MT). `rows` is shared among the parts, five a part at least.
+struct OcelSplitPreviewPart {
+  std::string central_object;
+  OcelRowCounts counts;
+  Ocel head;
+};
+struct OcelSplitPreview {
+  OcelSplitVariant variant = OcelSplitVariant::kConnectedComponents;
+  std::vector<OcelSplitPreviewPart> parts;
+  std::size_t candidate_count = 0;
+};
+[[nodiscard]] OcelSplitPreview preview_ocel_split(const Ocel& log, const OcelSplitOptions& options, std::size_t rows);
 
 }  // namespace minera

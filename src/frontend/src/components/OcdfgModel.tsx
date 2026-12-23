@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { objectTypeColors } from "../object-type-colors";
 import { readableViewBox, readableViewBoxAt } from "../graph-viewport";
+import { formatDuration } from "../types";
 import {
   aggregateOcdfgPerformance,
   computeOcdfgLayout,
@@ -59,6 +60,7 @@ const PERFORMANCE_AGGREGATIONS: readonly OcdfgPerformanceAggregation[] = [
   "max",
 ];
 const DIRECTIONS: readonly OcdfgRankDirection[] = ["TB", "BT", "LR", "RL"];
+const DIRECTION_NAMES: Record<OcdfgRankDirection, string> = { TB: "downwards", BT: "upwards", LR: "to the right", RL: "to the left" };
 
 function inputPerformanceComputed(result: OcdfgInput): boolean {
   if (typeof result !== "object" || result === null) return false;
@@ -113,6 +115,9 @@ export function OcdfgModel({
     options?.activityThreshold ?? 0,
   );
   const [edgeThreshold, setEdgeThreshold] = useState(options?.edgeThreshold ?? 0);
+  // Round MT: customers and employees connect every step with every other, so a
+  // log of eleven steps opened as 121 lines. It opens with the main flows.
+  const [everyFlow, setEveryFlow] = useState(options?.mainFlows === false);
 
   const layout = useMemo(
     () => computeOcdfgLayout(result, {
@@ -123,9 +128,10 @@ export function OcdfgModel({
       rankDirection,
       activityThreshold,
       edgeThreshold,
+      mainFlows: !everyFlow,
     }),
     [result, options, activityMetric, edgeMetric, performanceAggregation,
-      rankDirection, activityThreshold, edgeThreshold],
+      rankDirection, activityThreshold, edgeThreshold, everyFlow],
   );
 
   const [view, setView] = useState<ViewBox>(layout.fit);
@@ -297,18 +303,23 @@ export function OcdfgModel({
               value={controlValue(edgeThreshold, edgeMaximum)}
               onChange={(event) => setEdgeThreshold(Number(event.target.value))}
             />
-            <span className="threshold-value">{edgeThreshold}</span>
+            <span className="threshold-value">{edgeMetric === "performance" ? formatDuration(edgeThreshold) : edgeThreshold}</span>
           </label>
           <label className="threshold">
-            <span className="threshold-label">rank</span>
+            <span className="threshold-label">direction</span>
             <select
               aria-label="Rank direction"
               value={rankDirection}
               onChange={(event) => setRankDirection(event.target.value as OcdfgRankDirection)}
             >
-              {DIRECTIONS.map((direction) => <option key={direction} value={direction}>{direction}</option>)}
+              {DIRECTIONS.map((direction) => <option key={direction} value={direction}>{DIRECTION_NAMES[direction]}</option>)}
             </select>
           </label>
+          {layout.hasMoreThanMainFlows && (
+            <button className="btn-ghost" onClick={() => setEveryFlow(!everyFlow)}>
+              {everyFlow ? "Show only the main flows" : `Show all ${layout.inputEdgeCount} flows`}
+            </button>
+          )}
           {actions}
           <button className="btn-ghost" onClick={() => setView(layout.fit)}>Fit</button>
         </div>

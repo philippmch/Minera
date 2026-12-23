@@ -99,9 +99,10 @@ import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
 import { hl7Note, hl7NoteText } from "./hl7-log";
 import { programLogBy, programLogNote, programLogNoteText, caseWord } from "./program-log";
-import { jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
+import { isObjectCentricFile, jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
 import { mendedNote, mendedTable, MendedTable, mendedText, orMended, tableFaults, TOO_MANY_VALUES, tooManyValuesMessage } from "./csv-mended";
-import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
+import { uploadableOcel } from "./upload-compression";
+import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, keepOrigin, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
@@ -182,7 +183,7 @@ import {SavedStructuralWorkspace} from "./components/SavedStructuralWorkspace";
 import { OriginalEditDistanceWorkspace } from "./components/OriginalEditDistanceWorkspace";
 import { OriginalObjectCentricPlayoutWorkspace } from "./components/OriginalObjectCentricPlayoutWorkspace";
 import {ActiveMiningSource} from "./components/ActiveMiningSource";
-import {acknowledgeMiningRequest, activeDatasetAnalysis, activeMiningSourceText, assertMiningSourceBinding, cancelMiningRequest, classifyMiningJson, isActiveSourceMining, miningSourceDescriptor, miningSourceHash, miningSourceOptions, MiningSourceRequestGate, suggestMiningSourceForm, type ActiveMiningSourceDescriptor, type ActiveSourceMining} from "./active-mining-source";
+import {acknowledgeMiningRequest, activeDatasetAnalysis, activeMiningSourceText, assertMiningSourceBinding, cancelMiningRequest, classifyMiningJson, isActiveSourceMining, miningSourceDescriptor, miningSourceHash, miningSourceOptions, MiningSourceRequestGate, suggestMiningSourceForm, type ActiveMiningSourceDescriptor, type ActiveSourceMining, type MiningJsonClassification} from "./active-mining-source";
 import { requestLogQuerySchema } from "./log-query";
 import { EmbeddingSearch } from "./components/EmbeddingSearch";
 import { AskModel,PromptChat } from "./components/AskModel";
@@ -249,6 +250,7 @@ import {
   type MinerOptions,
   type MineOptions,
   type OcelDiscoveryOptions,
+  MAX_UPLOAD_BYTES,
 } from "./api";
 import {
   LiveSourceHandback,
@@ -709,7 +711,7 @@ export default function App() {
     const {ticket, controller} = beginSourceLoad();
     ocelRequest.current = controller;
     setMining(true);
-    requestOcelDiscovery(ocelFile, options, controller.signal)
+    requestOcelDiscovery(ocelFile, { ...options, summary: true }, controller.signal)
       .then((result) => {
         if (ocelRequest.current !== controller || !sourceGate.current.accepts(ticket, controller.signal)) return;
         cacheGeneration.current += 1;
@@ -984,8 +986,8 @@ export default function App() {
           }
         }
       }
-      if (isJsonExport(file.name) && options.miningInputFormat !== "table") {
-        const classified = classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));
+      if ((isObjectCentricFile(file) || isJsonExport(file.name)) && options.miningInputFormat !== "table") {
+        const classified: MiningJsonClassification = isObjectCentricFile(file) ? {kind: "ocel"} : classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));
         if (!accepts()) return;
         if (classified.kind === "offline") {
           setExactInspection(null);
@@ -997,7 +999,11 @@ export default function App() {
           return;
         } else if (classified.kind === "ocel") {
           ocelRequest.current = controller;
-          const result = await requestOcelDiscovery(file, { variant: "ocdfg" }, controller.signal);
+          const sent = await uploadableOcel(file, MAX_UPLOAD_BYTES - 2 ** 20, controller.signal);
+          if (!accepts()) return;
+          keepOrigin(sent, file);
+          file = sent;
+          const result = await requestOcelDiscovery(file, { variant: "ocdfg", summary: true }, controller.signal);
           if (!accepts()) return;
           cacheGeneration.current += 1;
           setData(null);

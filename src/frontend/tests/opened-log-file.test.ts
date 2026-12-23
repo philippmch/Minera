@@ -7,11 +7,10 @@ vi.mock("../src/ocel-io", async (original) => {
   const actual = await original<typeof import("../src/ocel-io")>();
   return {
     ...actual,
-    requestOcelIo: vi.fn(async (form: { format: string }, file: File) => {
-      ocelIo.requested.push({ format: form.format, name: file.name });
-      return { mode: "import" } as never;
+    requestOpenableOcel: vi.fn(async (format: string, file: File) => {
+      ocelIo.requested.push({ format, name: file.name });
+      return new Blob(['{"objectTypes":[],"eventTypes":[],"objects":[],"events":[]}'], { type: "application/json" });
     }),
-    importedOcelFile: vi.fn(() => new File(['{"objectTypes":[],"eventTypes":[],"objects":[],"events":[]}'], "imported.json", { type: "application/json" })),
   };
 });
 

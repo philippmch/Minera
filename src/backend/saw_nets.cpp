@@ -1,6 +1,7 @@
 #include "minera/saw_nets.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -11,20 +12,31 @@
 
 #include "minera/conformance.hpp"
 #include "minera/inductive_miner.hpp"
-#include "minera/timestamp.hpp"
+#include "ocel_ids.hpp"
 #include "ocpn_projection.hpp"
 
 namespace minera {
 namespace {
 
+// An object type's traces as numbers: what each activity-only variant is, and
+// each trace's variant and events. The events are kept beside the variants:
+// one may be related to several objects of the type, whose multiplicity the
+// activities alone would lose.
 struct FlattenedTypeLog {
-  EventLog log;
   std::vector<std::vector<std::string>> variants;
-  // The event ids for each object trace are retained separately from the
-  // activity-only variants.  An event can be related to several objects of
-  // this type, so collapsing to activities alone would lose its multiplicity.
-  std::vector<std::vector<std::string>> trace_event_ids;
+  std::vector<std::vector<std::uint32_t>> trace_events;  // rows of log.events
   std::vector<std::size_t> trace_variant_indices;
+};
+
+// What every type's flattening reads (round MT: looked up once, not for each
+// type and relation).
+struct FlatteningSource {
+  const Ocel& log;
+  ocel_ids::Relations ids;
+  ocel_ids::ObjectSequences sequences;
+  std::vector<std::uint32_t> objects;  // places, by id
+  explicit FlatteningSource(const Ocel& source)
+      : log(source), ids(source), sequences(ids), objects(ocel_ids::by_id(ids.objects)) {}
 };
 
 void write_json_string(std::ostringstream& out, const std::string& value) {
@@ -42,62 +54,30 @@ void write_json_string(std::ostringstream& out, const std::string& value) {
   out << '"';
 }
 
-FlattenedTypeLog flatten_type(const Ocel& log, const std::string& type) {
-  std::map<std::string, std::string> object_types;
-  std::map<std::string, const OcelEvent*> events;
-  std::map<std::string, std::size_t> event_order;
-  for (const auto& object : log.objects) object_types[object.id] = object.type;
-  for (std::size_t index = 0; index < log.events.size(); ++index) {
-    events[log.events[index].id] = &log.events[index];
-    event_order[log.events[index].id] = index;
-  }
-
+// `activities` numbers each event row's activity label, `names` the labels.
+FlattenedTypeLog flatten_type(const FlatteningSource& source, const std::string& type,
+                              const std::vector<std::uint32_t>& activities, const ocel_ids::PlaceTable& names) {
   // Each relation row is one event of its object's trace (an event related
   // twice to the object appears twice), in event order, as the per-type
   // miner reads it (round BZ, observed black-box).
-  std::map<std::string, std::vector<std::string>> object_event_ids;
-  for (const auto& relation : log.relations) {
-    const auto object_it = object_types.find(relation.object_id);
-    if (object_it == object_types.end() || object_it->second != type ||
-        !events.contains(relation.event_id)) {
-      continue;
-    }
-    object_event_ids[relation.object_id].push_back(relation.event_id);
-  }
-
+  const auto& [log, ids, sequences, objects] = source;
   FlattenedTypeLog result;
-  for (const auto& [object_id, rows] : object_event_ids) {
-    Trace trace;
-    trace.case_id = object_id;
-    for (const auto& event_id : rows) {
-      const auto* event = events.at(event_id);
-      trace.events.push_back(Event{object_id, event->activity, event->timestamp,
-                                   {}, event_order.at(event_id), {}, {}});
+  std::map<std::vector<std::uint32_t>, std::size_t> variant_index;
+  for (const auto place : objects) {
+    if (sequences.start[place] == sequences.start[place + 1] || log.objects[ids.object_row[place]].type != type) continue;
+    std::vector<std::uint32_t> variant, events;
+    for (auto i = sequences.start[place]; i < sequences.start[place + 1]; ++i) {
+      events.push_back(ids.event_row[ids.event_of[sequences.relation[i]]]);
+      variant.push_back(activities[events.back()]);
     }
-    std::stable_sort(trace.events.begin(), trace.events.end(),
-                     [](const Event& a, const Event& b) { return a.input_order < b.input_order; });
-    if (trace.events.empty()) continue;
-    std::vector<std::string> variant;
-    std::vector<std::string> ordered_ids;
-    variant.reserve(trace.events.size());
-    for (const auto& event : trace.events) {
-      variant.push_back(event.activity);
-      ordered_ids.push_back(log.events[event.input_order].id);
+    const auto [it, inserted] = variant_index.try_emplace(std::move(variant), result.variants.size());
+    if (inserted) {
+      auto& labels = result.variants.emplace_back();
+      for (const auto activity : it->first) labels.emplace_back(names.id(activity));
     }
-    result.log.traces.push_back(std::move(trace));
-    result.variants.push_back(std::move(variant));
-    result.trace_event_ids.push_back(std::move(ordered_ids));
-  }
-
-  std::map<std::vector<std::string>, std::size_t> variant_index;
-  std::vector<std::vector<std::string>> unique_variants;
-  for (const auto& variant : result.variants) {
-    const auto [it, inserted] =
-        variant_index.emplace(variant, unique_variants.size());
-    if (inserted) unique_variants.push_back(variant);
+    result.trace_events.push_back(std::move(events));
     result.trace_variant_indices.push_back(it->second);
   }
-  result.variants = std::move(unique_variants);
   return result;
 }
 
@@ -107,35 +87,35 @@ SawNet make_saw_net(const std::string& type, const PetriNet& net,
   result.object_type = type;
   result.net = net;
   const auto firing_sequences = replay_firing_sequences(net, flattened.variants);
-  // Aggregate by original event id across all object traces before converting
+  // Aggregate by original event across all object traces before converting
   // counts into a distribution.  This distinguishes one shared event linked
   // to two objects (multiplicity 2) from two separate events (multiplicity 1
   // observed twice).
-  std::vector<std::map<std::string, std::size_t>> event_counts(
-      net.transitions().size());
-  for (std::size_t trace = 0; trace < flattened.trace_event_ids.size(); ++trace) {
-    if (trace >= flattened.trace_variant_indices.size()) continue;
+  std::vector<std::vector<std::uint32_t>> firing_events(net.transitions().size());
+  for (std::size_t trace = 0; trace < flattened.trace_events.size(); ++trace) {
     const auto variant_index = flattened.trace_variant_indices[trace];
     if (variant_index >= firing_sequences.size() ||
         !firing_sequences[variant_index]) {
       continue;
     }
-    const auto& event_ids = flattened.trace_event_ids[trace];
+    const auto& events = flattened.trace_events[trace];
     const auto& groups = *firing_sequences[variant_index];
     for (std::size_t group_index = 0; group_index < groups.size(); ++group_index) {
-      if (event_ids.empty()) continue;
       // The final routing group has no event of its own and is attributed to
       // the trace's final event, matching the replay event association.
-      const auto& event_id = event_ids[std::min(group_index, event_ids.size() - 1)];
-      for (const auto transition : groups[group_index]) {
-        if (transition < event_counts.size()) ++event_counts[transition][event_id];
-      }
+      const auto event = events[std::min(group_index, events.size() - 1)];
+      for (const auto transition : groups[group_index])
+        if (transition < firing_events.size()) firing_events[transition].push_back(event);
     }
   }
-  for (std::size_t transition = 0; transition < event_counts.size(); ++transition) {
-    for (const auto& [event_id, count] : event_counts[transition]) {
-      (void)event_id;
-      if (count != 0) result.transition_weights[transition][count]++;
+  for (std::size_t transition = 0; transition < firing_events.size(); ++transition) {
+    auto& events = firing_events[transition];
+    std::sort(events.begin(), events.end());
+    for (std::size_t i = 0; i < events.size();) {
+      auto next = i + 1;
+      while (next < events.size() && events[next] == events[i]) ++next;
+      result.transition_weights[transition][next - i]++;
+      i = next;
     }
   }
   return result;
@@ -299,10 +279,9 @@ SawNetDiscoveryResult discover_saw_nets(
   if (!log.objects.empty()) require_ocel_relation_column(log, "ocel:type");
   // Selected activity labels name the transitions, but each type's log is
   // flattened from the objects whose canonical type equals the type label.
-  Ocel projected = project_ocel_labels(
-      log, options.activity_attribute, options.object_type_attribute, "SAW");
-  for (std::size_t index = 0; index < projected.objects.size() && index < log.objects.size(); ++index)
-    projected.objects[index].type = log.objects[index].type;
+  std::optional<Ocel> projected;
+  if (!ocel_labels_are_canonical(options.activity_attribute, options.object_type_attribute))
+    projected = project_ocel_labels(log, options.activity_attribute, options.object_type_attribute, "SAW");
   OcpnDiscoveryOptions discovery_options;
   discovery_options.disable_fallthroughs = true;
   discovery_options.disable_strict_sequence_cut = true;
@@ -312,12 +291,16 @@ SawNetDiscoveryResult discover_saw_nets(
   discovery_options.activity_attribute = options.activity_attribute;
   discovery_options.object_type_attribute = options.object_type_attribute;
   const auto ocpn = discover_ocpn(log, discovery_options);
+  const FlatteningSource source(log);
+  ocel_ids::PlaceTable activity_names;
+  std::vector<std::uint32_t> activities;
+  for (const auto& event : (projected ? *projected : log).events) activities.push_back(activity_names.add(event.activity));
   SawNetDiscoveryResult result;
   for (const auto& type : ocpn.object_types) {
     const auto net_it = ocpn.petri_nets.find(type);
     if (net_it == ocpn.petri_nets.end()) continue;
     result.ot_saw_nets.emplace(
-        type, make_saw_net(type, net_it->second, flatten_type(projected, type)));
+        type, make_saw_net(type, net_it->second, flatten_type(source, type, activities, activity_names)));
   }
   result.multi_saw_net = merge_saw_nets(
       result.ot_saw_nets, result.multi_place_object_types,

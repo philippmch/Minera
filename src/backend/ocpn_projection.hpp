@@ -19,4 +19,8 @@ Ocel project_ocel_labels(const Ocel& log, std::string_view activity_attribute,
                          std::string_view object_type_attribute,
                          std::string_view family);
 
+// Whether the selectors name the canonical labels, so that the log is its
+// own projection (its object changes' types aside) and needs no copy.
+bool ocel_labels_are_canonical(std::string_view activity_attribute, std::string_view object_type_attribute);
+
 }  // namespace minera

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MS (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–MT (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,70 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round MT, the sixty-sixth usability round: object-centric logs of a real size
+open and answer in seconds, and their graph can be read (OCEL/performance line,
+beside LM-C105 to LM-C107). MS's CI run 51222176803: green on Linux and
+Windows, macOS cancelled without a runner.
+
+Synthetic order logs (orders, items, packages, customers, employees, products):
+order5 has 111,103 events, 56,262 objects, 759,073 relations, 67 MB of JSON.
+In the browser, four cores:
+
+| order5 | before | now |
+|---|---|---|
+| open the JSON file (longest freeze) | 18.5 s (4 s) | 2.3 s (0.4 s) |
+| open it as SQLite, as XML | 21 s, 18 s (8 s) | 7 s, 5 s (0.1 s) |
+| Petri nets, stochastic nets | 13.8, 13.6 s | 1.6, 1.1 s |
+| type graph, interaction graph | 6.9, 4.6 s | 0.6, 0.4 s |
+| filter by type, add relations | 6.2, 16.9 s (2.35 GB) | 1.3, 1.9 s (0.7 GB) |
+| parts around each of 10,000 orders | out of memory | 1.9 s, the first 100 |
+| edge associations (Reference API) | minutes | 3.7 s |
+
+- `ocel_ids.hpp` and `ocdfg_index.hpp`: ids become numbers once
+  (`PlaceTable`), and discovery, stochastic nets, splits, enrichment and object
+  graphs work on those. The JSON reader keeps an object's entries in a flat list.
+- `OcdfgEdgeTimer` reads the log's event times once for all edges.
+- The server keeps the last object-centric log it read (uploads of 1 MiB and
+  more, compared byte for byte), since the app posts the whole file with every
+  click. Mining a classic log, another object-centric one or a refusal for
+  memory lets go of it.
+- Opt-in, the default answers are unchanged: `/api/ocel/discover?summary=true`
+  (ocdfg and ocpn: how many, and the times summed up, 166 MB -> 0.1 MB); filter,
+  split and enrich `preview_rows=N` (above 20,000 rows: the first rows with the
+  sizes of every table; a split stops at 100 parts unless `max_objects` says
+  otherwise) and `output=K` (one result whole, to open or save); imports
+  `open_source_only=true`. The app sends them.
+- The page parsed a JSON log twice, the second time keeping the text of every
+  number; now once.
+- The directly-follows graph opens with the main flows (two per activity, and
+  every activity's most frequent way in and out): 22 with their numbers instead
+  of 121 lines, "Show all 121 flows" beside it. It starts where most objects
+  start ("place order" was drawn last), times read as "1.2d", directions in words.
+- Files above the 128 MB upload limit open: the page compresses JSON and SQLite
+  as it does CSV, and the server takes compressed JSON (up to 512 MB unpacked).
+  order10 (222,000 events, 134 MB of JSON) was refused and opens in 8 s, as
+  SQLite in 24 s. XML above the limit is still refused. A result above it (order5
+  with its 3 million object relations, 265 MB) comes compressed, 11 MB, and opens.
+- A log whose objects all hang together says so instead of offering "1 part".
+
+Same answers: discovery on 400 random logs (53,600 results), reading of 6,000
+random documents, splits, enrichments and object graphs on 900 logs (47,700),
+statistics on 900 logs, and four of the reference's own logs, old code against
+new; every model of order5 by hash.
+
+Checks: `minera_review_mt_tests` (digests pinned with the code of round MS,
+counts against the whole graph, previews against the parts; also ASan/UBSan and
+clang), `minera_server_review_mt_tests`, `usability-mt.test.ts`. Full build, ctest 881 of
+881, vitest 12,461 of 12,461, fixture replay 2,673 unchanged.
+Harness: `round-mt.tgz` (`genocel.py` writes the logs).
+
+Next round (MU): object-centric XML above 128 MB is refused, and SQLite of
+222,000 events takes 17 s to import (24 s in all). The event-object graph (137 MB) and edge associations (75 MB) of order5 are still
+sent whole, its descriptions for a model take 5 s and the event features 4.8 s.
+MS's leads stand: the 221 travel permits, the permit log's heuristics net, POWL
+through `to_process_tree`, 1.6 million events, variant picks on the permit map
+(0.4 s), BPIC 2017 ILP (6.6 s) and Heuristics++ (3.5 s), BPIC 2012 Find links.
 
 Round MS, the sixty-fifth usability round: "Check this model" leaves far fewer
 paths aside on models full of optional steps (OCEL/performance line, beside

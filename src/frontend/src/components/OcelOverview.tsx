@@ -27,7 +27,7 @@ export function OcelOverview({ result, file }: { result: OcelDiscoveryResult; fi
     setError(null);
     if (!needsOwn || !file || own?.file === file) return;
     const controller = new AbortController();
-    requestOcelDiscovery(file, { variant: "ocdfg" }, controller.signal)
+    requestOcelDiscovery(file, { variant: "ocdfg", summary: true }, controller.signal)
       .then(next => { if (!controller.signal.aborted) setOwn({ file, result: next }); })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => controller.abort();

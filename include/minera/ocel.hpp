@@ -654,6 +654,11 @@ OcdfgGraph discover_ocdfg_classic(const Ocel& log,
                                   bool compute_edges_performance = true);
 OcdfgGraph discover_ocdfg_classic_with_options(
     const Ocel& log, const OcdfgDiscoveryOptions& options);
+// The same discovery as counts: how many events, objects and pairs each list
+// of the graph holds, the seconds of each edge summed up, and the edges of
+// all object types together. A log of 100,000 events takes kilobytes where
+// its graph takes 170 MB (round MT).
+std::string summarize_ocdfg_json(const Ocel& log, const OcdfgDiscoveryOptions& options = {});
 std::string serialize_ocdfg_json(const OcdfgGraph& graph);
 [[nodiscard]] OcdfgGraph parse_ocdfg_json(
     std::string_view json, const OcelJsonLimits& limits = {});
@@ -785,6 +790,9 @@ struct OcpnDiscoveryOptions {
   // diagnostics read the event order, the IMd start and end activities the
   // relation rows' order.
   bool mine_in_relation_order = false;
+  // The annotations as counts (OcpnGraph::annotation_counts_json, see
+  // summarize_ocdfg_json) in place of the graph with every id.
+  bool annotation_counts_only = false;
 };
 
 struct OcpnTokenReplayPlaceDiagnostics {
@@ -818,6 +826,7 @@ struct OcpnGraph {
   // Keeping them with the OCPN makes the annotation variant useful to native
   // callers without changing the compact Petri-net representation.
   OcdfgGraph annotations;
+  std::string annotation_counts_json;  // OcpnDiscoveryOptions::annotation_counts_only
   bool annotated = true;
   std::map<std::string, OcpnTokenReplayDiagnostics> tbr_results;
 };

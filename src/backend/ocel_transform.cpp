@@ -1,12 +1,16 @@
 #include "minera/ocel_transform.hpp"
 #include "minera/timestamp.hpp"
 #include "ocel_frame_types.hpp"
+#include "ocel_ids.hpp"
 #include "pandas_to_datetime.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -15,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -23,7 +28,8 @@
 namespace minera {
 namespace {
 
-using ObjectIds = std::set<std::string>;
+using Id = std::uint32_t;
+using Pair = std::pair<Id, Id>;
 
 void write_json_string(std::ostringstream& out, const std::string& value) {
   out << '"';
@@ -90,47 +96,107 @@ std::string variant_name(OcelSplitVariant variant) {
   throw std::invalid_argument("unknown OCEL split variant");
 }
 
-std::map<std::string, std::string> object_types(const Ocel& log) {
-  std::map<std::string, std::string> result;
-  for (const auto& object : log.objects) result.emplace(object.id, object.type);
-  return result;
-}
+// A log's relations over numbers. The objects' numbers order as their ids;
+// an event id of the relations alone has a number too.
+struct SplitSource {
+  const Ocel& log;
+  ocel_ids::PlaceTable events, object_places;
+  std::vector<Id> object_number;          // by place
+  std::vector<std::string_view> objects;  // ids by number
+  std::vector<Id> row_event, row_object;  // by row of log.events, log.objects
+  std::vector<Id> event_of, object_of;    // by relation; kNoPlace for an object the log does not list
 
-std::map<std::string, const OcelEvent*> events_by_id(const Ocel& log) {
-  std::map<std::string, const OcelEvent*> result;
-  for (const auto& event : log.events) result[event.id] = &event;
-  return result;
-}
-
-std::map<std::string, std::vector<std::string>> objects_by_event(
-    const Ocel& log, const std::map<std::string, std::string>& types) {
-  std::map<std::string, std::vector<std::string>> result;
-  for (const auto& relation : log.relations) {
-    if (!types.contains(relation.object_id)) continue;
-    auto& objects = result[relation.event_id];
-    objects.push_back(relation.object_id);
-  }
-  for (auto& [event_id, objects] : result) {
-    (void)event_id;
-    std::sort(objects.begin(), objects.end());
-    objects.erase(std::unique(objects.begin(), objects.end()), objects.end());
-  }
-  return result;
-}
-
-std::set<std::pair<std::string, std::string>> interaction_edges(
-    const Ocel& log, const std::map<std::string, std::string>& types) {
-  std::set<std::pair<std::string, std::string>> result;
-  for (const auto& [event_id, objects] : objects_by_event(log, types)) {
-    (void)event_id;
-    for (std::size_t left = 0; left < objects.size(); ++left) {
-      for (std::size_t right = left + 1; right < objects.size(); ++right) {
-        result.emplace(objects[left], objects[right]);
-      }
+  explicit SplitSource(const Ocel& source)
+      : log(source), events(source.events.size()), object_places(source.objects.size()) {
+    for (const auto& event : log.events) row_event.push_back(events.add(event.id));
+    for (const auto& object : log.objects) row_object.push_back(object_places.add(object.id));
+    object_number.resize(object_places.size());
+    for (const auto place : ocel_ids::by_id(object_places)) {
+      object_number[place] = static_cast<Id>(objects.size());
+      objects.push_back(object_places.id(place));
+    }
+    for (auto& object : row_object) object = object_number[object];
+    event_of.reserve(log.relations.size());
+    object_of.reserve(log.relations.size());
+    for (std::size_t i = 0; i < log.relations.size(); ++i) {
+      const auto& relation = log.relations[i];
+      event_of.push_back(i != 0 && log.relations[i - 1].event_id == relation.event_id ? event_of.back()
+                                                                                      : events.add(relation.event_id));
+      object_of.push_back(object(relation.object_id));
     }
   }
-  return result;
+  [[nodiscard]] Id object(const std::string& id) const {
+    const auto place = object_places.find(id);
+    return place == ocel_ids::kNoPlace ? place : object_number[place];
+  }
+};
+
+// The distinct pairs of a log's objects (left before right) that share an
+// event, in order.
+class DistinctPairs {
+ public:
+  void add(Id left, Id right) {
+    if (pairs_.size() == compact_at_) {
+      compact();
+      compact_at_ = std::max(compact_at_, pairs_.size() * 2);
+    }
+    pairs_.emplace_back(left, right);
+  }
+  [[nodiscard]] std::vector<Pair> take() {
+    compact();
+    return std::move(pairs_);
+  }
+
+ private:
+  void compact() {
+    std::sort(pairs_.begin(), pairs_.end());
+    pairs_.erase(std::unique(pairs_.begin(), pairs_.end()), pairs_.end());
+  }
+  std::vector<Pair> pairs_;
+  std::size_t compact_at_ = std::size_t{1} << 22;
+};
+
+void sort_unique(std::vector<Id>& values) {
+  std::sort(values.begin(), values.end());
+  values.erase(std::unique(values.begin(), values.end()), values.end());
 }
+
+std::vector<Pair> interaction_edges(const SplitSource& source) {
+  std::vector<std::vector<Id>> objects(source.events.size());
+  for (std::size_t i = 0; i < source.event_of.size(); ++i)
+    if (source.object_of[i] != ocel_ids::kNoPlace) objects[source.event_of[i]].push_back(source.object_of[i]);
+  DistinctPairs pairs;
+  for (auto& members : objects) {
+    sort_unique(members);
+    for (std::size_t left = 0; left < members.size(); ++left)
+      for (std::size_t right = left + 1; right < members.size(); ++right) pairs.add(members[left], members[right]);
+  }
+  return pairs.take();
+}
+
+// The targets of each number, from pairs.
+struct Neighbours {
+  std::vector<std::size_t> start;
+  std::vector<Id> target;
+  Neighbours(std::size_t count, const std::vector<Pair>& pairs, bool forward, bool backward) : start(count + 1) {
+    for (const auto& [from, to] : pairs) {
+      if (forward) ++start[from + 1];
+      if (backward) ++start[to + 1];
+    }
+    for (std::size_t i = 0; i < count; ++i) start[i + 1] += start[i];
+    target.resize(start.back());
+    auto next = start;
+    for (const auto& [from, to] : pairs) {
+      if (forward) target[next[from]++] = to;
+      if (backward) target[next[to]++] = from;
+    }
+  }
+  [[nodiscard]] std::size_t degree(Id number) const { return start[number + 1] - start[number]; }
+  template <class Visit>
+  void each(Id number, const Visit& visit) const {
+    for (auto i = start[number]; i < start[number + 1]; ++i) visit(target[i]);
+  }
+};
 
 // An OCEL without rows that keeps `log`'s globals, catalogs and reference
 // frame shape: pm4py's splits subset the frames (round DU: a sublog of an
@@ -161,442 +227,371 @@ Ocel empty_like(const Ocel& log) {
   return result;
 }
 
-Ocel filter_objects(const Ocel& log, const ObjectIds& selected) {
+// The rows of the log that the objects flagged in `selected` keep. With
+// `rows`, at most that many events and objects with what belongs to them;
+// `counts` gets how many there are.
+Ocel filter_objects(const SplitSource& source, const std::vector<char>& selected,
+                    std::size_t rows = std::numeric_limits<std::size_t>::max(), OcelRowCounts* counts = nullptr) {
+  const Ocel& log = source.log;
   Ocel result = empty_like(log);
-  std::set<std::string> event_ids;
-  for (const auto& object : log.objects) {
-    if (selected.contains(object.id)) result.objects.push_back(object);
-  }
-  for (const auto& relation : log.relations) {
-    if (!selected.contains(relation.object_id)) continue;
-    result.relations.push_back(relation);
-    event_ids.insert(relation.event_id);
-  }
-  for (const auto& event : log.events) {
-    if (event_ids.contains(event.id)) result.events.push_back(event);
-  }
+  OcelRowCounts count;
+  const auto is_selected = [&](const std::string& id) {
+    const auto object = source.object(id);
+    return object != ocel_ids::kNoPlace && selected[object];
+  };
+  for (std::size_t row = 0; row < log.objects.size(); ++row)
+    if (selected[source.row_object[row]] && ++count.objects <= rows) result.objects.push_back(log.objects[row]);
+  std::vector<char> related(source.events.size());
+  for (std::size_t i = 0; i < source.object_of.size(); ++i)
+    if (source.object_of[i] != ocel_ids::kNoPlace && selected[source.object_of[i]]) {
+      related[source.event_of[i]] = 1;
+      ++count.relations;
+    }
+  std::vector<char> shown;  // the events of the first rows
+  if (rows != std::numeric_limits<std::size_t>::max()) shown.resize(source.events.size());
+  for (std::size_t row = 0; row < log.events.size(); ++row)
+    if (related[source.row_event[row]] && ++count.events <= rows) {
+      result.events.push_back(log.events[row]);
+      if (!shown.empty()) shown[source.row_event[row]] = 1;
+    }
+  if (shown.empty()) result.relations.reserve(count.relations);
+  for (std::size_t i = 0; i < source.object_of.size(); ++i)
+    if (source.object_of[i] != ocel_ids::kNoPlace && selected[source.object_of[i]] &&
+        (shown.empty() || shown[source.event_of[i]]))
+      result.relations.push_back(log.relations[i]);
+  std::unordered_set<std::string_view> shown_objects;
+  if (!shown.empty())
+    for (const auto& object : result.objects) shown_objects.insert(object.id);
   for (const auto& relation : log.o2o) {
-    if (selected.contains(relation.source_id) &&
-        selected.contains(relation.target_id)) {
+    if (!is_selected(relation.source_id) || !is_selected(relation.target_id)) continue;
+    ++count.object_links;
+    if (shown.empty() || (result.o2o.size() < rows && shown_objects.contains(relation.source_id)))
       result.o2o.push_back(relation);
-    }
   }
+  const auto is_related = [&](const std::string& id, const std::vector<char>& flags) {
+    const auto event = source.events.find(id);
+    return event != ocel_ids::kNoPlace && flags[event];
+  };
   for (const auto& relation : log.e2e) {
-    if (event_ids.contains(relation.source_id) &&
-        event_ids.contains(relation.target_id)) {
-      result.e2e.push_back(relation);
-    }
+    const auto& flags = shown.empty() ? related : shown;
+    if (is_related(relation.source_id, flags) && is_related(relation.target_id, flags)) result.e2e.push_back(relation);
   }
-  for (const auto& change : log.object_changes) {
-    if (selected.contains(change.object_id)) result.object_changes.push_back(change);
-  }
+  for (const auto& change : log.object_changes)
+    if (is_selected(change.object_id) && ++count.object_changes <= rows) result.object_changes.push_back(change);
+  if (counts) *counts = count;
   return result;
 }
 
 // filter_objects for every member of a family of disjoint object sets in one
 // pass over the log. Each returned Ocel equals filter_objects(log, set).
-std::vector<Ocel> filter_disjoint_objects(const Ocel& log,
-                                          const std::vector<ObjectIds>& sets) {
-  std::vector<Ocel> result(sets.size());
-  std::unordered_map<std::string_view, std::size_t> owner;
-  for (std::size_t index = 0; index < sets.size(); ++index) {
-    result[index] = empty_like(log);
-    for (const auto& id : sets[index]) owner.emplace(id, index);
-  }
-  const auto owner_of = [&](const std::string& id) -> std::optional<std::size_t> {
-    const auto found = owner.find(id);
-    if (found == owner.end()) return std::nullopt;
-    return found->second;
+// `owner` names each object's set, kNoPlace for none.
+std::vector<Ocel> filter_disjoint_objects(const SplitSource& source, const std::vector<Id>& owner,
+                                          std::size_t sets) {
+  const Ocel& log = source.log;
+  std::vector<Ocel> result(sets);
+  for (auto& set : result) set = empty_like(log);
+  const auto owner_of = [&](const std::string& id) {
+    const auto object = source.object(id);
+    return object == ocel_ids::kNoPlace ? object : owner[object];
   };
-  for (const auto& object : log.objects) {
-    if (const auto index = owner_of(object.id)) result[*index].objects.push_back(object);
+  for (std::size_t row = 0; row < log.objects.size(); ++row)
+    if (const auto index = owner[source.row_object[row]]; index != ocel_ids::kNoPlace)
+      result[index].objects.push_back(log.objects[row]);
+  std::vector<std::vector<Id>> event_sets(source.events.size());  // in order
+  for (std::size_t i = 0; i < source.object_of.size(); ++i) {
+    if (source.object_of[i] == ocel_ids::kNoPlace) continue;
+    const auto index = owner[source.object_of[i]];
+    if (index == ocel_ids::kNoPlace) continue;
+    result[index].relations.push_back(log.relations[i]);
+    auto& indices = event_sets[source.event_of[i]];
+    const auto at = std::lower_bound(indices.begin(), indices.end(), index);
+    if (at == indices.end() || *at != index) indices.insert(at, index);
   }
-  // Sorted, unique set indices whose event_ids contain each event id.
-  std::unordered_map<std::string_view, std::vector<std::size_t>> event_sets;
-  for (const auto& relation : log.relations) {
-    const auto index = owner_of(relation.object_id);
-    if (!index) continue;
-    result[*index].relations.push_back(relation);
-    auto& indices = event_sets[relation.event_id];
-    const auto at = std::lower_bound(indices.begin(), indices.end(), *index);
-    if (at == indices.end() || *at != *index) indices.insert(at, *index);
-  }
-  const auto sets_of = [&](const std::string& id) -> const std::vector<std::size_t>* {
-    const auto found = event_sets.find(id);
-    return found == event_sets.end() ? nullptr : &found->second;
-  };
-  for (const auto& event : log.events) {
-    if (const auto* indices = sets_of(event.id))
-      for (const auto index : *indices) result[index].events.push_back(event);
-  }
+  for (std::size_t row = 0; row < log.events.size(); ++row)
+    for (const auto index : event_sets[source.row_event[row]]) result[index].events.push_back(log.events[row]);
   for (const auto& relation : log.o2o) {
-    const auto source = owner_of(relation.source_id);
-    if (source && source == owner_of(relation.target_id))
-      result[*source].o2o.push_back(relation);
+    const auto index = owner_of(relation.source_id);
+    if (index != ocel_ids::kNoPlace && index == owner_of(relation.target_id)) result[index].o2o.push_back(relation);
   }
   for (const auto& relation : log.e2e) {
-    const auto* source = sets_of(relation.source_id);
-    const auto* target = sets_of(relation.target_id);
-    if (!source || !target) continue;
-    auto left = source->begin();
-    auto right = target->begin();
-    while (left != source->end() && right != target->end()) {
-      if (*left < *right) {
-        ++left;
-      } else if (*right < *left) {
-        ++right;
-      } else {
-        result[*left].e2e.push_back(relation);
-        ++left;
-        ++right;
-      }
-    }
+    const auto from = source.events.find(relation.source_id), to = source.events.find(relation.target_id);
+    if (from == ocel_ids::kNoPlace || to == ocel_ids::kNoPlace) continue;
+    std::vector<Id> both;
+    std::set_intersection(event_sets[from].begin(), event_sets[from].end(), event_sets[to].begin(),
+                          event_sets[to].end(), std::back_inserter(both));
+    for (const auto index : both) result[index].e2e.push_back(relation);
   }
-  for (const auto& change : log.object_changes) {
-    if (const auto index = owner_of(change.object_id))
-      result[*index].object_changes.push_back(change);
-  }
+  for (const auto& change : log.object_changes)
+    if (const auto index = owner_of(change.object_id); index != ocel_ids::kNoPlace)
+      result[index].object_changes.push_back(change);
   return result;
 }
 
-std::vector<ObjectIds> connected_components(
-    const std::set<std::pair<std::string, std::string>>& edges,
-    const std::optional<double>& max_degree_centrality) {
-  std::map<std::string, std::set<std::string>> adjacency;
-  for (const auto& [left, right] : edges) {
-    adjacency[left].insert(right);
-    adjacency[right].insert(left);
-  }
-  ObjectIds removed;
+// Each object's component, in the order of the components' first objects;
+// kNoPlace for an object that shares no event with another, or whose degree
+// centrality is above the bound. Returns how many there are.
+std::size_t connected_components(const SplitSource& source, const std::optional<double>& max_degree_centrality,
+                                 std::vector<Id>& component) {
+  const auto count = source.objects.size();
+  const Neighbours adjacency(count, interaction_edges(source), true, true);
+  std::vector<char> present(count);
+  std::size_t nodes = 0;
+  for (Id object = 0; object < count; ++object)
+    if (adjacency.degree(object) != 0) {
+      present[object] = 1;
+      ++nodes;
+    }
   if (max_degree_centrality) {
-    const double denominator = adjacency.size() <= 1
-                                   ? 1.0
-                                   : static_cast<double>(adjacency.size() - 1);
-    for (const auto& [object, neighbours] : adjacency) {
-      const double centrality =
-          static_cast<double>(neighbours.size()) / denominator;
-      if (centrality > *max_degree_centrality) removed.insert(object);
-    }
-    for (const auto& object : removed) adjacency.erase(object);
-    for (auto& [object, neighbours] : adjacency) {
-      (void)object;
-      for (const auto& gone : removed) neighbours.erase(gone);
-    }
+    const double denominator = nodes <= 1 ? 1.0 : static_cast<double>(nodes - 1);
+    for (Id object = 0; object < count; ++object)
+      if (present[object] && static_cast<double>(adjacency.degree(object)) / denominator > *max_degree_centrality)
+        present[object] = 0;
   }
-
-  std::vector<ObjectIds> result;
-  ObjectIds seen;
-  for (const auto& [start, neighbours] : adjacency) {
-    (void)neighbours;
-    if (seen.contains(start)) continue;
-    ObjectIds component;
-    std::vector<std::string> stack{start};
-    seen.insert(start);
+  component.assign(count, ocel_ids::kNoPlace);
+  Id components = 0;
+  std::vector<Id> stack;
+  for (Id start = 0; start < count; ++start) {
+    if (!present[start] || component[start] != ocel_ids::kNoPlace) continue;
+    component[start] = components;
+    stack.push_back(start);
     while (!stack.empty()) {
       const auto object = stack.back();
       stack.pop_back();
-      component.insert(object);
-      for (const auto& next : adjacency.at(object)) {
-        if (!seen.contains(next)) {
-          seen.insert(next);
+      adjacency.each(object, [&](Id next) {
+        if (present[next] && component[next] == ocel_ids::kNoPlace) {
+          component[next] = components;
           stack.push_back(next);
         }
-      }
+      });
     }
-    if (!component.empty()) result.push_back(std::move(component));
+    ++components;
   }
-  return result;
+  return components;
 }
 
 struct StartOrder {
+  bool related = false;
   bool known = false;
   double timestamp = 0.0;
-  std::size_t event_index = 0;
 };
 
-std::map<std::string, StartOrder> object_start_order(
-    const Ocel& log, const std::map<std::string, std::string>& types,
-    const std::map<std::string, const OcelEvent*>& events) {
-  std::map<std::string, StartOrder> result;
-  for (std::size_t index = 0; index < log.relations.size(); ++index) {
-    const auto& relation = log.relations[index];
-    if (!types.contains(relation.object_id)) continue;
-    const auto event_it = events.find(relation.event_id);
-    if (event_it == events.end()) continue;
-    const auto parsed = parse_timestamp(event_it->second->timestamp);
-    StartOrder candidate;
-    candidate.known = parsed.has_value() && std::isfinite(*parsed);
-    candidate.timestamp = candidate.known ? *parsed : 0.0;
-    candidate.event_index = index;
-    const auto old = result.find(relation.object_id);
-    const auto earlier = [&](const StartOrder& left, const StartOrder& right) {
-      if (left.known && right.known && left.timestamp != right.timestamp)
-        return left.timestamp < right.timestamp;
-      if (left.known != right.known) return left.known;
-      return left.event_index < right.event_index;
-    };
-    if (old == result.end() || earlier(candidate, old->second))
-      result[relation.object_id] = candidate;
+std::vector<StartOrder> object_start_order(const SplitSource& source) {
+  const Ocel& log = source.log;
+  std::vector<StartOrder> times(source.events.size());
+  for (std::size_t row = 0; row < log.events.size(); ++row) {
+    const auto parsed = parse_timestamp(log.events[row].timestamp);
+    auto& time = times[source.row_event[row]];  // the last row of a repeated id
+    time.related = true;
+    time.known = parsed.has_value() && std::isfinite(*parsed);
+    time.timestamp = time.known ? *parsed : 0.0;
+  }
+  std::vector<StartOrder> result(source.objects.size());
+  for (std::size_t i = 0; i < source.object_of.size(); ++i) {
+    if (source.object_of[i] == ocel_ids::kNoPlace) continue;
+    const auto& candidate = times[source.event_of[i]];
+    if (!candidate.related) continue;  // an event the log does not list
+    auto& first = result[source.object_of[i]];
+    if (!first.related || (candidate.known && (!first.known || candidate.timestamp < first.timestamp))) first = candidate;
   }
   return result;
 }
 
-std::vector<std::pair<std::string, ObjectIds>> ancestors_descendants(
-    const Ocel& log, const OcelSplitOptions& options) {
-  const auto types = object_types(log);
-  const auto events = events_by_id(log);
-  const auto edges = interaction_edges(log, types);
-  const auto starts = object_start_order(log, types, events);
+// The objects before and after each central object.
+class AncestorsDescendants {
+ public:
+  AncestorsDescendants(const SplitSource& source, const std::string& object_type)
+      : AncestorsDescendants(source, centers(source, object_type), directed_edges(source, object_type)) {}
+
   // Round FL: the objects of the type in the objects table's order (a row
   // each), as pm4py lists them and caps them at max_objs; native took them
   // in id order, so a capped split kept other objects and the parts came in
   // another order (observed black-box, fl t5/order.py: an OCEL CSV objects
   // file lists t3, t2, t0, t1).
-  std::vector<std::string> center_order;
-  ObjectIds centers;
-  for (const auto& object : log.objects) {
-    if (object.type != options.object_type) continue;
-    center_order.push_back(object.id);
-    centers.insert(object.id);
-  }
-  std::map<std::string, std::set<std::string>> directed;
-  for (const auto& [left, right] : edges) {
-    const auto left_it = starts.find(left);
-    const auto right_it = starts.find(right);
-    if (left_it == starts.end() || right_it == starts.end()) continue;
-    const auto& a = left_it->second;
-    const auto& b = right_it->second;
-    // The reference compares first timestamps only. Equal timestamps are a
-    // tie (even across different events or relation rows) and are oriented
-    // below: lexically smaller -> larger when the smaller endpoint has the
-    // selected type, otherwise larger -> smaller when that one has it.
-    auto before = [&](const StartOrder& first, const StartOrder& second) {
-      return first.known && second.known && first.timestamp < second.timestamp;
-    };
-    // Round EG: an object whose events all have a NaT time (an OCEL 2.0
-    // SQLite '' or NULL) starts at NaT, which compares neither before, after
-    // nor equal to any start: such a pair gets no direction (observed
-    // black-box).
-    // Round EH: starts of None (Ocel::none_event_times) cannot be compared.
-    if (log.none_event_times)
-      throw std::invalid_argument(
-          "TypeError: '<' not supported between instances of 'NoneType' and 'NoneType'");
-    if (!a.known || !b.known) continue;
-    if (before(a, b)) {
-      directed[left].insert(right);
-    } else if (before(b, a)) {
-      directed[right].insert(left);
-    } else if (centers.contains(left)) {
-      directed[left].insert(right);
-    } else if (centers.contains(right)) {
-      directed[right].insert(left);
+  const std::vector<Id> center;
+
+  // Flags the objects of the part around `object`.
+  [[nodiscard]] std::vector<char> part(Id object) const {
+    std::vector<char> selected(count_);
+    std::vector<Id> stack;
+    selected[object] = 1;
+    for (const auto* graph : {&forward_, &backward_}) {
+      stack.push_back(object);
+      while (!stack.empty()) {
+        const auto current = stack.back();
+        stack.pop_back();
+        graph->each(current, [&](Id next) {
+          if (selected[next]) return;
+          selected[next] = 1;
+          stack.push_back(next);
+        });
+      }
     }
+    return selected;
   }
 
-  // Round LN: the reverse edges once, not once per central object (the
-  // order simulation's 2,000 orders took 29 s for five parts).
-  std::map<std::string, std::set<std::string>> reverse;
-  for (const auto& [source, targets] : directed)
-    for (const auto& target : targets) reverse[target].insert(source);
-  const std::set<std::string> none;
-  const auto neighbours = [&none](const std::map<std::string, std::set<std::string>>& graph,
-                                  const std::string& object) -> const std::set<std::string>& {
-    const auto found = graph.find(object);
-    return found == graph.end() ? none : found->second;
-  };
-  std::vector<std::pair<std::string, ObjectIds>> result;
-  for (const auto& center : center_order) {
-    if (result.size() >= options.max_objects) break;
-    ObjectIds selected{center};
-    std::vector<std::string> forward{center};
-    while (!forward.empty()) {
-      const auto current = forward.back();
-      forward.pop_back();
-      for (const auto& next : neighbours(directed, current)) {
-        if (selected.insert(next).second) forward.push_back(next);
-      }
-    }
-    std::vector<std::string> backward{center};
-    while (!backward.empty()) {
-      const auto current = backward.back();
-      backward.pop_back();
-      for (const auto& previous : neighbours(reverse, current)) {
-        if (selected.insert(previous).second) backward.push_back(previous);
-      }
-    }
-    result.emplace_back(center, std::move(selected));
+ private:
+  AncestorsDescendants(const SplitSource& source, std::vector<Id> centers, const std::vector<Pair>& edges)
+      : center(std::move(centers)),
+        count_(source.objects.size()),
+        forward_(count_, edges, true, false),
+        backward_(count_, edges, false, true) {}
+
+  static std::vector<Id> centers(const SplitSource& source, const std::string& object_type) {
+    std::vector<Id> result;
+    for (std::size_t row = 0; row < source.log.objects.size(); ++row)
+      if (source.log.objects[row].type == object_type) result.push_back(source.row_object[row]);
+    return result;
   }
-  return result;
-}
+
+  static std::vector<Pair> directed_edges(const SplitSource& source, const std::string& object_type) {
+    const auto starts = object_start_order(source);
+    std::vector<char> central(source.objects.size());
+    for (const auto object : centers(source, object_type)) central[object] = 1;
+    std::vector<Pair> directed;
+    for (const auto& [left, right] : interaction_edges(source)) {
+      const auto &a = starts[left], &b = starts[right];
+      if (!a.related || !b.related) continue;
+      // The reference compares first timestamps only. Equal timestamps are a
+      // tie (even across different events or relation rows) and are oriented
+      // below: lexically smaller -> larger when the smaller endpoint has the
+      // selected type, otherwise larger -> smaller when that one has it.
+      // Round EG: an object whose events all have a NaT time (an OCEL 2.0
+      // SQLite '' or NULL) starts at NaT, which compares neither before, after
+      // nor equal to any start: such a pair gets no direction (observed
+      // black-box).
+      // Round EH: starts of None (Ocel::none_event_times) cannot be compared.
+      if (source.log.none_event_times)
+        throw std::invalid_argument(
+            "TypeError: '<' not supported between instances of 'NoneType' and 'NoneType'");
+      if (!a.known || !b.known) continue;
+      if (a.timestamp < b.timestamp || (a.timestamp == b.timestamp && central[left])) directed.emplace_back(left, right);
+      else if (b.timestamp < a.timestamp || central[right]) directed.emplace_back(right, left);
+    }
+    return directed;
+  }
+
+  std::size_t count_;
+  Neighbours forward_, backward_;
+};
 
 struct EnrichmentIndex {
-  std::vector<std::string> event_order;
-  std::map<std::string, std::size_t> event_index;
-  std::map<std::string, std::vector<std::string>> objects_by_event;
-  std::map<std::string, std::vector<std::size_t>> events_by_object;
+  explicit EnrichmentIndex(const Ocel& log) : source(log) {}
+  SplitSource source;
+  std::vector<std::vector<Id>> objects_of;  // by event row: its distinct objects
+  std::vector<std::size_t> first, last;     // by object: its first and last event's row
 };
+
+constexpr auto kNoRow = std::numeric_limits<std::size_t>::max();
 
 EnrichmentIndex make_enrichment_index(const Ocel& log,
                                       bool allow_empty_ids = false) {
-  EnrichmentIndex result;
-  for (std::size_t index = 0; index < log.events.size(); ++index) {
-    if ((!allow_empty_ids && log.events[index].id.empty()) ||
-        !result.event_index.emplace(log.events[index].id, index).second) {
+  EnrichmentIndex result(log);
+  const auto& source = result.source;
+  // A repeated id has its first row's place.
+  for (std::size_t row = 0; row < log.events.size(); ++row)
+    if ((!allow_empty_ids && log.events[row].id.empty()) || source.row_event[row] != row)
       throw std::invalid_argument(
           "OCEL enrichment events require unique non-empty ids");
-    }
-    result.event_order.push_back(log.events[index].id);
-  }
-  std::set<std::string> object_ids;
-  for (const auto& object : log.objects) {
-    if ((!allow_empty_ids && object.id.empty()) ||
-        !object_ids.insert(object.id).second)
+  std::vector<char> seen(source.objects.size());
+  for (std::size_t row = 0; row < log.objects.size(); ++row)
+    if ((!allow_empty_ids && log.objects[row].id.empty()) || std::exchange(seen[source.row_object[row]], 1))
       throw std::invalid_argument(
           "OCEL enrichment objects require unique non-empty ids");
-  }
-
-  std::map<std::string, std::set<std::string>> objects_by_event;
-  for (const auto& relation : log.relations) {
-    if (!result.event_index.contains(relation.event_id) ||
-        !object_ids.contains(relation.object_id)) {
+  result.objects_of.resize(log.events.size());
+  for (std::size_t i = 0; i < log.relations.size(); ++i) {
+    if (source.event_of[i] >= log.events.size() || source.object_of[i] == ocel_ids::kNoPlace)
       throw std::invalid_argument(
           "OCEL enrichment relation references an unknown id");
-    }
-    objects_by_event[relation.event_id].insert(relation.object_id);
+    result.objects_of[source.event_of[i]].push_back(source.object_of[i]);
   }
-  for (const auto& event_id : result.event_order) {
-    const auto found = objects_by_event.find(event_id);
-    if (found == objects_by_event.end()) continue;
-    auto& objects = result.objects_by_event[event_id];
-    objects.assign(found->second.begin(), found->second.end());
-    for (const auto& object_id : objects)
-      result.events_by_object[object_id].push_back(result.event_index.at(event_id));
+  result.first.assign(source.objects.size(), kNoRow);
+  result.last.assign(source.objects.size(), kNoRow);
+  for (std::size_t row = 0; row < result.objects_of.size(); ++row) {
+    sort_unique(result.objects_of[row]);
+    for (const auto object : result.objects_of[row]) {
+      if (result.first[object] == kNoRow) result.first[object] = row;
+      result.last[object] = row;
+    }
   }
   return result;
 }
 
-using ObjectPair = std::pair<std::string, std::string>;
+// Round EK: the reference graphs look the event's objects up, a KeyError for
+// an event left without relations (observed black-box).
+void require_related_events(const EnrichmentIndex& index, bool from_the_end = false) {
+  const auto rows = index.objects_of.size();
+  for (std::size_t i = 0; i < rows; ++i) {
+    const auto row = from_the_end ? rows - 1 - i : i;
+    if (index.objects_of[row].empty())
+      throw std::out_of_range("KeyError: " + ocel_frame::python_str_repr(index.source.log.events[row].id));
+  }
+}
 
-std::set<ObjectPair> enrichment_interaction_graph(const EnrichmentIndex& index) {
-  std::set<ObjectPair> result;
-  for (const auto& [event_id, objects] : index.objects_by_event) {
-    (void)event_id;
+std::vector<Pair> enrichment_interaction_graph(const EnrichmentIndex& index) {
+  DistinctPairs result;
+  for (const auto& objects : index.objects_of)
     for (std::size_t left = 0; left < objects.size(); ++left)
       for (std::size_t right = left + 1; right < objects.size(); ++right)
-        result.emplace(objects[left], objects[right]);
-  }
-  return result;
+        result.add(objects[left], objects[right]);
+  return result.take();
 }
 
-std::set<ObjectPair> enrichment_descendants_graph(
+// An object seen before an event to one the event is the first of.
+std::vector<Pair> enrichment_descendants_graph(
     const EnrichmentIndex& index, bool require_event_relations = false) {
-  std::set<ObjectPair> result;
-  std::set<std::string> seen;
-  for (const auto& event_id : index.event_order) {
-    const auto found = index.objects_by_event.find(event_id);
-    if (found == index.objects_by_event.end()) {
-      // Round EK: the reference graphs look the event's objects up, a
-      // KeyError for an event left without relations (observed black-box).
-      if (require_event_relations)
-        throw std::out_of_range(
-            "KeyError: " + ocel_frame::python_str_repr(event_id));
-      continue;
+  if (require_event_relations) require_related_events(index);
+  DistinctPairs result;
+  for (std::size_t row = 0; row < index.objects_of.size(); ++row)
+    for (const auto object : index.objects_of[row]) {
+      if (index.first[object] == row) continue;
+      for (const auto child : index.objects_of[row])
+        if (index.first[child] == row) result.add(object, child);
     }
-    std::vector<std::string> unseen;
-    for (const auto& object : found->second) {
-      if (!seen.contains(object)) unseen.push_back(object);
-    }
-    for (const auto& object : found->second) {
-      if (!seen.contains(object)) continue;
-      for (const auto& child : unseen) result.emplace(object, child);
-    }
-    seen.insert(unseen.begin(), unseen.end());
-  }
-  return result;
+  return result.take();
 }
 
-std::set<ObjectPair> enrichment_cobirth_graph(
+// The pairs of the objects an event is the first (or the last) of.
+std::vector<Pair> pairs_bounded_by_one_event(const EnrichmentIndex& index, const std::vector<std::size_t>& bound) {
+  DistinctPairs result;
+  std::vector<Id> bounded;
+  for (std::size_t row = 0; row < index.objects_of.size(); ++row) {
+    bounded.clear();
+    for (const auto object : index.objects_of[row])
+      if (bound[object] == row) bounded.push_back(object);
+    for (std::size_t left = 0; left < bounded.size(); ++left)
+      for (std::size_t right = left + 1; right < bounded.size(); ++right)
+        result.add(bounded[left], bounded[right]);
+  }
+  return result.take();
+}
+
+std::vector<Pair> enrichment_cobirth_graph(
     const EnrichmentIndex& index, bool require_event_relations = false) {
-  std::set<ObjectPair> result;
-  std::set<std::string> seen;
-  for (const auto& event_id : index.event_order) {
-    const auto found = index.objects_by_event.find(event_id);
-    if (found == index.objects_by_event.end()) {
-      if (require_event_relations)
-        throw std::out_of_range(
-            "KeyError: " + ocel_frame::python_str_repr(event_id));
-      continue;
-    }
-    std::vector<std::string> unseen;
-    for (const auto& object : found->second)
-      if (!seen.contains(object)) unseen.push_back(object);
-    for (std::size_t left = 0; left < unseen.size(); ++left)
-      for (std::size_t right = left + 1; right < unseen.size(); ++right)
-        result.emplace(unseen[left], unseen[right]);
-    seen.insert(unseen.begin(), unseen.end());
-  }
-  return result;
+  if (require_event_relations) require_related_events(index);
+  return pairs_bounded_by_one_event(index, index.first);
 }
 
-std::set<ObjectPair> enrichment_codeath_graph(
+std::vector<Pair> enrichment_codeath_graph(
     const EnrichmentIndex& index, bool require_event_relations = false) {
-  std::set<ObjectPair> result;
-  std::set<std::string> seen;
-  for (auto event = index.event_order.rbegin(); event != index.event_order.rend();
-       ++event) {
-    const auto found = index.objects_by_event.find(*event);
-    if (found == index.objects_by_event.end()) {
-      if (require_event_relations)
-        throw std::out_of_range(
-            "KeyError: " + ocel_frame::python_str_repr(*event));
-      continue;
-    }
-    std::vector<std::string> unseen;
-    for (const auto& object : found->second)
-      if (!seen.contains(object)) unseen.push_back(object);
-    for (std::size_t left = 0; left < unseen.size(); ++left)
-      for (std::size_t right = left + 1; right < unseen.size(); ++right)
-        result.emplace(unseen[left], unseen[right]);
-    seen.insert(unseen.begin(), unseen.end());
-  }
-  return result;
+  if (require_event_relations) require_related_events(index, true);
+  return pairs_bounded_by_one_event(index, index.last);
 }
 
-std::set<ObjectPair> enrichment_inheritance_graph(
+std::vector<Pair> enrichment_inheritance_graph(
     const EnrichmentIndex& index, bool require_event_relations = false) {
   // The direct public relation checks last occurrences first, so the first
   // missing relation group is reported in reverse event-table order.
-  if (require_event_relations) {
-    for (auto event = index.event_order.rbegin(); event != index.event_order.rend();
-         ++event) {
-      if (!index.objects_by_event.contains(*event))
-        throw std::out_of_range(
-            "KeyError: " + ocel_frame::python_str_repr(*event));
+  if (require_event_relations) require_related_events(index, true);
+  DistinctPairs result;
+  for (std::size_t row = 0; row < index.objects_of.size(); ++row)
+    for (const auto source : index.objects_of[row]) {
+      if (index.last[source] != row) continue;
+      // Two objects of this one event alone would inherit both ways.
+      for (const auto target : index.objects_of[row])
+        if (source != target && index.first[target] == row && !(index.first[source] == row && index.last[target] == row))
+          result.add(source, target);
     }
-  }
-  std::set<ObjectPair> result;
-  std::map<std::string, std::size_t> first, last;
-  for (const auto& [object, events] : index.events_by_object) {
-    if (events.empty()) continue;
-    first[object] = events.front();
-    last[object] = events.back();
-  }
-  for (const auto& event_id : index.event_order) {
-    const auto found = index.objects_by_event.find(event_id);
-    if (found == index.objects_by_event.end()) continue;
-    const auto event_index = index.event_index.at(event_id);
-    for (const auto& source : found->second) {
-      if (last[source] != event_index) continue;
-      for (const auto& target : found->second) {
-        if (source != target && first[target] == event_index)
-          result.emplace(source, target);
-      }
-    }
-  }
-  std::set<ObjectPair> asymmetric;
-  for (const auto& edge : result)
-    if (!result.contains({edge.second, edge.first})) asymmetric.insert(edge);
-  return asymmetric;
+  return result.take();
 }
 
 // Each object's relations in relation order, which is the reference's: by
@@ -607,21 +602,21 @@ std::set<ObjectPair> enrichment_inheritance_graph(
 // any of them is a middle row, else creation when one is the first row, else
 // termination (round BZ, observed black-box on pm4py's enrichment).
 void apply_lifecycle_qualifiers(Ocel& log, const EnrichmentIndex& index) {
-  std::map<std::string, std::vector<std::size_t>> rows_by_object;
-  for (std::size_t row = 0; row < log.relations.size(); ++row)
-    if (index.event_index.contains(log.relations[row].event_id))
-      rows_by_object[log.relations[row].object_id].push_back(row);
-  for (const auto& [object, rows] : rows_by_object) {
-    // Per event: whether a row is the first, a middle or the last row.
-    struct Roles { bool first = false, middle = false; };
-    std::map<std::string, Roles> roles;
+  const auto& source = index.source;
+  std::vector<std::vector<std::size_t>> rows_by_object(source.objects.size());
+  for (std::size_t row = 0; row < log.relations.size(); ++row) rows_by_object[source.object_of[row]].push_back(row);
+  // Per event: whether a row is the first, a middle or the last row.
+  struct Roles { bool first = false, middle = false; };
+  std::vector<Roles> roles(source.events.size());
+  for (const auto& rows : rows_by_object) {
+    for (const auto row : rows) roles[source.event_of[row]] = {};
     for (std::size_t offset = 0; offset < rows.size(); ++offset) {
-      auto& role = roles[log.relations[rows[offset]].event_id];
+      auto& role = roles[source.event_of[rows[offset]]];
       if (offset == 0) role.first = true;
       else if (offset + 1 != rows.size()) role.middle = true;
     }
     for (const auto row : rows) {
-      const auto& role = roles.at(log.relations[row].event_id);
+      const auto& role = roles[source.event_of[row]];
       log.relations[row].qualifier = role.middle ? "other" : role.first ? "creation" : "termination";
       log.relations[row].qualifier_kind = OcelQualifierKind::kStr;
     }
@@ -651,14 +646,18 @@ template <typename Includes>
 void append_reference_o2o(Ocel& result, const EnrichmentIndex& index,
                           const Includes& includes,
                           bool require_event_relations) {
-  std::set<std::tuple<std::string, std::string, std::string>> computed;
-  const auto add = [&](const std::set<ObjectPair>& edges,
+  // Source, target and the graph's name, whose order is this list's.
+  static constexpr std::array<OcelEnrichmentGraph, 5> kByName = {
+      OcelEnrichmentGraph::kCobirth, OcelEnrichmentGraph::kCodeath, OcelEnrichmentGraph::kDescendants,
+      OcelEnrichmentGraph::kInheritance, OcelEnrichmentGraph::kInteraction};
+  std::vector<std::tuple<Id, Id, unsigned char>> computed;
+  const auto add = [&](const std::vector<Pair>& edges,
                        OcelEnrichmentGraph graph, bool symmetric = false) {
+    const auto name = static_cast<unsigned char>(std::find(kByName.begin(), kByName.end(), graph) - kByName.begin());
+    computed.reserve(computed.size() + edges.size() * (symmetric ? 2 : 1));
     for (const auto& [source, target] : edges) {
-      if (source == target) continue;
-      computed.emplace(source, target, enrichment_graph_name(graph));
-      if (symmetric)
-        computed.emplace(target, source, enrichment_graph_name(graph));
+      computed.emplace_back(source, target, name);
+      if (symmetric) computed.emplace_back(target, source, name);
     }
   };
   // Fixed dispatch order also preserves the captured first missing-event
@@ -668,8 +667,8 @@ void append_reference_o2o(Ocel& result, const EnrichmentIndex& index,
         true);
   // Both labels use one descendants computation, made where the first of
   // them needs it (the computation is deterministic and has no side effects).
-  std::optional<std::set<ObjectPair>> descendants;
-  const auto descendants_graph = [&]() -> const std::set<ObjectPair>& {
+  std::optional<std::vector<Pair>> descendants;
+  const auto descendants_graph = [&]() -> const std::vector<Pair>& {
     if (!descendants) descendants = enrichment_descendants_graph(index, require_event_relations);
     return *descendants;
   };
@@ -686,8 +685,11 @@ void append_reference_o2o(Ocel& result, const EnrichmentIndex& index,
   if (includes(OcelEnrichmentGraph::kCodeath))
     add(enrichment_codeath_graph(index, require_event_relations),
         OcelEnrichmentGraph::kCodeath);
-  for (const auto& [source, target, qualifier] : computed)
-    result.o2o.push_back({source, target, qualifier});
+  std::sort(computed.begin(), computed.end());
+  const auto& ids = index.source.objects;
+  result.o2o.reserve(result.o2o.size() + computed.size());
+  for (const auto& [source, target, name] : computed)
+    result.o2o.push_back({std::string(ids[source]), std::string(ids[target]), enrichment_graph_name(kByName[name])});
   // Round EY: the computed links' texts make the O2O qualifier column str
   // (object next to typed links); without a computed link it keeps its
   // dtype (observed black-box, probe ey p/e3b.py).
@@ -800,7 +802,7 @@ OcelObjectGraph discover_ocel_object_graph(const Ocel& log,
       std::unique(result.object_ids.begin(), result.object_ids.end()),
       result.object_ids.end());
 
-  std::set<ObjectPair> edges;
+  std::vector<Pair> edges;
   switch (graph) {
     case OcelEnrichmentGraph::kInteraction:
       edges = enrichment_interaction_graph(index);
@@ -820,7 +822,9 @@ OcelObjectGraph discover_ocel_object_graph(const Ocel& log,
     default:
       throw std::invalid_argument("unknown OCEL object graph");
   }
-  result.edges.assign(edges.begin(), edges.end());
+  result.edges.reserve(edges.size());
+  for (const auto& [source, target] : edges)
+    result.edges.emplace_back(index.source.objects[source], index.source.objects[target]);
   return result;
 }
 
@@ -1336,7 +1340,8 @@ EventLog flatten_ocel_to_event_log(const Ocel& log,
   return flatten_ocel_to_event_log(log, options);
 }
 
-OcelSplitResult split_ocel(const Ocel& log, const OcelSplitOptions& options) {
+namespace {
+void validate_split_options(const OcelSplitOptions& options) {
   if (options.variant != OcelSplitVariant::kConnectedComponents &&
       options.variant != OcelSplitVariant::kAncestorsDescendants) {
     throw std::invalid_argument("unknown OCEL split variant");
@@ -1350,66 +1355,142 @@ OcelSplitResult split_ocel(const Ocel& log, const OcelSplitOptions& options) {
   }
   if (options.max_objects == 0)
     throw std::invalid_argument("OCEL split max_objects must be positive");
+}
+
+// Round EZ: the parts' frames select the log's rows (see
+// ocel_frame::hint_subset_rows).
+void hint_parts(const Ocel& log, std::vector<Ocel>& parts) {
+  std::vector<Ocel*> pointers;
+  for (auto& part : parts) pointers.push_back(&part);
+  ocel_frame::hint_subset_rows(log, pointers);
+}
+
+// The reference builds each component from its events, objects and
+// relations only: no O2O rows and no object changes (round BY). Round
+// EZ: so its O2O frame is float64 and its changes frame and globals are
+// a new OCEL's (observed black-box, review-harness round-ez p/s1.py,
+// q/ssw.py: write_ocel2_sqlite declares object_object REAL, the OCEL
+// 1.0 writers print the default global scopes).
+void keep_component_tables(Ocel& component) {
+  component.o2o.clear();
+  component.object_changes.clear();
+  component.untyped_o2o = true;
+  component.o2o_qualifier_dtype.reset();
+  component.change_frame_hint = {};
+  component.globals.clear();
+  component.global_event_scope = false;
+  component.global_object_scope = false;
+}
+
+void require_ancestors_descendants_input(const Ocel& log, const OcelSplitOptions& options) {
+  if (options.object_type.empty())
+    throw std::invalid_argument(
+        "OCEL ancestors/descendants split requires object_type");
+  require_ocel_relation_column(log, "ocel:eid");
+  // Round FD: it groups the relations' times (a temporary column may drop
+  // them).
+  require_ocel_relation_column_kept(log, "ocel:timestamp", true);
+}
+}  // namespace
+
+OcelSplitResult split_ocel(const Ocel& log, const OcelSplitOptions& options) {
+  validate_split_options(options);
   OcelSplitResult result;
   result.variant = options.variant;
   if (options.variant == OcelSplitVariant::kConnectedComponents) {
     // Round DV: a degenerate relations frame (see
     // ocel_relations_frame_degenerate) fails on the event id.
     require_ocel_relation_column(log, "ocel:eid");
-    const auto types = object_types(log);
-    // Connected components are disjoint, so all of them are filtered in a
-    // single pass instead of one full log scan per component.
-    result.logs = filter_disjoint_objects(
-        log, connected_components(interaction_edges(log, types),
-                                  options.max_degree_centrality));
-    // Round EZ: the components' frames select the log's rows (see
-    // ocel_frame::hint_subset_rows).
-    std::vector<Ocel*> components;
-    for (auto& component : result.logs) components.push_back(&component);
-    ocel_frame::hint_subset_rows(log, components);
-    // The reference builds each component from its events, objects and
-    // relations only: no O2O rows and no object changes (round BY). Round
-    // EZ: so its O2O frame is float64 and its changes frame and globals are
-    // a new OCEL's (observed black-box, review-harness round-ez p/s1.py,
-    // q/ssw.py: write_ocel2_sqlite declares object_object REAL, the OCEL
-    // 1.0 writers print the default global scopes).
-    for (auto& component : result.logs) {
-      component.o2o.clear();
-      component.object_changes.clear();
-      component.untyped_o2o = true;
-      component.o2o_qualifier_dtype.reset();
-      component.change_frame_hint = {};
-      component.globals.clear();
-      component.global_event_scope = false;
-      component.global_object_scope = false;
+    const SplitSource source(log);
+    std::vector<Id> component;
+    result.candidate_count = connected_components(source, options.max_degree_centrality, component);
+    if (options.only_part) {
+      std::vector<char> selected(component.size());
+      for (std::size_t object = 0; object < component.size(); ++object) selected[object] = component[object] == *options.only_part;
+      if (*options.only_part < result.candidate_count) result.logs.push_back(filter_objects(source, selected));
+    } else {
+      // Connected components are disjoint, so all of them are filtered in a
+      // single pass instead of one full log scan per component.
+      result.logs = filter_disjoint_objects(source, component, result.candidate_count);
     }
-    result.candidate_count = result.logs.size();
+    hint_parts(log, result.logs);
+    for (auto& part : result.logs) keep_component_tables(part);
   } else {
-    if (options.object_type.empty())
-      throw std::invalid_argument(
-          "OCEL ancestors/descendants split requires object_type");
-    require_ocel_relation_column(log, "ocel:eid");
-    // Round FD: it groups the relations' times (a temporary column may drop
-    // them).
-    require_ocel_relation_column_kept(log, "ocel:timestamp", true);
+    require_ancestors_descendants_input(log, options);
     // Every object of the type is a candidate (each part holds at least its
     // own object); only the parts returned are walked (round LN).
-    const auto candidates = ancestors_descendants(log, options);
-    result.candidate_count = static_cast<std::size_t>(std::count_if(
-        log.objects.begin(), log.objects.end(),
-        [&](const OcelObject& object) { return object.type == options.object_type; }));
-    for (const auto& [center, component] : candidates) {
-      if (result.logs.size() >= options.max_objects) break;
-      if (component.empty()) continue;
-      result.central_objects.push_back(center);
-      result.logs.push_back(filter_objects(log, component));
+    const SplitSource source(log);
+    const AncestorsDescendants parts(source, options.object_type);
+    result.candidate_count = parts.center.size();
+    const auto returned = std::min(options.max_objects, parts.center.size());
+    for (std::size_t part = 0; part < returned; ++part) {
+      if (options.only_part && *options.only_part != part) continue;
+      const auto center = parts.center[part];
+      result.central_objects.emplace_back(source.objects[center]);
+      result.logs.push_back(filter_objects(source, parts.part(center)));
     }
-    // Round EZ: the sublogs' frames select the log's rows (see
-    // ocel_frame::hint_subset_rows).
-    std::vector<Ocel*> sublogs;
-    for (auto& sublog : result.logs) sublogs.push_back(&sublog);
-    ocel_frame::hint_subset_rows(log, sublogs);
+    hint_parts(log, result.logs);
     result.truncated = result.logs.size() < result.candidate_count;
+  }
+  return result;
+}
+
+OcelRowCounts ocel_row_counts(const Ocel& log) {
+  return {log.events.size(), log.objects.size(), log.relations.size(), log.o2o.size(), log.object_changes.size()};
+}
+
+Ocel ocel_first_rows(const Ocel& log, std::size_t rows) {
+  Ocel result = empty_like(log);
+  const auto first = [rows](const auto& from, auto& to) {
+    to.assign(from.begin(), from.begin() + static_cast<std::ptrdiff_t>(std::min(rows, from.size())));
+  };
+  first(log.events, result.events);
+  first(log.objects, result.objects);
+  first(log.object_changes, result.object_changes);
+  std::unordered_set<std::string_view> events, objects;
+  for (const auto& event : result.events) events.insert(event.id);
+  for (const auto& object : result.objects) objects.insert(object.id);
+  for (const auto& relation : log.relations)
+    if (events.contains(relation.event_id)) result.relations.push_back(relation);
+  for (const auto& relation : log.o2o) {
+    if (result.o2o.size() == rows) break;
+    if (objects.contains(relation.source_id)) result.o2o.push_back(relation);
+  }
+  for (const auto& relation : log.e2e)
+    if (events.contains(relation.source_id) && events.contains(relation.target_id)) result.e2e.push_back(relation);
+  return result;
+}
+
+OcelSplitPreview preview_ocel_split(const Ocel& log, const OcelSplitOptions& options, std::size_t rows) {
+  validate_split_options(options);
+  if (options.variant == OcelSplitVariant::kConnectedComponents) require_ocel_relation_column(log, "ocel:eid");
+  else require_ancestors_descendants_input(log, options);
+  OcelSplitPreview result;
+  result.variant = options.variant;
+  const SplitSource source(log);
+  const auto add = [&](std::string center, const std::vector<char>& selected, std::size_t parts) {
+    OcelSplitPreviewPart part;
+    part.central_object = std::move(center);
+    part.head = filter_objects(source, selected, std::max<std::size_t>(rows / std::max<std::size_t>(parts, 1), 5), &part.counts);
+    result.parts.push_back(std::move(part));
+  };
+  if (options.variant == OcelSplitVariant::kConnectedComponents) {
+    std::vector<Id> component;
+    result.candidate_count = connected_components(source, options.max_degree_centrality, component);
+    const auto returned = std::min(options.max_objects, result.candidate_count);
+    std::vector<char> selected(component.size());
+    for (std::size_t part = 0; part < returned; ++part) {
+      for (std::size_t object = 0; object < component.size(); ++object) selected[object] = component[object] == part;
+      add({}, selected, returned);
+      keep_component_tables(result.parts.back().head);
+      result.parts.back().counts.object_links = result.parts.back().counts.object_changes = 0;
+    }
+  } else {
+    const AncestorsDescendants parts(source, options.object_type);
+    result.candidate_count = parts.center.size();
+    const auto returned = std::min(options.max_objects, parts.center.size());
+    for (std::size_t part = 0; part < returned; ++part)
+      add(std::string(source.objects[parts.center[part]]), parts.part(parts.center[part]), returned);
   }
   return result;
 }

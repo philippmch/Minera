@@ -1,4 +1,4 @@
-import { type OcelDiscoveryResult } from "./types";
+import { formatDuration, type OcelDiscoveryResult } from "./types";
 
 /** The activity-side metrics exposed by the object-centric graph export. */
 export type OcdfgActivityMetric =
@@ -46,7 +46,10 @@ export interface OcdfgGraphData {
   object_types?: unknown;
   activities_indep?: unknown;
   activities_ot?: unknown;
+  start_activities?: unknown;
   edges?: unknown;
+  /** One entry for each flow, over all the object types that take it (the answer of counts). */
+  merged_edges?: unknown;
   performance_computed?: unknown;
 }
 
@@ -63,6 +66,11 @@ export interface OcdfgLayoutOptions {
   maxNodes?: number;
   /** Maximum number of visible edges. Defaults to MAX_EDGES. */
   maxEdges?: number;
+  /**
+   * Draw the main flows alone: the most frequent ones, and for every activity
+   * the most frequent way into and out of it.
+   */
+  mainFlows?: boolean;
   /** Force labels on/off; otherwise labels are bounded for dense graphs. */
   annotations?: boolean;
 }
@@ -120,6 +128,8 @@ export interface OcdfgLayout {
   inputEdgeCount: number;
   truncatedActivities: boolean;
   truncatedEdges: boolean;
+  /** Whether there are more flows between the activities than `mainFlows` draws. */
+  hasMoreThanMainFlows: boolean;
 }
 
 interface Point {
@@ -140,7 +150,17 @@ interface MergedEdge {
   };
 }
 
+/** A flow as the answer of counts holds it (`summary=true`). */
+interface CountedEdge {
+  source: string;
+  target: string;
+  objectTypes: Set<string>;
+  counts: OcdfgEdgeMetricData;
+}
+
 interface CandidateEdge {
+  /** How often the flow happens, whatever the edges show. */
+  times: number;
   source: string;
   target: string;
   objectTypes: string[];
@@ -248,6 +268,8 @@ function arrayForMetric(metric: OcdfgActivityMetricData, name: Exclude<OcdfgActi
 }
 
 function countMetric(metric: OcdfgActivityMetricData, name: OcdfgActivityMetric): number {
+  const counted = finiteOrNull(metric[name]);
+  if (counted !== null) return counted;
   if (name === "events") return uniqueValues(asArray(metric.events)).length;
   return uniqueValues(arrayForMetric(metric, name)).length;
 }
@@ -419,11 +441,30 @@ function collectEdges(graph: OcdfgGraphData): MergedEdge[] {
     compareText(a.source, b.source) || compareText(a.target, b.target));
 }
 
+/** The flows of an answer of counts, or null when the graph holds lists. */
+function countedEdges(graph: OcdfgGraphData): CountedEdge[] | null {
+  if (!Array.isArray(graph.merged_edges)) return null;
+  const edges: CountedEdge[] = [];
+  for (const raw of graph.merged_edges) {
+    const counts = asEdgeMetric(raw);
+    const source = stringValue(counts.source_activity);
+    const target = stringValue(counts.target_activity);
+    if (source !== null && target !== null) {
+      edges.push({ source, target, objectTypes: new Set(uniqueStrings(asRecord(raw).object_types)), counts });
+    }
+  }
+  return edges.sort((a, b) => compareText(a.source, b.source) || compareText(a.target, b.target));
+}
+
 function edgeValue(
-  edge: MergedEdge,
+  edge: MergedEdge | CountedEdge,
   metric: OcdfgEdgeMetric,
   aggregation: OcdfgPerformanceAggregation,
 ): number | null {
+  if ("counts" in edge) {
+    if (metric === "performance") return finiteOrNull(asRecord(edge.counts.performance)[aggregation]);
+    return finiteOrNull(edge.counts[metric]) ?? 0;
+  }
   if (metric === "performance") return aggregateOcdfgPerformance(edge.metric.performance, aggregation);
   return uniqueValues(mergedCollection(edge.metric, metric)).length;
 }
@@ -435,6 +476,7 @@ function displayName(name: string): string {
 
 function metricText(value: number | null, metric: OcdfgActivityMetric | OcdfgEdgeMetric): string {
   if (value === null || !Number.isFinite(value)) return "—";
+  if (metric === "performance" && value >= 0) return formatDuration(value);
   if (metric === "performance") {
     const rounded = Math.abs(value) <= Number.MAX_VALUE / 1000
       ? Math.round(value * 1000) / 1000
@@ -769,16 +811,33 @@ function placeLabels(
   });
 }
 
-function rankNodes(names: string[], edges: CandidateEdge[]): { ranks: number[]; backKeys: Set<string> } {
+/** How many objects start with each activity. */
+function startingObjects(graph: OcdfgGraphData): Map<string, number> {
+  const starts = new Map<string, number>();
+  for (const byActivity of Object.values(asRecord(graph.start_activities))) {
+    for (const [name, metric] of Object.entries(asRecord(byActivity))) {
+      starts.set(name, (starts.get(name) ?? 0) + countMetric(asRecord(metric), "unique_objects"));
+    }
+  }
+  return starts;
+}
+
+// Round MT: the walk that finds the flows running backwards begins where most
+// objects begin and follows the most frequent flows, so that a process starts at
+// the top ("place order" was drawn last, after the steps it leads to).
+function rankNodes(names: string[], edges: CandidateEdge[], starts: ReadonlyMap<string, number>): { ranks: number[]; backKeys: Set<string> } {
   const ids = new Map(names.map((name, index) => [name, index]));
   const adjacency = names.map(() => [] as number[]);
+  const times = new Map<string, number>();
   for (const edge of edges) {
     const source = ids.get(edge.source);
     const target = ids.get(edge.target);
     if (source === undefined || target === undefined) continue;
     adjacency[source].push(target);
+    times.set(`${source}\u0000${target}`, edge.times);
   }
-  for (const row of adjacency) row.sort((a, b) => a - b);
+  adjacency.forEach((row, source) => row.sort((a, b) =>
+    times.get(`${source}\u0000${b}`)! - times.get(`${source}\u0000${a}`)! || a - b));
   const state = names.map(() => 0);
   const backKeys = new Set<string>();
   const visit = (source: number) => {
@@ -790,7 +849,9 @@ function rankNodes(names: string[], edges: CandidateEdge[]): { ranks: number[]; 
     }
     state[source] = 2;
   };
-  for (let id = 0; id < names.length; ++id) if (state[id] === 0) visit(id);
+  const begins = (id: number) => starts.get(names[id]) ?? 0;
+  const order = names.map((_, id) => id).sort((a, b) => begins(b) - begins(a) || a - b);
+  for (const id of order) if (state[id] === 0) visit(id);
 
   const forward = names.map(() => [] as number[]);
   for (const edge of edges) {
@@ -815,6 +876,28 @@ function rankNodes(names: string[], edges: CandidateEdge[]): { ranks: number[]; 
 
 function finiteLayoutNumber(value: number, fallback = 0): number {
   return Number.isFinite(value) ? value : fallback;
+}
+
+/** How many flows a map of so many activities can show and still be read. */
+export function ocdfgMainFlowCount(activities: number): number {
+  return Math.max(12, activities * 2);
+}
+
+/** Of flows sorted by how often they happen, the most frequent and each activity's way in and out. */
+function mainFlows<Flow extends { source: string; target: string }>(flows: readonly Flow[], activities: number): Set<Flow> {
+  const chosen = new Set<Flow>();
+  const left = new Set<string>(), entered = new Set<string>();
+  for (const flow of flows) {
+    if (flow.source === flow.target) continue;
+    if (!left.has(flow.source) || !entered.has(flow.target)) chosen.add(flow);
+    left.add(flow.source);
+    entered.add(flow.target);
+  }
+  for (const flow of flows) {
+    if (chosen.size >= ocdfgMainFlowCount(activities)) break;
+    chosen.add(flow);
+  }
+  return chosen;
 }
 
 /** Build a deterministic, bounded SVG geometry model from a graph result. */
@@ -847,15 +930,23 @@ export function computeOcdfgLayout(input: OcdfgInput, options: OcdfgLayoutOption
   const selectedNames = new Set(selectedActivities.map((entry) => entry.name));
   const truncatedActivities = rankedActivities.length > selectedActivities.length;
 
-  const mergedEdges = collectEdges(graph);
-  const candidateEdges = mergedEdges
+  const mergedEdges: (MergedEdge | CountedEdge)[] = countedEdges(graph) ?? collectEdges(graph);
+  const connecting = mergedEdges.filter((edge) => selectedNames.has(edge.source) && selectedNames.has(edge.target));
+  const hasMoreThanMainFlows = connecting.length > ocdfgMainFlowCount(selectedActivities.length);
+  const main = options.mainFlows && hasMoreThanMainFlows
+    ? mainFlows(connecting.map((edge) => ({ edge, source: edge.source, target: edge.target, times: edgeValue(edge, "event_couples", "mean") ?? 0 }))
+      .sort((a, b) => b.times - a.times || compareText(a.source, b.source) || compareText(a.target, b.target)), selectedActivities.length)
+    : null;
+  const shownEdges = main ? [...main].map((flow) => flow.edge) : connecting;
+  const candidateEdges = shownEdges
     .map((edge): CandidateEdge => ({
+      times: edgeValue(edge, "event_couples", "mean") ?? 0,
       source: edge.source,
       target: edge.target,
       objectTypes: [...edge.objectTypes].sort(compareText),
       value: edgeValue(edge, edgeMetric, performanceAggregation),
     }))
-    .filter((edge) => edge.value !== null && edge.value >= edgeThreshold && selectedNames.has(edge.source) && selectedNames.has(edge.target))
+    .filter((edge) => edge.value !== null && edge.value >= edgeThreshold)
     .sort((a, b) => (b.value! - a.value!) || compareText(a.source, b.source) || compareText(a.target, b.target) || compareText(a.objectTypes.join("\u0000"), b.objectTypes.join("\u0000")));
   const inputEdgeCount = mergedEdges.length;
   const selectedEdges = candidateEdges.slice(0, maxEdges);
@@ -864,7 +955,7 @@ export function computeOcdfgLayout(input: OcdfgInput, options: OcdfgLayoutOption
   // Put nodes into deterministic longest-path ranks after removing DFS back
   // edges.  This keeps cycles finite while retaining their visible return arc.
   const names = selectedActivities.map((entry) => entry.name).sort(compareText);
-  const { ranks: rawRanks, backKeys } = rankNodes(names, selectedEdges);
+  const { ranks: rawRanks, backKeys } = rankNodes(names, selectedEdges, startingObjects(graph));
   const idByName = new Map(names.map((name, id) => [name, id]));
 
   const nodeWidths = names.map((name) => {
@@ -1112,5 +1203,6 @@ export function computeOcdfgLayout(input: OcdfgInput, options: OcdfgLayoutOption
     inputEdgeCount,
     truncatedActivities,
     truncatedEdges,
+    hasMoreThanMainFlows,
   };
 }
