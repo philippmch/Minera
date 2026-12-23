@@ -4,7 +4,7 @@ import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
 import { eventTimes } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 
 /** Milliseconds since the epoch, or NaN; tolerates more than three fraction digits. */
 export function parseTime(text: string): number {
@@ -21,7 +21,13 @@ export { calendarSeconds };
 export const caseDurations = (traces: readonly Trace[], measure: Measure = calendarSeconds): CaseDuration[] => wholly(caseDurationSlices(traces, measure));
 
 /** Round LM-C70: in slices, so a big log's Timing opens without a hold. */
-export function* caseDurationSlices(traces: readonly Trace[], measure: Measure = calendarSeconds): Slices<CaseDuration[]> {
+export function caseDurationSlices(traces: readonly Trace[], measure: Measure = calendarSeconds): Slices<CaseDuration[]> {
+  // Round NA: worked out once for the views that ask for it.
+  return timeCasesOf(traces, [measure], () => timeCases(traces, measure));
+}
+const timeCasesOf = sharedSlices<CaseDuration[]>();
+
+function* timeCases(traces: readonly Trace[], measure: Measure = calendarSeconds): Slices<CaseDuration[]> {
   const out: CaseDuration[] = [];
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {

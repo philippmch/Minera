@@ -12,7 +12,7 @@ import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
 import { clockDay, clockText, type LogClock } from "./log-clock";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 import { hourAndDay, WEEKDAYS as LONG_WEEKDAYS, weekUnits } from "./week-times";
 
@@ -74,7 +74,13 @@ export const everyGroup = (grouping: Grouping): readonly CaseGroup[] => grouping
 /** Each case's first and last time (ms; NaN without one) and its duration in seconds. */
 export interface CaseSpans { first: Float64Array; last: Float64Array; seconds: Float64Array; }
 
-export function* caseSpanSlices(cases: FlatCases, measure: SpanMeasure): Slices<CaseSpans> {
+export function caseSpanSlices(cases: FlatCases, measure: SpanMeasure): Slices<CaseSpans> {
+  // Round NA: worked out once for the views that ask for it.
+  return spanCasesOf(cases, [measure], () => spanCases(cases, measure));
+}
+const spanCasesOf = sharedSlices<CaseSpans>();
+
+function* spanCases(cases: FlatCases, measure: SpanMeasure): Slices<CaseSpans> {
   const size = cases.ids.length, { offsets, ends, starts } = cases;
   const first = new Float64Array(size).fill(NaN), last = new Float64Array(size).fill(NaN), seconds = new Float64Array(size).fill(NaN);
   yield* inChunks(size, (from, to) => {
@@ -177,7 +183,13 @@ function startPeriods(first: string, last: string): StartPeriods {
 export const startGrouping = (spans: CaseSpans, clock: LogClock, since: string | null): Grouping | null => wholly(startGroupingSlices(spans, clock, since));
 
 /** Round MV: `startGrouping` in slices, and each case's period read once: asking every period of a year whether it holds a case wrote out the case's month again for each. */
-export function* startGroupingSlices(spans: CaseSpans, clock: LogClock, since: string | null): Slices<Grouping | null> {
+export function startGroupingSlices(spans: CaseSpans, clock: LogClock, since: string | null): Slices<Grouping | null> {
+  // Round NA: worked out once for the views that ask for it.
+  return groupByStartOf(spans, [clock, since], () => groupByStart(spans, clock, since));
+}
+const groupByStartOf = sharedSlices<Grouping | null>();
+
+function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null): Slices<Grouping | null> {
   const size = spans.first.length, times: string[] = new Array<string>(size).fill("");
   let first = "", last = "", cases = 0;
   yield* inChunks(size, (from, to) => {
@@ -365,8 +377,7 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
   } } : null;
 }
 
-/** Everything the cases shown can be told apart by; `breakdowns` (attributeBreakdowns) are the log's columns. */
-export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[], options: {
+export interface GroupingsAsked {
   measure: SpanMeasure; clock: LogClock; duration: (seconds: number) => string; since: string | null;
   /** Round LM-C68: how the cases do against their targets. */
   targets?: readonly TargetResult[];
@@ -376,7 +387,17 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
   hands?: Grouping | null;
   /** Round LM-C122: which cases still run (case-target.ts), to tell them apart by how they end. */
   running?: Uint8Array | null;
-}): Slices<Grouping[]> {
+}
+
+/** Everything the cases shown can be told apart by; `breakdowns` (attributeBreakdowns) are the log's columns. */
+export function groupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[], options: GroupingsAsked): Slices<Grouping[]> {
+  const { measure, clock, duration, since, targets = [], rules = [], hands = null, running = null } = options;
+  // Round NA: the same groups for each visit, so that what was found of them is known too.
+  return groupingsOf(cases, [traces, measure, clock, duration, since, hands, running, breakdowns.length, ...breakdowns, targets.length, ...targets, ...rules], () => findGroupings(traces, cases, breakdowns, options));
+}
+const groupingsOf = sharedSlices<Grouping[]>();
+
+function* findGroupings(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[], options: GroupingsAsked): Slices<Grouping[]> {
   const spans = yield* caseSpanSlices(cases, options.measure);
   const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.targets ?? []), ruleGrouping(options.rules ?? [], cases.names)];
   yield;

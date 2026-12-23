@@ -6,7 +6,7 @@
 
 import type { Trace } from "./types";
 import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 
 /** How many of a resource's steps are named. */
 export const RESOURCE_STEPS = 3;
@@ -39,7 +39,13 @@ export function resourceWork(traces: readonly Trace[], activityNames: readonly s
 }
 
 /** Round MM: `resourceWork` in slices (560,000 events held the Resources view for over half a second). */
-export function* resourceWorkSlices(traces: readonly Trace[], activityNames: readonly string[]): Slices<Map<string, ResourceWork>> {
+export function resourceWorkSlices(traces: readonly Trace[], activityNames: readonly string[]): Slices<Map<string, ResourceWork>> {
+  // Round NA: worked out once for the views that ask for it.
+  return countResourcesOf(traces, [activityNames.join("\u0000")], () => countResources(traces, activityNames));
+}
+const countResourcesOf = sharedSlices<Map<string, ResourceWork>>();
+
+function* countResources(traces: readonly Trace[], activityNames: readonly string[]): Slices<Map<string, ResourceWork>> {
   const source = logStartSource(traces);
   const all: number[] = [], durations: (number | null)[] = [];
   const people = new Map<string, { cases: number; times: number[]; steps: Map<number, number> }>();

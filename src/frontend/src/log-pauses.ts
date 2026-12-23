@@ -5,9 +5,9 @@
 // XES log not at all, and another pause meant the picker again. The open log's cases tell how many each pause makes.
 import { casesByPause, EACH_DAY, likelyPause, newCaseText, PAUSES, pauseStarts, startText, type Comings } from "./csv-visits";
 import { keepStepsTogether } from "./csv-step-marks";
-import { parseInstant, timestampOffset } from "./log-clock";
-import { inChunks, type Slices } from "./slices";
-import { parseStartTime, type StartSource } from "./step-durations";
+import { eventInstants, parseInstant, timestampOffset } from "./log-clock";
+import { inChunks, sharedSlices, type Slices } from "./slices";
+import { eventStarts, sourceKey, type StartSource } from "./step-durations";
 import { readStored, writeStored } from "./storage";
 import type { Trace } from "./types";
 import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
@@ -27,13 +27,15 @@ export function* tracesComings(traces: readonly Trace[], start: StartSource | nu
       const of = made ? trace.case_id.replace(BEGINS, "") : trace.case_id;
       let list = by.get(of);
       if (!list) by.set(of, list = []);
-      for (const { timestamp, activity, attributes } of trace.events) {
-        const to = timestamp ? parseInstant(timestamp) : null;
+      // Round NA: the times as they were read for the views before.
+      const times = eventInstants(trace.events), starts = start?.kind === "column" ? eventStarts(trace, start) : null;
+      for (let index = 0; index < trace.events.length; index++) {
+        const { timestamp, activity, attributes } = trace.events[index], to = times[index];
         rows++;
-        if (to === null || Number.isNaN(to)) continue;
+        if (Number.isNaN(to)) continue;
         const zone = (timestampOffset(timestamp) ?? 0) * MINUTE, said = start?.kind === "column" ? attributes?.[start.key] : undefined;
         // A start without an offset is on the clock of the end beside it.
-        const begun = said ? parseStartTime(said, start?.kind === "column" && start.dayFirst) - (timestampOffset(said) === null ? zone : 0) : NaN;
+        const begun = said ? starts![index] - (timestampOffset(said) === null ? zone : 0) : NaN;
         if ((to + zone) % DAY) clock = true;
         list.push({ from: Number.isFinite(begun) && begun <= to ? begun : to, to, zone, step: String(activity) });
       }
@@ -76,7 +78,12 @@ export interface Bursts extends PauseCounts { pause: number; /** Cases after the
  * Whether the cases of a log are people, machines or visitors who come back: their steps come in bursts, and what comes
  * after a pause begins and ends the way the cases do. A ticket that rests goes on where it was.
  */
-export function* burstSlices(traces: readonly Trace[], start: StartSource | null): Slices<Bursts | null> {
+export const burstSlices = (traces: readonly Trace[], start: StartSource | null): Slices<Bursts | null> =>
+  // Round NA: looked for once a log, not each time its Event log is shown.
+  burstsOf(traces, start ? sourceKey(start) : [], () => findBursts(traces, start));
+const burstsOf = sharedSlices<Bursts | null>();
+
+function* findBursts(traces: readonly Trace[], start: StartSource | null): Slices<Bursts | null> {
   const comings = yield* tracesComings(traces, start, false), pause = likelyPause(comings);
   if (pause === null) return null;
   const count = (counts: Map<string, number>, step: string) => counts.set(step, (counts.get(step) ?? 0) + 1);

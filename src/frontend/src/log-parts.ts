@@ -7,7 +7,7 @@ import { caseSpanSlices, everyGroup, startGroupingSlices, type CaseGroup, type G
 import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 
 /** Cases on each side of a change, at least; and parts looked at of each column, those with the most cases. */
 export const FEWEST = 30;
@@ -27,7 +27,13 @@ export interface CasePeriods {
 }
 
 /** The periods (months, weeks, hours...) the cases started in, null where there are too few to tell a change by. */
-export function* casePeriodSlices(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null): Slices<CasePeriods | null> {
+export function casePeriodSlices(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null): Slices<CasePeriods | null> {
+  // Round NA: worked out once for the views that ask for it.
+  return findPeriodsOf(table, [clock, measure, later], () => findPeriods(table, clock, measure, later));
+}
+const findPeriodsOf = sharedSlices<CasePeriods | null>();
+
+function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null): Slices<CasePeriods | null> {
   const spans = yield* caseSpanSlices(table, measure), grouping = yield* startGroupingSlices(spans, clock, null), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
   if (periods.length < 4 || size < 4 * FEWEST) return null;
   const of = new Int16Array(size).fill(-1);

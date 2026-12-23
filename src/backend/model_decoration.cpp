@@ -1,6 +1,7 @@
 #include "minera/model_decoration.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <deque>
 #include <limits>
@@ -15,6 +16,7 @@
 #include "minera/petri_reference_arcs.hpp"
 #include "minera/timestamp.hpp"
 #include "model_decoration_internal.hpp"
+#include "parallel_parts.hpp"
 #include "performance_arithmetic.hpp"
 
 namespace minera {
@@ -151,24 +153,51 @@ std::vector<std::optional<FiringSequence>> extended_arc_firing_sequences(
     std::uint64_t& skipped) {
   std::vector<std::optional<FiringSequence>> result(variants.size());
   std::uint64_t replayed = 0;
-  for (std::size_t begin = 0; begin < variants.size(); begin += kFallbackChunk) {
-    if (replayed == 0 && capped >= kCappedBeforeStop) {
-      skipped = variants.size() - begin;
-      break;
-    }
-    const auto end = std::min(variants.size(), begin + kFallbackChunk);
+  // Searches variants [begin, end) and returns how many of them replayed and
+  // how many stopped at the bound.
+  const auto search = [&](std::size_t begin, std::size_t end, const std::function<bool()>& stopped) {
     const std::vector<std::vector<std::string>> chunk(
         variants.begin() + static_cast<std::ptrdiff_t>(begin),
         variants.begin() + static_cast<std::ptrdiff_t>(end));
     std::vector<bool> chunk_capped;
-    auto sequences = replay_firing_sequences(net, chunk, cancelled, &chunk_capped);
+    auto sequences = replay_firing_sequences(net, chunk, stopped, &chunk_capped);
+    std::pair<std::uint64_t, std::uint64_t> counts{0, 0};
     for (std::size_t i = 0; i < chunk.size(); ++i) {
       if (sequences[i]) {
-        ++replayed;
+        ++counts.first;
         result[begin + i] = std::move(sequences[i]);
       } else if (chunk_capped[i]) {
-        ++capped;
+        ++counts.second;
       }
+    }
+    return counts;
+  };
+  // Round NA: the chunks are searched side by side by up to four threads, in
+  // rounds of 1, 4, 16, ... chunks, and counted in their order, so that the
+  // same ones are left aside as one after another (20,000 hospital stays of
+  // 23 steps: 3.5 s on one core at the end of an open, while the other three
+  // had nothing to do).
+  const std::size_t chunks = (variants.size() + kFallbackChunk - 1) / kFallbackChunk;
+  for (std::size_t first = 0, round = 1; first < chunks; first += round, round *= 4) {
+    const std::size_t count = std::min(round, chunks - first);
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> found(count);
+    std::atomic<std::size_t> next{0};
+    detail::in_parallel_parts_polled(
+        count, 1, cancelled, [&](std::size_t, std::size_t, const std::function<bool()>& stopped) {
+          for (auto at = next.fetch_add(1); at < count; at = next.fetch_add(1)) {
+            const auto begin = (first + at) * kFallbackChunk;
+            found[at] = search(begin, std::min(variants.size(), begin + kFallbackChunk), stopped);
+          }
+        });
+    for (std::size_t at = 0; at < count; ++at) {
+      if (replayed == 0 && capped >= kCappedBeforeStop) {
+        const auto begin = (first + at) * kFallbackChunk;
+        skipped = variants.size() - begin;
+        std::fill(result.begin() + static_cast<std::ptrdiff_t>(begin), result.end(), std::nullopt);
+        return result;
+      }
+      replayed += found[at].first;
+      capped += found[at].second;
     }
   }
   return result;

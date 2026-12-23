@@ -2,7 +2,7 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { shownEndMarks } from "./end-marks";
-import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
+import { attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable } from "./attribute-breakdown";
 import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountValues, chosenAmount, otherSide, type CaseAmounts } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
@@ -15,12 +15,13 @@ import { farDateSlices } from "./far-dates";
 import { computeLayout, edgeKey, type GraphLayout } from "./layout";
 import { dataClock, logSpan, sentenceTime } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { caseEndingSlices, caseEndWords, runningIds, unfinishedIds } from "./open-cases";
+import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices } from "./log-findings";
+import { caseEndingSlices, caseEndWords } from "./open-cases";
 import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { weekTable, weekTimeSlices } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
-import { outcomeStandOutSlices, outcomeStandOutTable } from "./outcomes";
-import { stepDurationStandOutSlices, stepDurationStandOutTable } from "./path-reasons";
+import { outcomeStandOutTable } from "./outcomes";
+import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from "./process-map-detail";
@@ -34,7 +35,7 @@ import { changeTables, logChangeSlices } from "./log-changes";
 import { wholly, type Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
 import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
-import { caseDurationsWithStarts, caseDurationWithStartSlices, caseSteps, findStartSource, stepTiming, stepTimingSlices } from "./step-durations";
+import { caseDurationsWithStarts, caseDurationWithStartSlices, caseSteps, stepTiming, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStays, stepStaySlices, stepStayTable } from "./step-stays";
 import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
@@ -80,7 +81,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   yield;
   const schedule = workingSchedule(request.working, clock), measure: Measure = schedule?.measure ?? calendarSeconds;
   const duration = (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds);
-  const source = findStartSource(traces), fromStarts = source?.kind === "column";
+  const source = logStartSource(traces), fromStarts = source?.kind === "column";
   const durations = yield* fromStarts ? caseDurationWithStartSlices(traces, source, measure) : caseDurationSlices(traces, measure);
   const summary = summarizeDurations(durations);
   const buckets = schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly);
@@ -96,10 +97,9 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   yield;
   const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure);
   const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
-  const longer = yield* durationStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure, function* () { return runningIds(endings); });
-  const byStep = yield* stepStandOutSlices(traces, activities, 5, schedule?.measure, function* () { return unfinishedIds(endings); });
-  const waitingLonger = yield* waitStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
-  const stepsLonger = source ? yield* stepDurationStandOutSlices(traces, activities, source, measure, 5) : [];
+  // Round NA: what the Event log found already.
+  const asked = { traces, breakdowns, activities, logSpan: request.logSpan, measure: schedule?.measure };
+  const longer = yield* longerCaseSlices(asked), byStep = yield* longerThroughSlices(asked), waitingLonger = yield* longerWaitSlices(asked), stepsLonger = yield* longerStepSlices(asked);
   const far = yield* farDateSlices(traces);
   const work = yield* workOverTimeSlices(traces, undefined, clock, far?.within);
   const people = data.resources?.resources.length ? yield* resourceWorkSlices(traces, activities) : null;
@@ -108,7 +108,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,
   ] : null;
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
-  const outcomes = yield* outcomeStandOutSlices(traces, cases, breakdowns);
+  const outcomes = yield* outcomeSlices(asked);
   const lateOutcomes = yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null);
   const weekTimes = yield* weekTimeSlices(cases, clock, measure, schedule !== null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
@@ -173,7 +173,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   const { data, traces } = request, tables: SheetTable[] = [];
   const activities = data.activities.map((activity) => activity.name);
   const schedule = workingSchedule(request.working, findings.clock), measure: Measure = schedule?.measure ?? calendarSeconds, working = schedule !== null;
-  const source = findStartSource(traces), column = source?.kind === "column" ? source : null;
+  const source = logStartSource(traces), column = source?.kind === "column" ? source : null;
   const inUnit = (table: SheetTable) => working ? inWorkingHours(table) : table;
   const tied = findings.tied && findings.amount ? { label: findings.amount.label, tied: findings.tied } : undefined;
   if (sections.has("steps")) tables.push(activityTable(data));

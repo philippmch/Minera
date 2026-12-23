@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -11,6 +12,7 @@
 #include <string>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -636,7 +638,6 @@ TransitionSystem build_transition_system(
   // one registered.
   std::map<StateKey, std::size_t> roots;
   std::map<Payload, std::size_t> roots_by_value;
-  std::map<Payload, std::vector<std::size_t>> roots_with_value;
   // Whether two root states share a value: a lookup of it then depends on
   // the set's order, which changes as the set grows.
   bool shared_values = false;
@@ -654,9 +655,7 @@ TransitionSystem build_transition_system(
   std::vector<Origin> edge_origins;
   // str() of each window's state name, from its objects' repr (round HO):
   // a list for a sequence, a Counter (most_common order) for a multiset, a
-  // set (its elements' hash order) for a set. Empty unless every window has
-  // one.
-  std::vector<std::vector<std::string>> printed;
+  // set (its elements' hash order) for a set.
   const auto printed_window = [&](const TraceSequence& sequence, std::size_t index) -> std::optional<std::string> {
     const auto [begin, end] = window_bounds(index, sequence.activities.size(), options);
     if (sequence.reprs.size() != sequence.activities.size() || sequence.hashes.size() != sequence.activities.size())
@@ -714,42 +713,127 @@ TransitionSystem build_transition_system(
     for (std::size_t k = 0; k < set_order.size(); ++k) out += (k ? ", " : "") + *sequence.reprs[firsts[set_order[k]]];
     return out + "}";
   };
+  // Round NA: the windows are known by numbers. A log's steps meet the same
+  // few windows over and over, and a payload, a printed name and three maps
+  // keyed by them for each step were 1-2 s of an open in which no other core
+  // had work (463,000 events in cases of an order of their own). Windows of
+  // the same objects in the same order share a WindowKey: `value` numbers the
+  // payload, `key` the payload with its printed name (a root state's place).
+  // Empty unless every window has a printed name.
+  struct WindowKey {
+    std::uint32_t value = 0;
+    std::uint32_t key = 0;
+  };
+  std::vector<std::vector<WindowKey>> windows;
+  std::vector<std::vector<std::uint32_t>> labels;  // each event's label by number
+  std::vector<std::string> names;                  // the printed name of each key
+  std::vector<Payload> values;                     // the payload of each value
   bool printed_model = !sequences.empty();
-  for (const auto& sequence : sequences) {
-    if (!printed_model) break;
-    auto& row = printed.emplace_back();
-    for (std::size_t index = 0; index <= sequence.activities.size(); ++index) {
-      auto text = printed_window(sequence, index);
-      if (!text || !detail::python_str_hash_seed0(*text)) {
-        printed_model = false;
-        break;
+  {
+    std::unordered_map<std::string, std::uint32_t> label_ids, object_ids;
+    std::map<Payload, std::uint32_t> value_ids;
+    std::map<std::pair<std::uint32_t, std::string>, std::uint32_t> key_ids;
+    std::unordered_map<std::string, WindowKey> known;
+    std::vector<std::uint32_t> objects;
+    std::string text;
+    const auto number = [](auto& ids, const std::string& name) {
+      return ids.try_emplace(name, static_cast<std::uint32_t>(ids.size())).first->second;
+    };
+    const auto add_number = [&](std::uint64_t value) {
+      text.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    if (printed_model) windows.reserve(sequences.size());
+    for (const auto& sequence : sequences) {
+      const auto size = sequence.activities.size();
+      if (sequence.reprs.size() != size || sequence.hashes.size() != size) printed_model = false;
+      if (!printed_model) break;
+      // An object is its label with its repr and hash (1 and True share one).
+      objects.clear();
+      auto& row_labels = labels.emplace_back();
+      row_labels.reserve(size);
+      for (std::size_t index = 0; index < size; ++index) {
+        text.assign(1, sequence.activities[index] ? '1' : '0');
+        if (sequence.activities[index]) text += *sequence.activities[index];
+        row_labels.push_back(number(label_ids, text));
+        text.clear();
+        add_number(row_labels.back());
+        add_number(sequence.hashes[index].value_or(0));
+        text += sequence.hashes[index] ? '1' : '0';
+        if (sequence.reprs[index]) text += '1' + *sequence.reprs[index];
+        objects.push_back(number(object_ids, text));
       }
-      row.push_back(std::move(*text));
+      auto& row = windows.emplace_back();
+      row.reserve(size + 1);
+      for (std::size_t index = 0; index <= size; ++index) {
+        const auto [begin, end] = window_bounds(index, size, options);
+        text.assign(reinterpret_cast<const char*>(objects.data() + begin), (end - begin) * sizeof(std::uint32_t));
+        auto found = known.find(text);
+        if (found == known.end()) {
+          auto name = printed_window(sequence, index);
+          if (!name || !detail::python_str_hash_seed0(*name)) {
+            printed_model = false;
+            break;
+          }
+          auto payload = make_payload(sequence.activities, begin, end, options.view);
+          WindowKey window;
+          const auto value = value_ids.try_emplace(payload, static_cast<std::uint32_t>(values.size()));
+          if (value.second) values.push_back(std::move(payload));
+          window.value = value.first->second;
+          const auto key = key_ids.try_emplace({window.value, *name}, static_cast<std::uint32_t>(names.size()));
+          if (key.second) names.push_back(std::move(*name));
+          window.key = key.first->second;
+          found = known.emplace(text, window).first;
+        }
+        row.push_back(found->second);
+      }
+    }
+    if (!printed_model) {
+      windows.clear();
+      labels.clear();
     }
   }
-  if (!printed_model) printed.clear();
-  // `make_state` builds the window's state only when no root state of its
-  // value exists (round MD: most steps meet known states, and building each
-  // window's state and key twice per step was most of BPIC 2017's 2.5 s).
-  const auto lookup_state = [&](const StateKey& key, auto&& make_state, Origin origin) {
-    if (printed_model) {
-      if (const auto found = roots_with_value.find(key.payload); found != roots_with_value.end()) {
-        auto best = found->second.front();
-        for (const auto candidate : found->second)
-          if (root_slots.position(candidate) > root_slots.position(best)) best = candidate;
-        return best;
-      }
-    } else if (const auto found = roots_by_value.find(key.payload); found != roots_by_value.end()) {
-      return found->second;
+  constexpr auto kNoState = std::numeric_limits<std::size_t>::max();
+  std::vector<std::size_t> root_of_key(printed_model ? names.size() : 0, kNoState);
+  std::vector<std::vector<std::size_t>> roots_with_value(printed_model ? values.size() : 0);
+  std::vector<WindowKey> state_windows;  // each state's, beside state_keys
+  struct EdgeNumbers {
+    std::size_t source;
+    std::uint32_t target, label;
+    bool operator==(const EdgeNumbers&) const = default;
+  };
+  struct EdgeNumbersHash {
+    std::size_t operator()(const EdgeNumbers& edge) const noexcept {
+      auto mixed = (static_cast<std::uint64_t>(edge.source) << 32) ^ (static_cast<std::uint64_t>(edge.target) << 16) ^ edge.label;
+      mixed = (mixed ^ (mixed >> 33)) * 0xff51afd7ed558ccdull;
+      return static_cast<std::size_t>(mixed ^ (mixed >> 33));
     }
+  };
+  std::unordered_map<EdgeNumbers, std::size_t, EdgeNumbersHash> edges_by_number;
+  // A step meets a root state of its window's value, or else one of its own
+  // is made (round MD: most steps meet known states).
+  const auto add_state = [&](StateKey key, TransitionSystemState state, Origin origin) {
     const auto identity = result_states.size();
-    TransitionSystemState state = make_state();
     state.in_root = false;
     state.id = identity;
     result_states.push_back(std::move(state));
-    state_keys.push_back(key);
+    state_keys.push_back(std::move(key));
     state_origins.push_back(origin);
     return identity;
+  };
+  const auto lookup_state = [&](const StateKey& key, TransitionSystemState& state, Origin origin) {
+    if (const auto found = roots_by_value.find(key.payload); found != roots_by_value.end()) return found->second;
+    return add_state(key, std::move(state), origin);
+  };
+  const auto lookup_window = [&](const WindowKey& window, const Payload& activities, Origin origin) {
+    if (const auto& found = roots_with_value[window.value]; !found.empty()) {
+      auto best = found.front();
+      for (const auto candidate : found)
+        if (root_slots.position(candidate) > root_slots.position(best)) best = candidate;
+      return best;
+    }
+    state_windows.push_back(window);
+    return add_state(StateKey{values[window.value], {names[window.key]}},
+                     window_state(activities, origin.index, options).second, origin);
   };
   // A typed column's own objects of a window, in the order of `values` (the
   // window's position for a sequence, a value's first cell for a set or
@@ -809,52 +893,45 @@ TransitionSystem build_transition_system(
     }
     if (walk) ++walk->times;
     for (std::size_t index = 0; index < activities.size(); ++index) {
-      StateKey source_key, target_key;
-      std::optional<TransitionSystemState> source_state, target_state;
+      std::size_t source = 0, target = 0;
+      Payload target_payload;
+      // Both lookups precede registration. A new equal-valued target remains
+      // a distinct endpoint object when the source takes the root-set slot.
       if (printed_model) {
-        // The key is the window's payload and its printed name; the state is
-        // window_state's, built if it is new.
-        const auto [source_begin, source_end] = window_bounds(index, activities.size(), options);
-        const auto [target_begin, target_end] = window_bounds(index + 1, activities.size(), options);
-        source_key.payload = make_payload(activities, source_begin, source_end, options.view);
-        target_key.payload = make_payload(activities, target_begin, target_end, options.view);
-        source_key.representation_order = {printed[sequence_index][index]};
-        target_key.representation_order = {printed[sequence_index][index + 1]};
+        const auto& row = windows[sequence_index];
+        source = lookup_window(row[index], activities, Origin{sequence_index, index});
+        target = lookup_window(row[index + 1], activities, Origin{sequence_index, index + 1});
       } else {
-        auto source_window = window_state(activities, index, options);
-        auto target_window = window_state(activities, index + 1, options);
-        source_key = std::move(source_window.first);
-        target_key = std::move(target_window.first);
-        source_state = std::move(source_window.second);
-        target_state = std::move(target_window.second);
+        auto [source_key, source_state] = window_state(activities, index, options);
+        auto [target_key, target_state] = window_state(activities, index + 1, options);
         if (shown) {
           source_key.representation_order = shown_order(sequence, index, source_key.representation_order);
           target_key.representation_order = shown_order(sequence, index + 1, target_key.representation_order);
         }
+        source = lookup_state(source_key, source_state, Origin{sequence_index, index});
+        target = lookup_state(target_key, target_state, Origin{sequence_index, index + 1});
+        target_payload = std::move(target_key.payload);
       }
-      const auto state_at = [&](std::optional<TransitionSystemState>& built, std::size_t at) {
-        return [&built, &activities, &options, at] {
-          return built ? std::move(*built) : window_state(activities, at, options).second;
-        };
-      };
-      // Both lookups precede registration. A new equal-valued target remains
-      // a distinct endpoint object when the source takes the root-set slot.
-      const auto source = lookup_state(source_key, state_at(source_state, index), Origin{sequence_index, index});
-      const auto target = lookup_state(target_key, state_at(target_state, index + 1), Origin{sequence_index, index + 1});
       const auto register_root = [&](std::size_t identity) {
+        if (printed_model) {
+          const auto& window = state_windows[identity];
+          if (root_of_key[window.key] != kNoState) return;
+          root_of_key[window.key] = identity;
+          result_states[identity].in_root = true;
+          auto& equal = roots_with_value[window.value];
+          if (!equal.empty()) shared_values = true;
+          equal.push_back(identity);
+          root_slots.add(identity, *detail::python_str_hash_seed0(names[window.key]));
+          return;
+        }
         if (!roots.try_emplace(state_keys[identity], identity).second) return;
         result_states[identity].in_root = true;
         if (!roots_by_value.emplace(state_keys[identity].payload, identity).second) shared_values = true;
-        if (printed_model) {
-          roots_with_value[state_keys[identity].payload].push_back(identity);
-          root_slots.add(identity, *detail::python_str_hash_seed0(state_keys[identity].representation_order.front().value()));
-        }
       };
       register_root(source);
       register_root(target);
       if (index == 0) ++result_states[source].start_count;
       if (index + 1 == activities.size()) ++result_states[target].end_count;
-      EdgeKey key{source, target_key.payload, activities[index]};
       // A missing activity of a pandas frame is NaN, which equals no label
       // (not even itself), so each step it labels is a transition of its own.
       std::size_t edge_index = result_transitions.size();
@@ -863,8 +940,13 @@ TransitionSystem build_transition_system(
       const auto& label = activities[index];
       const bool never_equal = typed_labels ? label && !label->empty() && (label->front() == '\x1e' || label->front() == '\x1d')
                                             : distinct_missing_labels && !label;
-      if (!never_equal) {
-        const auto found = edges.try_emplace(std::move(key), result_transitions.size());
+      if (!never_equal && printed_model) {
+        const auto found = edges_by_number.try_emplace(
+            EdgeNumbers{source, windows[sequence_index][index + 1].value, labels[sequence_index][index]}, edge_index);
+        edge_index = found.first->second;
+        inserted = found.second;
+      } else if (!never_equal) {
+        const auto found = edges.try_emplace(EdgeKey{source, std::move(target_payload), label}, edge_index);
         edge_index = found.first->second;
         inserted = found.second;
       }

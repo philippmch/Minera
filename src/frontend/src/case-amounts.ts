@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import { amountText } from "./amount-text";
 export { amountCell, amountShare, amountShort, amountText } from "./amount-text";
 import { restatesDuration } from "./attribute-breakdown";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
 import type { Trace } from "./types";
@@ -388,13 +388,13 @@ export function amountValues(column: AmountColumn, { how, step }: { how: AmountH
   return values;
 }
 
-const known = new WeakMap<readonly Trace[], CaseAmounts>();
-/** The amounts of a log's cases, read once. */
-export function* amountsOfLogSlices(traces: readonly Trace[], activities: readonly string[]): Slices<CaseAmounts> {
-  let amounts = known.get(traces);
-  if (!amounts) known.set(traces, amounts = yield* caseAmountSlices(traces, activities));
-  return amounts;
-}
+const amountsRead = sharedSlices<CaseAmounts>();
+/**
+ * The amounts of a log's cases, read once. Round NA: by the views that ask at the same time together. Each read its own,
+ * and whatever was added up by the first one's values was worked out again for the last one's.
+ */
+export const amountsOfLogSlices = (traces: readonly Trace[], activities: readonly string[]): Slices<CaseAmounts> =>
+  amountsRead(traces, [], () => caseAmountSlices(traces, activities));
 
 function joinSteps(a: AmountSteps, b: AmountSteps, offset: number): AmountSteps {
   const names = [...new Set([...a.names, ...b.names])], place = b.names.map((name) => names.indexOf(name)), size = a.cases.length;
@@ -452,6 +452,9 @@ export function chosenAmount(amounts: CaseAmounts | null | undefined, picked: re
   const likely = amounts.columns.find((column) => column.likely);
   return likely && amounts.currencies.length < 2 ? take(likely, likely.likely!) : null;
 }
+
+/** What tells one chosen amount from another: each view makes its own object of it (its values are kept). */
+export const amountKey = (amount: ChosenAmount | null | undefined): readonly unknown[] => amount ? [amount.id, amount.how, amount.label, amount.values, amount.difference] : [null];
 
 const take = (column: AmountColumn, how: AmountHow, step?: string): ChosenAmount => ({ id: column.id, how, label: `${readingName(column, how)}${step === undefined ? "" : ` at “${step}”`}`, values: amountValues(column, { how, step }), ...(step === undefined ? {} : { step }), ...(column.against ? { difference: true } : {}) });
 

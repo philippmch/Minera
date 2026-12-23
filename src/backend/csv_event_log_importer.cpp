@@ -184,6 +184,91 @@ bool read_csv_record(std::istream& input, std::string& record, char delimiter,
   return read_any;
 }
 
+// The records of a text held in memory, as read_csv_record reads them from a
+// stream (round NA: a character at a time through the stream took a second of
+// opening 110 MB, and the records were copied into one text all the same).
+// Each is the text from its first character up to its terminator.
+class CsvRecords {
+ public:
+  CsvRecords(std::string_view text, char delimiter) : text_(text), delimiter_(delimiter) {}
+
+  // The next record; false at the end of the text.
+  bool next(std::string_view& record, bool& lone_cr) {
+    lone_cr = false;
+    if (at_ >= text_.size()) return false;
+    const auto start = at_;
+    // A text whose lines end in a lone "\r" holds no "\n" for all of them.
+    if (newline_ < start || start == 0) newline_ = std::min(text_.find('\n', start), text_.size());
+    auto end = std::min(text_.substr(0, newline_).find('\r', start), newline_);
+    // Nearly every record holds no quote before its first line end.
+    if (text_.substr(start, end - start).find('"') != std::string_view::npos) end = quoted_end(start);
+    record = text_.substr(start, end - start);
+    at_ = end;
+    if (at_ < text_.size() && text_[at_] == '\r') {
+      ++at_;
+      if (at_ < text_.size() && text_[at_] == '\n') ++at_;
+      else lone_cr = true;
+    } else if (at_ < text_.size()) {
+      ++at_;
+    }
+    return true;
+  }
+  // Where the record read last begins in the text.
+  [[nodiscard]] std::size_t offset(std::string_view record) const {
+    return static_cast<std::size_t>(record.data() - text_.data());
+  }
+
+ private:
+  // The end of the record at `at`, whose fields may be quoted.
+  [[nodiscard]] std::size_t quoted_end(std::size_t at) const {
+    auto state = CsvQuoteState::kFieldStart;
+    for (; at < text_.size(); ++at) {
+      if (state == CsvQuoteState::kQuoted) {
+        at = text_.find('"', at);
+        if (at == std::string_view::npos) return text_.size();
+        state = CsvQuoteState::kQuoteInQuoted;
+        continue;
+      }
+      const char ch = text_[at];
+      if (state == CsvQuoteState::kQuoteInQuoted && ch == '"') {
+        state = CsvQuoteState::kQuoted;
+      } else if (ch == '\r' || ch == '\n') {
+        return at;
+      } else {
+        state = ch == delimiter_ ? CsvQuoteState::kFieldStart
+              : state == CsvQuoteState::kFieldStart && ch == '"' ? CsvQuoteState::kQuoted
+              : CsvQuoteState::kUnquoted;
+      }
+    }
+    return text_.size();
+  }
+
+  std::string_view text_;
+  char delimiter_;
+  std::size_t at_ = 0;
+  // The first "\n" from at_ on, the text's size where there is none.
+  std::size_t newline_ = 0;
+};
+
+// What is left of a stream, which it leaves at its end.
+std::string rest_of(std::istream& input) {
+  std::string text;
+  if (const std::istream::sentry ready(input, true); !ready) return text;
+  auto* buffer = input.rdbuf();
+  constexpr std::size_t kPiece = std::size_t{1} << 20;
+  for (;;) {
+    const auto known = buffer->in_avail();
+    const auto want = known > 0 ? static_cast<std::size_t>(known) : kPiece;
+    const auto before = text.size();
+    text.resize(before + want);
+    const auto got = buffer->sgetn(text.data() + before, static_cast<std::streamsize>(want));
+    text.resize(before + static_cast<std::size_t>(std::max<std::streamsize>(0, got)));
+    if (got <= 0) break;
+  }
+  input.setstate(std::ios::eofbit | std::ios::failbit);
+  return text;
+}
+
 std::unordered_map<std::string, std::size_t> header_index(
     const std::vector<std::string>& header) {
   std::unordered_map<std::string, std::size_t> index;
@@ -544,6 +629,33 @@ unsigned reference_minute_fraction_seconds(std::string_view fraction_digits) {
 // ISO path holds and dateutil rejects; the caller decides by `iso_path`.
 // `dateutil_only` reads the text as dateutil does, for a cell that pandas'
 // ISO parser has already refused (see skip_dateutil_separators).
+// "%04d-%02d-%02d %02d:%02d:%02d" of a date and a clock.
+template <class Year, class Part>
+std::string clock_text(Year year, Part month, Part day, Part hour, Part minute, Part second) {
+  const auto two = [](auto value) { return value >= 0 && value <= 99; };
+  if (!(year >= 0 && year <= 9999 && two(month) && two(day) && two(hour) && two(minute) && two(second))) {
+    char buffer[80];
+    std::snprintf(buffer, sizeof(buffer), "%04lld-%02lld-%02lld %02lld:%02lld:%02lld", static_cast<long long>(year),
+                  static_cast<long long>(month), static_cast<long long>(day), static_cast<long long>(hour),
+                  static_cast<long long>(minute), static_cast<long long>(second));
+    return buffer;
+  }
+  // Round NA: digit by digit (printing took longer than reading the time).
+  std::string text = "0000-00-00 00:00:00";
+  const auto put = [&](std::size_t at, auto value) {
+    text[at] = static_cast<char>('0' + static_cast<int>(value) / 10);
+    text[at + 1] = static_cast<char>('0' + static_cast<int>(value) % 10);
+  };
+  put(0, year / 100);
+  put(2, year % 100);
+  put(5, month);
+  put(8, day);
+  put(11, hour);
+  put(14, minute);
+  put(17, second);
+  return text;
+}
+
 std::optional<NormalizedTimestamp> normalize_reference_timestamp_shapes(
     std::string_view text, bool allow_year_zero = false, bool dateutil_only = false) {
   TimestampTokens in{text};
@@ -1056,12 +1168,10 @@ std::optional<NormalizedTimestamp> normalize_reference_timestamp_shapes(
       (comma_fraction || !two_digit_clock || fraction.compare(3, 3, "000") != 0))
     fraction.resize(6);
 
-  char buffer[40];
-  std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d %02d:%02d:%02d", year,
-                month, day, hour, minute, second);
-  std::string out = buffer;
-  if (!fraction.empty()) out += "." + fraction;
-  return NormalizedTimestamp{out + offset, iso_path, fraction.size() > 6};
+  std::string out = clock_text(year, month, day, hour, minute, second);
+  if (!fraction.empty()) out.append(1, '.').append(fraction);
+  out += offset;
+  return NormalizedTimestamp{std::move(out), iso_path, fraction.size() > 6};
 }
 
 // dateutil's reading of a leading all-numeric date of three numbers written
@@ -2693,19 +2803,25 @@ CsvEventData import_csv_event_data_impl(
   // of Road Traffic Fines' reading, most of it the first touch of fresh
   // memory. The rows keep file order, and the first row in that order that
   // fails is the one whose error is thrown, as when they were built in turn.
-  std::string record_text;
+  std::string record_text = rest_of(input);
   std::vector<std::pair<std::size_t, std::size_t>> record_spans;
   std::vector<std::size_t> record_lines;
-  while (read_record()) {
+  CsvRecords records(record_text, options.delimiter);
+  for (std::string_view record; records.next(record, lone_cr);) {
+    if (after_lone_cr_blank) {
+      line = record;
+      apply_lone_cr_blank_quirk(line, options.delimiter, line_number + 1);
+      record.remove_prefix(record.size() - line.size());
+      after_lone_cr_blank = false;
+    }
     ++line_number;
     poll();
-    if (line.empty() ||
-        (reference_batch && is_reference_blank_line(line, options.delimiter))) {
+    if (record.empty() ||
+        (reference_batch && is_reference_blank_line(record, options.delimiter))) {
       skipped_blank();
       continue;
     }
-    record_spans.emplace_back(record_text.size(), line.size());
-    record_text += line;
+    record_spans.emplace_back(records.offset(record), record.size());
     record_lines.push_back(line_number);
   }
   const std::size_t record_count = record_lines.size();

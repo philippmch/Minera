@@ -93,8 +93,9 @@ describe("work done in slices", () => {
   const traces = cases(1500), work = workOverTime(traces, "week")!;
   const durations = traces.map((trace, index) => ({caseId: trace.case_id, events: trace.events.length, seconds: index * 7 % 1000}));
   it("pauses on the way and answers as at once", () => {
+    // Round NA: who worked how much is counted once a log, so the slices are asked of a list of their own.
     const pairs: [Slices<unknown>, unknown][] = [
-      [resourceWorkSlices(traces, STEPS), resourceWork(traces, STEPS)],
+      [resourceWorkSlices([...traces], STEPS), resourceWork(traces, STEPS)],
       [groupWorkSlices(traces, "team"), groupWork(traces, "team")],
       [pathWaitReasonSlices(traces, STEPS, 0, 1), pathWaitReasons(traces, STEPS, 0, 1)],
       [caseDurationTableSlices(traces, durations, null), caseDurationTable(traces, durations, null)],
@@ -127,7 +128,7 @@ describe("work done in slices", () => {
     let turns = 0, going = true;
     const tick = () => {if (going) {turns++; setTimeout(tick, 0);}};
     setTimeout(tick, 0);
-    await inSlices(resourceWorkSlices(traces, STEPS), undefined, 0);
+    await inSlices(resourceWorkSlices([...traces], STEPS), undefined, 0);
     going = false;
     expect(turns).toBeGreaterThan(0);
   });

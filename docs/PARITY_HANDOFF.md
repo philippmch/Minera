@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MZ (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–NA (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,79 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NA, the seventy-third usability round: what a log's pages find out about it
+is worked out once, and big tables open quicker (big logs/speed/memory line, beside
+LM-C126, LM-C127 and the recheck against the reference). MZ's CI run 51395141591:
+green on Windows, on Linux one test failed (a canceled mine held to a second by the
+clock; fixed in 11c553ca), macOS cancelled without a runner. Backend and frontend.
+
+Round MZ's logs again (hospital stays, clicks, tickets) and one of insurance claims
+with a start time beside the end time (110,000 cases, 864,295 events), every view
+walked twice. Four cores:
+
+| | before | now |
+|---|---|---|
+| Report on the claims, opened after the Event log | 23-27 s | 10.4 s, with the weekdays and hours of LM-C127 12.4 |
+| Timing, first and second visit | 3.4 s | 1.2-1.9 s |
+| back to the Event log | 4.6 s | 0.7 s |
+| back to Rules, Compare, the Report | worked out again | 0.1, 0.2, 1.0 s |
+| the page stands still after the claims open | 1.5 s | 0.3-0.6 s |
+| open the hospital's stays | 15.6 s | 13.3 s |
+| open the clicks | 16-16.7 s | 14 s |
+| open the claims, of that reading the table | 9.7 s, 4.8 s | 8.5 s, 3.7 s |
+
+- `log-findings.ts`: the five things the Event log and the report both tell (longer
+  cases, the steps they go through, where they wait, longer steps, what comes of
+  them) are asked for there and shared by `sharedSlices`. The same holds for the
+  suggested rules, groupings, comparisons, overviews, pauses, far dates, a log's
+  changes, the work of systems and the flat cases. An answer is found again by the
+  identity of what it was made from: a view that hands over a new object with the
+  same content (a list it builds, an amount it chooses) has everything counted
+  again. Hence `amountKey`, `sourceKey`, `findingColumns` and one shared reading of
+  the amounts. Nobody may change such an answer.
+- `eventStarts` (`step-durations.ts`): when each event began, read once a case; the
+  start column was parsed some twenty million times for one report.
+- `path-reasons.ts` finds a value by its column and then by itself (a text of both
+  was made for eight million values), and puts times in order only once they are
+  known to lie apart. `where-longer.ts` puts a finding's cases in order once;
+  LM-C126 did so too at the same time; this one also reads the middle of each side
+  out of that order without a list of its own. `weekTimeSlices` (LM-C127) is shared
+  between Timing and the report.
+- `model_decoration.cpp`: variants are replayed side by side, sixteen a piece, in
+  rounds that grow, and counted in their order, so the rule by which a net's
+  variants are given up leaves the same ones aside.
+- `transition_system.cpp`: windows are told apart by numbers, not by their texts.
+- `csv_event_log_importer.cpp`: `CsvRecords` finds the next line end, quote or
+  return in the text of the table; every character went through the stream before.
+  Times are written digit by digit instead of by `snprintf`.
+
+Same answers, old against new: everything the Event log and the report tell of the
+claims (7.5 MB of findings), rules, groupings, overviews and comparisons (35 MB),
+120,000 random logs for the transition system, 28,000 random nets for the
+decorations (722 with variants given up), 120,000 random tables with quoted line
+ends, lone returns, blank lines and seventeen kinds of cells, and the answers of the
+four logs apart from their run id.
+
+Tests: `minera_review_na_tests`, `usability-na.test.ts` (views asking at the same
+time get the same object; where cases take longer against a plain count). On the
+code joined with LM-C127 and the recheck (2dedaf51): 891 of 891 backend tests, vitest
+12,878 of 12,878, replay 2,673 unchanged; the new backend test is clean under
+ThreadSanitizer. After cd475ee5 (frontend only) tsc and the 14 test files near it.
+Harness: `round-na.tgz` (`walk.sh` walks views, `bench/` runs the findings of a log
+in node, old source against new, `tsf/` and `csvf/` the random logs, nets and
+tables, `perf_open.sh` with `tl.py` says what each thread does second by second).
+
+Next round (NB): the first Report on the claims still takes 12 s (in slices; the
+findings 9, its map and tables the rest). Reading a table is 3.7 of the 8.5 s to
+open it, most of it on one thread: the upload is taken apart, its size estimated
+(`scan_csv_mine_size`, 0.5 s) and its rows placed into cases (1.5 s, look-ups by
+the case's text). A table whose steps are told in sentences shows its columns after
+6.9 s (`fileWithStepTexts` goes through the whole file), and the page stands still
+up to 1.2 s after it opens (`idSpellings`, `queryColumnNames`, `latestWall`). MZ's
+leads stand: `parseNativeJson` in one go on 10-37 MB, `log_to_features` 3 s of
+Clustering, `check_conformance` with the walk for precision on the hospital's
+models, Find links' 185 MB, Resources "who works with whom" 2-2.8 s.
 
 Round MZ, the seventy-second usability round: logs whose cases do many steps in
 any order, and the slow spots of logs with 100,000 cases and more (big

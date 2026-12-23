@@ -9,7 +9,7 @@ import { walkCaseTimes } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
 
 /** The share of the cases with a step that must have been through the one before it; in more than this share it comes right after it: then the wait between two steps in a row says it all. */
@@ -147,7 +147,13 @@ export function* partedTimesWalk(table: FlatCases, measure: SpanMeasure): Slices
 }
 
 /** How long cases take between them, the pairs all cases together spend most time between first. */
-export function* stepSpansSlices(table: FlatCases, measure: SpanMeasure): Slices<StepSpan[]> {
+export function stepSpansSlices(table: FlatCases, measure: SpanMeasure): Slices<StepSpan[]> {
+  // Round NA: worked out once for the views that ask for it.
+  return timeSpansOf(table, [measure], () => timeSpans(table, measure));
+}
+const timeSpansOf = sharedSlices<StepSpan[]>();
+
+function* timeSpans(table: FlatCases, measure: SpanMeasure): Slices<StepSpan[]> {
   const pairs = yield* stepPairSlices(table);
   if (!pairs.length) return [];
   const lists: number[][] = pairs.map(() => []), each = pairTimes(table, pairs, measure);

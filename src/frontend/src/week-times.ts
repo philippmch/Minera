@@ -19,7 +19,7 @@ import type { LogCases } from "./over-time";
 import { startPeriods } from "./same-months";
 import { shareOfCases } from "./share-words";
 import { hours as hoursCell, type SheetCell, type SheetTable } from "./sheet-export";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { firstTwin, twinWords } from "./step-twins";
 import { quantile } from "./timing-overview";
 
@@ -107,8 +107,12 @@ const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap
 const median = (values: Float64Array) => quantile(values.sort(), 0.5);
 const mean = (values: Float64Array) => values.reduce((sum, value) => sum + value, 0) / values.length;
 
-/** `working`: `measure` counts working hours only. */
-export function* weekTimeSlices({ table, running }: Pick<LogCases, "table" | "running">, clock: LogClock, measure: SpanMeasure, working = false): Slices<WeekFinding[]> {
+const weekTimesOf = sharedSlices<WeekFinding[]>();
+/** `working`: `measure` counts working hours only. Round NA: found once a log for Timing and the report (nobody may change it). */
+export const weekTimeSlices = ({ table, running }: Pick<LogCases, "table" | "running">, clock: LogClock, measure: SpanMeasure, working = false): Slices<WeekFinding[]> =>
+  weekTimesOf(table, [running, clock, measure, working], () => findWeekTimes(table, running, clock, measure, working));
+
+function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: LogClock, measure: SpanMeasure, working: boolean): Slices<WeekFinding[]> {
   const units = weekUnits(table, clock), { names, offsets, steps, ends, starts, columns } = table, size = table.ids.length, width = names.length;
   if (!units.length || size < 4 * FEWEST) return [];
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];

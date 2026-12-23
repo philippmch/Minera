@@ -5,7 +5,7 @@
 // Process map's "cases take ... typically") go from the first end, a
 // step's work short of what Timing showed beside them.
 
-import { logStartSource } from "./attribute-breakdown";
+import { caseSpan, logStartSource } from "./attribute-breakdown";
 import { caseDurationWithStartSlices, caseSteps, parseStartTime, START_NAME, type StartSource } from "./step-durations";
 import { calendarSeconds, type Measure } from "./timing-overview";
 import type { DurationStats, Trace } from "./types";
@@ -160,11 +160,8 @@ export function startVariantDurations(traces: readonly Trace[], source: ColumnSo
   for (const trace of traces) {
     const at = index.get(trace.events.map((event) => event.activity).join(","));
     if (at === undefined) continue;
-    const steps = caseSteps(trace, source);
-    if (!steps.length) continue;
-    let first = Infinity, last = -Infinity;
-    for (const step of steps) { if (step.start < first) first = step.start; if (step.end > last) last = step.end; }
-    lists[at].push(calendarSeconds(first, last));
+    const span = caseSpan(trace, source);
+    if (span) lists[at].push(calendarSeconds(span.first, span.last));
   }
   return lists.map((list) => list.length ? durationStats(list) : null);
 }

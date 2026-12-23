@@ -20,30 +20,57 @@ const FEWEST = 30;
 /** The part of the difference left elsewhere at most, and how much wider it is there than all in all. */
 const ELSEWHERE = 0.3, THERE = 1.25;
 
-const middleOf = (sorted: ArrayLike<number>) => { const half = sorted.length >> 1; return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2; };
+/** Times in order, asked for by their place. */
+interface Times { length: number; at: (place: number) => number; }
+/** The times of a finding's cases and of the others. */
+type Sides = readonly [Times, Times];
+/** A finding's cases ([0]) and the others ([1]) by their time: the cases' places in the log and their times. */
+type InOrder = readonly { cases: Int32Array; times: Float64Array }[];
 
-/**
- * Round LM-C126: a finding's cases in the order of their times, every `stride`th of them. Walked for each column and value,
- * so the times on each side come out sorted: sorting each side anew took a fifth of the report of a log of 60,000 cases.
- */
-function inOrder({ times, own }: TimedFinding, stride: number): Int32Array {
-  const cases: number[] = [];
-  for (let index = 0; index < times.length; index += stride) if (own[index] >= 0 && !Number.isNaN(times[index])) cases.push(index);
-  // Sorted as numbers, each with its case behind it, is much quicker than by a comparing function.
-  const sorted = Float64Array.from(cases, (index) => times[index]).sort(), first = new Map<number, number>(), order = new Int32Array(cases.length);
-  for (let at = sorted.length - 1; at >= 0; at--) first.set(sorted[at], at);
-  for (const index of cases) { const at = first.get(times[index])!; order[at] = index; first.set(times[index], at + 1); }
-  return order;
+/** Round NA: every place asked about is a part of the same cases: put in order once, none of its parts is sorted again. */
+function inOrder({ times, own }: TimedFinding, stride: number): InOrder {
+  return [1, 0].map((side) => {
+    const cases: number[] = [];
+    for (let index = 0; index < times.length; index += stride) if (own[index] === side && !Number.isNaN(times[index])) cases.push(index);
+    // Sorted as numbers, each with its case behind it, is much quicker than by a comparing function (round LM-C126).
+    const sorted = Float64Array.from(cases, (index) => times[index]).sort(), first = new Map<number, number>(), order = new Int32Array(cases.length);
+    for (let at = sorted.length - 1; at >= 0; at--) first.set(sorted[at], at);
+    for (const index of cases) { const at = first.get(times[index])!; order[at] = index; first.set(times[index], at + 1); }
+    return { cases: order, times: sorted };
+  });
 }
 
-/** The times of a finding's cases (0) and of the others (1), sorted: with one value of a column, or with all but it. */
-type Sides = [number[], number[]];
-function parted({ times, own }: TimedFinding, column: PlaceColumn, order: Int32Array): { there: (row: number) => Sides; elsewhere: (row: number) => Sides; counts: Int32Array } {
-  const counts = new Int32Array(2 * column.labels.length);
-  for (const index of order) if (column.of[index] >= 0) counts[2 * column.of[index] + (own[index] ? 0 : 1)]++;
-  const take = (holds: (row: number) => boolean): Sides => { const sides: Sides = [[], []]; for (const index of order) if (holds(column.of[index])) sides[own[index] ? 0 : 1].push(times[index]); return sides; };
-  return { counts, there: (row) => take((other) => other === row), elsewhere: (row) => take((other) => other !== row) };
-}
+/** Where in their order the cases of each value of a column lie. */
+const parted = (order: InOrder, { labels, of }: PlaceColumn): number[][][] => order.map(({ cases }) => {
+  const rows = labels.map((): number[] => []);
+  for (let place = 0; place < cases.length; place++) if (of[cases[place]] >= 0) rows[of[cases[place]]].push(place);
+  return rows;
+});
+const thereOf = (order: InOrder, rows: readonly number[][][], row: number): Sides => order.map(({ times }, side) => ({ length: rows[side][row].length, at: (place: number) => times[rows[side][row][place]] })) as unknown as Sides;
+/** The others' times: those before the one asked for that are left out are passed over (as many as lie before it). */
+const elsewhereOf = (order: InOrder, rows: readonly number[][][], row: number): Sides => order.map(({ times }, side) => {
+  const out = rows[side][row] ?? [];
+  return { length: times.length - out.length, at: (place: number) => {
+    let low = 0, high = out.length;
+    while (low < high) { const middle = (low + high) >> 1; if (out[middle] - middle > place) high = middle; else low = middle + 1; }
+    return times[place + low];
+  } };
+}) as unknown as Sides;
+
+const middleOf = ({ length, at }: Times) => { const half = length >> 1; return length % 2 ? at(half) : (at(half - 1) + at(half)) / 2; };
+/** Two lists of times as one. */
+const together = (a: Times, b: Times): Times => ({ length: a.length + b.length, at: (place) => {
+  let low = Math.max(0, place - b.length), high = Math.min(place, a.length);
+  while (low < high) { const middle = (low + high) >> 1; if (a.at(middle) < b.at(place - middle - 1)) low = middle + 1; else high = middle; }
+  return Math.min(low < a.length ? a.at(low) : Infinity, place - low < b.length ? b.at(place - low) : Infinity);
+} });
+const above = ({ length, at }: Times, time: number) => { let low = 0, high = length; while (low < high) { const middle = (low + high) >> 1; if (at(middle) > time) high = middle; else low = middle + 1; } return length - low; };
+
+/** All of a finding's times there, or elsewhere. */
+const every = ({ times, own }: TimedFinding, { column: { of }, row }: { column: PlaceColumn; row: number }, there: boolean): Sides => [1, 0].map((side): Times => {
+  const sorted = times.filter((time, index) => own[index] === side && !Number.isNaN(time) && (of[index] === row) === there).sort();
+  return { length: sorted.length, at: (place) => sorted[place] };
+}) as unknown as Sides;
 
 /** For each finding, the value of another column with which nearly all of its difference lies, or null. */
 export function* whereLongerSlices(findings: readonly TimedFinding[], columns: readonly PlaceColumn[]): Slices<(PlacedTimes | null)[]> {
@@ -52,22 +79,21 @@ export function* whereLongerSlices(findings: readonly TimedFinding[], columns: r
   // Which place it is shows in a part of a log of hundreds of thousands of cases; the times told are those of all.
   const strides = findings.map(({ times }) => Math.max(1, Math.floor(times.length / STANDING_TIMES)));
   for (const [at, finding] of findings.entries()) {
-    const order = inOrder(finding, strides[at]), compared = order.reduce((sum, index) => sum + finding.own[index], 0);
-    yield;
-    let whole = NaN;
+    const order = inOrder(finding, strides[at]);
+    const { told: all } = beside(...elsewhereOf(order, [[], []], -1)), whole = all.median - all.othersMedian;
     for (const column of columns) {
       if (column.id === finding.column) continue;
       yield;
-      const sides = parted(finding, column, order);
-      if (Number.isNaN(whole)) { const all = beside(...sides.elsewhere(NaN)).told; whole = all.median - all.othersMedian; }
-      for (const [row, label] of column.labels.entries()) {
-        const [cases, others] = [sides.counts[2 * row], sides.counts[2 * row + 1]];
-        if (label === null || Math.min(cases, others, compared - cases, order.length - compared - others) < FEWEST) continue;
+      const rows = parted(order, column);
+      for (let row = 0; row < column.labels.length; row++) {
+        const there = thereOf(order, rows, row);
+        if (column.labels[row] === null || there[0].length < FEWEST || there[1].length < FEWEST) continue;
+        const elsewhere = elsewhereOf(order, rows, row);
+        if (elsewhere[0].length < FEWEST || elsewhere[1].length < FEWEST) continue;
         tried++;
-        const [there, elsewhere] = [beside(...sides.there(row)), beside(...sides.elsewhere(row))], wide = there.told.median - there.told.othersMedian, left = elsewhere.told.median - elsewhere.told.othersMedian;
-        yield;
+        const [own, others] = [beside(...there), beside(...elsewhere)], wide = own.told.median - own.told.othersMedian, left = others.told.median - others.told.othersMedian;
         if (wide * whole <= 0 || Math.abs(wide) < THERE * Math.abs(whole) || Math.abs(left) > ELSEWHERE * Math.abs(wide)) continue;
-        const sure = Math.abs(there.above - elsewhere.above) / Math.sqrt(there.error + elsewhere.error), known = best[at];
+        const sure = Math.abs(own.above - others.above) / Math.sqrt(own.error + others.error), known = best[at];
         if (!known || sure > known.sure) best[at] = { column, row, sure };
       }
     }
@@ -75,26 +101,15 @@ export function* whereLongerSlices(findings: readonly TimedFinding[], columns: r
   const bar = errorsAmong(Math.max(1, tried)), places: (PlacedTimes | null)[] = [];
   for (const [at, place] of best.entries()) {
     if (!place || place.sure < bar) { places.push(null); continue; }
-    const sides = parted(findings[at], place.column, inOrder(findings[at], 1));
-    places.push({ label: place.column.labels[place.row]!, there: beside(...sides.there(place.row)).told, elsewhere: beside(...sides.elsewhere(place.row)).told });
+    places.push({ label: place.column.labels[place.row]!, there: beside(...every(findings[at], place, true)).told, elsewhere: beside(...every(findings[at], place, false)).told });
     yield;
   }
   return places;
 }
 
-/** Two groups' typical times (both sorted), how much more of the first lies above the middle of both, and that difference's error, squared. */
-function beside(own: readonly number[], others: readonly number[]): { told: TimesBeside; above: number; error: number } {
-  // Up to the middle of both: how many of each lie below.
-  const size = own.length + others.length, half = size >> 1;
-  let left = 0, right = 0, before = NaN, middle = NaN;
-  while (left + right <= half && left + right < size) { before = middle; middle = right >= others.length || own[left] <= others[right] ? own[left++] : others[right++]; }
-  if (size % 2 === 0) middle = (before + middle) / 2;
-  const share = (times: readonly number[]) => {
-    let low = 0, high = times.length;
-    while (low < high) { const at = (low + high) >> 1; if (times[at] > middle) high = at; else low = at + 1; }
-    return (times.length - low + 0.5) / (times.length + 1);
-  };
-  const [a, b] = [share(own), share(others)];
+/** Two groups' typical times, how much more of the first lies above the middle of both, and that difference's error, squared. */
+function beside(own: Times, others: Times): { told: TimesBeside; above: number; error: number } {
+  const middle = middleOf(together(own, others)), [a, b] = [own, others].map((times) => (above(times, middle) + 0.5) / (times.length + 1));
   return {
     told: { cases: own.length, median: middleOf(own), others: others.length, othersMedian: middleOf(others) },
     above: a - b, error: a * (1 - a) / own.length + b * (1 - b) / others.length,

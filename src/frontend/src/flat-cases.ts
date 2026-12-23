@@ -11,7 +11,7 @@ import { caseColumnSlices, joinColumns, type CaseColumns } from "./case-columns"
 import { caseDateSlices, joinDates, type CaseDates } from "./case-dates";
 import { farDateSlices } from "./far-dates";
 import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { caseSteps, findStartSource } from "./step-durations";
 import type { Trace } from "./types";
 
@@ -78,17 +78,15 @@ export function* flatCaseSlices(traces: readonly Trace[], names: readonly string
   };
 }
 
-const read = new WeakMap<readonly Trace[], FlatCases>();
+const casesRead = sharedSlices<FlatCases>();
 
-/** Round LM-C69: the cases of a log's traces with their columns, far dates left out, as every view reads them; read once. */
-export function* casesOfLogSlices(traces: readonly Trace[], names: readonly string[]): Slices<FlatCases> {
-  const known = read.get(traces);
-  if (known) return known;
+/** Round LM-C69: the cases of a log's traces with their columns, far dates left out, as every view reads them; read once. Round NA: also by views that ask at the same time. */
+export const casesOfLogSlices = (traces: readonly Trace[], names: readonly string[]): Slices<FlatCases> => casesRead(traces, [], () => readCases(traces, names));
+
+function* readCases(traces: readonly Trace[], names: readonly string[]): Slices<FlatCases> {
   const far = yield* farDateSlices(traces);
   const flat = yield* flatCaseSlices(traces, names, far?.within);
-  const table = { ...flat, columns: yield* caseColumnSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
-  read.set(traces, table);
-  return table;
+  return { ...flat, columns: yield* caseColumnSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
 }
 
 /** The first time of each case (ms), NaN without one. */

@@ -17,12 +17,12 @@
 // that it also works for a log opened earlier.
 
 import { lateEntrySlices } from "./late-entries";
-import { endSteps } from "./end-marks";
+import { endSteps, shownEndMarks } from "./end-marks";
 import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { OPEN_WAIT_SHARE } from "./open-cases";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import type { WorkingSchedule } from "./working-hours";
 
@@ -367,7 +367,13 @@ export function targetByValue({ target, met, took }: TargetResult, columns: Case
  * one most cases go on from, and it came less than that step's usual wait before the end. Round LM-C69: 2 (STOPPED) where
  * it came longer before the end: such a case goes on no more, or waits far longer than others do.
  */
-export function* runningCaseSlices(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
+export function runningCaseSlices(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
+  // Round NA: worked out once for the views that ask for it.
+  return markRunningOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => markRunning(table, end));
+}
+const markRunningOf = sharedSlices<Uint8Array>();
+
+function* markRunning(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
   const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
   for (let step = 0; step < count; step++) {
     if (!ending[step] || usual[step] || !waits[step].length) continue;
@@ -388,7 +394,13 @@ const WENT_ON = 5;
  * days less" was told of a process in which nothing had changed. A case that stopped at a step cases may end with is held
  * against how many of those that stood there long ago went on from it, and how many of those had done so by now.
  */
-export function* laterCaseSlices(table: FlatCases, end: number | null = null): Slices<Float32Array> {
+export function laterCaseSlices(table: FlatCases, end: number | null = null): Slices<Float32Array> {
+  // Round NA: worked out once for the views that ask for it.
+  return weighLaterOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => weighLater(table, end));
+}
+const weighLaterOf = sharedSlices<Float32Array>();
+
+function* weighLater(table: FlatCases, end: number | null = null): Slices<Float32Array> {
   const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, later = new Float32Array(size), sorted = waits.map((own, step) => usual[step] && ending[step] && own.length >= WENT_ON ? Float64Array.from(own).sort() : null);
   yield* missingLonger(table, lastTime, logEnd, later);
   if (!sorted.some(Boolean)) return later;

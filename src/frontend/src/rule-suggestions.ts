@@ -5,11 +5,11 @@
 
 import { amountValues } from "./case-amounts";
 import { NO_VALUE } from "./case-columns";
-import { caseText, personOfBoth, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } from "./case-rules";
+import { caseText, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } from "./case-rules";
 import { columnLabel } from "./case-target";
 import { amountNamed } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { outsideNamed, systemNamed } from "./system-work";
 import type { Trace } from "./types";
 
@@ -34,7 +34,12 @@ const aSystem = (name: string) => SYSTEM.test(name) || systemNamed(name) || outs
 interface Found { rule: CaseRule; broken: readonly number[]; weight: number; }
 
 /** `cut`: the cases already under way when the log starts, whose first steps are not in it. */
-export function* suggestedRuleSlices(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = []): Slices<RuleResult[]> {
+export const suggestedRuleSlices = (traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = NONE_CUT): Slices<RuleResult[]> =>
+  // Round NA: found once a log, not each time its Rules are shown.
+  suggestionsOf(table, [traces, running, cut.length ? cut : NONE_CUT], () => findSuggestions(traces, table, running, cut));
+const suggestionsOf = sharedSlices<RuleResult[]>(), NONE_CUT: readonly string[] = [];
+
+function* findSuggestions(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[]): Slices<RuleResult[]> {
   if (traces.length < FEWEST_CASES) return [];
   const cutIds = new Set(cut), whole = new Uint8Array(traces.length);
   table.ids.forEach((id, index) => { whole[index] = Number(!cutIds.has(id)); });
@@ -202,20 +207,34 @@ export function roundest(low: number, high: number): number {
 
 /** Two steps that are hardly ever done by one person: whoever enters it does not approve it. */
 function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, place, cases }: Steps): Slices<Found[]> {
-  const width = ids.length, of = new Map(ids.map((step, at) => [step, at])), people = new Map<string, number>();
+  const width = ids.length, of = new Map(ids.map((step, at) => [step, at])), people = new Set<number>();
   const both = new Int32Array(width * width), same = new Int32Array(width * width), byWhom: Map<number, number>[] = ids.map(() => new Map()), withWhom = new Int32Array(width);
+  // Round NA: each name is read once, not at each of its steps; and who did which step is kept for the pairs below:
+  // from starts[case] on the step (its place in `ids`) and the number of whoever did it.
+  const read = new Map<string, { of: number; system: boolean }>(), numbers = new Map<string, number>(), starts = new Int32Array(traces.length + 1), done: number[] = [], doers: number[] = [];
+  const whoIs = (resource: string) => {
+    let known = read.get(resource);
+    if (!known) {
+      const name = resource.trim().toLowerCase();
+      let number = numbers.get(name);
+      if (number === undefined) numbers.set(name, number = numbers.size);
+      read.set(resource, known = { of: number, system: aSystem(resource) });
+      if (!known.system) people.add(number);
+    }
+    return known;
+  };
   yield* inChunks(traces.length, (from, to) => {
     const who: Set<number>[] = [];
     for (let index = from; index < to; index++) {
       who.length = 0;
       for (const { activity, resource } of traces[index].events) {
         const at = of.get(activity);
-        if (at === undefined || !resource || aSystem(resource)) continue;
-        const name = resource.trim().toLowerCase();
-        let person = people.get(name);
-        if (person === undefined) people.set(name, person = people.size);
-        (who[at] ??= new Set()).add(person);
+        if (at === undefined || !resource) continue;
+        const person = whoIs(resource);
+        done.push(at); doers.push(person.of);
+        if (!person.system) (who[at] ??= new Set()).add(person.of);
       }
+      starts[index + 1] = done.length;
       for (let a = 0; a < who.length; a++) if (who[a]) {
         withWhom[a]++;
         for (const person of who[a]) byWhom[a].set(person, (byWhom[a].get(person) ?? 0) + 1);
@@ -234,10 +253,14 @@ function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, pl
     const checks = APPROVAL.test(names[ids[second]]);
     if (checks || (chance >= 15 && one <= chance / 3)) pairs.push({ a: first, b: second, weight: (checks ? 2 : 0) + (APPROVAL.test(names[ids[first]]) ? 0 : 1) - place[first] });
   }
+  const oneDidBoth = (index: number, a: number, b: number) => {
+    for (let one = starts[index]; one < starts[index + 1]; one++) if (done[one] === a) for (let other = starts[index]; other < starts[index + 1]; other++) if (done[other] === b && doers[other] === doers[one]) return true;
+    return false;
+  };
   const found: Found[] = [];
   for (const { a, b, weight } of pairs.sort((x, y) => y.weight - x.weight).slice(0, 20)) {
     const broken: number[] = [];
-    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (personOfBoth(traces[index], ids[a], ids[b])) broken.push(index); });
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (oneDidBoth(index, a, b)) broken.push(index); });
     found.push({ rule: { kind: "people", a: names[ids[a]], b: names[ids[b]] }, broken, weight: weight + cases[b] / traces.length });
   }
   return apart(found, 2);

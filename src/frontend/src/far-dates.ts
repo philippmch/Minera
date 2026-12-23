@@ -6,7 +6,7 @@
 // left out.
 
 import { eventTimes } from "./attribute-breakdown";
-import { inChunks, type Slices, wholly } from "./slices";
+import { inChunks, sharedSlices, type Slices, wholly } from "./slices";
 import type { Trace } from "./types";
 
 export interface FarDates {
@@ -29,12 +29,12 @@ const EARLIEST = 0, LATEST = Math.floor(Date.UTC(2099, 11, 31) / STRETCH);
 const SHARE = 0.01;
 const FEWEST = 50;
 
-const known = new WeakMap<readonly Trace[], FarDates | null>();
+const farDatesOf = sharedSlices<FarDates | null>();
 
 /** The events dated a year or more away from all the others, or null when there are none (or too many to be a slip). */
-export function* farDateSlices(traces: readonly Trace[]): Slices<FarDates | null> {
-  const before = known.get(traces);
-  if (before !== undefined) return before;
+export const farDateSlices = (traces: readonly Trace[]): Slices<FarDates | null> => farDatesOf(traces, [], () => findFarDates(traces));
+
+function* findFarDates(traces: readonly Trace[]): Slices<FarDates | null> {
   const stretches = new Map<number, number>();
   let total = 0;
   yield* inChunks(traces.length, (from, to) => {
@@ -46,7 +46,7 @@ export function* farDateSlices(traces: readonly Trace[]): Slices<FarDates | null
     }
   });
   const range = total >= FEWEST ? closeStretches(stretches, total) : null;
-  if (!range) { known.set(traces, null); return null; }
+  if (!range) return null;
   const cases: string[] = [], days = new Map<number, number>();
   let first = Infinity, last = -Infinity, events = 0;
   yield* inChunks(traces.length, (from, to) => {
@@ -67,12 +67,10 @@ export function* farDateSlices(traces: readonly Trace[]): Slices<FarDates | null
       if (far) { events += far; cases.push(traces[index].case_id); }
     }
   });
-  const found: FarDates = {
+  return {
     within: [first, last], events, cases,
     days: [...days].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 3).map(([day, count]) => ({ time: day * DAY, events: count })),
   };
-  known.set(traces, found);
-  return found;
 }
 
 /** The first and last stretch of the events that belong together, or null when nothing lies far from them. */

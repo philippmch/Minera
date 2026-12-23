@@ -4,7 +4,7 @@
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { withOriginsSlices } from "./change-origins";
-import { amountCell, furtherAmounts, type ChosenAmount } from "./case-amounts";
+import { amountCell, amountKey, furtherAmounts, type ChosenAmount } from "./case-amounts";
 import { partGroupingSlices } from "./case-groups";
 import type { TargetResult } from "./case-target";
 import type { ComparisonText } from "./compare";
@@ -16,7 +16,7 @@ import type { LogCases } from "./over-time";
 import { partChangeSentence, partChangeSlices, partReasonSlices, type PartChange } from "./part-changes";
 import { endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, shareChangeSentence, shareTakesSlices, stepChangeSlices, targetChangeSlices, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
-import type { Slices } from "./slices";
+import { sharedSlices, type Slices } from "./slices";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, type CaseTime, type ValueChange } from "./value-changes";
 
@@ -34,7 +34,13 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
 
 const NONE: LogChanges = { parts: [], steps: [], targets: [], times: [], amounts: [], kinds: [], whole: [] };
 
-export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[] = [], cutAtStart: readonly string[] = [], amount: ChosenAmount | null = null, periods: GroupOverview | null = null, alone: ShareChange | null = null): Slices<LogChanges> {
+export const logChangeSlices = (traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[] = [], cutAtStart: readonly string[] = [], amount: ChosenAmount | null = null, periods: GroupOverview | null = null, alone: ShareChange | null = null): Slices<LogChanges> =>
+  // Round NA: worked out once for Timing and the report.
+  changesOf(cases.table, [traces, cases.running, cases.later, clock, measure, cutAtStart.length ? cutAtStart : 0, periods, alone, ...amountKey(amount), breakdowns.length, ...breakdowns, ...results],
+    () => findLogChanges(traces, cases, breakdowns, clock, measure, results, cutAtStart, amount, periods, alone));
+const changesOf = sharedSlices<LogChanges>();
+
+function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[], cutAtStart: readonly string[], amount: ChosenAmount | null, periods: GroupOverview | null, alone: ShareChange | null): Slices<LogChanges> {
   const when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return NONE;
   const parts = yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length);

@@ -5,12 +5,12 @@
 // day, how much came in each month, and which paths the large ones take.
 
 import type { SpanMeasure } from "./attribute-breakdown";
-import { amountCell, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
+import { amountCell, amountFigures, amountKey, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { STOPPED } from "./case-target";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
 import { hours, type SheetTable } from "./sheet-export";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
 import { END, START, type Trace } from "./types";
 import type { WorkOverTime, WorkSplit } from "./work-over-time";
@@ -39,7 +39,13 @@ const FEWEST_FINISHED = 0.01;
  * Where most cases stop long before the log ends, that is how they go (`mostStop` of open-cases.ts), and only those that
  * may still go on are listed: of BPIC 2012's applications 79% were "unfinished", the 3,429 declined at once among them.
  */
-export function* standingSlices(table: FlatCases, running: Uint8Array, end: number, measure: SpanMeasure, amount: ChosenAmount | null): Slices<StepStanding[]> {
+export function standingSlices(table: FlatCases, running: Uint8Array, end: number, measure: SpanMeasure, amount: ChosenAmount | null): Slices<StepStanding[]> {
+  // Round NA: worked out once for the views that ask for it.
+  return findStandingOf(table, [running, end, measure, ...amountKey(amount)], () => findStanding(table, running, end, measure, amount));
+}
+const findStandingOf = sharedSlices<StepStanding[]>();
+
+function* findStanding(table: FlatCases, running: Uint8Array, end: number, measure: SpanMeasure, amount: ChosenAmount | null): Slices<StepStanding[]> {
   const size = table.ids.length, { offsets, ends, steps } = table, since = new Float64Array(size).fill(NaN), at = new Map<number, number[]>();
   let timed = 0, unfinished = 0, stopped = 0;
   for (const state of running) if (state === STOPPED) stopped++;
@@ -104,7 +110,13 @@ export const tiedHeader = (label: string) => `${label} waiting there on an avera
  * Each case's amount for as long as it waits, over the length of the log: 10,000 waiting for 3 days in a log of 30 is
  * 1,000 on an average day. On the calendar, whatever hours the page counts: the money waits at night too.
  */
-export function* tiedUpSlices(table: FlatCases, amount: ChosenAmount | null): Slices<TiedUp | null> {
+export function tiedUpSlices(table: FlatCases, amount: ChosenAmount | null): Slices<TiedUp | null> {
+  // Round NA: worked out once for the views that ask for it.
+  return addTiedUpOf(table, [...amountKey(amount)], () => addTiedUp(table, amount));
+}
+const addTiedUpOf = sharedSlices<TiedUp | null>();
+
+function* addTiedUp(table: FlatCases, amount: ChosenAmount | null): Slices<TiedUp | null> {
   const span = flatSpan(table);
   if (!amount || amount.difference || !span || span[1] <= span[0]) return null;
   const { offsets, ends, steps, starts, names, ids } = table, { values } = amount, length = span[1] - span[0], count = names.length;

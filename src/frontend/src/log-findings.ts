@@ -1,0 +1,55 @@
+// Round NA: what stands out among a log's cases, worked out once for the views that tell it. The Event log and the report
+// say the same five things (which cases take longer, through which steps, where they wait, which steps take longer, what
+// comes of them), and each took half a minute's work on 860,000 events: a report opened from the Event log began it all
+// again.
+
+import { durationStandOutSlices, logStartSource, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type DurationStandOut, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
+import { calendarSeconds } from "./calendar-seconds";
+import { shownEndMarks } from "./end-marks";
+import { caseEndingSlices, runningIds, unfinishedIds } from "./open-cases";
+import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
+import { logCasesSlices } from "./over-time";
+import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
+import { sharedSlices, type Slices } from "./slices";
+import type { Measure } from "./timing-overview";
+import type { Trace } from "./types";
+
+/** The cases read: their columns by value (attributeBreakdownSlices), the names of their steps, the first and last time of the log as opened, and how time is counted. */
+export interface FindingsAsked {
+  traces: readonly Trace[];
+  breakdowns: readonly AttributeBreakdown[];
+  activities: readonly string[];
+  logSpan?: readonly [number, number] | null;
+  measure?: Measure;
+}
+
+/** Findings of each kind. */
+const TOLD = 5;
+
+// The columns are the same objects as long as nothing about them changed (attributeBreakdownSlices), in a list of the view's own.
+const keyOf = ({ breakdowns, activities, logSpan, measure }: FindingsAsked) => [activities.join("\u0000"), logSpan?.[0], logSpan?.[1], measure ?? calendarSeconds, shownEndMarks(), ...breakdowns];
+const endingsOf = ({ traces, activities, logSpan, measure }: FindingsAsked) => caseEndingSlices(traces, activities, logSpan ?? null, measure);
+
+const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>();
+
+/** The values whose cases take longer or shorter. */
+export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
+  () => durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }));
+
+/** The steps that go with longer or shorter cases. */
+export const longerThroughSlices = (asked: FindingsAsked): Slices<StepStandOut[]> => through(asked.traces, keyOf({ ...asked, breakdowns: [] }),
+  () => stepStandOutSlices(asked.traces, asked.activities, TOLD, asked.measure, function* () { return unfinishedIds(yield* endingsOf(asked)); }));
+
+/** What comes of the cases with a value. */
+export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> => comes(asked.traces, keyOf({ ...asked, measure: undefined }),
+  function* () { return yield* outcomeStandOutSlices(asked.traces, yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.breakdowns); });
+
+/** The values whose cases wait longer or shorter at a step. */
+export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }),
+  () => waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure));
+
+/** The values with which a step itself takes longer or shorter; none where the log does not say when steps start. */
+export const longerStepSlices = (asked: FindingsAsked): Slices<StepDurationStandOut[]> => steps(asked.traces, keyOf({ ...asked, breakdowns: [], logSpan: null }), function* () {
+  const source = logStartSource(asked.traces);
+  return source ? yield* stepDurationStandOutSlices(asked.traces, asked.activities, source, asked.measure ?? calendarSeconds, TOLD) : [];
+});

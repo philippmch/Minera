@@ -24,7 +24,7 @@ import { caseWaitPieces, type ResourceWaits } from "./resource-waits";
 import type { ShareChange } from "./share-changes";
 import { shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, known, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
 
@@ -185,7 +185,11 @@ const LISTED = 8;
 const wide = (before: number, after: number) => Math.abs(after - before) >= 0.05;
 
 /** How much systems do of a log's work; null where none of `systems` and `outsiders` (resource names) did a step, or the log names nobody. */
-export function* systemWorkSlices({ table, running, later }: Pick<LogCases, "table" | "running" | "later">, systems: readonly string[], nobodyIs: boolean, clock: LogClock, measure: SpanMeasure, outsiders: readonly string[] = []): Slices<SystemWork | null> {
+export const systemWorkSlices = (cases: Pick<LogCases, "table" | "running" | "later">, systems: readonly string[], nobodyIs: boolean, clock: LogClock, measure: SpanMeasure, outsiders: readonly string[] = []): Slices<SystemWork | null> =>
+  workOf(cases.table, [cases.running, cases.later, systems.join("\u0000"), nobodyIs, clock, measure, outsiders.join("\u0000")], () => countSystemWork(cases, systems, nobodyIs, clock, measure, outsiders));
+const workOf = sharedSlices<SystemWork | null>();
+
+function* countSystemWork({ table, running, later }: Pick<LogCases, "table" | "running" | "later">, systems: readonly string[], nobodyIs: boolean, clock: LogClock, measure: SpanMeasure, outsiders: readonly string[]): Slices<SystemWork | null> {
   const { people, offsets, steps, ids, names } = table;
   if (!people) return null;
   const known = new Set(systems.map(plainName)), beyond = new Set(outsiders.map(plainName)), mask = Uint8Array.from(people.names, (name) => known.has(name) ? SYSTEM : beyond.has(name) ? AWAY : 0);
@@ -258,8 +262,12 @@ const SAME_TIME = 1;
  * (log-changes.ts), which said that a robot approves small reports, but not that every fourth report needs nobody since.
  * Null without such a change.
  */
-export function* aloneChangeSlices(work: SystemWork | null, { table }: Pick<LogCases, "table">, clock: LogClock, measure: SpanMeasure): Slices<ShareChange | null> {
-  if (!work?.change || !work.periods) return null;
+export const aloneChangeSlices = (work: SystemWork | null, cases: Pick<LogCases, "table">, clock: LogClock, measure: SpanMeasure): Slices<ShareChange | null> =>
+  work ? aloneOf(work, [cases.table, clock, measure], () => findAloneChange(work, cases, clock, measure)) : known(null);
+const aloneOf = sharedSlices<ShareChange | null>();
+
+function* findAloneChange(work: SystemWork, { table }: Pick<LogCases, "table">, clock: LogClock, measure: SpanMeasure): Slices<ShareChange | null> {
+  if (!work.change || !work.periods) return null;
   const when = yield* casePeriodSlices(table, clock, measure), { change, periods, touched } = work, { at, name, from } = change;
   if (!when) return null;
   const count = (side: (place: number) => boolean, value: (period: HandPeriod) => number) => periods.reduce((sum, period, place) => sum + (period.usable && side(place) ? value(period) : 0), 0);

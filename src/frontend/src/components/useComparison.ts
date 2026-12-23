@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { chosenAmount } from "../case-amounts";
+import { amountKey, chosenAmount } from "../case-amounts";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupingSlices, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { ruleReady, ruleResultSlices, inTables, useCaseRules, type RuleResult } from "../case-rules";
@@ -13,8 +13,8 @@ import { casePeriodSlices } from "../log-parts";
 import { begunCaseSlices, caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { shownLogName } from "../opened-log-file";
-import { known, SLICED_EVENTS, type Slices } from "../slices";
-import { handsGrouping, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
+import { known, sharedSlices, SLICED_EVENTS, type Slices } from "../slices";
+import { handsGrouping, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks, type SystemWork } from "../system-work";
 import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
 import { useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
@@ -61,6 +61,27 @@ function begunOf(ids: readonly string[], { ids: every, begun }: FlatCases): Uint
   return Uint8Array.from(ids, (id) => Number(under.has(id)));
 }
 
+/**
+ * Round NA: what was found of a log's cases, for the next visit and for the report beside Compare: every group of a
+ * grouping side by side, and two groups compared. How a time is put in words and the groups by who did the work are the
+ * same objects each time for that.
+ */
+const overviewsOf = sharedSlices<{ value: { value: GroupOverview; label: string } | null }>(), comparisonsOf = sharedSlices<Comparison | null>();
+const inHours = new WeakMap<WorkingSchedule, (seconds: number) => string>(), handsOf = new WeakMap<SystemWork, Grouping | null>();
+const inDays = (seconds: number) => seconds === 0 ? "0 days" : dayDuration(seconds);
+function durationWords(schedule: WorkingSchedule | null, dateOnly: boolean): (seconds: number) => string {
+  if (!schedule) return dateOnly ? inDays : longDuration;
+  let words = inHours.get(schedule);
+  if (!words) inHours.set(schedule, words = (seconds) => workingDuration(seconds, schedule.dayHours));
+  return words;
+}
+function groupsByHands(work: SystemWork | null, activities: readonly string[]): Grouping | null {
+  if (!work) return null;
+  let groups = handsOf.get(work);
+  if (groups === undefined) handsOf.set(work, groups = handsGrouping(work, activities));
+  return groups;
+}
+
 /** Logs that overlap by less than this share of the earlier one's time follow each other: its last cases finish as the next begin. */
 const OVERLAP = 0.25;
 
@@ -82,7 +103,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const dateOnly = useMemo(() => ready && logDateOnly(traces, clock), [ready, traces, clock]);
   const schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
   const measure: Measure = schedule?.measure ?? calendarSeconds;
-  const duration = useMemo(() => (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? seconds === 0 ? "0 days" : dayDuration(seconds) : longDuration(seconds), [schedule, dateOnly]);
+  const duration = durationWords(schedule, dateOnly);
   const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
   const whole = filtered && ready ? wholeFlatCases(wholeId) : null;
   const rest = useMemo(() => whole ? filterSides(whole, traces) : null, [whole, traces]);
@@ -109,7 +130,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const ruleResults = useSliced(function* (): Slices<RuleResult[] | null> { return !flat || !running ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun)); }, [flat, running, ruled, begun, rules, traces], small);
   // Round LM-C112: the cases that went through without a person.
   const [marks] = useSystemMarks(name), resources = useMemo(() => (data.resources?.resources ?? []).map((resource) => resource.name), [data.resources]), systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), outsiders = useMemo(() => outsideAmong(resources, marks), [resources, marks]);
-  const hands = useSliced(function* () { const work = flat && running && later && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running, later }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running && later ? { grouping: work && handsGrouping(work, activities) } : null; }, [flat, running, later, systems, outsiders, marks, clock, measure, activities], small);
+  const hands = useSliced(function* () { const work = flat && running && later && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running, later }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running && later ? { grouping: groupsByHands(work, activities) } : null; }, [flat, running, later, systems, outsiders, marks, clock, measure, activities], small);
   const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands && running ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since, targets: results, rules: ruleResults, hands: hands.grouping, running }) : known(null),
     [traces, flat, breakdowns, results, ruleResults, hands, running, measure, clock, duration, choice.since], small);
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
@@ -158,10 +179,13 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const overview = useSliced(function* () {
     if (byLog && picked?.every) return together && { value: together.value && { value: together.value, label: "Log" } };
     if (!picked?.every || !flat || !results || !ruleResults || !later) return null;
-    const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start", { running, later, targets: results, rules: ruleResults, amount: chosenAmount(flat.amounts, amountPicks), byEnd: picked.grouping.id === "end" });
+    const { grouping } = picked, amount = chosenAmount(flat.amounts, amountPicks);
+    return yield* overviewsOf(flat, [grouping, groupings, clock, measure, schedule, running, later, ...amountKey(amount), results.length, ...results, ...ruleResults], function* () {
+    const value = yield* groupOverviewSlices(flat, everyGroup(grouping), measure, grouping.id === "start", { running, later, targets: results, rules: ruleResults, amount, byEnd: grouping.id === "end" });
     // Round LM-C123: of ends it is asked how many there are, since when, and of which cases, not where the time of those goes that never came to a step.
-    const board = value && running && picked.grouping.id === "end" ? yield* endBoardSlices(flat, running, picked.grouping, groupings!, clock, measure, later, schedule?.dayHours ?? null) : null;
-    return { value: value && { value: board ? withBoard(value, board) : value, label: picked.grouping.label } };
+    const board = value && running && grouping.id === "end" ? yield* endBoardSlices(flat, running, grouping, groupings!, clock, measure, later, schedule?.dayHours ?? null) : null;
+    return { value: value && { value: board ? withBoard(value, board) : value, label: grouping.label } };
+    });
   }, [byLog, together, picked, groupings, clock, flat, measure, running, later, results, ruleResults, amountPicks], small);
   const byStart = !byLog && picked?.every === true && picked.grouping.id === "start";
   const stepChanges = useSliced(function* () {
@@ -172,7 +196,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const compared = useSliced(function* () { 
     const held = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults, running };
     if (!table || !sides || !held) return null;
-    return { value: yield* compareSlices(table, sides.sides, measure, held.targets, chosenAmount(table.amounts, amountPicks), aside ? null : picked!.grouping.id, held.rules, held.running) };
+    const amount = chosenAmount(table.amounts, amountPicks), compare = () => compareSlices(table, sides.sides, measure, held.targets, amount, aside ? null : picked!.grouping.id, held.rules, held.running);
+    return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, measure, held.running, ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
   }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id], small);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,

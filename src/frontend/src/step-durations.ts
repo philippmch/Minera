@@ -7,9 +7,9 @@
 import { looseTimeText } from "./loose-times";
 import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
-import { eventTimes, namedMonthDate } from "./attribute-breakdown";
+import { caseSpan, eventTimes, namedMonthDate } from "./attribute-breakdown";
 import { caseLevelDate, plannedColumnName } from "./csv-column-guess";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 
 /** Where a log's step start times come from. */
 export type StartSource =
@@ -236,6 +236,25 @@ export interface StepInstance {
   held?: number;
 }
 
+const startsRead = new WeakMap<readonly unknown[], { key: string; dayFirst: boolean; starts: Float64Array }>();
+
+/**
+ * Round NA: when each event of a case began by the log's start column (ms, NaN where it has none), read once a case as
+ * its own times are (eventTimes): the Event log, Timing and the report parsed them again for each thing they tell, twenty
+ * million times for a report on 860,000 events, and the page stood still for 1.5 s as the log opened.
+ */
+export function eventStarts(trace: Trace, { key, dayFirst }: Extract<StartSource, { kind: "column" }>): Float64Array {
+  const { events } = trace, known = startsRead.get(events);
+  if (known && known.key === key && known.dayFirst === dayFirst && known.starts.length === events.length) return known.starts;
+  const starts = new Float64Array(events.length);
+  for (let index = 0; index < events.length; index++) {
+    const raw = events[index].attributes?.[key];
+    starts[index] = raw ? parseStartTime(raw, dayFirst) : NaN;
+  }
+  startsRead.set(events, { key, dayFirst, starts });
+  return starts;
+}
+
 /**
  * The steps of one case in the order they ended. A start column gives each
  * event its start; with lifecycle events a start is paired with the next
@@ -248,11 +267,11 @@ export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
   // Round LM-C34: the case's times as the Event log read them (parsed once a case).
   const times = eventTimes(trace);
   if (source.kind === "column") {
+    const starts = eventStarts(trace, source);
     trace.events.forEach((event, index) => {
       const end = times[index];
       if (!Number.isFinite(end)) return;
-      const raw = event.attributes?.[source.key];
-      const start = raw ? parseStartTime(raw, source.dayFirst) : NaN;
+      const start = starts[index];
       const started = Number.isFinite(start) && start <= end;
       const held = started ? Number(event.attributes?.[HOLD_COLUMN] || NaN) * 3_600_000 : NaN;
       steps.push({ activity: event.activity, start: started ? start : end, end, event: index, ...(started ? { startEvent: index } : {}), ...(held >= 0 ? { held } : {}) });
@@ -306,6 +325,13 @@ export const stepTiming = (data: Pick<MineraExport, "activities">, traces: reado
   wholly(stepTimingSlices(data, traces, source, limit, measure));
 
 export function* stepTimingSlices(data: Pick<MineraExport, "activities">, traces: readonly Trace[], source: StartSource, limit = 8, measure: Measure = calendarSeconds): Slices<StepTiming> {
+  // Round NA: worked out once for the views that ask for it, each of which shows as many rows as it has room for.
+  const all = yield* timingOf(traces, [data.activities.map(({ name }) => name).join("\u0000"), ...sourceKey(source), measure], () => timeSteps(data, traces, source, measure));
+  return { ...all, durations: all.durations.slice(0, limit), waits: all.waits.slice(0, limit) };
+}
+const timingOf = sharedSlices<StepTiming>();
+
+function* timeSteps(data: Pick<MineraExport, "activities">, traces: readonly Trace[], source: StartSource, measure: Measure): Slices<StepTiming> {
   const name = (activity: number) => data.activities[activity]?.name ?? "?";
   const byActivity = new Map<number, number[]>(), heldBy = new Map<number, number>();
   const byPair = new Map<string, { from: number; to: number; values: number[] }>();
@@ -361,20 +387,31 @@ export function* stepTimingSlices(data: Pick<MineraExport, "activities">, traces
     waits.push({ from: name(pair.from), to: name(pair.to), count: pair.values.length, median: median(pair.values), mean: pair.total / pair.values.length, total: pair.total, share: pair.total / waitTotal });
   }
   waits.sort((a, b) => b.total - a.total || a.from.localeCompare(b.from));
-  return { source, durations: durations.slice(0, limit), waits: waits.slice(0, limit), busyShare: open > 0 ? Math.min(1, busy / open) : 0, heldShare: workTotal > 0 ? [...heldBy.values()].reduce((sum, held) => sum + held, 0) / workTotal : 0, measured, steps };
+  return { source, durations, waits, busyShare: open > 0 ? Math.min(1, busy / open) : 0, heldShare: workTotal > 0 ? [...heldBy.values()].reduce((sum, held) => sum + held, 0) / workTotal : 0, measured, steps };
 }
 
 /** First start to last end of every case, for a log with start times. */
 export const caseDurationsWithStarts = (traces: readonly Trace[], source: StartSource, measure: Measure = calendarSeconds): CaseDuration[] => wholly(caseDurationWithStartSlices(traces, source, measure));
 
-export function* caseDurationWithStartSlices(traces: readonly Trace[], source: StartSource, measure: Measure = calendarSeconds): Slices<CaseDuration[]> {
+export function caseDurationWithStartSlices(traces: readonly Trace[], source: StartSource, measure: Measure = calendarSeconds): Slices<CaseDuration[]> {
+  // Round NA: worked out once for the views that ask for it.
+  return timedFromStarts(traces, [...sourceKey(source), measure], () => timeFromStarts(traces, source, measure));
+}
+const timedFromStarts = sharedSlices<CaseDuration[]>();
+/** What tells one source of starts from another: each view finds its own. */
+export const sourceKey = (source: StartSource): readonly unknown[] => source.kind === "column" ? [source.key, source.dayFirst] : [source.kind, null];
+
+function* timeFromStarts(traces: readonly Trace[], source: StartSource, measure: Measure): Slices<CaseDuration[]> {
   const out: CaseDuration[] = [];
   yield* inChunks(traces.length, (lower, upper) => {
     for (let place = lower; place < upper; place++) {
-      const trace = traces[place], instances = caseSteps(trace, source);
-      if (!instances.length) continue;
+      const trace = traces[place];
       let first = Infinity, last = -Infinity;
-      for (const step of instances) { first = Math.min(first, step.start); last = Math.max(last, step.end); }
+      if (source.kind === "column") {
+        const span = caseSpan(trace, source);
+        if (span) ({ first, last } = span);
+      } else for (const step of caseSteps(trace, source)) { first = Math.min(first, step.start); last = Math.max(last, step.end); }
+      if (first > last) continue;
       out.push({ caseId: trace.case_id, seconds: measure(first, last), events: trace.events.length });
     }
   });

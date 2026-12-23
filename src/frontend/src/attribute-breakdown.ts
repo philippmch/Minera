@@ -23,7 +23,7 @@ import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ranks, standIns, STANDING_TIMES, type Standing } from "./stand-ins";
 import { inHours, whereLongerSlices, whereLongerWords, type PlaceColumn, type PlacedTimes, type TimedFinding } from "./where-longer";
-import { findStartSource, HOLD_COLUMN, parseStartTime, SEEN_UNTIL, type StartSource } from "./step-durations";
+import { eventStarts, findStartSource, HOLD_COLUMN, SEEN_UNTIL, type StartSource } from "./step-durations";
 
 export interface AttributeValueRow {
   /** The value as written, or the band's label for numbers ("1,000 – 4,999"). */
@@ -232,12 +232,10 @@ function startSpan(trace: Trace, source: Extract<StartSource, { kind: "column" }
   span = ends;
   if (ends) {
     let first = ends.first;
-    const at = eventTimes(trace), events = trace.events;
-    for (let index = 0; index < events.length; index++) {
-      const raw = events[index].attributes?.[source.key];
-      if (!raw) continue;
+    const at = eventTimes(trace), starts = eventStarts(trace, source);
+    for (let index = 0; index < starts.length; index++) {
       // As Timing reads a step's start (caseSteps): only a start no later than its own end.
-      const start = parseStartTime(raw, source.dayFirst);
+      const start = starts[index];
       if (start < first && start <= at[index]) first = start;
     }
     span = first < ends.first ? { first, last: ends.last } : ends;
@@ -287,10 +285,8 @@ function beginTimes(trace: Trace, source: StartSource | null): Float64Array {
   let found = begins.get(trace);
   if (found) return found;
   found = eventTimes(trace).slice();
-  for (let index = 0; index < found.length; index++) {
-    const raw = trace.events[index].attributes?.[source.key], start = raw ? parseStartTime(raw, source.dayFirst) : NaN;
-    if (start <= found[index]) found[index] = start;
-  }
+  const starts = eventStarts(trace, source);
+  for (let index = 0; index < found.length; index++) if (starts[index] <= found[index]) found[index] = starts[index];
   begins.set(trace, found);
   return found;
 }
@@ -370,12 +366,26 @@ export function stepStartKey(traces: readonly Trace[]): string | null {
 }
 
 const breakdownsOf = sharedSlices<AttributeBreakdown[]>();
+/** Round NA: the columns of a log as first counted, by how time is counted: with an amount added up for each value or without, they say the same of the cases. */
+const usualOf = new WeakMap<readonly Trace[], Map<SpanMeasure, readonly AttributeBreakdown[]>>();
+/** Round NA: the columns the findings of a log are worked out from (log-findings.ts): the same for every view and whichever amount is added up, unless the log's lists are read in another way. */
+export const findingColumns = (traces: readonly Trace[], counted: readonly AttributeBreakdown[], measure: SpanMeasure = calendar): readonly AttributeBreakdown[] =>
+  { const usual = usualOf.get(traces)?.get(measure); return usual && usual.length === counted.length && usual.every((entry, index) => sameColumn(entry, counted[index])) ? usual : counted; };
+const sameColumn = (a: AttributeBreakdown, b: AttributeBreakdown) => a === b || a.key === b.key && a.level === b.level && a.list?.separator === b.list?.separator;
 
 /** Round LM-C33: `attributeBreakdowns` in slices; round MV: every column of a log is counted once for the views that ask. */
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
   const { key, activity, measure = calendar, lists, amounts } = options;
-  if (key !== undefined || activity !== undefined || lists) return yield* countedSlices(traces, options);
-  return [...yield* breakdownsOf(traces, [measure, amounts ?? null], () => countedSlices(traces, options))];
+  if (key !== undefined || activity !== undefined) return yield* countedSlices(traces, options);
+  let usual = usualOf.get(traces);
+  const known = lists || amounts ? undefined : usual?.get(measure);
+  if (known) return [...known];
+  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, lists ?? null], () => countedSlices(traces, options));
+  if (!lists) {
+    if (!usual) usualOf.set(traces, usual = new Map());
+    if (!usual.has(measure)) usual.set(measure, counted);
+  }
+  return [...counted];
 }
 
 function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Slices<AttributeBreakdown[]> {
@@ -1745,14 +1755,21 @@ function othersQuartiles(all: Float64Array, part: Float64Array): [number, number
   const size = all.length - part.length;
   if (size <= 0) return null;
   const want = [Math.round((size - 1) * 0.25), Math.floor((size - 1) / 2), Math.ceil((size - 1) / 2), Math.round((size - 1) * 0.75)];
-  const found: number[] = [];
-  let j = 0, k = 0;
-  for (let i = 0; i < all.length && found.length < 4; i++) {
-    if (j < part.length && all[i] === part[j]) { j++; continue; }
-    while (found.length < 4 && want[found.length] === k) found.push(all[i]);
-    k++;
-  }
-  return found.length === 4 ? [found[0], (found[1] + found[2]) / 2, found[3]] : null;
+  // Round NA: found by halving, not by walking through all of them for each value looked at: the first time that, with
+  // those below it, has more than `rank` others.
+  const found = want.map((rank) => {
+    let low = 0, high = all.length - 1;
+    while (low < high) { const mid = (low + high) >> 1; if (upTo(all, all[mid]) - upTo(part, all[mid]) > rank) high = mid; else low = mid + 1; }
+    return all[low];
+  });
+  return [found[0], (found[1] + found[2]) / 2, found[3]];
+}
+
+/** How many of `sorted` are at most `value`. */
+function upTo(sorted: Float64Array, value: number): number {
+  let low = 0, high = sorted.length;
+  while (low < high) { const mid = (low + high) >> 1; if (sorted[mid] <= value) low = mid + 1; else high = mid; }
+  return low;
 }
 
 /** Cases a value needs (and the other cases) before its typical duration is compared. */

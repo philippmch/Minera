@@ -2,23 +2,21 @@ import { bandWords } from "../number-bands";
 import { dottedColorColumns } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
-  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOutSlices, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, standOutSlices, wholeCases, wholeLogCounts,
-  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
+  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, standOutSlices, wholeCases, wholeLogCounts,
+  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
-import { stepDurationStandOutSlices, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
+import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices } from "../log-findings";
+import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
 import { whereLongerWords } from "../where-longer";
-import { furtherStep, furtherValues, moreOften, movedLimit, outcomeShares, outcomeStandOutSlices, outcomeSteps, outcomeStandOutTable, whereWords } from "../outcomes";
-import { logCasesSlices } from "../over-time";
+import { furtherStep, furtherValues, moreOften, movedLimit, outcomeShares, outcomeSteps, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useSliced } from "./useSliced";
-import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
 import { againstPlan, againstWords, caseAgainstPlan, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountValues, otherSide, pickAmount } from "../case-amounts";
 import { wholeFlatCases } from "../flat-cases";
-import { caseEndingSlices, runningIds, unfinishedIds } from "../open-cases";
 import { dayDuration } from "../timing-overview";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
@@ -134,26 +132,23 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // once the table shows (0.2 s on 100,000 cases).
   // Round LM-C22: and the steps that go with longer or shorter cases (through a step, a step more than once).
   // Round LM-C33: each in slices, one after another (the longer and shorter cases first).
+  // Round NA: as the report tells them too (log-findings.ts), whichever amount is added up here.
+  const asked = useMemo(() => counted && { traces, breakdowns: findingColumns(traces, counted, measure), activities, logSpan, measure }, [traces, counted, activities, logSpan, measure]);
   const slower = useSliced(function* () {
-    if (!counted) return null;
-    const endings = () => caseEndingSlices(traces, activities, logSpan);
-    return { items: yield* durationStandOutSlices(traces, counted, activities, 5, measure, function* () { return runningIds(yield* endings()); }), steps: yield* stepStandOutSlices(traces, activities, 5, measure, function* () { return unfinishedIds(yield* endings()); }),
+    if (!asked) return null;
+    return { items: yield* longerCaseSlices(asked), steps: yield* longerThroughSlices(asked),
       // Round LM-C117: and what comes of them.
-      outcomes: yield* outcomeStandOutSlices(traces, yield* logCasesSlices(traces, activities, logSpan?.[1] ?? null), counted) };
-  }, [traces, counted, activities, measure, logSpan], false);
+      outcomes: yield* outcomeSlices(asked) };
+  }, [asked], false);
   const longer = slower?.items ?? null;
   const byStep = slower?.steps ?? null;
   const outcomes = slower?.outcomes ?? null;
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
-  const waits = useSliced(() => counted && slower ? waitStandOutSlices(traces, counted, activities, 5, measure) : known(null), [traces, counted, activities, measure, slower !== null], false);
+  const waits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
   // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
   // (who did it, what it or an earlier step carried, the case's columns), worked out after the waits.
-  const ownTimes = useSliced(function* () {
-    if (!counted || waits === null) return null;
-    const source = findStartSource(traces);
-    return source ? yield* stepDurationStandOutSlices(traces, activities, source, measure, 5) : [];
-  }, [traces, counted, activities, measure, waits !== null], false);
+  const ownTimes = useSliced(() => asked && waits !== null ? longerStepSlices(asked) : known(null), [asked, waits !== null], false);
   // Round LM-C17: the column (and step) read stay picked when a Keep re-filters the log.
   const [picked, setPickedState] = useState<string | null>(() => remembered.picked);
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };

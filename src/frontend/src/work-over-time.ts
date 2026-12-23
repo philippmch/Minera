@@ -1,5 +1,5 @@
 import { isNear } from "./far-dates";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 import { isMadeUp, madeUpDay, madeUpWeek } from "./made-up-day";
 import { clockOffset, eventInstants, instantAt, type LogClock } from "./log-clock";
@@ -107,7 +107,13 @@ export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, cloc
 }
 
 /** Round MM: `workOverTime` in slices, so a big log's charts over time do not hold the page as they open. */
-export function* workOverTimeSlices(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: readonly [number, number] | null): Slices<WorkOverTime | null> {
+export function workOverTimeSlices(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: readonly [number, number] | null): Slices<WorkOverTime | null> {
+  // Round NA: worked out once for the views that ask for it.
+  return countWorkOf(traces, [period, clock, within?.[0], within?.[1]], () => countWork(traces, period, clock, within));
+}
+const countWorkOf = sharedSlices<WorkOverTime | null>();
+
+function* countWork(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: readonly [number, number] | null): Slices<WorkOverTime | null> {
   const spans: [number, number][] = [], places: number[] = [];
   const times: number[] = [];
   yield* inChunks(traces.length, (chunkFrom, chunkTo) => {
