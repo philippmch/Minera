@@ -52,6 +52,8 @@ const DOES_STEPS = /(^|[^a-z])(device|gerat|machine|maschine|anlage|equipment|as
 /** What an event was done with or on: never a case, though it comes back too. */
 const PART_OF_STEP = /(^|[^a-z])(application|app|program|programm|anwendung|software|window|fenster|screen|page|seite|url|path|view|site|menu|button|element|ip|address|adresse|category|kategorie|type|typ|art|level|ebene|severity|priority|source|quelle|provider|channel|kanal|module|modul|object|browser|os|platform|country|city|room|raum|door|location)([^a-z]|$)/;
 
+const ADDRESS_NAME = /(^|[^a-z])(ip|ip[ _-]?address|user[ _-]?agent)([^a-z]|$)/;
+
 const cellOf = (row: readonly string[], at: number) => (row[at] ?? "").trim();
 
 /** Whether a column's values each stand for one step, as an event's number does: the rows of one value all say the same. */
@@ -232,6 +234,8 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
   // Nothing better than the column guessed; an event's number is worse than the days, though.
   const code = !!computer || roles.caseColumn === undefined || !own && !!roles.activityColumn && namesStep(rows, names.indexOf(roles.caseColumn), names.indexOf(roles.activityColumn));
   const pause = found ?? (own || !code || casesByPause(comings, EACH_DAY) < 2 ? undefined : EACH_DAY);
+  // Round LM-C111: users who each came once are the cases all the same, not the address they came from (Auth0's logs).
+  if (pause === undefined && !own && of !== null && roles.caseColumn !== undefined && ADDRESS_NAME.test(plain(roles.caseColumn))) return { of, pause, comings, roles: { ...roles, caseColumn: of, resourceColumn: roles.resourceColumn === of ? undefined : roles.resourceColumn } };
   if (pause === undefined) return own ? { of, pause, comings, roles } : null;
   const ids = wholly(visitNames(comings, pause)), named = "case_id", withCases = again([...names, named], rows.map((row, at) => [...names.map((_, index) => row[index] ?? ""), ids[at] ?? ""]));
   const read: VisitGuess["roles"] = { ...withCases, caseColumn: of ?? WHOLE_TABLE, timestampColumn: roles.timestampColumn };

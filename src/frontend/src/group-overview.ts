@@ -8,13 +8,14 @@ import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountShare, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
-import { brokenShare, gapWords, meansDiffer, sharesApart, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
+import { brokenShare, gapWords, meansDiffer, sharesApart, timeWords, type ComparisonText, type GroupName } from "./compare";
 import { brokenApart, brokenSince, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import type { FlatCases } from "./flat-cases";
 import { hours, type SheetTable } from "./sheet-export";
 import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
+import { partedTimesWalk, type TimePart } from "./step-spans";
 import { middleOf } from "./timing-overview";
 
 export interface OverviewTime {
@@ -23,6 +24,8 @@ export interface OverviewTime {
   to: number;
   /** Seconds an average case of the whole log spends on it. */
   perCase: number;
+  /** Round LM-C111: a piece of a wait other steps go on beside (`waits`), told as that wait instead. */
+  piece?: true;
 }
 
 export interface OverviewRow {
@@ -39,8 +42,9 @@ export interface OverviewRow {
   gap: number;
   /** That difference is beyond chance. */
   apart: boolean;
-  /** Seconds an average case spends at each of `times`, and that less what the other cases spend. */
+  /** Seconds an average case spends at each of `times`. */
   perCase: Float64Array;
+  /** What it spends at each of `times`, then of `waits`, less what the other cases spend. */
   gaps: Float64Array;
   /** Which of those differences are beyond chance. */
   notable: readonly boolean[];
@@ -66,7 +70,7 @@ export interface OverviewChange {
   cases: readonly [number, number];
   /** Average durations before it and from it on (seconds). */
   mean: readonly [number, number];
-  /** Of the times: what an average case spends from then on less what it spent before, those that make up the change first. */
+  /** Of the times and waits (`timeOf`): what an average case spends from then on less what it spent before, those that make up the change first. */
   reasons: readonly { time: number; gap: number }[];
 }
 
@@ -78,6 +82,8 @@ export interface GroupOverview {
   all: { cases: number; median: number; mean: number; p90: number; running: number; targets: readonly TargetCount[]; rules: readonly TargetCount[]; amount?: AmountFigures };
   /** Where time goes, those the groups differ most at first. */
   times: OverviewTime[];
+  /** Round LM-C111: where steps go on side by side, the time each takes from the one it waits for. They overlap, so they are told and not added up. */
+  waits: OverviewTime[];
   /** Groups left out for having fewer cases than those shown. */
   more: number;
   /** Some case is in several of the groups. */
@@ -113,7 +119,8 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   // The last place stands for every case, in a group or not.
   const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), kept = Array.from({ length: every + 1 }, () => targets.map(() => ({ met: 0, missed: 0 }))), ruled = Array.from({ length: every + 1 }, () => rules.map(() => ({ met: 0, missed: 0 }))); let overlap = false;
   const durations: number[][] = Array.from({ length: every + 1 }, () => []);
-  interface Entry { from: number | null; to: number; sum: Float64Array; squares: Float64Array; inCase: number; lastCase: number; }
+  interface Entry { from: number | null; to: number; sum: Float64Array; squares: Float64Array; inCase: number; lastCase: number; part: TimePart; }
+  const walk = yield* partedTimesWalk(table, measure);
   const entries = new Map<number, Entry>(), touched: Entry[] = [], own: number[] = [];
   yield* inChunks(size, (lower, upper) => {
     for (let index = lower; index < upper; index++) {
@@ -121,10 +128,10 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
       for (let group = 0; group < every; group++) if (shown[group].holds(index)) own.push(group);
       if (own.length > 1) overlap = true;
       own.push(every);
-      const seconds = walkCaseTimes(table, index, measure, (from, to, _shown, spent) => {
-        const key = (from ?? count) * (count + 1) + to;
+      const seconds = walk(index, (from, to, _shown, spent, part) => {
+        const key = ((part === "wait" ? count + 1 : 0) + (from ?? count)) * (count + 1) + to;
         let entry = entries.get(key);
-        if (!entry) entries.set(key, entry = { from, to, sum: new Float64Array(every + 1), squares: new Float64Array(every + 1), inCase: 0, lastCase: -1 });
+        if (!entry) entries.set(key, entry = { from, to, sum: new Float64Array(every + 1), squares: new Float64Array(every + 1), inCase: 0, lastCase: -1, part });
         if (entry.lastCase !== index) { entry.lastCase = index; entry.inCase = 0; touched.push(entry); }
         entry.inCase += spent;
       });
@@ -164,15 +171,16 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   };
   // Where the groups differ most, weighed by their cases.
   const spread = (entry: Entry) => { let total = 0; for (let group = 0; group < every; group++) if (timed[group]) total += Math.abs(entry.sum[group] - entry.sum[every] / timed[every] * timed[group]); return total; };
-  const ranked = [...entries.values()].filter((entry) => entry.sum[every] > 0).map((entry) => ({ entry, spread: spread(entry) }))
+  const all = [...entries.values()].filter((entry) => entry.sum[every] > 0).map((entry) => ({ entry, spread: spread(entry) }))
     .sort((a, b) => b.spread - a.spread || b.entry.sum[every] - a.entry.sum[every]).map(({ entry }) => entry);
+  const added = all.filter(({ part }) => part !== "wait"), waits = all.filter(({ part }) => part === "wait"), ranked = [...added, ...waits];
   yield;
   const sums = figures.map((item) => item.sum), squares = figures.map((item) => item.squares);
   const rows = shown.map((group, index): OverviewRow => {
     const parts = ranked.map((entry) => against(index, entry.sum, entry.squares));
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
-      perCase: Float64Array.from(ranked, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
+      perCase: Float64Array.from(added, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
       running: running[index], unfinished: unfinished[index], targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
   }).filter((row) => row.cases > 0);
@@ -202,7 +210,8 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   if (!inOrder) rows.sort((a, b) => (Number.isNaN(b.mean) ? -1 : b.mean) - (Number.isNaN(a.mean) ? -1 : a.mean));
   return {
     names: table.names, rows, all: { cases: size, median, mean, p90, running: running[every], targets: kept[every], rules: ruled[every], ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), rules: rules.map((result) => result.rule), inOrder, change, more: groups.length - shown.length, overlap, standOut, started: table.starts !== null,
-    times: ranked.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every] })),
+    times: added.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every], ...(entry.part ? { piece: true as const } : {}) })),
+    waits: waits.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every] })),
   };
 }
 
@@ -249,7 +258,7 @@ export function changePoint(timed: readonly number[], sums: readonly number[], s
  * times between steps that make up the difference.
  */
 function findChange(shown: readonly CaseGroup[], rows: readonly OverviewRow[], durations: { timed: readonly number[]; sums: readonly number[]; squares: readonly number[] },
-  times: readonly { sum: Float64Array; squares: Float64Array }[]): OverviewChange | null {
+  times: readonly { sum: Float64Array; squares: Float64Array; part: TimePart }[]): OverviewChange | null {
   const usable = rows.map((row, at) => ({ row, at, group: shown.findIndex((group) => group.id === row.id) })).filter(({ row }) => !row.unfinished && row.timed > 0 && row.from);
   const total = (values: ArrayLike<number>, from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[usable[at].group]; return sum; };
   const own = (values: readonly number[]) => usable.map(({ group }) => values[group]), found = changePoint(own(durations.timed), own(durations.sums), own(durations.squares));
@@ -257,21 +266,24 @@ function findChange(shown: readonly CaseGroup[], rows: readonly OverviewRow[], d
   const { at: best, cases, mean } = found, gap = mean[1] - mean[0], sides = (values: ArrayLike<number>) => [total(values, 0, best), total(values, best, usable.length)] as const;
   const reasons = times.map((time, index) => {
     const spent = sides(time.sum), spread = sides(time.squares);
-    return { time: index, gap: spent[1] / cases[1] - spent[0] / cases[0], apart: meansDiffer(spent[0], spread[0], cases[0], spent[1], spread[1], cases[1], 4) };
-  }).filter((time) => time.apart && Math.sign(time.gap) === Math.sign(gap) && Math.abs(time.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2).map(({ time, gap }) => ({ time, gap }));
+    return { time: index, part: time.part, gap: spent[1] / cases[1] - spent[0] / cases[0], apart: meansDiffer(spent[0], spread[0], cases[0], spent[1], spread[1], cases[1], 4) };
+  }).filter((time) => time.apart && time.part !== "piece" && Math.sign(time.gap) === Math.sign(gap) && Math.abs(time.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2).map(({ time, gap }) => ({ time, gap }));
   return { row: usable[best].at, from: usable[best].row.from!, cases, mean, reasons };
 }
 
 /** The times that make up a row's difference from the other cases: those beyond chance that go its way, a tenth of it or more. */
-export function rowReasons(row: OverviewRow, most = 2): number[] {
+export function rowReasons({ times }: Pick<GroupOverview, "times">, row: OverviewRow, most = 2): number[] {
   if (!row.apart) return [];
-  return [...row.gaps.keys()].filter((index) => row.notable[index] && Math.sign(row.gaps[index]) === Math.sign(row.gap) && Math.abs(row.gaps[index]) >= 0.1 * Math.abs(row.gap))
+  return [...row.gaps.keys()].filter((index) => row.notable[index] && !times[index]?.piece && Math.sign(row.gaps[index]) === Math.sign(row.gap) && Math.abs(row.gaps[index]) >= 0.1 * Math.abs(row.gap))
     .sort((a, b) => Math.abs(row.gaps[b]) - Math.abs(row.gaps[a])).slice(0, most);
 }
 
+/** The time a place in a row's `gaps` or a change's reasons stands for. */
+export const timeOf = ({ times, waits }: Pick<GroupOverview, "times" | "waits">, index: number): OverviewTime => times[index] ?? waits[index - times.length];
+
 /** "3.7 days more between “Check” and “Ship”". */
 export const reasonWords = (overview: GroupOverview, row: OverviewRow, index: number, duration: (seconds: number) => string): string =>
-  `${gapWords([row.gaps[index], 0], duration)} ${timeWords(overview.times[index], overview.names)}`;
+  `${gapWords([row.gaps[index], 0], duration)} ${timeWords(timeOf(overview, index), overview.names)}`;
 
 /** A period as a sentence names it: "Jun 2025", "the week of 3 Mar". */
 const sinceName = (row: OverviewRow): string => row.name.since ?? row.name.short;
@@ -282,7 +294,7 @@ export function changeSentence(overview: GroupOverview, duration: (seconds: numb
   if (!change) return null;
   const gap = change.mean[1] - change.mean[0];
   const line: ComparisonText[] = [{ b: `Since ${sinceName(rows[change.row])}` }, " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before`];
-  change.reasons.forEach(({ time, gap: part }, place) => line.push(place ? " and " : ": ", `${gapWords([part, 0], duration)} ${timeWords(overview.times[time], overview.names)}`));
+  change.reasons.forEach(({ time, gap: part }, place) => line.push(place ? " and " : ": ", `${gapWords([part, 0], duration)} ${timeWords(timeOf(overview, time), overview.names)}`));
   line.push(".");
   return line;
 }
@@ -295,7 +307,7 @@ export function overviewSentences(overview: GroupOverview, duration: (seconds: n
   const apart = overview.standOut.map((id) => rows.find((row) => row.id === id)!);
   for (const row of apart) {
     const line: ComparisonText[] = [{ b: row.name.short }, `: ${duration(row.mean)} on average, `, { b: `${duration(Math.abs(row.gap))} ${row.gap > 0 ? "longer" : "shorter"}` }, " than the other cases"];
-    rowReasons(row).forEach((index, place) => line.push(place ? " and " : ": ", reasonWords(overview, row, index, duration)));
+    rowReasons(overview, row).forEach((index, place) => line.push(place ? " and " : ": ", reasonWords(overview, row, index, duration)));
     line.push(".");
     out.push(line);
   }

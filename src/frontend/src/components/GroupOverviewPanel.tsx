@@ -86,7 +86,7 @@ export function GroupOverviewPanel({ overview, label, byStart, changes, duration
         <p className="filters-hint">The {told.length === 1 ? "time" : `${told.length} times`} the groups differ most at{working ? ", in working hours" : ""}. Marked: more or less than the other cases by more than chance would have it, and by how much.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
           <thead><tr><th>{byStart ? "Started" : label}</th>{words.map((text, index) => <th key={index} className="num compare-time">{text}</th>)}{others && <th className="num">Everything else</th>}</tr></thead>
-          <tbody>{shown.map((row) => <tr key={row.id} title={rowReasons(row).map((index) => reasonWords(overview, row, index, duration)).join(", ") || undefined}>
+          <tbody>{shown.map((row) => <tr key={row.id} title={rowReasons(overview, row).map((index) => reasonWords(overview, row, index, duration)).join(", ") || undefined}>
             <td className="compare-label">{row.name.short}</td>
             {told.map((_, index) => { const marked = row.notable[index] && Math.abs(row.gaps[index]) >= Math.max(60, 0.02 * overview.all.mean); return <td key={index} className={marked ? row.gaps[index] > 0 ? "num compare-more" : "num compare-less" : "num"}>{time(row.perCase[index])}{marked && <small>{signed(row.gaps[index])}</small>}</td>; })}
             {others && <td className="num">{time(otherTimes(row))}</td>}</tr>)}

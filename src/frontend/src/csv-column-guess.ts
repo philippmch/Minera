@@ -158,7 +158,8 @@ const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|create
 // Round LM-C95: when a row was last changed ("Last Modified" of Salesforce's opportunity history, beside "Close Date").
 const CHANGED_HINT = /(^|[^a-z])(modified|changed|edited|geandert|modifie|modificado|modificato|gewijzigd)([^a-z]|$)/;
 // Round LM-C101: a ship's "ATA" and "ATD", when it did arrive and depart, beside "ETA" and "ETD", when it was to.
-const END_HINT = /(^|[^a-z])atd$|(^|[^a-z])(afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet)([^a-z]|$)|end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)/;
+// Round LM-C111: "Closed date" of a task beside "Received date".
+const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet)([^a-z]|$)|end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)/;
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
 // Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights.
@@ -305,7 +306,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const states = repeating.some(column => state(column) > 0 && column.together);
     const measured = (column: ColumnProfile) => !caseNamed(column.name) && column.numbers >= column.filled * 0.9 && rows.filter(row => /^-?\d+[.,]\d+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.5 ? 3 : 0;
     const machine = (column: ColumnProfile) => states && hinted(column.name, MACHINE_WORD) ? 4 : 0;
-    const score = (column: ColumnProfile) => machine(column) - measured(column) - state(column) + (caseNamed(column.name) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
+    // Round LM-C111: the number of a run under its plain name ("job" 22001 beside "host_name"), not where it ran.
+    const run = (column: ColumnProfile) => /^(?:job|run|build|execution|deployment)$/.test(folded(column.name).trim()) && rows.every(row => /^\d*$/.test((row[column.index] ?? "").trim()));
+    const score = (column: ColumnProfile) => machine(column) - measured(column) - state(column) + (caseNamed(column.name) || run(column) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     const ordered = [...repeating].filter(column => !single.includes(column)).sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);

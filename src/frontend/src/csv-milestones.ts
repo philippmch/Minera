@@ -14,7 +14,7 @@
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
-import { caseNamed, looksLikeDate, plannedColumnName, surelyStep } from "./csv-column-guess";
+import { caseNamed, personNamed, looksLikeDate, plannedColumnName, surelyStep } from "./csv-column-guess";
 import { clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, type DatedNote } from "./csv-notes";
@@ -359,8 +359,10 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // Round LM-C83: one id on every row (the "project_id" of a list of its issues) is where they all belong, and the id of a
   // record within the record ("author.id" of a service's answer) is that one's; neither has the rows as its events.
   const own = ids.some((id) => id.unique && !id.name.includes(".") && id.filled >= rows.length * 0.95);
-  const repeating = ids.find((id) => !id.unique && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5);
+  // Round LM-C111: nor has one of two or three values over a table ("number name" of a phone system's calls: Support, Sales), whose rows follow each other by chance.
+  const repeating = ids.find((id) => !id.unique && !(own && id.distinct <= 3 && id.filled >= 40) && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5);
   const comesBack = (name: string) => { const values = rows.map((row) => (row[names.indexOf(name)] ?? "").trim()).filter(Boolean), distinct = new Set(values).size; return values.length >= rows.length * 0.95 && distinct > 1 && values.length >= distinct * 1.5; };
+  if (listsTasks(names, rows, dates)) return null;
   // Round LM-C62: unless each case keeps its dates through its rows: an order's lines, one row an article (Shopify's
   // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
   // Round LM-C90: rows that each hold one stay in a place ("careunit, intime, outtime" of a hospital's transfers) are the
@@ -380,6 +382,26 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
+}
+
+/** What a list of tasks calls them ("Task subject", "Activity", "Work step"), and what they belong to ("Instance name", "Process ID", "Request"). */
+const TASK_NAME = /(^|[^a-z])(task|activity|step|operation|action|aufgabe|schritt|aktivitat|tatigkeit|tarea|tache|taak)([^a-z]|$)/, TASK_OF = /(^|[^a-z])(instance|process|case|request|order|workflow|vorgang|prozess|auftrag|fall|antrag|instanz|solicitud|proceso|dossier|zaak)([^a-z]|$)/;
+/**
+ * Round LM-C111: whether the rows are the tasks of cases named beside them (IBM's and other workflow engines' task lists:
+ * "Task ID", "Instance name", "Task subject", when it came in and when it was closed). Each task was a case of two steps,
+ * "Received" and "Closed"; a case does each of a few tasks about once.
+ */
+function listsTasks(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): boolean {
+  if (rows.length < 20 || dates.filter((date) => date.step).length > 3) return false;
+  const cells = (index: number) => rows.map((row) => (row[index] ?? "").trim()), kinds = (values: readonly string[]) => new Set(values.filter(Boolean)).size;
+  const free = names.map((name, index) => ({ name: plain(name), index })).filter(({ index }) => !dates.some(({ name }) => name === names[index]) && !personNamed(names[index]));
+  const tasks = free.filter(({ name, index }) => TASK_NAME.test(name) && !/(id|key|no|nr|number|status|state|type)$/.test(name) && kinds(cells(index)) > 1 && kinds(cells(index)) <= rows.length * 0.2);
+  return tasks.length > 0 && free.some(({ name, index }) => {
+    if (!TASK_OF.test(name) || TASK_NAME.test(name)) return false;
+    const of = cells(index), count = kinds(of);
+    // Of a list sorted by time the first rows hold a few tasks of each case.
+    return of.every(Boolean) && count > 3 && count <= rows.length * 0.7 && tasks.some((task) => { const what = cells(task.index); return new Set(of.map((value, row) => `${value}\0${what[row]}`)).size >= rows.length * 0.85; });
+  });
 }
 
 /** Round LM-C103: a column of codes, another on each row, beside the dates of a way ("Callsign" of a flight, "Container" of a shipment). */

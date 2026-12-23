@@ -414,6 +414,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
   const times = timed ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
+  const next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS);
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration }) },
@@ -446,6 +447,11 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "text" as const, small: true, text: ["The share of the cases that go through a step, where the two differ beyond chance."] },
       { kind: "table" as const, columns: [{ header: "Step" }, ...heads, { header: `Repeat it: ${names[0].short}`, right: true }, { header: `Repeat it: ${names[1].short}`, right: true }],
         rows: taken.map((item) => [steps[item.step], shareCell(item.cases[0], a.cases), shareCell(item.cases[1], b.cases), shareCell(item.again[0], a.cases), shareCell(item.again[1], b.cases)]) },
+    ] : []),
+    ...(next.length ? [
+      { kind: "subheading" as const, text: "What comes next" },
+      { kind: "text" as const, small: true, text: ["Of the cases that come to a step, the share that go on to another, where the two differ beyond chance."] },
+      { kind: "table" as const, columns: [{ header: "From" }, { header: "On to" }, ...heads], rows: next.map(({ from, to, cases, of }) => [steps[from], steps[to], shareCell(cases[0], of[0]), shareCell(cases[1], of[1])]) },
     ] : []),
   ];
 }

@@ -188,7 +188,7 @@ function Findings({ compared, rulesLeft, names, both, given, byDuration, byStart
           <tbody>{figures.map(([label, one, two]) => <tr key={label}><td>{label}</td><td className="num compare-a">{one}</td><td className="num">{two}</td></tr>)}</tbody></table></div>
       </section>
       {timed && compared.times.length > 0 && <More title="Where the difference comes from" meta="time of an average case" rows={compared.times}
-        intro={`What an average case spends ${compared.started ? "waiting between steps and working on them" : "between each two steps"}${working ? ", in working hours" : ""}, the largest difference first; the differences add up to that of the average durations.`}
+        intro={`What an average case spends ${compared.started ? "waiting between steps and working on them" : "between each two steps"}${working ? ", in working hours" : ""}, the largest difference first${compared.overlapping ? ". Steps that go on side by side are counted from the step each waits for, so these times overlap" : "; the differences add up to that of the average durations"}.`}
         head={<tr><th>Time</th>{heads}<th className="num">Difference</th><th aria-label="Difference as a bar" /><th className="num" title={`Each time, typically: ${names[0].short}`}>Typical, {names[0].short}</th><th className="num" title={`Each time, typically: ${names[1].short}`}>Typical, {names[1].short}</th></tr>}
         row={(item) => {
           const gap = item.perCase[0] - item.perCase[1];
@@ -219,6 +219,13 @@ function Findings({ compared, rulesLeft, names, both, given, byDuration, byStart
           <td className="compare-label">{steps[item.step]}</td><td className="num compare-a">{shareCell(item.cases[0], a.cases)}</td><td className="num">{shareCell(item.cases[1], b.cases)}</td>
           <td className="compare-shares"><i style={{ width: `${100 * item.cases[0] / a.cases}%` }} /><i style={{ width: `${100 * item.cases[1] / b.cases}%` }} /></td>
           <td className="num">{shareCell(item.again[0], a.cases)}</td><td className="num">{shareCell(item.again[1], b.cases)}</td></tr>} />
+      {/* Round LM-C111: how the cases that come to a step go on from it. */}
+      <More title="What comes next" meta="share of the cases that come to the step" rows={compared.next}
+        intro="Where a step can be followed by several others: of the cases that come to it, how many go on to each, the widest difference first."
+        head={<tr><th>From</th><th>On to</th>{heads}<th aria-label="Shares as bars" /></tr>}
+        row={({ from, to, cases, of, notable }) => <tr key={`${from}:${to}`} className={notable ? undefined : "compare-chance"} title={notable ? undefined : "No more apart than chance would have them"}>
+          <td>{steps[from]}</td><td className="compare-label">{steps[to]}</td>{cases.map((own, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(own)} of ${counted(of[side])}`}>{shareCell(own, of[side])}</td>)}
+          <td className="compare-shares">{cases.map((own, side) => <i key={side} style={{ width: `${100 * own / of[side]}%` }} />)}</td></tr>} />
       {compared.paths.length > 0 && <More title="Common paths" meta="share of the cases taking the whole path" rows={compared.paths}
         head={<tr><th>Path</th>{heads}<th aria-label="Shares as bars" /></tr>}
         row={(item) => <tr key={item.steps.join(",")}><td className="compare-label">{pathWords(item.steps.map((step) => steps[step]))}</td><td className="num compare-a">{shareCell(item.cases[0], a.cases)}</td><td className="num">{shareCell(item.cases[1], b.cases)}</td>

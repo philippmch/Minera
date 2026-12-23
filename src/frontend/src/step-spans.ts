@@ -130,6 +130,22 @@ export function* caseTimesWalk(table: FlatCases, measure: SpanMeasure): Slices<(
   };
 }
 
+/** Round LM-C111: what `partedTimesWalk` says of a time: a piece the steps going on at once cut a wait into, or the wait itself. */
+export type TimePart = "piece" | "wait" | undefined;
+
+/**
+ * Round LM-C111: a case's times as `walkCaseTimes` gives them, which add up to how long it took, and beside them the whole
+ * waits of steps that go on side by side, which overlap. A time that is a piece of such a wait says so.
+ */
+export function* partedTimesWalk(table: FlatCases, measure: SpanMeasure): Slices<(index: number, visit: (from: number | null, to: number, shown: number, own: number, part: TimePart) => void) => number> {
+  const pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
+  return (index, visit) => {
+    const seconds = walkCaseTimes(table, index, measure, (from, to, shown, own) => visit(from, to, shown, own, from !== null && paired.has(to) ? "piece" : undefined));
+    spans?.(index, (pair, own) => visit(pairs[pair].from, pairs[pair].to, own, own, "wait"));
+    return seconds;
+  };
+}
+
 /** How long cases take between them, the pairs all cases together spend most time between first. */
 export function* stepSpansSlices(table: FlatCases, measure: SpanMeasure): Slices<StepSpan[]> {
   const pairs = yield* stepPairSlices(table);

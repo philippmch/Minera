@@ -79,6 +79,8 @@ const MONEY = /^(?:money|amounts?|amt|costs?|prices?|revenues?|sales|turnover|to
 const VALUE = /^(?:value|wert)$/u, VALUE_OF = /^(?:net|gross|order|invoice|contract|purchase|deal|claim|case|item|total|po|document|transaction|asset|goods|estimated|expected|opportunity|project|insured|loan|policy|repair|quote|offer|shipment|customer|netto|brutto|eur|usd|gbp|chf)$/u;
 /** Round LM-C95: "Brutto", "Net" as a column of its own (PayPal, payroll); beside another word ("Gross weight") that one tells. */
 const ALONE = /^(?:gross|net|brutto|netto|bruto|neto|brut|soll|haben)$/u;
+/** Round LM-C111: what somebody earns a year is no amount of a case: 3,600 applicants' salaries add up to nothing. What is paid out ("Net salary", "Salary paid") is. */
+const PAY = /^(?:salary|salaries|wage|jahresgehalt|gehalt|salaire|salario|salaris)$/u, PAID_OUT = /^(?:net|gross|netto|brutto|paid|monthly)$/u;
 const QUANTITY = /^(?:quantity|quantities|qty|units|pieces|pcs|weight|volume|hours|effort|\p{L}*(?:menge|stückzahl|gewicht|stunden|aufwand)|anzahl|quantité|cantidad|aantal|quantità)$/u;
 /** Adding these up says nothing: a measurement or a questionnaire's score (round LM-C99), one unit's price, a share, an average, a limit, a number that names something. */
 const NO_SUM = /^(?:hourly|daily|weekly|monthly|per|pro|each|unit|rate|rates|ratio|percent|percentage|pct|%|prozent|avg|average|mean|median|scores?|ratings?|punktzahl|temp|temperatures?|temperatur|pressure|druck|humidity|feuchte|speed|geschwindigkeit|voltage|spannung|ph|pulse|puls|bpm|bmi|spo|phq|gad|mmse|moca|gcs|sofa|nps|csat|min|max|minimum|maximum|limit|threshold|target|exchange|discount|interest|tax|vat|mwst|ust|steuersatz|index|factor|einzelpreis|stückpreis|einheitspreis|durchschnitt\p{L}*)$/u;
@@ -157,6 +159,7 @@ export function amountKind(label: string): Kind | null {
   // "Cost code" and "Payment no", but "Line total": the last word, before any unit in brackets, is what the column is.
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
   if (NAMES.test(end) || /#\s*$/u.test(label)) return null;
+  if (PAY.test(end) && !own.some((word) => PAID_OUT.test(word))) return null;
   // "Total time in phase Payment (days)" is how long, not how much; "Hours" and "Effort" are.
   const long = own.some((word) => /^(?:time|duration|zeit|dauer)$/u.test(word));
   if (long && (/[([](?:days?|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|tagen?|stunden|std|minuten|sekunden)[)\]]\s*$/iu.test(label) || !own.some((word) => MONEY.test(word) && !/^(?:totals?|sum|summe)$/u.test(word)))) return null;

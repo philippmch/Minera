@@ -335,7 +335,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
           setPause(visits.pause);
           setParted(true);
           if (visits.second) setSecond(visits.second);
-        }
+          // Round LM-C111: never an address as the case where a column says whose events they are.
+        } else if (visits && visits.roles.caseColumn !== roles.caseColumn) Object.assign(roles, visits.roles);
       }
       setPicked(roles);
     })().catch(() => {if (live) setPreview(null);});

@@ -100,12 +100,15 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
   }
   // Smartsheet's cell history: "Column" beside "Old Value" and "New Value".
   const columnNamed = () => names.findIndex((name) => /^column(?:[ _-]?(?:name|title))?$/i.test(name.trim()));
-  if (valueAt >= 0 && fieldAt < 0 && names.some((name) => OLD_VALUE.test(name.trim()))) fieldAt = columnNamed();
+  // Round LM-C111: its activity log names the new value alone ("New Value" beside "Column").
+  if (valueAt >= 0 && fieldAt < 0) fieldAt = columnNamed();
   // Round LM-C69: "Column" and "Value" beside "Previous value" (monday.com's activity log).
   if (valueAt < 0 && names.some((name) => OLD_VALUE.test(name.trim()))) {
     valueAt = names.findIndex((name) => /^(?:current[ _-]?)?value$/i.test(name.trim()));
     if (fieldAt < 0) fieldAt = columnNamed();
   }
+  // Round LM-C111: "Property", "Old value" and "Value" (Redmine's journals).
+  if (fieldAt >= 0 && valueAt < 0 && names.some((name) => OLD_VALUE.test(name.trim()))) valueAt = names.findIndex((name) => /^value$/i.test(name.trim()));
   // Round LM-C108: ServiceNow's metric instances: what was measured ("Incident State Duration") in "definition", the state it was in "value".
   const measured = fieldAt < 0 && valueAt < 0 && names.some((name) => /^(?:mi_)?start(?:[ _]?(?:time|at))?$/i.test(name.trim()));
   if (measured) {

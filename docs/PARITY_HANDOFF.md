@@ -18176,6 +18176,38 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C111, the import/filter/statistics/export line after LM-C110: Compare tells the wait of steps that run side by side and where
+cases go on from a step, and exports no round had tried. A company's hiring (3,600 applications; planted: agencies' applicants
+decline 45% of their offers, the others 15%) and a repair centre (3,000 repairs; planted: one bench whose repairs fail the test more
+often) were looked at as their managers would, and 26 exports of tools no round had tried were opened. Frontend only.
+
+- **Steps side by side on Compare** (`partedTimesWalk` in `step-spans.ts`, `compare.ts`, `group-overview.ts`): between two groups, every
+  value side by side and two logs, the reason for a difference is the whole wait of a step ("4.8 days more between “Structural
+  review assigned” and “Structural review completed”"), not the pieces other steps running at the same time cut it into. Before, a
+  permit log's sentence named two pairs of steps that have nothing to do with each other. Durations and their sums are as before.
+- **What comes next** (`next-steps.ts`): of the cases that come to a step, the share that goes on to each next one, where the two
+  sides differ beyond chance: "43% of those that come to “Offer sent” go on to “Offer declined”, 15% of the other cases." Until now only
+  shares of all cases were told, where a late step's difference is lost. In "In short", as a table, in the report, Word and Excel.
+  Sides dealt at random, 1,000 times each on three logs: 19, 16 and 7 false alarms. Not told: ways between steps that run side by side,
+  and what the step's share says already.
+- **Exports by the right columns**: AWX's job events by the job; IBM BAW's task list by the instance, with the closed date
+  (`listsTasks`, it had opened as one case per task); Redmine's journals and Smartsheet's activity log as histories of a field;
+  Aircall's calls by the call id; Spinnaker's runs by "id" rather than the pipeline's name; Auth0's logs by the user rather than the
+  address; "Closed date" and the like as the end of a step.
+- **A yearly salary is no amount of a case** (`case-amounts.ts` `PAY`): a hiring log's report opened with "Salary, total
+  236,769,400". What is paid out ("Net salary", "Salary paid") is still added up.
+- **The filters beside the rest**: with a filter for "Bench 4" Compare no longer says that "0% of them are cases with Bench “Bench 2”".
+
+Hiring and repairs were followed through log, map, timing, filters, compare, rules, resources and report; saved as CSV, Excel and XES,
+both open again with the same figures. Of 732 sample tables only the four meant read differently, and some tables of dates as steps
+whose unused fallback time column is now the closed date. Tests: `usability-lmc111.test.ts`; full vitest 12,539 of 12,539. No C++ change, so no
+native tests and no fixture replay.
+
+LM-C112 ideas: rules and Timing's targets could point at each other; Compare names both "Part ordered" and "Part arrived" where the same
+cases go through both; Dagster's STEP_START/STEP_SUCCESS beside "step_key"; and from before: Prefect's "extract_orders-0", Power
+Automate's start time, the date order of a 64 MB file (2.3 s), a CSV download in another browser, a browser's performance trace,
+views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C110, the import/filter/statistics/export line after LM-C109: Compare tells how both sides keep the rules, and exports no
 round had tried. Two years of a bank's account openings (3,100 and 2,600 cases; planted: brokers' accounts opened before the sanctions
 screening, one branch where the same person rates and approves, both more often in the later year) were looked at as a compliance

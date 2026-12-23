@@ -41,7 +41,7 @@ describe("round LM-C67: every group side by side", () => {
     for (const row of overview.rows) expect(row.perCase.reduce((sum, value) => sum + value, 0)).toBeCloseTo(row.mean, 6);
     expect(overview.times.reduce((sum, time) => sum + time.perCase, 0)).toBeCloseTo(overview.all.mean, 6);
     expect(overview.times.map((time) => [time.from, time.to])).toEqual([[1, 2], [0, 1]]);
-    expect(rowReasons(overview.rows[0])).toEqual([0]);
+    expect(rowReasons(overview, overview.rows[0])).toEqual([0]);
   });
 
   it("says the same of a value as the comparison with the others does", () => {

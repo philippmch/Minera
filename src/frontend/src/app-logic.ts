@@ -520,7 +520,8 @@ export function suggestCsvColumns(names: readonly string[]): CsvRoleColumns {
     for (const wanted of common) {
       const match = wanted === CASE_ID_NAMES
         ? CASE_ID_PATTERNS.map(pattern => names.find(name => !taken.has(name) && pattern.test(normalize(name)))).find(name => name !== undefined)
-        : names.find(name => !taken.has(name) && normalize(name) === wanted);
+        // Round LM-C111: "case:name" beside "name" is what the record is called ("prod-release", all of Spinnaker's runs), not which one it is.
+        : names.find(name => !taken.has(name) && normalize(name) === wanted && !(wanted === "casename" && name === "case:name" && names.includes("name")));
       if (match !== undefined) { result[role] = match; taken.add(match); break; }
     }
   }
