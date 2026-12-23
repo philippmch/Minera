@@ -65,6 +65,10 @@ interface Deeds {
   counts: (index: number) => boolean;
   open: (index: number) => boolean;
   visit: (index: number, does: (deed: number) => void) => void;
+  /** Round LM-C124: whether a case that is over may do it after all, so that recent periods say nothing yet. */
+  later?: true;
+  /** Round LM-C124: how early in a case a deed is done, on average: of those that change together the first is told. */
+  place?: (deed: number) => number;
 }
 
 /** Cases by period, those still open, and for each deed (`deed * periods + period`) those that do it, and those of them still open. */
@@ -99,7 +103,7 @@ function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, 
   let candidates: Candidate[] = [];
   for (const part of [null, ...parts]) {
     const own = part ? yield* tallySlices(deeds, when, told, part.cases) : whole, rest = part ? less(whole, own) : null, errors = part ? partErrors : wholeErrors;
-    const settled = ({ all, open }: Tally, at: number) => open[at] < UNFINISHED * Math.max(1, all[at]);
+    const settled = ({ all, open }: Tally, at: number) => open[at] < UNFINISHED * Math.max(1, all[at]) && !(deeds.later && when.recent?.[at]);
     const usable = when.periods.map((_, at) => at).filter((at) => whole.all[at] > 0 && settled(own, at) && (!rest || settled(rest, at)));
     const all = usable.map((at) => own.all[at]);
     if (usable.length < 4 || sum(own.all, usable) < 2 * FEWEST) continue;
@@ -137,7 +141,10 @@ function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, 
     const first = clearest(candidates)!;
     // A part that changed by itself makes the whole log change a little: it is the part that is told.
     const alone = candidates.filter((item) => item.deed === first.deed && item.rest && Math.sign(item.gap) === Math.sign(first.gap) && change(item.rest, item) < 0.25 * Math.abs(item.gap));
-    const best = clearest(alone) ?? candidates.find((item) => item.deed === first.deed && !item.part) ?? first;
+    const strongest = clearest(alone) ?? candidates.find((item) => item.deed === first.deed && !item.part) ?? first;
+    // What is asked back is received and refunded: of steps as many more cases go through since then, the one they come to first.
+    const { place } = deeds, best = !place ? strongest : candidates.filter((item) => item.part === strongest.part && deeds.deeds[item.deed].kind === deeds.deeds[strongest.deed].kind && item.after[0] === strongest.after[0] && Math.abs(item.gap - strongest.gap) <= 0.1 * Math.abs(strongest.gap) && item.weight >= 0.9 * strongest.weight)
+      .reduce((one, item) => place(item.deed) < place(one.deed) ? item : one, strongest);
     found.push(yield* described(best, deeds, when, told));
     if (found.length === most) break;
     // Whoever does what is told does whatever goes with it: another finding must hold for the other cases as well.
@@ -206,12 +213,13 @@ function* described({ deed, part, before, after, gap, usable, own, rest }: Candi
 export function* stepChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], when: CasePeriods, cutAtStart: ReadonlySet<string> = new Set()): Slices<ShareChange[]> {
   const { names, offsets, steps, ids } = table, size = ids.length, cut = Uint8Array.from(ids, (id) => cutAtStart.has(id) ? 1 : 0);
   const through = new Int32Array(names.length), again = new Int32Array(names.length), seen = new Int32Array(names.length), twice = new Int32Array(names.length);
+  const places = new Float64Array(names.length);
   // Each step's first time in a case, and its second.
-  const each = (index: number, once: (step: number) => void, more: (step: number) => void) => {
-    for (let at = offsets[index]; at < offsets[index + 1]; at++) { const step = steps[at]; if (seen[step] !== index) { seen[step] = index; once(step); } else if (twice[step] !== index) { twice[step] = index; more(step); } }
+  const each = (index: number, once: (step: number, place: number) => void, more: (step: number) => void) => {
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) { const step = steps[at]; if (seen[step] !== index) { seen[step] = index; once(step, at - offsets[index]); } else if (twice[step] !== index) { twice[step] = index; more(step); } }
   };
   seen.fill(-1); twice.fill(-1);
-  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) each(index, (step) => { through[step]++; }, (step) => { again[step]++; }); });
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) each(index, (step, place) => { through[step]++; places[step] += place; }, (step) => { again[step]++; }); });
   const deeds: CaseDeed[] = [], onceAt = new Int32Array(names.length).fill(-1), againAt = new Int32Array(names.length).fill(-1);
   let listed = 0;
   names.forEach((_, step) => {
@@ -225,7 +233,8 @@ export function* stepChangeSlices({ table, running }: Pick<LogCases, "table" | "
   seen.fill(-1); twice.fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { each(index, (step) => { if (onceAt[step] >= 0) does[place++] = onceAt[step]; }, (step) => { if (againAt[step] >= 0) does[place++] = againAt[step]; }); until[index + 1] = place; } });
   return yield* changesOf({
-    deeds, counts: (index) => !cut[index], open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(does[at]); },
+    deeds, counts: (index) => !cut[index], open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(does[at]); }, later: true,
+    place: (deed) => { const { step } = deeds[deed] as { step: number }; return places[step] / through[step]; },
   }, parts, when, TOLD);
 }
 
@@ -250,10 +259,11 @@ export function* endChangeSlices({ table, running }: Pick<LogCases, "table" | "r
   const place = new Int32Array(names.length).fill(-1);
   listed.forEach((step, at) => { place[step] = at; });
   const found = yield* changesOf({
-    deeds: listed.map((step): CaseDeed => ({ kind: "ends", step, ...(passed(step) ? {} : { last: true }) })), counts: () => true, open: (index) => running[index] === RUNNING, visit: (index, does) => { if (last[index] >= 0 && place[last[index]] >= 0) does(place[last[index]]); },
+    deeds: listed.map((step): CaseDeed => ({ kind: "ends", step, ...(passed(step) ? {} : { last: true }) })), counts: () => true, open: (index) => running[index] === RUNNING, visit: (index, does) => { if (last[index] >= 0 && place[last[index]] >= 0) does(place[last[index]]); }, later: true,
   }, parts, when, ENDS_TOLD);
-  // More come to the step at all, or fewer do what follows it: said of these very cases already.
-  return found.filter((change) => !told.some((other) => other.deed.kind === "through" && change.deed.kind === "ends" && other.deed.step === change.deed.step && Math.sign(rise(other)) === Math.sign(rise(change)) && Math.abs(rise(other)) >= 0.8 * Math.abs(rise(change))));
+  // More come to the step at all, or fewer do what follows it: said of these very cases already. Round LM-C124: or as many
+  // more go through another step since then: "more is sent back", and so less stays at “Delivered”.
+  return found.filter((change) => !told.some((other) => other.deed.kind === "through" && other.group?.id === change.group?.id && Math.abs(other.at - change.at) <= 1 && Math.sign(rise(other)) === -Math.sign(rise(change)) && Math.abs(rise(other)) >= 0.8 * Math.abs(rise(change)) && rise(change) < 0)).filter((change) => !told.some((other) => other.deed.kind === "through" && change.deed.kind === "ends" && other.deed.step === change.deed.step && Math.sign(rise(other)) === Math.sign(rise(change)) && Math.abs(rise(other)) >= 0.8 * Math.abs(rise(change))));
 }
 /** The same of every step cases end with, for what is told of how they end only (how-they-end.ts). */
 export const endShiftSlices = (cases: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], when: CasePeriods): Slices<ShareChange[]> => endChangeSlices(cases, parts, when, [], true);

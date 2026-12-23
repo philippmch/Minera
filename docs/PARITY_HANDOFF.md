@@ -18404,6 +18404,28 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C124, the import/filter/statistics/export line after LM-C123: which steps on the way go with which end, the board of the ends can be clicked, and what is only still to come is no change.
+Looked at as their owners would: an IT department's changes and a German wholesaler's orders (planted: what is put off or delivered late is cancelled far more often), new employees, repairs, and a web
+shop of 6,000 orders (planted: one carrier's parcels come back twice as often since July 2025). Beside them five logs in which nothing changes. Frontend only.
+
+- **A false "since September"** (`laterCaseSlices` in `case-target.ts`): three in ten installations have a service visit about a hundred days after "Handed over". Of those of the last months none had one
+  yet, and Timing, the report and Excel said "Since Sep 2025 cases take 28.9 days less, over 99% go no further than “Handed over”" of a process in which nothing had changed; the same for new employees
+  (the talk after the trial period), a library, reopened tickets. A case that stopped where cases may end now counts as likely to go on as those before it did after as long a wait; a period in which 3%
+  or more are still to go on (`TO_COME`) is "too recent to tell", drawn paler, and left out of what changed (whole log, parts, values, steps, ends), of what comes of a value and of what systems do.
+  The planted changes are told as before, or truer: the carrier's orders take 3.9 days longer, not 2.7.
+- **The steps on the way that go with an end** (`end-steps.ts`, `how-they-end.ts`; Compare, its Excel, the report): "32% of the cases going through “Rescheduled” end with “Cancelled”, 5% of those that go
+  on without it", and the same of a step done more than once. A step is held against the cases that came as far (to the step it mostly follows) and went on without it, never against those that were
+  turned away before; a step most of whose cases end there, and one whose others are cases of another kind (paid in advance: no credit check), is left out.
+- **The board can be clicked**: a month's bar or a value compares those cases with the others, with a way back to all ends side by side.
+- **One finding for one change** (`share-changes.ts`): of steps that as many more cases go through since then the first is told ("Return requested", not "Refunded"), and "fewer stay at “Delivered”" is no
+  second finding beside it.
+
+Tests: `usability-lmc124.test.ts` (9); full vitest 12,813 of 12,813 (three shards). No C++ change, so no native tests and no fixture replay. On 16 older logs Timing says the same on both builds, and Compare only adds
+sentences on steps, 6 in all ("11% of the cases going through “Reminder sent” end with “Enrolled”, 33% of those that go on without it").
+
+LM-C125 ideas: the ends of a target on the board (how many of those that end so kept it); a value and a step that lead to an end only together; the wait after which hardly anyone goes on ("offers not answered
+within 20 days are never accepted"); a chat's replies that name no order but answer one that does; Slack and Teams exports as JSON; days and months mixed in one table of times.
+
 Round LM-C123, the import/filter/statistics/export line after LM-C122: Compare says how the cases end, since when, and which of them; appointments last and repeat; a mail's order is found in its
 text. A British council's planning applications (5,500 cases, 37,574 events; planted: householder refusals double from September 2025, one ward waits for Highways since May, one officer asks for
 amended plans far more) and a broadband company's cancellations (6,500, 28,231 events; planted: since June 2025 far more offers are never answered and fewer customers kept, fibre stays more, one

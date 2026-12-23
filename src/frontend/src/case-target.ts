@@ -368,10 +368,49 @@ export function targetByValue({ target, met, took }: TargetResult, columns: Case
  * it came longer before the end: such a case goes on no more, or waits far longer than others do.
  */
 export function* runningCaseSlices(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
+  const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
+  for (let step = 0; step < count; step++) {
+    if (!ending[step] || usual[step] || !waits[step].length) continue;
+    const sorted = Float64Array.from(waits[step]).sort();
+    within[step] = sorted[Math.min(sorted.length - 1, Math.floor(OPEN_WAIT_SHARE * sorted.length))];
+    yield;
+  }
+  for (let index = 0; index < size; index++) if (lastStep[index] >= 0 && !Number.isNaN(within[lastStep[index]])) running[index] = logEnd - lastTime[index] <= within[lastStep[index]] ? RUNNING : STOPPED;
+  return running;
+}
+
+/** A step is known to be gone on from once this many cases did. */
+const WENT_ON = 5;
+
+/**
+ * Round LM-C124: how likely each case that is over goes on after all, 0 to 1. Three in ten customers have a service visit
+ * a hundred days after "Handed over": of those handed over last month none had one yet, and "since September cases take 29
+ * days less" was told of a process in which nothing had changed. A case that stopped at a step cases may end with is held
+ * against how many of those that stood there long ago went on from it, and how many of those had done so by now.
+ */
+export function* laterCaseSlices(table: FlatCases, end: number | null = null): Slices<Float32Array> {
+  const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, later = new Float32Array(size), sorted = waits.map((own, step) => usual[step] && ending[step] && own.length >= WENT_ON ? Float64Array.from(own).sort() : null);
+  if (!sorted.some(Boolean)) return later;
+  yield;
+  const settled = new Float64Array(sorted.length), longest = sorted.map((own) => own ? own[Math.min(own.length - 1, Math.floor(OPEN_WAIT_SHARE * own.length))] : NaN);
+  for (let index = 0; index < size; index++) if (lastStep[index] >= 0 && logEnd - lastTime[index] > longest[lastStep[index]]) settled[lastStep[index]]++;
+  for (let index = 0; index < size; index++) {
+    const own = lastStep[index] >= 0 ? sorted[lastStep[index]] : null, waited = logEnd - lastTime[index];
+    if (!own || waited >= own[own.length - 1]) continue;
+    let low = 0, high = own.length;
+    while (low < high) { const middle = low + high >> 1; if (own[middle] <= waited) low = middle + 1; else high = middle; }
+    const share = own.length / (own.length + settled[lastStep[index]]), gone = low / own.length;
+    later[index] = share * (1 - gone) / (1 - share * gone);
+  }
+  return later;
+}
+
+/** The step each case stopped at and when, whether cases usually end there, and how long those waited that went on from it. */
+function* lastStepsOf(table: FlatCases, end: number | null) {
   const { offsets, steps, ends, names } = table, size = table.ids.length, count = names.length;
   const withStep = new Int32Array(count), ending = new Int32Array(count), seen = new Int32Array(count).fill(-1);
   const waits: number[][] = Array.from({ length: count }, () => []);
-  const lastStep = new Int32Array(size).fill(-1), lastTime = new Float64Array(size).fill(NaN), running = new Uint8Array(size);
+  const lastStep = new Int32Array(size).fill(-1), lastTime = new Float64Array(size).fill(NaN);
   let logEnd = end ?? -Infinity;
   yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
@@ -391,15 +430,7 @@ export function* runningCaseSlices(table: FlatCases, end: number | null = null):
   });
   // Round LM-C107: a case with a late entry after its end is over.
   yield* lateEntrySlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep);
-  const within = new Float64Array(count).fill(NaN), usual = endSteps(names, ending, withStep);
-  for (let step = 0; step < count; step++) {
-    if (!ending[step] || usual[step] || !waits[step].length) continue;
-    const sorted = Float64Array.from(waits[step]).sort();
-    within[step] = sorted[Math.min(sorted.length - 1, Math.floor(OPEN_WAIT_SHARE * sorted.length))];
-    yield;
-  }
-  for (let index = 0; index < size; index++) if (lastStep[index] >= 0 && !Number.isNaN(within[lastStep[index]])) running[index] = logEnd - lastTime[index] <= within[lastStep[index]] ? RUNNING : STOPPED;
-  return running;
+  return { lastStep, lastTime, ending, usual: endSteps(names, ending, withStep), waits, logEnd };
 }
 
 /** Round LM-C69: for a workbook's list of cases, how each did against the targets. */

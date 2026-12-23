@@ -185,7 +185,7 @@ const LISTED = 8;
 const wide = (before: number, after: number) => Math.abs(after - before) >= 0.05;
 
 /** How much systems do of a log's work; null where none of `systems` and `outsiders` (resource names) did a step, or the log names nobody. */
-export function* systemWorkSlices({ table, running }: Pick<LogCases, "table" | "running">, systems: readonly string[], nobodyIs: boolean, clock: LogClock, measure: SpanMeasure, outsiders: readonly string[] = []): Slices<SystemWork | null> {
+export function* systemWorkSlices({ table, running, later }: Pick<LogCases, "table" | "running" | "later">, systems: readonly string[], nobodyIs: boolean, clock: LogClock, measure: SpanMeasure, outsiders: readonly string[] = []): Slices<SystemWork | null> {
   const { people, offsets, steps, ids, names } = table;
   if (!people) return null;
   const known = new Set(systems.map(plainName)), beyond = new Set(outsiders.map(plainName)), mask = Uint8Array.from(people.names, (name) => known.has(name) ? SYSTEM : beyond.has(name) ? AWAY : 0);
@@ -216,7 +216,7 @@ export function* systemWorkSlices({ table, running }: Pick<LogCases, "table" | "
     if (onlyStep[index] >= 0) { one++; own[onlyStep[index]].only++; }
   }
   yield;
-  const when = yield* casePeriodSlices(table, clock, measure);
+  const when = yield* casePeriodSlices(table, clock, measure, later);
   const work: SystemWork = { system, people: person, outside, nobody, waits: yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure), touched, onlyStep, cases, without, one, running: open, unclear, times: yield* timesApart(table, touched, measure), periods: null, change: null, stepChanges: [],
     compared: own.filter(({ only }) => only > 0).sort((a, b) => b.only - a.only).slice(0, LISTED).map(({ step }) => step),
     steps: own.filter((item) => item.system + item.people + item.outside + item.nobody > 0).sort((a, b) => b.people - a.people || b.system - a.system || b.outside - a.outside || a.step - b.step) };
@@ -236,7 +236,7 @@ export function* systemWorkSlices({ table, running }: Pick<LogCases, "table" | "
     }
   } });
   // The finished cases of a period most of which still run are its quick ones, which need nobody more often.
-  const usable = periods.map((_, at) => at).filter((at) => told[at] > 0 && still[at] < UNFINISHED * all[at]);
+  const usable = periods.map((_, at) => at).filter((at) => told[at] > 0 && still[at] < UNFINISHED * all[at] && !when.recent?.[at]);
   const sinceOf = (at: number) => ({ name: periods[usable[at]].name, since: sinceWords(periods[usable[at]].name), from: periods[usable[at]].from ?? "" });
   const pick = (values: Float64Array, step = 0) => usable.map((at) => values[step * count + at]);
   const found = usable.length < 4 ? null : changePoint(pick(told), pick(held), pick(held), ERRORS, wide);

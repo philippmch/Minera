@@ -576,7 +576,7 @@ function changeBlocks({ changes, periods, data, duration }: ReportFindings): Rep
   for (const share of shareChanges(changes)) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by when they started`) });
   valueBlocks(changes.amounts);
   const pale = [...changes.parts, ...further, ...shareChanges(changes), ...changes.amounts].some((item) => item.periods.some((row) => !row.usable));
-  return blocks.length ? [{ kind: "subheading", text: "What changed" }, ...blocks, ...(pale ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler are still running when the log ends; they are not counted in the sentences."] }] : [])] : [];
+  return blocks.length ? [{ kind: "subheading", text: "What changed" }, ...blocks, ...(pale ? [{ kind: "text" as const, small: true, text: ["The periods drawn paler are too recent: many of their cases still run or may yet go on when the log ends. They are not counted in the sentences."] }] : [])] : [];
 }
 
 /** The share of the cases that keep a target; a dash while none has finished. */
@@ -597,11 +597,11 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     { kind: "text", text: [`Groups of cases (${OWN_GROUPS.has(label) ? label.charAt(0).toLowerCase() + label.slice(1) : `by ${label}`}), each beside all the others.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: overviewSentences(value, duration) },
     ...(ended ? [{ kind: "subheading" as const, text: "How they ended, by when they started" }, { kind: "picture" as const, ...ended }] : []),
-    ...(board?.periods.some((period) => period.unfinished) ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler still run, and those over so soon may end otherwise than the rest will."] }] : []),
+    ...(board?.periods.some((period) => period.unfinished) ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler still run or may yet go on, and those over so soon may end otherwise than the rest will."] }] : []),
     ...(drawn ? [{ kind: "subheading" as const, text: "Average duration by when cases started" }, { kind: "picture" as const, ...drawn }] : []),
-    ...(unfinished ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler are still running when the log ends, so they read shorter than they will be; nothing is said of them above."] }] : []),
+    ...(unfinished ? [{ kind: "text" as const, small: true, text: ["The periods drawn paler are too recent: many of their cases still run or may yet go on when the log ends, so they read shorter than they will be; nothing is said of them above."] }] : []),
     { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: board ? "Of those that are over" : "Against the others", right: true }],
-      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
+      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? row.recent ? "too recent" : "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
         ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
     ...(value.rules.length ? [
       { kind: "subheading" as const, text: "How they keep the rules" },
@@ -617,7 +617,7 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     ] : []),
     ...(board?.values.length ? [
       { kind: "subheading" as const, text: "Which cases end how" },
-      { kind: "text" as const, small: true, text: ["The share of the cases with each value that end with each step; more or less often than those with another value where the figure has an arrow."] },
+      { kind: "text" as const, small: true, text: [`The share of the cases with each value that end with each step; more or less often than those with another value${board.values.some(({ way }) => way) ? ", or those that came as far and went on without the step," : ""} where the figure has an arrow.`] },
       { kind: "table" as const, columns: [{ header: "Cases with" }, ...board.ends.slice(0, OVERVIEW_TIMES).map(({ name }) => ({ header: name, right: true }))],
         rows: [...board.values.map((own) => [`${own.column}: ${own.name}`, ...own.cases.slice(0, OVERVIEW_TIMES).map((cases, end) => `${own.apart[end] > 0 ? "↑ " : own.apart[end] < 0 ? "↓ " : ""}${shareCell(cases, own.over)}`)]), ["All cases", ...board.all.cases.slice(0, OVERVIEW_TIMES).map((cases) => shareCell(cases, board.all.over))]] },
     ] : []),

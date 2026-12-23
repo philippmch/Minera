@@ -130,7 +130,7 @@ const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof 
 interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; }
 
 /** `among`: how many such lists of numbers are looked at in all; `follows`: whether a time that changed in a period, of a part of the cases or all, only follows from a step that moved; `least`: what a middle one must differ by. */
-function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0): Slices<ValueChange[]> {
+function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0): Slices<ValueChange[]> {
   const { values, until, which, numbers, ranks } = own, count = periods.length, size = of.length, found: ValueChange[] = [];
   if (!values.length) return found;
   const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * among * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(3 * among * values.length * parts.length));
@@ -158,7 +158,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
   const all: Candidate[] = [];
   for (const part of [null, ...parts]) {
     const mine = part ? yield* tally(part.cases, null) : whole, rest = part ? less(whole, mine) : null, errors = part ? errorsOfPart : errorsOfAll;
-    const settled = (from: Tally, at: number, bar: number) => from.open[at] < bar * Math.max(1, from.all[at]);
+    const settled = (from: Tally, at: number, bar: number) => from.open[at] < bar * Math.max(1, from.all[at]) && !(own.grow && bar < HALF && recent?.[at]);
     const within = (bar: number) => periods.map((_, at) => at).filter((at) => settled(mine, at, bar) && (!rest || settled(rest, at, bar)));
     const usual = within(UNFINISHED), loose = within(HALF), strict = within(NEARLY_ALL), over = new Set(usual);
     for (let one = 0; one < values.length; one++) {

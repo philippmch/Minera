@@ -79,7 +79,7 @@ const ELSEWHERE = 0.3, THERE = 1.25;
 /** Five points or more, and a quarter more or fewer of those that do it, or do not. */
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
-export function* outcomeStandOutSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], limit = 5): Slices<OutcomeStandOut[]> {
+export function* outcomeStandOutSlices(traces: readonly Trace[], { table, running, later }: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[], limit = 5): Slices<OutcomeStandOut[]> {
   const { names, offsets, steps, ends: started } = table, size = traces.length, width = names.length;
   let finished = 0;
   const through = new Int32Array(width), last = new Int32Array(width), seen = new Int32Array(width);
@@ -120,6 +120,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (row < 0 || !told[row]) continue;
       if (running[index] === OPEN) { open[row]++; allOpen++; continue; }
       of[index] = row; cases[row]++; all++;
+      // Round LM-C124: one that may go on after all is known as little.
+      if (later?.[index]) { open[row] += later[index]; allOpen += later[index]; }
       for (let at = from[index]; at < from[index + 1]; at++) { held[row * asked.length + did[at]]++; allHeld[did[at]]++; }
     } });
     // More of a value's cases still run than of the others: the quick endings came first.

@@ -66,7 +66,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   // Of the cases started last only the quick ones are over: a period is asked once most of its cases are.
   const open = when?.periods.map(() => [0, 0]);
   if (open) for (let index = 0; index < size; index++) if (when!.of[index] >= 0) { open[when!.of[index]][0]++; if (running[index] === RUNNING) open[when!.of[index]][1]++; }
-  const asked = (index: number) => running[index] !== RUNNING && !(when && when.of[index] >= 0 && open![when.of[index]][1] > UNFINISHED * open![when.of[index]][0]);
+  const asked = (index: number) => running[index] !== RUNNING && !(when && when.of[index] >= 0 && when.recent?.[when.of[index]]) && !(when && when.of[index] >= 0 && open![when.of[index]][1] > UNFINISHED * open![when.of[index]][0]);
 
   // Where each case first comes to each step, one after another: its place among the case's steps.
   const reached = new Int32Array(width), inOrder = new Map<number, number>(), before = new Map<number, number>(), seen = new Int32Array(width), firsts: number[] = [];

@@ -108,7 +108,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   ] : null;
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const outcomes = yield* outcomeStandOutSlices(traces, cases, breakdowns);
-  const lateOutcomes = yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure), measure, schedule?.dayHours ?? null);
+  const lateOutcomes = yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);

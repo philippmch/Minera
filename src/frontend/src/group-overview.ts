@@ -13,6 +13,7 @@ import { errorsAmong } from "./chance";
 import { brokenApart, brokenSince, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import type { FlatCases } from "./flat-cases";
+import { TO_COME } from "./log-parts";
 import { endBoardSentences, endBoardTables, type EndBoard } from "./how-they-end";
 import { hours, type SheetTable } from "./sheet-export";
 import { shareText } from "./share-words";
@@ -54,6 +55,8 @@ export interface OverviewRow {
   running: number;
   /** A period with so many of them that its cases read shorter than they will be: no finding is told of it. */
   unfinished: boolean;
+  /** Round LM-C124: and that not for those still running, but because many may go on from where cases may end. */
+  recent?: true;
   /** How many of its cases kept each target. */
   targets: readonly TargetCount[];
   /** Round LM-C110: and each rule, and whether it breaks that more or less often than the other cases beyond chance. */
@@ -124,7 +127,7 @@ const ENDS_SHOWN = 6, ENDS_TOLD = 2;
 const UNFINISHED = 0.1;
 
 /** What the cases are held to and by, for an overview of them. */
-export interface OverviewHeld { running?: Uint8Array | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null; /** Round LM-C122: the groups are the steps cases end with. */ byEnd?: boolean; }
+export interface OverviewHeld { running?: Uint8Array | null; /** Round LM-C124: how likely each case goes on after all (`laterCaseSlices`). */ later?: ArrayLike<number> | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null; /** Round LM-C122: the groups are the steps cases end with. */ byEnd?: boolean; }
 
 export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder: boolean,
   held: OverviewHeld = {}): Slices<GroupOverview | null> {
@@ -133,7 +136,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const shown = groups.length <= OVERVIEW_GROUPS ? [...groups]
     : [...groups].map((group, index) => ({ group, index })).sort((a, b) => (b.group.cases ?? 0) - (a.group.cases ?? 0) || a.index - b.index).slice(0, OVERVIEW_GROUPS).sort((a, b) => a.index - b.index).map(({ group }) => group);
   // The last place stands for every case, in a group or not.
-  const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), kept = Array.from({ length: every + 1 }, () => targets.map(() => ({ met: 0, missed: 0 }))), ruled = Array.from({ length: every + 1 }, () => rules.map(() => ({ met: 0, missed: 0 }))); let overlap = false;
+  const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), coming = new Float64Array(every + 1), kept = Array.from({ length: every + 1 }, () => targets.map(() => ({ met: 0, missed: 0 }))), ruled = Array.from({ length: every + 1 }, () => rules.map(() => ({ met: 0, missed: 0 }))); let overlap = false;
   const durations: number[][] = Array.from({ length: every + 1 }, () => []), endedWith = Array.from({ length: held.byEnd ? 0 : every + 1 }, () => new Int32Array(count)), over = new Int32Array(every + 1);
   interface Entry { from: number | null; to: number; sum: Float64Array; squares: Float64Array; inCase: number; lastCase: number; part: TimePart; }
   const walk = yield* partedTimesWalk(table, measure);
@@ -153,6 +156,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
       });
       for (const group of own) {
         cases[group]++;
+        if (held.later) coming[group] += held.later[index];
         if (still?.[index] === RUNNING) running[group]++;
         else if (endedWith.length && table.offsets[index + 1] > table.offsets[index]) { over[group]++; endedWith[group][table.steps[table.offsets[index + 1] - 1]]++; }
         for (let place = 0; place < targets.length; place++) { const did = targets[place].met[index]; if (did === MET) kept[group][place].met++; else if (did === MISSED) kept[group][place].missed++; }
@@ -176,7 +180,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   // Many rows hold a difference of three standard errors by chance now and then.
   const errors = every > 12 ? 4 : every > 4 ? 3.5 : 3;
   // Periods whose cases have not all finished read short: they are shown, but neither told nor set against the others.
-  const unfinished = shown.map((_, group) => inOrder && running[group] >= UNFINISHED * cases[group] && running[group] > 0);
+  const unfinished = shown.map((_, group) => inOrder && (running[group] >= UNFINISHED * cases[group] && running[group] > 0 || coming[group] > 0 && coming[group] >= TO_COME * cases[group]));
   const finished = (values: ArrayLike<number>) => { let sum = values[every]; for (let group = 0; group < every; group++) if (unfinished[group]) sum -= values[group]; return sum; };
   const finishedTimed = finished(timed);
   const against = (group: number, sum: ArrayLike<number>, squares: ArrayLike<number>) => {
@@ -205,7 +209,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
       perCase: Float64Array.from(added, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
-      running: running[index], unfinished: unfinished[index], targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
+      running: running[index], unfinished: unfinished[index], ...(unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
   }).filter((row) => row.cases > 0);
   // One slow group makes all the others shorter "than the other cases": the one that explains most is told first, and

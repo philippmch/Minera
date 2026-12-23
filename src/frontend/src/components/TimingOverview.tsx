@@ -124,7 +124,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases)) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   // Round LM-C118: and what comes of the cases that waited long.
-  const lateOutcomes = useSliced(function* () { return cases ? yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure), measure, schedule?.dayHours ?? null) : null; }, [cases, clock, measure, schedule], small);
+  const lateOutcomes = useSliced(function* () { return cases ? yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null) : null; }, [cases, clock, measure, schedule], small);
   const firstStep = data.activities.find((activity) => activity.start_count >= 0.95 * data.trace_count)?.name ?? null;
   const spanTarget = (from: string, to: string, limit?: TimeLimit) => { const next = withSpanTarget(targetSettings, from, to, limit); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).

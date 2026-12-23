@@ -67,6 +67,9 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
     onOpenOther(files.length > 1 ? combinedStandIn(files) : files[0]);
   };
   const now: CompareChoice = { by: byFilter ? "filter" : picked?.grouping.id ?? null, a: picked?.every ? EVERY : picked?.a.id ?? null, b: picked?.b?.id ?? OTHERS, since: choice.since, same: choice.same };
+  // Round LM-C124: a group clicked where all stood side by side, and the way back there.
+  const pickFrom = (next: Partial<CompareChoice>) => choose({ ...now, b: OTHERS, back: picked?.grouping.id, ...next });
+  const backTo = !picked?.every && choice.back ? choice.back === LOGS ? logs : groupings?.find(({ id }) => id === choice.back) : null;
   const own = groupings?.filter((item) => !item.column) ?? [], columns = groupings?.filter((item) => item.column) ?? [];
   const since = picked?.grouping.id === "start" && !picked.every && (picked.a.id === "since" || picked.a.id === "before") ? picked.a.name.words : null;
   const optionOf = (item: Grouping) => <option key={item.id} value={item.id}>{item.label}</option>;
@@ -93,6 +96,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
               <input type={picked?.a.from?.includes("T") ? "datetime-local" : "date"} value={picked?.a.from ?? ""} onChange={(event) => { if (event.target.value) choose({ ...now, since: event.target.value }); }} /></label>}
           </>}
         </div>
+        {backTo && manyGroups(backTo) && <button type="button" className="link-button compare-back" onClick={() => setCompareChoice({ ...now, by: backTo.id, a: EVERY, b: OTHERS })}>Back to all of “{backTo.label}” side by side</button>}
         {filtered && !canFilter && <p className="filters-hint">The filters leave out no whole case, or the log was opened with them already set. To compare the cases shown with those left out, clear the filters and set them again.</p>}
         {filtered && !byFilter && !byLog && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
         {filtered && byLog && <p className="filters-hint">The filters apply to this log only: {counted(traces.length)} of it are compared.</p>}
@@ -115,7 +119,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
         <SameSteps asked={sameStepQuestions(together)} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />
       </section>}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} byEnd={picked?.grouping.id === "end"} changes={state.stepChanges}
-          duration={duration} working={state.schedule !== null} onPick={(id) => choose({ ...now, a: id, b: OTHERS })} onPart={(day) => choose({ ...now, a: "since", b: "before", since: day })} />
+          duration={duration} working={state.schedule !== null} onPick={(id) => pickFrom({ a: id })} onPickOf={(by, id) => pickFrom({ by, a: id })} onPart={(day) => pickFrom({ by: "start", a: "since", b: "before", since: day })} />
         : result ? <Findings compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}

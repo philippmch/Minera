@@ -3,7 +3,7 @@ import { chosenAmount } from "../case-amounts";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupingSlices, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { ruleReady, ruleResultSlices, inTables, useCaseRules, type RuleResult } from "../case-rules";
-import { caseTargets, runningCaseSlices, targetResultSlices, useCaseTargets, type TargetResult, type TargetSetting } from "../case-target";
+import { caseTargets, laterCaseSlices, runningCaseSlices, targetResultSlices, useCaseTargets, type TargetResult, type TargetSetting } from "../case-target";
 import { compareSlices, type Comparison, type GroupName, type Pair } from "../compare";
 import { casesOfLogSlices, flatSpan, joinLogSlices, otherLogs, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
 import { endBoardSlices, withBoard } from "../how-they-end";
@@ -101,6 +101,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   // Round LM-C68: the cases still running when the log (as opened) ends: short so far, and no target missed yet.
   const all = wholeFlatCases(wholeId), end = useMemo(() => filtered && all ? flatSpan(all)?.[1] ?? null : null, [filtered, all]);
   const running = useSliced(() => flat ? runningCaseSlices(flat, end) : known(null), [flat, end], small);
+  const later = useSliced(() => flat ? laterCaseSlices(flat, end) : known(null), [flat, end], small);
   const results = useSliced(() => flat && running ? targetResultSlices(flat, targets, measure, running, [{ until: flat.ids.length, end: end ?? flatSpan(flat)?.[1] ?? NaN }]) : known(null), [flat, running, targets, measure, end], small);
   // Round LM-C110: the rules set on Rules, for the cases shown; a step missing from a case under way before the log starts is no breach.
   const [allRules] = useCaseRules(name), rules = useMemo(() => allRules.filter(ruleReady), [allRules]), ruled = rules.length > 0, aside = byFilter || byLog;
@@ -108,7 +109,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const ruleResults = useSliced(function* (): Slices<RuleResult[] | null> { return !flat || !running ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun)); }, [flat, running, ruled, begun, rules, traces], small);
   // Round LM-C112: the cases that went through without a person.
   const [marks] = useSystemMarks(name), resources = useMemo(() => (data.resources?.resources ?? []).map((resource) => resource.name), [data.resources]), systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), outsiders = useMemo(() => outsideAmong(resources, marks), [resources, marks]);
-  const hands = useSliced(function* () { const work = flat && running && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running ? { grouping: work && handsGrouping(work, activities) } : null; }, [flat, running, systems, outsiders, marks, clock, measure, activities], small);
+  const hands = useSliced(function* () { const work = flat && running && later && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running, later }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running && later ? { grouping: work && handsGrouping(work, activities) } : null; }, [flat, running, later, systems, outsiders, marks, clock, measure, activities], small);
   const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands && running ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since, targets: results, rules: ruleResults, hands: hands.grouping, running }) : known(null),
     [traces, flat, breakdowns, results, ruleResults, hands, running, measure, clock, duration, choice.since], small);
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
@@ -125,14 +126,14 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const together = useSliced(function* () {
     if (!byLog || !picked?.every) return null;
     const logsShown = picked.grouping.groups.map((group) => ({ group, log: logOf(group) })).map((item) => ({ ...item, span: flatSpan(item.log.table) })).sort((a, b) => (a.span?.[0] ?? Infinity) - (b.span?.[0] ?? Infinity));
-    const all = yield* togetherSlices(logsShown.map(({ log }) => log), choice.same), size = all.table.ids.length, still = new Uint8Array(size);
-    for (let place = 0; place < logsShown.length; place++) still.set(yield* runningCaseSlices(logsShown[place].log.table), place ? all.until[place - 1] : 0);
+    const all = yield* togetherSlices(logsShown.map(({ log }) => log), choice.same), size = all.table.ids.length, still = new Uint8Array(size), coming = new Float32Array(size);
+    for (let place = 0; place < logsShown.length; place++) { const from = place ? all.until[place - 1] : 0, { table: own } = logsShown[place].log; still.set(yield* runningCaseSlices(own), from); coming.set(yield* laterCaseSlices(own), from); }
     const held = targets.length ? yield* targetResultSlices(all.table, targets, measure, still, all.until.map((until, place) => ({ until, end: all.ends[place] }))) : [];
     const kept = ruled ? yield* ruleResultSlices(null, all.table, still, rules) : [];
     const groups = logsShown.map(({ group }, place): CaseGroup => ({ ...group, holds: (index) => index < all.until[place] && index >= (place ? all.until[place - 1] : 0) }));
     // Logs that follow each other are told as periods are: a later one whose cases still run reads short.
     const inOrder = logsShown.every(({ span }, place) => place === 0 || Boolean(span && logsShown[place - 1].span && span[0] >= logsShown[place - 1].span![1] - OVERLAP * (logsShown[place - 1].span![1] - logsShown[place - 1].span![0])));
-    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place] })) };
+    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place] })) };
   }, [byLog, picked, choice.same, targets, rules, measure, amountPicks], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
   // Of both logs, or of the whole one beside its filtered cases, each against its own end.
   const resultsBeside = useSliced(function* (): Slices<{ targets: TargetResult[]; rules: RuleResult[]; running: Uint8Array | null } | null> {
@@ -154,18 +155,18 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const sides = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);
   const overview = useSliced(function* () {
     if (byLog && picked?.every) return together && { value: together.value && { value: together.value, label: "Log" } };
-    if (!picked?.every || !flat || !results || !ruleResults) return null;
-    const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start", { running, targets: results, rules: ruleResults, amount: chosenAmount(flat.amounts, amountPicks), byEnd: picked.grouping.id === "end" });
+    if (!picked?.every || !flat || !results || !ruleResults || !later) return null;
+    const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start", { running, later, targets: results, rules: ruleResults, amount: chosenAmount(flat.amounts, amountPicks), byEnd: picked.grouping.id === "end" });
     // Round LM-C123: of ends it is asked how many there are, since when, and of which cases, not where the time of those goes that never came to a step.
-    const board = value && running && picked.grouping.id === "end" ? yield* endBoardSlices(flat, running, picked.grouping, groupings!, clock, measure) : null;
+    const board = value && running && picked.grouping.id === "end" ? yield* endBoardSlices(flat, running, picked.grouping, groupings!, clock, measure, later) : null;
     return { value: value && { value: board ? withBoard(value, board) : value, label: picked.grouping.label } };
-  }, [byLog, together, picked, groupings, clock, flat, measure, running, results, ruleResults, amountPicks], small);
+  }, [byLog, together, picked, groupings, clock, flat, measure, running, later, results, ruleResults, amountPicks], small);
   const byStart = !byLog && picked?.every === true && picked.grouping.id === "start";
   const stepChanges = useSliced(function* () {
-    if (!byStart || !flat || !running || lazy) return null;
-    const when = yield* casePeriodSlices(flat, clock, measure);
+    if (!byStart || !flat || !running || !later || lazy) return null;
+    const when = yield* casePeriodSlices(flat, clock, measure, later);
     return when && (yield* stepChangeSlices({ table: flat, running }, [], when, new Set((yield* caseEndingSlices(traces, activities, null)).open?.start?.ids)));
-  }, [byStart, flat, running, lazy, clock, measure, traces, activities], small);
+  }, [byStart, flat, running, later, lazy, clock, measure, traces, activities], small);
   const compared = useSliced(function* () { 
     const held = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults, running };
     if (!table || !sides || !held) return null;

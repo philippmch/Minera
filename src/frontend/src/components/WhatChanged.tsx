@@ -32,7 +32,7 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
   onCompareSince?: (day: string) => void;
 }) {
   if (!anyChange(periods, changes)) return null;
-  const whole = wholeChangeSentence(periods, changes, names, duration), still = (counted: boolean) => counted ? "" : ", many still running and not counted";
+  const whole = wholeChangeSentence(periods, changes, names, duration), still = (counted: boolean) => counted ? "" : ", too recent to be counted";
   const item = (key: string, line: readonly ComparisonText[], bars: ReactNode, buttons: ReactNode) => <li key={key}>{bars}<p>{line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}{buttons}</p></li>;
   const compare = (from: string) => onCompareSince && from && <button type="button" className="btn-ghost" title="The cases started since then beside those before, on Compare: their times, steps and paths" onClick={() => onCompareSince(from)}>Compare with before</button>;
   // Round LM-C104: the time between two steps, and what a case is worth.

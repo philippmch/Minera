@@ -47,7 +47,7 @@ const ERRORS = 4.5, TOLD = 3;
 interface Sums { timed: number[]; sums: number[]; squares: number[]; still: number[]; all: number[]; }
 
 /** The parts of the log whose cases take longer or shorter since some period while the others do not, the clearest first. */
-export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, all: readonly LogPart[], { periods, of, seconds }: CasePeriods): Slices<PartChange[]> {
+export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, all: readonly LogPart[], { periods, of, seconds, recent }: CasePeriods): Slices<PartChange[]> {
   const size = table.ids.length, told = new Uint8Array(size), empty = (): Sums => ({ timed: periods.map(() => 0), sums: periods.map(() => 0), squares: periods.map(() => 0), still: periods.map(() => 0), all: periods.map(() => 0) });
   const add = (to: Sums, index: number) => {
     const at = of[index], took = seconds[index];
@@ -67,7 +67,7 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
       yield* inChunks(members.length, (from, to) => { for (let at = from; at < to; at++) add(own, members[at]); });
       const rest: Sums = { timed: without(whole.timed, own.timed), sums: without(whole.sums, own.sums), squares: without(whole.squares, own.squares), still: without(whole.still, own.still), all: without(whole.all, own.all) };
       // Periods whose cases have not all finished read short.
-      const usable = periods.map((_, at) => at).filter((at) => own.still[at] < UNFINISHED * Math.max(1, own.all[at]) && rest.still[at] < UNFINISHED * Math.max(1, rest.all[at]) && own.timed[at] + rest.timed[at] > 0);
+      const usable = periods.map((_, at) => at).filter((at) => own.still[at] < UNFINISHED * Math.max(1, own.all[at]) && rest.still[at] < UNFINISHED * Math.max(1, rest.all[at]) && own.timed[at] + rest.timed[at] > 0 && !recent?.[at]);
       const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS);
       if (!split || Math.min(...split.cases) < FEWEST) continue;
       again.push(part);
@@ -118,7 +118,7 @@ export function* partReasonSlices({ table }: Pick<LogCases, "table">, part: LogP
 
 /** The same, of every part of a log: its columns' values, the steps cases go through and the people who work on them. */
 export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<PartChange[]> {
-  const when = yield* casePeriodSlices(cases.table, clock, measure);
+  const when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   return when ? yield* partChangeSlices(cases, yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length), when) : [];
 }
 
