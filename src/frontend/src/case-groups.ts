@@ -32,6 +32,8 @@ export interface Grouping {
   /** "Columns" of the log, or what Minera reads from every log. */
   column: boolean;
   groups: readonly CaseGroup[];
+  /** Round LM-C105: the group to begin with, where that is not the first. */
+  first?: string;
 }
 
 /** The other side when none is picked: every other case. */
@@ -203,7 +205,10 @@ function stepGrouping(cases: FlatCases): Grouping | null {
     ...listed(again).map((step): CaseGroup => ({ id: `again:${names[step]}`, cases: again[step], given: step, holds: (index) => times(index, step) > 1,
       name: { short: `“${names[step]}” repeated`, words: `cases doing “${names[step]}” more than once` } })),
   ];
-  return groups.length ? { id: "step", label: "The steps they take", column: false, groups } : null;
+  // Round LM-C105: to begin with, the step that parts the cases most evenly: the first of the list is one nearly all go through.
+  const apart = (group: CaseGroup) => Math.min(group.cases!, size - group.cases!);
+  const first = groups.length ? groups.reduce((best, group) => apart(group) > apart(best) ? group : best).id : undefined;
+  return groups.length ? { id: "step", label: "The steps they take", column: false, groups, first } : null;
 }
 
 /** Cases by who worked on them. */
@@ -275,7 +280,7 @@ function pickPair(groupings: readonly Grouping[], choice: CompareChoice): { grou
   const grouping = groupings.find((item) => item.id === choice.by) ?? groupings[0];
   if (!grouping) return null;
   const chosen = grouping.id === choice.by;
-  const a = (chosen && grouping.groups.find((group) => group.id === choice.a)) || grouping.groups[0];
+  const a = (chosen && grouping.groups.find((group) => group.id === choice.a)) || grouping.groups.find((group) => group.id === grouping.first) || grouping.groups[0];
   const b = chosen && choice.b !== OTHERS && choice.b !== a.id ? grouping.groups.find((group) => group.id === choice.b) ?? null : null;
   return { grouping, a, b };
 }

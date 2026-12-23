@@ -8,7 +8,7 @@ import type { FarDates } from "./far-dates";
 import { againstWords, amountText, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
 import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { lateSentences, type LateWhy } from "./target-late";
-import { changeSentence, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
+import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { shareText } from "./share-words";
 import { amountRows, comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
@@ -26,7 +26,7 @@ import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-over
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { standingTotal, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
-import { furtherTimes, type LogChanges } from "./log-changes";
+import { furtherTimes, shareChanges, wholeChangeSentence, type LogChanges } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
 import { shareChangeSentence } from "./share-changes";
 import { valueChangeSentence, valueText, type ValueChange } from "./value-changes";
@@ -219,13 +219,13 @@ function summaryItems(f: ReportFindings): ReportText[][] {
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) items.push([`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
-  const changed = f.periods && changeSentence(f.periods, duration), activityNames = data.activities.map((activity) => activity.name);
+  const activityNames = data.activities.map((activity) => activity.name), changed = wholeChangeSentence(f.periods, f.changes, activityNames, duration);
   if (changed) items.push(changed);
   for (const part of f.changes?.parts ?? []) items.push(partChangeSentence(part, duration, activityNames));
   // The first two in short; "What changed" has them all.
   for (const change of f.changes ? furtherTimes(f.periods, f.changes).slice(0, 2) : []) items.push(valueChangeSentence(change, activityNames, duration));
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
-  for (const share of [...f.changes?.targets ?? [], ...f.changes?.steps ?? []]) items.push(shareChangeSentence(share, activityNames, duration));
+  for (const share of f.changes ? shareChanges(f.changes) : []) items.push(shareChangeSentence(share, activityNames, duration));
   for (const change of f.changes?.amounts ?? []) items.push(valueChangeSentence(change, activityNames, duration));
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
@@ -398,7 +398,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   const heads: ReportColumn[] = names.map((name) => ({ header: name.short, right: true }));
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
-  const times = timed ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
+  const times = timed ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration }) },
@@ -415,6 +415,11 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "text" as const, small: true, text: ["The time an average case spends, the largest difference first; small ones, and those no larger than chance, are left out."] },
       { kind: "table" as const, columns: [{ header: "Time" }, ...heads, { header: "Difference", right: true }],
         rows: times.map((item) => { const gap = item.perCase[0] - item.perCase[1]; return [upper(timeWords(item, steps)), spent(item.perCase[0]), spent(item.perCase[1]), `${gap > 0 ? "+" : "−"}${spent(Math.abs(gap))}`]; }) },
+    ] : []),
+    ...(kinds.length ? [
+      { kind: "subheading" as const, text: "What kind of cases they are" },
+      { kind: "text" as const, small: true, text: ["The share of the cases with a column's value, where the two differ beyond chance."] },
+      { kind: "table" as const, columns: [{ header: "Column" }, { header: "Value" }, ...heads], rows: kinds.map((item) => [item.label, item.value, shareCell(item.cases[0], item.of[0]), shareCell(item.cases[1], item.of[1])]) },
     ] : []),
     ...(taken.length ? [
       { kind: "subheading" as const, text: "What each does" },
@@ -461,7 +466,7 @@ function standingBlocks({ standing, amount, duration, data }: ReportFindings): R
 /** Round LM-C69: the periods as a picture when cases take longer or shorter from one of them on, unless the comparison shows them. */
 function periodBlocks(f: ReportFindings): ReportBlock[] {
   if (!f.periods?.change || f.overview?.label === "When they started") return [];
-  const line = changeSentence(f.periods, f.duration), drawn = periodsPicture(f.periods, f.duration);
+  const line = wholeChangeSentence(f.periods, f.changes, f.data.activities.map((activity) => activity.name), f.duration), drawn = periodsPicture(f.periods, f.duration);
   return line && drawn ? [{ kind: "subheading", text: "By when cases started" }, { kind: "text", text: line }, { kind: "picture", ...drawn }] : [];
 }
 
@@ -472,9 +477,9 @@ function changeBlocks({ changes, periods, data, duration }: ReportFindings): Rep
   for (const part of changes.parts) blocks.push({ kind: "text", text: partChangeSentence(part, duration, names) }, { kind: "picture", ...changePicture(part.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable })), part.at, `Average duration of the ${part.group.name.words}, by when they started`) });
   const further = furtherTimes(periods, changes), valueBlocks = (list: readonly ValueChange[]) => { for (const change of list) blocks.push({ kind: "text", text: valueChangeSentence(change, names, duration) }, { kind: "picture", ...changePicture(change.periods.map((row) => ({ name: row.name, value: row.cases ? row.median : 0, words: row.cases ? valueText(change, row.median, duration) : "–", counted: row.usable })), change.at, `${change.value.kind === "time" ? `Typical time ${timeWords(change.value, names)}` : `${change.value.label} of a typical case`}${change.group ? ` of the ${change.group.name.words}` : ""}, by when they started`) }); };
   valueBlocks(further);
-  for (const share of [...changes.targets, ...changes.steps]) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by when they started`) });
+  for (const share of shareChanges(changes)) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by when they started`) });
   valueBlocks(changes.amounts);
-  const pale = [...changes.parts, ...further, ...changes.targets, ...changes.steps, ...changes.amounts].some((item) => item.periods.some((row) => !row.usable));
+  const pale = [...changes.parts, ...further, ...shareChanges(changes), ...changes.amounts].some((item) => item.periods.some((row) => !row.usable));
   return blocks.length ? [{ kind: "subheading", text: "What changed" }, ...blocks, ...(pale ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler are still running when the log ends; they are not counted in the sentences."] }] : [])] : [];
 }
 

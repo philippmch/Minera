@@ -82,7 +82,7 @@ describe("round LM-C104: how long cases wait at one place", () => {
   });
 
   it("says nothing where the waits are as they were", () => {
-    expect(changes(orders({ gaps: ({ i }) => [spread(i), 2 + spread(i, 53), 10 * spread(i, 71)] }))).toEqual({ parts: [], steps: [], targets: [], times: [], amounts: [] });
+    expect(changes(orders({ gaps: ({ i }) => [spread(i), 2 + spread(i, 53), 10 * spread(i, 71)] }))).toEqual({ parts: [], steps: [], targets: [], times: [], amounts: [], kinds: [], whole: [] });
   });
 
   it("shows them on Timing and lists them for Excel", () => {

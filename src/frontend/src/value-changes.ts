@@ -120,7 +120,7 @@ interface Candidate { one: number; part: LogPart | null; before: number[]; since
 function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of }: CasePeriods, most: number): Slices<ValueChange[]> {
   const { values, until, which, numbers, ranks } = own, count = periods.length, size = of.length, found: ValueChange[] = [];
   if (!values.length) return found;
-  const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(values.length * parts.length));
+  const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(3 * values.length * parts.length));
   /** `told`: the cases already spoken of for each number. */
   const tally = function* (members: Int32Array | null, told: ReadonlyMap<number, Uint8Array> | null): Slices<Tally> {
     const out: Tally = { all: new Float64Array(count), open: new Float64Array(count), cases: new Float64Array(count * values.length), sums: new Float64Array(count * values.length), squares: new Float64Array(count * values.length) };

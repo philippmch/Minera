@@ -17,6 +17,9 @@ const COMPACT_CLOCK = /^([01]\d|2[0-3])([0-5]\d)([0-5]\d)$/;
 // beside it was taken for the whole timestamp, so no step had a date.
 const NAMED_MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const DATE_ONLY = [new RegExp(`^\\d{1,2}[-/ ]${NAMED_MONTH}[-/ ,]+\\d{2,4}$`, "i"), new RegExp(`^${NAMED_MONTH} \\d{1,2},? \\d{4}$`, "i"), /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/, /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/, COMPACT_DATE];
+// Round LM-C105: a time of day in words ("14h05", "14 h 05", "14:05 Uhr", "14h"). "1h30" says as well how
+// long something took, so those with an "h" count only under "Heure" or "Hora" (not "Heures", "Horas" worked).
+const WORDED_CLOCK = /^([01]?\d|2[0-3])(?:\s?h\s?([0-5]\d)?(?:\s?m(?:in)?)?|:([0-5]\d)\s?(?:uhr|h|hrs?))$/i;
 const TIME_OF_DAY = /^\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:\s*[AaPp]\.?[Mm]\.?)?$/;
 
 export const looksLikeDateOnly = (value: string): boolean => DATE_ONLY.some(pattern => pattern.test(value.trim()));
@@ -37,13 +40,14 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // "Start Time" both "start", "Belegdatum" "beleg", "Datum" and "Uhrzeit" nothing).
 // Round LM-C69: and ISDZ beside ISDD, IEDZ beside IEDD (when a confirmed operation began and ended).
 // Round LM-C101: and "TRNTIM" beside "TRNDAT", in the six letters an AS/400 has for a name.
-const DATE_WORD = /dat$|i[se]dd|^wi_(?:cd|aed|led)$|datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
+// Round LM-C105: "Data inizio" beside "Ora inizio", "Data rozpoczęcia" beside "Godzina rozpoczęcia".
+const DATE_WORD = /dat$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
-const TIME_WORD = /tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
+const TIME_WORD = /tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|godz(?:ina)?|(?:^|[^a-z])(?:tm|ora)(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
 // Round LM-C100: and "Iststart Durchf.", "IstStart Uhrz." of SAP's order information system.
-const PAIR_START = /isd[dz]|(?:^|[^a-z])(?:ist)?(?:start|begin|anfang|inicio|debut|aanvang)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;
-const PAIR_END = /ied[dz]|(?:^|[^a-z])(?:ist)?(?:end|finish|complet|stop|schluss|abschluss|fertig|erledigt)|(?:^|[^a-z])(?:bis|to|until|fin|eind)(?:[^a-z]|$)/;
+const PAIR_START = /isd[dz]|(?:^|[^a-z])(?:ist)?(?:start|begin|anfang|inicio|inizio|debut|aanvang|rozpocz)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;
+const PAIR_END = /ied[dz]|(?:^|[^a-z])(?:ist)?(?:end|finish|complet|stop|schluss|abschluss|fertig|erledigt|zakoncz)|(?:^|[^a-z])(?:bis|to|until|fin|fim|fine|eind|einde)(?:[^a-z]|$)/;
 // A plan or a deadline beside the facts ("Fällig am", "Due date", "Planned Start"): not the event's time.
 const PAIR_PLAN = /plan|schedul|target|(?:^|[^a-z])due(?:[^a-z]|$)|expected|deadline|soll|geplant|frist|fallig|faellig|termin|wunsch/;
 
@@ -62,7 +66,8 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
   const dates = names.flatMap((_, index) => share(index, looksLikeDateOnly) ? [index] : []);
   // Six digits are a time of day only under a time's name ("UTIME", "Uhrzeit"): an order number looks the same.
   const timeNamed = (index: number) => new RegExp(TIME_WORD.source).test(fold(names[index]));
-  const times = names.flatMap((_, index) => !dates.includes(index) && (share(index, looksLikeTimeOfDay) || timeNamed(index) && share(index, value => COMPACT_CLOCK.test(value))) ? [index] : []);
+  const worded = (index: number) => /heure(?!s)|hora(?!s)|(?:^|[^a-z])ora(?:[^a-z]|$)/.test(fold(names[index])) ? WORDED_CLOCK : /^\d+:\d+\s?(?:uhr|h|hrs?)$/i;
+  const times = names.flatMap((_, index) => !dates.includes(index) && (share(index, looksLikeTimeOfDay) || timeNamed(index) && share(index, value => COMPACT_CLOCK.test(value) || looksLikeTimeOfDay(value) || worded(index).test(value) && WORDED_CLOCK.test(value))) ? [index] : []);
   // Round LM-C64: "Handle Time 0:54:48" beside "Start 07:19 AM" is how long the call took, not when it was.
   const clocks = times.filter(index => !spanName(names[index]));
   if (clocks.length) times.splice(0, times.length, ...clocks);
@@ -111,6 +116,8 @@ const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*([AaPp])\.?[Mm]\
 export function clockSeconds(text: string): number {
   const compact = COMPACT_CLOCK.exec(text);
   if (compact) return Number(compact[1]) * 3600 + Number(compact[2]) * 60 + Number(compact[3]);
+  const worded = WORDED_CLOCK.exec(text);
+  if (worded) return Number(worded[1]) * 3600 + Number(worded[2] ?? worded[3] ?? 0) * 60;
   const match = CLOCK.exec(text);
   if (!match) return NaN;
   let hour = Number(match[1]);
@@ -123,9 +130,9 @@ export function clockSeconds(text: string): number {
  * the CSV reader reads as a time.
  */
 export function joinedDayClock(date: string, time: string): string {
-  const compactDay = COMPACT_DATE.exec(date), compactClock = COMPACT_CLOCK.exec(time);
+  const compactDay = COMPACT_DATE.exec(date), compactClock = COMPACT_CLOCK.exec(time), worded = WORDED_CLOCK.exec(time);
   const day = compactDay ? `${compactDay[1]}-${compactDay[2]}-${compactDay[3]}` : date;
-  const clock = compactClock ? `${compactClock[1]}:${compactClock[2]}:${compactClock[3]}` : time;
+  const clock = compactClock ? `${compactClock[1]}:${compactClock[2]}:${compactClock[3]}` : worded ? `${worded[1].padStart(2, "0")}:${worded[2] ?? worded[3] ?? "00"}` : time;
   return day ? clock ? `${day} ${clock}` : day : "";
 }
 

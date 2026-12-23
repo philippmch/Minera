@@ -137,7 +137,8 @@ const CARE_STEP = /(^|[^a-z])(ma(ß|ss)nahme|behandlung|leistung|prozedur|unters
 const CARE_PERSON = /(^|[^a-z])(arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
 /** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does. */
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
-const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
+// Round LM-C105: "STC_EFF_DT" of a claims file, "ts_ms" and "event_ts_utc" of a log's messages.
+const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])at$|(^|[^a-z])(ts|dt|dttm|dts)([^a-z](ms|us|ns|s|sec|secs|millis|utc|gmt|local))?$/;
 // Round LM-C67: "Time Out", "outtime", "Departure", "Date exited" beside when it was entered.
 // Round LM-C39: "Bis" ("Von;Bis" of a timesheet), "until", "erledigt": the earlier "Von" had become the timestamp.
 // Round LM-C95: when a row was last changed ("Last Modified" of Salesforce's opportunity history, beside "Close Date").

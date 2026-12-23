@@ -10,9 +10,10 @@
 // between two groups' average durations is made up of the differences at each
 // of them: `times` lists those, the largest first.
 
-import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
+import { compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountFigures, amountText, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { errorsAmong } from "./chance";
+import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { FlatCases } from "./flat-cases";
 import type { SheetTable } from "./sheet-export";
@@ -65,6 +66,9 @@ export interface TimeShare {
   notable: boolean;
 }
 
+/** Round LM-C105: the cases of each group with a column's value (`cases`), of those with any (`of`). */
+export interface KindShare { id: string; label: string; value: string; cases: Pair<number>; of: Pair<number>; notable: boolean; }
+
 export interface PathShare { steps: readonly number[]; cases: Pair<number>; }
 
 export interface Comparison {
@@ -76,6 +80,8 @@ export interface Comparison {
   meansApart: boolean;
   /** Every step, the widest difference first. */
   steps: StepShare[];
+  /** Round LM-C105: every value of the columns that tell cases apart, the widest difference first. */
+  kinds: KindShare[];
   /** Every pair of steps (and step, with starts), the largest difference per case first. */
   times: TimeShare[];
   /** Whether the log knows when steps started: `times` then parts waiting from work. */
@@ -142,10 +148,30 @@ export function walkCaseTimes(table: FlatCases, index: number, measure: SpanMeas
   return first <= last ? measure(first, last) : NaN;
 }
 
+const gapOfKind = ({ cases, of }: Pick<KindShare, "cases" | "of">) => cases[0] / of[0] - cases[1] / of[1];
+
+/** What kind of cases each side has: the share with each value of the columns, but for the one (`by`) the sides are told apart by. */
+function* kindSlices({ columns, ids }: FlatCases, sides: CaseSides, by: string | null): Slices<KindShare[]> {
+  const found: KindShare[] = [];
+  for (const [id, { label, values, of: valueOf, tells }] of columns ?? []) {
+    if (!tells || id === by) continue;
+    const held = [new Int32Array(values.length), new Int32Array(values.length)], of = [0, 0];
+    yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) { const side = sides[index] - 1, value = valueOf[index]; if (side >= 0 && value !== NO_VALUE) { held[side][value]++; of[side]++; } } });
+    if (of[0] < FEWEST || of[1] < FEWEST) continue;
+    const own = values.map((value, place): KindShare => ({ id, label, value, cases: [held[0][place], held[1][place]], of: [of[0], of[1]], notable: false })).filter(({ value, cases }) => cases[0] + cases[1] > 0 && !saysNothing(value));
+    if (own.length + values.filter(saysNothing).length < 2) continue;
+    // Of two values the one says what the other does.
+    found.push(...(values.length === 2 && own.length === 2 ? [gapOfKind(own[0]) >= 0 ? own[0] : own[1]] : own));
+  }
+  const errors = errorsAmong(found.length);
+  for (const kind of found) kind.notable = sharesApart(kind.cases[0], kind.of[0], kind.cases[1], kind.of[1], errors);
+  return found.sort((a, b) => Math.abs(gapOfKind(b)) - Math.abs(gapOfKind(a)));
+}
+
 /** Paths listed at most. */
 const PATHS = 50;
 
-export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null): Slices<Comparison | null> {
+export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null, by: string | null = null): Slices<Comparison | null> {
   const kept = targets.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const { names, offsets, steps, starts } = table, count = names.length;
   const cases = [0, 0], events = [0, 0], repeating = [0, 0];
@@ -236,8 +262,9 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     .slice(0, PATHS).filter(([, share]) => share[0] + share[1] > 1)
     .map(([path, share]): PathShare => ({ steps: path ? path.split(",").map(Number) : [], cases: share }))
     .sort((a, b) => gapOf(b.cases) - gapOf(a.cases));
+  const kinds = yield* kindSlices(table, sides, by);
   return {
-    names, groups: [figures[0], figures[1]],
+    names, groups: [figures[0], figures[1]], kinds,
     durationsApart: compareMedians(together, sorted[0]) !== null,
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
     steps: shares, times, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })),
@@ -271,6 +298,9 @@ export function gapWords(pair: Pair<number>, duration: (seconds: number) => stri
 }
 
 export type ComparisonText = string | { b: string };
+
+/** Kinds of cases told in a sentence at most. */
+const KINDS = 2;
 
 /**
  * What the two groups differ in, a sentence each: how long they take, where that comes from, what they do
@@ -308,6 +338,15 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     const [own, other] = compared.amount.groups;
     out.push([`${compared.amount.label} of a typical case: `, { b: amountText(own.median) }, `, ${amountText(other.median)} for ${others}.`]);
   }
+  // Round LM-C105: who they are, before what they do: more of a kind says more than fewer of another. What all of the one and
+  // none of the others are is what they were picked by.
+  const kinds: KindShare[] = [];
+  for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
+    const { cases, of } = kind;
+    if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1) continue;
+    if (!kinds.some((other) => other.id === kind.id || other.cases[0] === cases[0] && other.cases[1] === cases[1])) kinds.push(kind);
+  }
+  for (const { label, value, cases, of } of kinds) out.push([{ b: share(cases[0], of[0]) }, " of them are cases with ", { b: `${label} “${value}”` }, `, ${share(cases[1], of[1])} of ${others}.`]);
   const told = compared.steps.filter((step) => step.notable && step.step !== options.given).slice(0, 3);
   for (const step of told) out.push([
     { b: share(step.cases[0], a.cases) }, ` of them go through `, { b: `“${names[step.step]}”` }, `, ${share(step.cases[1], b.cases)} of ${others}.`,
@@ -320,7 +359,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const [path] = compared.paths;
   if (!told.length && !again.length) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
     ? `They go through the same steps about as often, but not in the same order.` : `They go through the same steps about as often as ${others}.`]);
-  return out;
+  // "over 99%" and "under 1%" begin a sentence like any other word.
+  return out.map(([run, ...rest]) => [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest]);
 }
 
 /** What a group is worth, a row each: in all, a typical case, an average one. */
@@ -346,6 +386,8 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
       { header: `Typical, ${one} (${unit})`, kind: "hours" }, { header: `Typical, ${two} (${unit})`, kind: "hours" }, { header: `Times, ${one}`, kind: "count" }, { header: `Times, ${two}`, kind: "count" }],
       rows: compared.times.map((time) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], hours(time.perCase[0]), hours(time.perCase[1]), hours(time.perCase[0] - time.perCase[1]),
         time.notable ? "yes" : "no", hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
+    ...(compared.kinds.length ? [{ name: "Kinds of cases", columns: [{ header: "Column" }, { header: "Value" }, { header: `Cases, ${one}`, kind: "count" as const }, { header: `Cases, ${two}`, kind: "count" as const }, { header: `Share, ${one}`, kind: "percent" as const }, { header: `Share, ${two}`, kind: "percent" as const }, { header: "Beyond chance" }],
+      rows: compared.kinds.map(({ label, value, cases, of, notable }) => [label, value, cases[0], cases[1], cases[0] / of[0], cases[1] / of[1], notable ? "yes" : "no"]) }] : []),
     { name: "Steps taken", columns: [{ header: "Step" }, { header: `Cases, ${one}`, kind: "count" }, { header: `Cases, ${two}`, kind: "count" }, { header: `Share, ${one}`, kind: "percent" }, { header: `Share, ${two}`, kind: "percent" },
       { header: "Beyond chance" }, { header: `More than once, ${one}`, kind: "percent" }, { header: `More than once, ${two}`, kind: "percent" }],
       rows: compared.steps.map((step) => [names[step.step], step.cases[0], step.cases[1], step.cases[0] / a.cases, step.cases[1] / b.cases, step.notable || step.notableAgain ? "yes" : "no", step.again[0] / a.cases, step.again[1] / b.cases]) },

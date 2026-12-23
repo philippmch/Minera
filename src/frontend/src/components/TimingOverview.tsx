@@ -113,7 +113,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const periods = useSliced(() => cases ? periodOverviewSlices(cases, clock, measure) : known(null), [cases, clock, measure], small);
   // Round LM-C102: and which part of them does so alone, where the log as a whole says nothing or blames everyone.
   // Round LM-C103: and what the cases do, or how many keep their target, that was not so before.
-  const changes = useSliced(function* () { return cases && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount) : null; }, [cases, results, endings, traces, clock, schedule, measure, amount?.values], small);
+  const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values], small);
   const spanTarget = (from: string, to: string) => { const next = withSpanTarget(targetSettings, from, to); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).
   const keepLate = (target: CaseTarget, late: readonly number[]) => {
@@ -198,7 +198,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined}
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
       {cases && <WhatChanged periods={periods} changes={changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
-      {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}, often cases with a single event.</p>}
+      {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases {summary.instant === 1 ? "has all its" : "have all their"} events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}{summary.instant === 1 ? "." : ", often cases with a single event."}</p>}
       {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
     </>}

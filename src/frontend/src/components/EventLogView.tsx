@@ -29,7 +29,7 @@ import { WorkingHoursControl } from "./WorkingHoursControl";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet, type LogColumnNames } from "../log-csv";
-import { keepDownload } from "../log-setups";
+import { keepDownload, type Download } from "../log-setups";
 import { shownLogName } from "../opened-log-file";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
 import { caseTable, spanHeader, stepHeaders } from "../case-table";
@@ -316,9 +316,13 @@ function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
 
 /** Round LM-C104: a download by the log's own names is read, when it is opened again here, as it was written. */
 function rememberDownload(dataset: string, traces: readonly Trace[], names?: LogColumnNames | null): void {
-  if (!names?.case_id && !names?.activity || !traces.some((trace) => trace.events[0]?.timestamp)) return;
+  const own = downloadOf(dataset, traces, names);
+  if (own) keepDownload(own.log, own.columns, own.roles);
+}
+function downloadOf(dataset: string, traces: readonly Trace[], names?: LogColumnNames | null): Download | null {
+  if (!names?.case_id && !names?.activity || !traces.some((trace) => trace.events[0]?.timestamp)) return null;
   const { header, roles } = downloadColumns(traces, names);
-  keepDownload(shownLogName(dataset), header, roles);
+  return { log: shownLogName(dataset), columns: header, roles };
 }
 
 /** Round LM-C53: the fixed columns a download writes, by the log's own names where it had them. */
@@ -345,7 +349,10 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events, nam
     stop.current = controller;
     setProgress(0);
     setError(null);
+    // Round LM-C105: a workbook is sent on: it says itself which of its columns are which, in whatever browser it is opened.
+    const own = downloadOf(dataset, traces, names);
     xlsxBlob([logSheet(traces, activities, names)], {
+      ...(own ? { about: JSON.stringify(own) } : {}),
       signal: controller.signal,
       onProgress: ({ rows, total }) => setProgress(total ? Math.min(1, rows / total) : 0),
     })

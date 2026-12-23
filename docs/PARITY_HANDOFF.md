@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MR (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–MS (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -18045,6 +18045,41 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C105, the import/filter/statistics/export line after LM-C104: which cases there are more of, and which change the
+others come from. A log of 2,600 loans with two planted changes (more loans from brokers, a second review of large ones) was
+walked through as its manager would. Frontend only.
+
+- **Which cases come** (`share-changes.ts`, `kindChangeSlices`): "Since Sep 2025 cases with channel “Broker” make up 49% of
+  all, 20% before. They take 4.2 days longer than the others: 14.7 days on average since then, the others 10.5 days." Every
+  column that tells cases apart is looked at; those that follow the calendar (a contract year) are left out, and a value that
+  only repeats what a step says is told as the step.
+- **Which change the others come from** (`change-origins.ts`): the whole log's longer cases, a step taken more often, a
+  target missed more and a part that became slower say where that comes from: "1.2 days of that come from more cases with
+  channel “Broker”", "That comes from more cases with channel “Broker”". A change is parted into how much more of the kind
+  there is times what sets the kind apart, and named from a quarter of the change on (a second one from 15%); a step
+  or target only says it where the kinds named explain half of its change.
+- **How sure**: as before, 4 to 4.5 standard errors, now among all the parts looked at. 240 logs with the start times dealt
+  out anew at random (four logs, 60 times each): nothing said.
+- **Compare says what kind of cases each side has** (`compare.ts`, `kinds`): "61% of them are cases with channel “Broker”, 10%
+  of the other cases.", with a table in the view, the report and Excel ("Kinds of cases"). The column the sides are picked by
+  is left out. "The steps they take" begins with the step that parts the cases most evenly; it began with one that 2,586 of
+  2,600 cases take, against the 14 others.
+- **An Excel download says its own columns** (`docProps/custom.xml`, `workbookAbout`): it opens as the same log in any browser
+  and after LibreOffice saved it again, not only where it was made. Columns chosen in this browser come first.
+- **Twenty more kinds of exports** tried; six did not open right by themselves and do now: Spanish offices ("Trámite",
+  "Tramitador"), Italian ones ("Data inizio", "Ora inizio"), times of day in words ("14h05", "9:05 Uhr"), days under a name
+  like "STC_EFF_DT" and Unix times under one like "ts_ms". "1h30" under "Heures" or "Time" stays hours worked. Of 224 sample
+  tables no other is read differently than before.
+
+Tests: `usability-lmc105.test.ts`. 120,000 cases are read for all changes in about 4 s, in slices. No C++ change, so no native
+tests and no fixture replay.
+
+LM-C106 ideas: where longer waits come from, as said here for steps and targets; amounts of more than one column; an Excel
+download whose times had offsets loses them, so that a second date column can turn into the step's start (AfterShip); a CSV
+download opened in another browser still goes by the guesses (it has no place to say its columns); "Crew" and "Team" as who
+did the step where no person is named; and from before: a browser's performance trace, views in SQL dumps, gathered lines
+(LM-C91) as steps or cases.
 
 Round LM-C104, the import/filter/statistics/export line after LM-C103: since when amounts and waits changed, and whether a
 log's own download opens as the same log. A claims log of 2,400 cases with five planted changes was walked through as its

@@ -42,6 +42,8 @@ export interface SheetTable {
 export interface XlsxProgress { rows: number; total: number | null; }
 
 export interface XlsxOptions {
+  /** Round LM-C105: what the workbook says of itself to Minera, kept where Excel keeps a document's own properties. */
+  about?: string;
   onProgress?: (progress: XlsxProgress) => void;
   signal?: AbortSignal;
 }
@@ -267,6 +269,9 @@ export async function zipBlob(parts: readonly ZipPart[], type = "application/zip
 
 export const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+/** Round LM-C105: where a workbook of a log says which of its columns are which, and the property's name. */
+export const CUSTOM_PROPERTIES = "docProps/custom.xml", ABOUT = "Minera log";
+
 /** The tables as an Excel workbook, one sheet each, in order. */
 export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptions = {}): Promise<Blob> {
   if (!tables.length) throw new Error("there is no table to write.");
@@ -301,9 +306,11 @@ export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptio
   const app = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Minera</Application></Properties>`;
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>${names.map((name, i) => `<sheet name="${xmlEscape(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`;
   const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${tables.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${tables.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  const about = options.about === undefined ? null : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="${ABOUT}"><vt:lpwstr>${xmlEscape(options.about)}</vt:lpwstr></property></Properties>`;
   return zipBlob([
-    { name: "[Content_Types].xml", data: text(contentTypes) },
-    { name: "_rels/.rels", data: text(rootRels) },
+    { name: "[Content_Types].xml", data: text(about ? contentTypes.replace("</Types>", `<Override PartName="/${CUSTOM_PROPERTIES}" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>`) : contentTypes) },
+    { name: "_rels/.rels", data: text(about ? rootRels.replace("</Relationships>", `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="${CUSTOM_PROPERTIES}"/></Relationships>`) : rootRels) },
+    ...(about ? [{ name: CUSTOM_PROPERTIES, data: text(about) }] : []),
     { name: "docProps/app.xml", data: text(app) },
     { name: "xl/workbook.xml", data: text(workbook) },
     { name: "xl/_rels/workbook.xml.rels", data: text(workbookRels) },

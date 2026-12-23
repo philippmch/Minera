@@ -146,7 +146,7 @@ function mentioned(chosen: ChosenColumns, columns: readonly string[]): string[] 
 }
 
 const DOWNLOADS = "minera.downloads";
-interface Download { log: string; columns: readonly string[]; roles: Roles; }
+export interface Download { log: string; columns: readonly string[]; roles: Roles; }
 let downloaded: Download[] | null = null;
 /** Round LM-C104: the logs downloaded as tables from here, the latest first: what their columns are is known, not to be guessed. */
 function downloads(): readonly Download[] {
@@ -170,6 +170,16 @@ export const isDownload = (names: readonly string[]): boolean => downloadWith(na
 export function keepDownload(log: string, columns: readonly string[], roles: Roles): void {
   const key = JSON.stringify(columns);
   storeDownloads([{ log, columns, roles }, ...downloads().filter((other) => JSON.stringify(other.columns) !== key)]);
+}
+/** Round LM-C105: the same for a workbook that says it was downloaded from Minera, maybe in another browser; columns chosen here since then count more. */
+export function keepOpenedDownload(about: string): void {
+  if (!about) return;
+  let value: unknown;
+  try { value = JSON.parse(about); } catch { return; }
+  if (!plain(value) || typeof value.log !== "string" || !readChosen(value)) return;
+  const columns = texts(value.columns), key = JSON.stringify(columns);
+  if (!columns.length || isDownload(columns) || logSetups().some((setup) => setup.chosen && JSON.stringify(setup.columns) === key)) return;
+  keepDownload(value.log, columns, Object.fromEntries(ROLES.map((role) => [role, (value.roles as Roles)[role]]).filter(([, name]) => typeof name === "string")) as Roles);
 }
 
 /**

@@ -7,6 +7,7 @@
 import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { rowsUnderHeader } from "./csv-preamble";
+import { ABOUT, CUSTOM_PROPERTIES } from "./sheet-export";
 import { inSlices, wholly, type Slices } from "./slices";
 import { eachFileACase, fileColumnName } from "./csv-file-cases";
 import { isEventTable, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
@@ -229,6 +230,14 @@ export function sheetLogScore(rows: readonly string[][]): [number, number, numbe
   return [dated, width >= 3 ? 1 : 0, body.length];
 }
 const better = (a: readonly number[], b: readonly number[]) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
+
+/** Round LM-C105: what a workbook written by Minera says of its log (`about` of xlsxBlob), "" for any other. Excel keeps it when the workbook is saved again. */
+export async function workbookAbout(data: ArrayBuffer): Promise<string> {
+  const bytes = new Uint8Array(data), entry = zipEntries(bytes).get(CUSTOM_PROPERTIES);
+  if (!entry) return "";
+  const property = [...(await entryText(bytes, entry)).matchAll(/<property\b([^>]*)>([\s\S]*?)<\/property>/g)].find((match) => attribute(`<property ${match[1]}>`, "name") === ABOUT);
+  return property ? xmlText(/<vt:lpwstr>([\s\S]*?)<\/vt:lpwstr>/.exec(property[2])?.[1] ?? "") : "";
+}
 
 /** Every worksheet of a workbook, in workbook order. */
 export async function workbookSheets(data: ArrayBuffer): Promise<WorkbookSheet[]> {

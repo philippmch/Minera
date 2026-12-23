@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import type { CaseGroup } from "../case-groups";
 import type { ComparisonText } from "../compare";
-import { changeSentence, type GroupOverview } from "../group-overview";
-import type { LogChanges } from "../log-changes";
-import { anyChange, furtherTimes } from "../log-changes";
+import type { GroupOverview } from "../group-overview";
+import { anyChange, furtherTimes, shareChanges, wholeChangeSentence, type LogChanges } from "../log-changes";
 import { partChangeSentence } from "../part-changes";
 import { shareChangeCases, shareChangeSentence } from "../share-changes";
 import { shareText } from "../share-words";
@@ -33,7 +32,7 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
   onCompareSince?: (day: string) => void;
 }) {
   if (!anyChange(periods, changes)) return null;
-  const whole = periods && changeSentence(periods, duration), still = (counted: boolean) => counted ? "" : ", many still running and not counted";
+  const whole = wholeChangeSentence(periods, changes, names, duration), still = (counted: boolean) => counted ? "" : ", many still running and not counted";
   const item = (key: string, line: readonly ComparisonText[], bars: ReactNode, buttons: ReactNode) => <li key={key}>{bars}<p>{line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}{buttons}</p></li>;
   const compare = (from: string) => onCompareSince && from && <button type="button" className="btn-ghost" title="The cases started since then beside those before, on Compare: their times, steps and paths" onClick={() => onCompareSince(from)}>Compare with before</button>;
   // Round LM-C104: the time between two steps, and what a case is worth.
@@ -48,7 +47,7 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
       {changes?.parts.map((part) => item(`part:${part.group.name.words}`, partChangeSentence(part, duration, names), <ChangeBars since={part.at} values={part.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `${duration(row.mean)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.mean, counted: row.usable }))} />,
         keepPart(part.group)))}
       {changes && furtherTimes(periods, changes).map((change, place) => value(`time:${place}`, change))}
-      {[...changes?.targets ?? [], ...changes?.steps ?? []].map((share, place) => item(`share:${place}`, shareChangeSentence(share, names, duration), <ChangeBars since={share.at} values={share.periods.map((row) => ({ label: `${row.name}: ${shareText(row.held, row.cases)} (${count(row.held)} of ${count(row.cases)} cases${still(row.usable)})`, value: row.cases ? row.held / row.cases : 0, counted: row.usable }))} />,
+      {changes && shareChanges(changes).map((share, place) => item(`share:${place}`, shareChangeSentence(share, names, duration), <ChangeBars since={share.at} values={share.periods.map((row) => ({ label: `${row.name}: ${shareText(row.held, row.cases)} (${count(row.held)} of ${count(row.cases)} cases${still(row.usable)})`, value: row.cases ? row.held / row.cases : 0, counted: row.usable }))} />,
         <>
           {!share.group && compare(share.from)}
           {onFilterCases && share.behind.length > 0 && share.behind.length < ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${shareChangeCases(share, names)}, on every view`} onClick={() => onFilterCases(Array.from(share.behind, (index) => ids[index]), true, shareChangeCases(share, names))}>{share.behind.length === 1 ? "Keep only that one" : `Keep only those ${count(share.behind.length)}`}</button>}

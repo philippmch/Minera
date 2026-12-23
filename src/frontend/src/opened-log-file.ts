@@ -12,7 +12,8 @@ import { blankTableFile } from "./blank-table";
 import { isProgramLogName, keepProgramLogNote, programLogFile, programLogNote } from "./program-log";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
-import { entryText, rowsCsv, sheetsTableSlices, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
+import { entryText, rowsCsv, sheetsTableSlices, workbookAbout, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
+import { keepOpenedDownload } from "./log-setups";
 import { isCompoundHead, xlsSheets } from "./xls-sheets";
 import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
@@ -318,6 +319,7 @@ async function sheetsOf(data: ArrayBuffer): Promise<{ sheets: WorkbookSheet[]; p
   if (isZipHead(bytes)) {
     const entries = zipEntries(bytes), content = entries.get("content.xml");
     if (entries.has("xl/workbook.bin")) throw new Error("this spreadsheet format (Excel binary, .xlsb) cannot be opened directly. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.");
+    keepOpenedDownload(await workbookAbout(data));
     return { sheets: content && !entries.has("xl/workbook.xml") ? openDocumentSheets(await entryText(bytes, content)) : await workbookSheets(data), page: false };
   }
   const kind = markupKind(new TextDecoder("latin1").decode(bytes.subarray(0, 1 << 14)));

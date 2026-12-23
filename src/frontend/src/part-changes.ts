@@ -11,6 +11,7 @@ import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
+import { originTimes, type ChangeOrigin } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 import type { CaseTime } from "./value-changes";
@@ -30,6 +31,8 @@ export interface PartChange {
   at: number;
   /** Round LM-C104: where most of the difference comes from: what an average one of its cases spends there from then on less what it spent before. */
   reasons?: readonly (CaseTime & { gap: number })[];
+  /** Round LM-C105: which other changes of the log it comes from. */
+  origins?: readonly ChangeOrigin[];
 }
 
 /** Standard errors a change must have: hundreds of parts are looked at. Parts told at most. */
@@ -112,7 +115,7 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
 }
 
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeSentence({ group, since, mean, others, reasons }: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] {
+export function partChangeSentence({ group, since, mean, others, reasons, origins }: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration);
-  return [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before${reasons?.length && names.length ? `: ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}` : ""}. The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`];
+  return [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before${reasons?.length && names.length ? `: ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}` : ""}.${originTimes(origins, gap, names, duration)} The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`];
 }

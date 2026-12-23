@@ -145,8 +145,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const compared = useSliced(function* () { 
     const held = byFilter || byLog ? resultsBeside : results;
     if (!table || !sides || !held) return null;
-    return { value: yield* compareSlices(table, sides.sides, measure, held, chosenAmount(table.amounts, amountPicks)) };
-  }, [table, sides, measure, byFilter, byLog, resultsBeside, results, amountPicks], small);
+    return { value: yield* compareSlices(table, sides.sides, measure, held, chosenAmount(table.amounts, amountPicks), byFilter || byLog ? null : picked!.grouping.id) };
+  }, [table, sides, measure, byFilter, byLog, resultsBeside, results, amountPicks, picked?.grouping.id], small);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
     ids: () => table.ids.filter((_, index) => sides.sides[index] === 1),

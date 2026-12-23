@@ -97,7 +97,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
-  const changes = yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount);
+  const changes = yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
   const standing = yield* standingSlices(cases.table, cases.running, cases.end, measure, amount), tied = yield* tiedUpSlices(cases.table, amount);

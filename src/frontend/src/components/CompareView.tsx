@@ -195,6 +195,13 @@ function Findings({ compared, names, both, given, byDuration, byStart, duration,
             <td className="compare-gap"><i className={gap > 0 ? "more" : "less"} style={{ width: `${50 * Math.abs(gap) / widest}%` }} /></td>
             <td className="num">{time(item.median[0])}</td><td className="num">{time(item.median[1])}</td></tr>;
         }} />}
+      {/* Round LM-C105: two thirds of the slowest loans came from brokers, and only their steps and times were shown. */}
+      <More title="What kind of cases they are" meta="share of the cases with the value" rows={compared.kinds}
+        intro="By the columns that tell cases apart, the values the two differ most in first."
+        head={<tr><th>Column</th><th>Value</th>{heads}<th aria-label="Shares as bars" /></tr>}
+        row={(item) => <tr key={`${item.id}\u0000${item.value}`} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "No more apart than chance would have them"}>
+          <td>{item.label}</td><td className="compare-label">{item.value}</td><td className="num compare-a">{shareCell(item.cases[0], item.of[0])}</td><td className="num">{shareCell(item.cases[1], item.of[1])}</td>
+          <td className="compare-shares"><i style={{ width: `${100 * item.cases[0] / item.of[0]}%` }} /><i style={{ width: `${100 * item.cases[1] / item.of[1]}%` }} /></td></tr>} />
       <More title="What each does" meta="share of the cases with the step" rows={compared.steps.filter((item) => item.step !== given)}
         intro="The steps the two take most differently first."
         head={<tr><th>Step</th>{heads}<th aria-label="Shares as bars" /><th className="num">More than once, {names[0].short}</th><th className="num">More than once, {names[1].short}</th></tr>}
