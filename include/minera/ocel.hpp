@@ -837,6 +837,8 @@ std::string serialize_ocpn_json(const OcpnGraph& graph);
 
 struct OcelDescriptionOptions {
   bool include_timestamps = true;
+  // Only the first events and the first objects of the description.
+  std::optional<std::size_t> row_limit;
 };
 
 enum class OcelDescriptionVariant { kVariant1, kVariant2 };
@@ -863,13 +865,22 @@ struct OcelTupleDescription {
   std::vector<OcelTupleEventDescription> events;
   std::vector<OcelTupleObjectDescription> objects;
   bool includes_timestamps = true;
+  // How many there are without a row_limit.
+  std::size_t event_count = 0;
+  std::size_t object_count = 0;
 };
 
 OcelTupleDescription describe_ocel_tuples(
     const Ocel& log, const OcelDescriptionOptions& options = {});
 std::string describe_ocel_text(const Ocel& log,
                                const OcelDescriptionOptions& options = {});
+std::string describe_ocel_text(const OcelTupleDescription& description);
 std::string serialize_ocel_description_json(const OcelTupleDescription& description);
+// The envelope serialize_ocel_description_json(log, ...) writes, with these
+// counts of events and objects.
+std::string serialize_ocel_description_json(
+    const OcelTupleDescription& description, OcelDescriptionVariant variant,
+    std::size_t event_count, std::size_t object_count);
 std::string serialize_ocel_description_json(
     const Ocel& log, OcelDescriptionVariant variant,
     const OcelDescriptionOptions& options = {});

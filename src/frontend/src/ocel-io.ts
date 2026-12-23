@@ -1,5 +1,7 @@
 import { type OcelExchangeResult,type OcelSqliteResult,isOcelExchangeResult,isOcelSqliteResult } from './types';
 import { backendFetch } from "./backend-fetch";
+import { MAX_UPLOAD_BYTES } from "./api";
+import { uploadableOcel } from "./upload-compression";
 import { parseNativeJson,nativeJson } from './native-json';
 import { preparedOcelTables,type OcelPreparedTable } from './ocel-preparation';
 export const OCEL_IMPORT_FORMATS=[['json','Classic JSON'],['json_standard','Standard OCEL 2.0 JSON'],['xml','Classic XML'],['xml_standard','Standard OCEL 2.0 XML'],['csv','Event CSV with optional object table'],['sqlite','OCEL 2.0 SQLite']] as const;
@@ -37,7 +39,8 @@ async function exchangeError(response:Response):Promise<Error> {const raw=await 
  * rows of it, which for 111,000 events were 200 MB more to read.
  */
 export async function requestOpenableOcel(format:OcelIoFormat,file:File,signal?:AbortSignal):Promise<Blob> {
- const parameters=new URLSearchParams(format==='sqlite'?{mode:'import'}:{format,mode:'import'});parameters.set('open_source_only','true');const upload=new FormData();upload.append('log',file,file.name);
+ const parameters=new URLSearchParams(format==='sqlite'?{mode:'import'}:{format,mode:'import'});parameters.set('open_source_only','true');// XML and SQLite above the upload limit go compressed (round MU).
+ const sent=format==='csv'?file:await uploadableOcel(file,MAX_UPLOAD_BYTES-2**20,signal);const upload=new FormData();upload.append('log',sent,sent.name);
  const response=await backendFetch(`/api/ocel/${format==='sqlite'?'sqlite':'io'}?${parameters}`,{method:'POST',body:upload,...(signal?{signal}:{})});if(!response.ok)throw await exchangeError(response);
  return await ocelFileOf(response)??Promise.reject(new Error('The backend returned an invalid imported OCEL.'));
 }

@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { type MineraExport, formatDuration, numberFormat } from "../types";
 import { cumulativeCoverage } from "../variant-insights";
 import { TableExport } from "./TableExport";
@@ -6,6 +6,7 @@ import { variantTable } from "../stat-tables";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { logStartSource } from "../attribute-breakdown";
 import { MapCaseList } from "./MapCaseList";
+import { PathSteps } from "./PathSteps";
 import { mayHaveStartColumn, startVariantDurations } from "../start-durations";
 
 interface VariantListProps {
@@ -91,17 +92,7 @@ export function VariantList({ data, selected, onSelect, onFilter, busy = false, 
                   </span>
                 </span>
                 <span className="variant-steps">
-                  {variant.activities.map((activityId, i) => {
-                    const name = data.activities[activityId].name;
-                    return (
-                      <Fragment key={i}>
-                        {i > 0 && <span className="variant-arrow">→</span>}
-                        <span className="variant-step" title={name}>
-                          {name}
-                        </span>
-                      </Fragment>
-                    );
-                  })}
+                  <PathSteps count={variant.activities.length} nameOf={(i) => data.activities[variant.activities[i]].name} full={selected === index} />
                 </span>
               </button>
               {/* Round LM-C98: which cases went this way, the longest or the largest first; "Keep" took the log apart to see them. */}

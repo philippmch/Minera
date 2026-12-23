@@ -129,6 +129,10 @@ struct OcelFeatureOptions {
   // This selector is invalid for EVENTS and EVENTS_OBJECTS output.
   std::optional<std::string> filter_per_type;
   std::size_t max_features = 10000;
+  // Only the table's first rows, with the same columns; OcelFeatureTable's
+  // total_rows still counts them all. A log of 100,000 events has a million
+  // relations, a hundred columns each.
+  std::optional<std::size_t> row_limit;
 };
 
 struct OcelFeatureTable {
@@ -137,6 +141,8 @@ struct OcelFeatureTable {
   std::vector<std::string> row_types;
   std::vector<std::string> feature_names;
   std::vector<std::vector<double>> values;
+  // The rows the table has without a row_limit.
+  std::size_t total_rows = 0;
 };
 
 [[nodiscard]] OcelFeatureTable extract_ocel_features(

@@ -49,6 +49,21 @@ std::size_t temporal_conformance_traces_per_thread() noexcept {
   return g_temporal_conformance_traces_per_thread.load(std::memory_order_relaxed);
 }
 
+namespace {
+std::atomic<std::uint64_t> g_temporal_long_profile_pairs{TemporalLongCases{}.profile_pairs};
+std::atomic<std::size_t> g_temporal_long_check_events{TemporalLongCases{}.check_events};
+}  // namespace
+
+TemporalLongCases temporal_long_cases() noexcept {
+  return {g_temporal_long_profile_pairs.load(std::memory_order_relaxed),
+          g_temporal_long_check_events.load(std::memory_order_relaxed)};
+}
+
+void set_temporal_long_cases(TemporalLongCases limits) noexcept {
+  g_temporal_long_profile_pairs.store(limits.profile_pairs, std::memory_order_relaxed);
+  g_temporal_long_check_events.store(limits.check_events, std::memory_order_relaxed);
+}
+
 void set_temporal_conformance_traces_per_thread(std::size_t traces) noexcept {
   g_temporal_conformance_traces_per_thread.store(traces == 0 ? 1 : traces, std::memory_order_relaxed);
 }
@@ -674,6 +689,78 @@ struct FrameProfileRow {
   std::size_t row = std::numeric_limits<std::size_t>::max();
 };
 
+// Round MU: the moments of the durations between two activities.
+struct PairMoments {
+  std::uint64_t count = 0;
+  double mean = 0.0, squares = 0.0;
+};
+
+// One event of a case in time order: the seconds since its case's first one.
+struct TimedStep {
+  double seconds = 0.0;
+  std::uint32_t activity = 0;
+};
+
+// The durations from every earlier event of each activity to every later event,
+// `width` activities wide (source * width + target). All the earlier events of
+// one activity lie at (count, mean, spread) before an event, and moving on in
+// time changes only that mean, so each event adds one group per activity rather
+// than one duration per earlier event: 20 cases of 13,000 events have 1.9 billion
+// durations and 2.7 million groups. Only sums of positive terms are taken.
+void add_long_case(const std::vector<TimedStep>& steps, std::size_t width, std::vector<PairMoments>& pairs) {
+  std::vector<PairMoments> earlier(width);
+  std::vector<std::uint32_t> met;
+  for (const auto& step : steps) {
+    for (const auto source : met) {
+      const auto& group = earlier[source];
+      auto& pair = pairs[source * width + step.activity];
+      const double mean = step.seconds - group.mean, difference = mean - pair.mean;
+      const auto count = pair.count + group.count;
+      const double share = static_cast<double>(group.count) / static_cast<double>(count);
+      pair.squares += group.squares + difference * difference * static_cast<double>(pair.count) * share;
+      pair.mean += difference * share;
+      pair.count = count;
+    }
+    auto& own = earlier[step.activity];
+    if (own.count == 0) met.push_back(step.activity);
+    ++own.count;
+    const double difference = step.seconds - own.mean;
+    own.mean += difference / static_cast<double>(own.count);
+    own.squares += difference * (step.seconds - own.mean);
+  }
+}
+
+// The profile of `pairs`, named by `names`, in the order of the names.
+TemporalProfile profile_of_long_cases(const std::vector<PairMoments>& pairs,
+                                      const std::vector<const std::string*>& names) {
+  const std::size_t width = names.size();
+  std::vector<std::size_t> by_name(width);
+  std::iota(by_name.begin(), by_name.end(), std::size_t{0});
+  std::sort(by_name.begin(), by_name.end(),
+            [&](std::size_t left, std::size_t right) { return *names[left] < *names[right]; });
+  TemporalProfile profile;
+  for (const auto source : by_name)
+    for (const auto target : by_name) {
+      const auto& pair = pairs[source * width + target];
+      if (pair.count == 0) continue;
+      TemporalProfileEntry entry;
+      entry.source = *names[source];
+      entry.target = *names[target];
+      entry.count = pair.count;
+      entry.mean_seconds = pair.mean;
+      entry.standard_deviation_seconds =
+          pair.count > 1 ? std::sqrt(pair.squares / static_cast<double>(pair.count - 1)) : 0.0;
+      profile.entries.push_back(std::move(entry));
+    }
+  return profile;
+}
+
+constexpr std::size_t kLongCaseActivities = 1024;
+
+std::uint64_t pairs_of(std::size_t events) {
+  return static_cast<std::uint64_t>(events) * (events == 0 ? 0 : events - 1) / 2;
+}
+
 // pm4py's DataFrame arithmetic over cases given by sorted id, each case's rows
 // in the frame's row order (stably sorted by timestamp here).
 std::pair<std::int64_t, std::uint32_t> target_of(const FrameProfileRow& row) {
@@ -778,6 +865,43 @@ TemporalProfile discover_temporal_profile_log(
 
 namespace {
 
+// The EventLog algorithm where the cases hold very many pairs (round MU);
+// nullopt where some event has no time or activity, a case is not in time
+// order, or there are few enough pairs to take one by one.
+std::optional<TemporalProfile> long_log_profile(const EventLog& log, const TemporalProfileOptions& options,
+                                                const std::string& time_attribute,
+                                                const std::function<bool()>& cancelled, bool python_epoch) {
+  std::uint64_t total = 0;
+  for (const auto& trace : log.traces) total += pairs_of(trace.events.size());
+  if (total == 0 || total < detail::temporal_long_cases().profile_pairs) return std::nullopt;
+  // A missing value goes back to the walk, which raises where it meets it.
+  auto lenient = options;
+  lenient.strict_attributes = false;
+  std::unordered_map<std::string, std::uint32_t> ids;
+  std::vector<const std::string*> names;
+  std::vector<std::vector<TimedStep>> cases(log.traces.size());
+  for (std::size_t t = 0; t < log.traces.size(); ++t) {
+    throw_if_cancelled(cancelled, "temporal profile discovery was cancelled");
+    double first = 0.0, previous = 0.0;
+    cases[t].reserve(log.traces[t].events.size());
+    for (const auto& event : log.traces[t].events) {
+      const auto time = event_instant(event, time_attribute, "", false, python_epoch);
+      if (!time || !std::isfinite(*time) || (!cases[t].empty() && *time < previous)) return std::nullopt;
+      auto activity = event_activity(event, lenient);
+      if (!activity) return std::nullopt;
+      const auto [at, added] = ids.try_emplace(std::move(*activity), static_cast<std::uint32_t>(names.size()));
+      if (added) names.push_back(&at->first);
+      if (names.size() > kLongCaseActivities) return std::nullopt;
+      if (cases[t].empty()) first = *time;
+      previous = *time;
+      cases[t].push_back({*time - first, at->second});
+    }
+  }
+  std::vector<PairMoments> pairs(names.size() * names.size());
+  for (const auto& steps : cases) add_long_case(steps, names.size(), pairs);
+  return profile_of_long_cases(pairs, names);
+}
+
 // The EventLog algorithm; with `ranks` (per trace, per event) an event pairs
 // with every event of a higher rank, before or after it, as pm4py's DataFrame
 // algorithms do with a frame "@@index" (round BL); without, with the later
@@ -802,6 +926,9 @@ TemporalProfile discover_temporal_profile_ranked(
   const auto& target_attribute = configured_attribute(
       options.target_timestamp_attribute,
       options.target_start_timestamp_attribute);
+
+  if (!ranks && !options.use_business_hours && source_attribute == target_attribute)
+    if (auto profile = long_log_profile(log, options, source_attribute, cancelled, python_epoch)) return std::move(*profile);
 
   // Every ordered event pair of a trace is visited, as the definition asks,
   // but each event's target-side values (instant, activity, local instant)
@@ -1723,6 +1850,59 @@ double timedelta_seconds(const ParsedExactTimestamp& source, const ParsedExactTi
          static_cast<double>(fraction % 1000) * 1e-9;
 }
 
+// The pairs of a long case that can be out of range (round MU), handed to
+// `check` in the order of the walk over every pair: the later events of one
+// activity lie in time order, so only those before and after the range of the
+// activity pair are looked at. The range is taken a little narrow, and `check`
+// decides. False, with nothing checked, where an event has no time or activity
+// or the case is not in time order.
+template <typename TimeOf, typename NameOf, typename InOrder, typename EntryOf, typename Check>
+bool check_long_case(std::size_t size, const TimeOf& time_of, const NameOf& name_of, const InOrder& in_order,
+                     std::size_t names, const EntryOf& entry_of, double zeta, const Check& check) {
+  std::vector<double> times(size);
+  std::vector<std::uint32_t> activity(size);
+  for (std::size_t k = 0; k < size; ++k) {
+    const auto time = time_of(k);
+    const auto name = name_of(k);
+    if (!time || !std::isfinite(*time) || !name || !in_order(k) || (k > 0 && *time < times[k - 1])) return false;
+    times[k] = *time;
+    activity[k] = *name;
+  }
+  std::vector<std::vector<std::uint32_t>> places(names);
+  for (std::size_t k = 0; k < size; ++k)
+    if (activity[k] < names) places[activity[k]].push_back(static_cast<std::uint32_t>(k));
+  std::vector<std::uint32_t> present;
+  for (std::uint32_t name = 0; name < names; ++name)
+    if (!places[name].empty()) present.push_back(name);
+  std::vector<std::size_t> next(names, 0);
+  std::vector<std::uint32_t> suspects;
+  for (std::size_t i = 0; i + 1 < size; ++i) {
+    if (activity[i] >= names) continue;
+    ++next[activity[i]];
+    suspects.clear();
+    for (const auto target : present) {
+      const auto* entry = entry_of(activity[i], target);
+      if (entry == nullptr) continue;
+      const auto& at = places[target];
+      const auto from = at.begin() + static_cast<std::ptrdiff_t>(next[target]);
+      const double middle = times[i] + entry->mean_seconds, reach = zeta * entry->standard_deviation_seconds;
+      const double margin = 1e-3 + 1e-9 * (std::abs(entry->mean_seconds) + std::abs(reach));
+      const double low = middle - reach + margin, high = middle + reach - margin;
+      if (!(low < high)) {
+        suspects.insert(suspects.end(), from, at.end());
+        continue;
+      }
+      const auto before = std::partition_point(from, at.end(), [&](std::uint32_t k) { return times[k] <= low; });
+      const auto after = std::partition_point(before, at.end(), [&](std::uint32_t k) { return times[k] < high; });
+      suspects.insert(suspects.end(), from, before);
+      suspects.insert(suspects.end(), after, at.end());
+    }
+    std::sort(suspects.begin(), suspects.end());
+    for (const auto j : suspects) check(i, j);
+  }
+  return true;
+}
+
 // conform_temporal_profile_log; with `timedelta`, a duration without
 // business hours is the pandas Timedelta between the two timestamps
 // (pm4py's DataFrame conformance, round BJ, observed black-box) instead of
@@ -1800,6 +1980,14 @@ TemporalConformanceResult conform_log(const EventLog& log, const TemporalProfile
     const std::string* value = nullptr;
     std::uint32_t name = std::numeric_limits<std::uint32_t>::max();
   };
+  // A strict read raises at the first pair that meets a missing value, so a
+  // case with one is walked pair by pair.
+  const auto lacks_value = [&](const Trace& trace) {
+    return std::any_of(trace.events.begin(), trace.events.end(), [&](const Event& event) {
+      return selected_event_value(event, options.activity_attribute, "activity") == nullptr ||
+             !event_instant(event, source_attribute, "", false, !timedelta);
+    });
+  };
   const auto conform_trace = [&](std::size_t t, std::vector<TemporalDeviation>& deviations) {
     const auto& trace = log.traces[t];
     const std::size_t size = trace.events.size();
@@ -1854,6 +2042,67 @@ TemporalConformanceResult conform_log(const EventLog& log, const TemporalProfile
       }
       return memo[k].value;
     };
+    // The pair of events i and j, with event i's values.
+    const auto check_pair = [&](std::size_t i, std::size_t j, const std::optional<double>& source_time,
+                                const std::optional<double>& source_local, const Activity& source_activity) {
+      const auto& target_activity = activity_of(j);
+      if (target_activity.value == nullptr) return;
+      if (source_activity.name == kNoName || target_activity.name == kNoName) return;
+      const auto* entry = pair_entry(source_activity.name, target_activity.name);
+      if (entry == nullptr) return;
+      const auto target_time = instant_of(target_times, j, target_attribute);
+      if (!target_time) return;
+      if (exact && exact_sources[i] && exact_targets[j]
+              ? std::tie(exact_targets[j]->seconds, exact_targets[j]->nanoseconds) <
+                    std::tie(exact_sources[i]->seconds, exact_sources[i]->nanoseconds)
+              : *target_time < *source_time)
+        return;
+      const auto target_local =
+          options.use_business_hours ? local_of(target_local_memo, j, target_attribute) : target_time;
+      if (!target_local) return;
+      // Polars measures the flow with Duration.total_seconds(), whole
+      // seconds (round FV); the gap is never negative here.
+      const double duration =
+          exact && exact_sources[i] && exact_targets[j]
+              ? whole_seconds ? static_cast<double>(exact_targets[j]->seconds - exact_sources[i]->seconds -
+                                                    (exact_targets[j]->nanoseconds < exact_sources[i]->nanoseconds ? 1 : 0))
+                              : timedelta_seconds(*exact_sources[i], *exact_targets[j])
+              : elapsed_between(*source_time, *target_time, *source_local, *target_local, options,
+                                options.use_business_hours ? &slots : nullptr);
+      const double difference = std::abs(duration - entry->mean_seconds);
+      double distance = 0.0;
+      bool sentinel = false;
+      if (entry->standard_deviation_seconds == 0.0) {
+        if (difference == 0.0) return;
+        // The reference reports the integer sys.maxsize.
+        distance = static_cast<double>(
+            std::numeric_limits<std::int64_t>::max());
+        sentinel = true;
+      } else {
+        distance = difference / entry->standard_deviation_seconds;
+      }
+      if (!(distance > options.zeta)) return;
+      deviations.push_back({trace.case_id, *source_activity.value,
+                            *target_activity.value, duration, distance, sentinel});
+      if (whole_seconds && rank)
+        pair_ranks.emplace_back(profile_major ? profile_positions.at({*source_activity.value, *target_activity.value}) : 0,
+                                (*order)[j], (*order)[i]);
+    };
+    if (size >= detail::temporal_long_cases().check_events && !rank && same_instants && !options.use_business_hours &&
+        !(options.strict_attributes && lacks_value(trace)) &&
+        check_long_case(size, [&](std::size_t k) { return instant_of(source_times, k, source_attribute); },
+                        [&](std::size_t k) -> std::optional<std::uint32_t> {
+                          const auto& activity = activity_of(k);
+                          if (activity.value == nullptr) return std::nullopt;
+                          return activity.name == kNoName ? static_cast<std::uint32_t>(name_count) : activity.name;
+                        },
+                        [&](std::size_t k) { return !exact || (exact_sources[k] && (k == 0 || std::tie(exact_sources[k - 1]->seconds, exact_sources[k - 1]->nanoseconds) <= std::tie(exact_sources[k]->seconds, exact_sources[k]->nanoseconds))); },
+                        name_count, pair_entry, options.zeta,
+                        [&](std::size_t i, std::size_t j) {
+                          const auto time = instant_of(source_times, i, source_attribute);
+                          check_pair(i, j, time, time, activity_of(i));
+                        }))
+      return;
     for (std::size_t i = 0; i + (rank ? 0 : 1) < size; ++i) {
       const auto source_time = instant_of(source_times, i, source_attribute);
       if (!source_time) continue;
@@ -1864,48 +2113,7 @@ TemporalConformanceResult conform_log(const EventLog& log, const TemporalProfile
       if (!source_local) continue;
       for (std::size_t j = rank ? 0 : i + 1; j < size; ++j) {
         if (rank && (*rank)[j] <= (*rank)[i]) continue;
-        const auto& target_activity = activity_of(j);
-        if (target_activity.value == nullptr) continue;
-        if (source_activity.name == kNoName || target_activity.name == kNoName) continue;
-        const auto* entry = pair_entry(source_activity.name, target_activity.name);
-        if (entry == nullptr) continue;
-        const auto target_time = instant_of(target_times, j, target_attribute);
-        if (!target_time) continue;
-        if (exact && exact_sources[i] && exact_targets[j]
-                ? std::tie(exact_targets[j]->seconds, exact_targets[j]->nanoseconds) <
-                      std::tie(exact_sources[i]->seconds, exact_sources[i]->nanoseconds)
-                : *target_time < *source_time)
-          continue;
-        const auto target_local =
-            options.use_business_hours ? local_of(target_local_memo, j, target_attribute) : target_time;
-        if (!target_local) continue;
-        // Polars measures the flow with Duration.total_seconds(), whole
-        // seconds (round FV); the gap is never negative here.
-        const double duration =
-            exact && exact_sources[i] && exact_targets[j]
-                ? whole_seconds ? static_cast<double>(exact_targets[j]->seconds - exact_sources[i]->seconds -
-                                                      (exact_targets[j]->nanoseconds < exact_sources[i]->nanoseconds ? 1 : 0))
-                                : timedelta_seconds(*exact_sources[i], *exact_targets[j])
-                : elapsed_between(*source_time, *target_time, *source_local, *target_local, options,
-                                  options.use_business_hours ? &slots : nullptr);
-        const double difference = std::abs(duration - entry->mean_seconds);
-        double distance = 0.0;
-        bool sentinel = false;
-        if (entry->standard_deviation_seconds == 0.0) {
-          if (difference == 0.0) continue;
-          // The reference reports the integer sys.maxsize.
-          distance = static_cast<double>(
-              std::numeric_limits<std::int64_t>::max());
-          sentinel = true;
-        } else {
-          distance = difference / entry->standard_deviation_seconds;
-        }
-        if (!(distance > options.zeta)) continue;
-        deviations.push_back({trace.case_id, *source_activity.value,
-                              *target_activity.value, duration, distance, sentinel});
-        if (whole_seconds && rank)
-          pair_ranks.emplace_back(profile_major ? profile_positions.at({*source_activity.value, *target_activity.value}) : 0,
-                                  (*order)[j], (*order)[i]);
+        check_pair(i, j, source_time, source_local, source_activity);
       }
     }
     if (whole_seconds && rank && deviations.size() > 1) {
@@ -2742,6 +2950,46 @@ std::optional<TemporalProfile> frame_temporal_profile(const frame_times::Frame& 
   return profile;
 }
 
+// frame_arithmetic_profile where the cases hold very many pairs (round MU);
+// nullopt where the pairs are not simply each row with the later ones, or are
+// few enough to be taken one by one in the reference's order of summing.
+template <typename IdOf>
+std::optional<TemporalProfile> long_frame_profile(
+    const std::vector<std::pair<const std::string*, std::vector<FrameProfileRow>*>>& ordered,
+    const std::vector<const std::string*>& names, const IdOf& id_of, const std::function<bool()>& cancelled,
+    const std::vector<BusinessHourSlot>* slots, bool whole_seconds) {
+  if (slots || g_frame_pair_listener || names.size() > kLongCaseActivities) return std::nullopt;
+  std::uint64_t total = 0;
+  for (const auto& [case_id, rows] : ordered) total += pairs_of(rows->size());
+  if (total == 0 || total < detail::temporal_long_cases().profile_pairs) return std::nullopt;
+  const std::size_t width = names.size();
+  std::vector<PairMoments> pairs(width * width);
+  std::vector<const FrameProfileRow*> sorted;
+  std::vector<TimedStep> steps;
+  for (const auto& [case_id, rows] : ordered) {
+    throw_if_cancelled(cancelled, "temporal profile discovery was cancelled");
+    sorted.clear();
+    for (const auto& row : *rows) {
+      // Polars counts a duration's whole seconds, which add up only where the times have no fractions.
+      if (row.target || !row.has_source || !row.has_target || (whole_seconds && row.nanoseconds != 0)) return std::nullopt;
+      sorted.push_back(&row);
+    }
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto* left, const auto* right) {
+      return std::tie(left->seconds, left->nanoseconds) < std::tie(right->seconds, right->nanoseconds);
+    });
+    const bool ranked = !sorted.empty() && std::all_of(sorted.begin(), sorted.end(), [](const auto* row) { return row->index.has_value(); });
+    steps.clear();
+    for (std::size_t i = 0; i < sorted.size(); ++i) {
+      if (ranked && i > 0 && *sorted[i]->index <= *sorted[i - 1]->index) return std::nullopt;
+      steps.push_back({static_cast<double>(sorted[i]->seconds - sorted[0]->seconds) +
+                           (static_cast<double>(sorted[i]->nanoseconds) - static_cast<double>(sorted[0]->nanoseconds)) * 1e-9,
+                       id_of(sorted[i]->activity)});
+    }
+    add_long_case(steps, width, pairs);
+  }
+  return profile_of_long_cases(pairs, names);
+}
+
 TemporalProfile frame_arithmetic_profile(
     std::vector<std::pair<const std::string*, std::vector<FrameProfileRow>*>>& ordered,
     const std::function<bool()>& cancelled, const std::vector<BusinessHourSlot>* slots,
@@ -2767,6 +3015,7 @@ TemporalProfile frame_arithmetic_profile(
     (void)case_id;
     for (const auto& row : *rows) id_of(row.activity);
   }
+  if (auto profile = long_frame_profile(ordered, names, id_of, cancelled, slots, whole_seconds)) return std::move(*profile);
   const std::size_t width = names.size();
   // A dense table up to 1,024 activities (40 MB at most); keyed by the id
   // pair beyond.

@@ -1,5 +1,6 @@
 import { withInputHints } from "../input-file-hint";
 import { CaseLink } from "./CaseLink";
+import { PathSteps } from "./PathSteps";
 import { alignProgressText, useAlignProgress, type AlignProgress } from "../align-progress";
 import { DurationValue } from "./DurationValue";
 import {OriginalBoseWorkspace} from "./OriginalBoseWorkspace";
@@ -1745,19 +1746,12 @@ function TokenReplay({
                     </span>
                   </div>
                   <div className="variant-steps">
-                    {variant.activities.map((activityId, i) => {
-                      const name = variant.null_activity_indices?.includes(i) ? "(null)" :
+                    <PathSteps count={variant.activities.length} nameOf={(i) => {
+                      const activityId = variant.activities[i];
+                      return variant.null_activity_indices?.includes(i) ? "(null)" :
                         variant.activity_names?.[i] ??
                         (activityId === null ? "?" : data.activities[activityId]?.name ?? "?");
-                      return (
-                        <Fragment key={i}>
-                          {i > 0 && <span className="variant-arrow">→</span>}
-                          <span className="variant-step" title={name}>
-                            {name}
-                          </span>
-                        </Fragment>
-                      );
-                    })}
+                    }} />
                   </div>
                 </li>
               );

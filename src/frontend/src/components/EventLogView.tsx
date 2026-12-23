@@ -90,6 +90,11 @@ export function onTheMinute(value: string): boolean {
   return /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::00(?:\.0+)?)?(?:Z|[+-]\d\d:?\d\d)?$/.test(value);
 }
 
+/** Round MU: the squares of a case's strip; it is a third of the row at most and clips what does not fit (20 cases of 13,000 events drew 273,000). */
+const CASE_STRIP_STEPS = 240;
+/** Round MU: the events an opened case shows at first, and with each "Show more events". */
+const CASE_EVENTS_PAGE = 1_000;
+
 function CaseRow({
   trace,
   data,
@@ -127,6 +132,7 @@ function CaseRow({
   initiallyOpen?: boolean;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
+  const [shownEvents, setShownEvents] = useState(CASE_EVENTS_PAGE);
   const showOnChart = useContext(ShowCaseOnChartContext);
   const last = trace.events[trace.events.length - 1]?.timestamp;
   const started = startSource?.kind === "column" && clock ? caseSpan(trace, startSource) : null;
@@ -157,7 +163,7 @@ function CaseRow({
           : running === "start" ? "Probably already running when the log begins: it starts at a step most cases come to from an earlier one, less than its usual wait after the start, so its duration is cut short"
           : "Stops early: it ends at a step most cases go on from, long before the log ends (closed outside the log, cancelled or left unfinished)"}>{running === "end" ? "running at the end" : running === "start" ? "running at the start" : "stopped early"}</span>}
         <span className="case-seq">
-          {trace.events.map((event, i) => (
+          {trace.events.slice(0, CASE_STRIP_STEPS).map((event, i) => (
             <i
               key={i}
               className="case-seq-dot"
@@ -181,7 +187,7 @@ function CaseRow({
       {open && (
         <table className="case-events-table">
           <tbody>
-            {trace.events.map((event, i) => (
+            {trace.events.slice(0, shownEvents).map((event, i) => (
               <tr key={i}>
                 <td className="num">{i + 1}</td>
                 <td>{data.activities[event.activity].name}</td>
@@ -207,6 +213,11 @@ function CaseRow({
             ))}
           </tbody>
         </table>
+      )}
+      {open && trace.events.length > shownEvents && (
+        <button type="button" className="btn-ghost case-more" onClick={() => setShownEvents(shownEvents + CASE_EVENTS_PAGE)}>
+          Show more events · {numberFormat.format(trace.events.length - shownEvents)} remaining
+        </button>
       )}
     </li>
   );

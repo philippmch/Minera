@@ -23,12 +23,15 @@ export function isLlmCompletion(value:unknown):value is LlmCompletion {
   const result=value as Partial<LlmCompletion>;
   return result.family==="LLM_COMPLETION" && provider(result.provider) && typeof result.model==="string" && typeof result.text==="string" && typeof result.finish_reason==="string" && !!result.usage && tokens(result.usage.input_tokens)&&tokens(result.usage.output_tokens) && !!result.response && typeof result.response==="object" && !Array.isArray(result.response);
 }
+/** Round MU: the steps of one path a model is told; twenty paths of 13,000 steps each made a prompt of 4 million characters. */
+const LLM_PATH_STEPS=100;
 export function llmLogContext(data:MineraExport):string {
   const names=(ids:number[])=>ids.map(id=>data.activities[id]?.name??`activity ${id}`).join(" → ");
+  const path=(ids:number[])=>ids.length<=LLM_PATH_STEPS?names(ids):`${names(ids.slice(0,LLM_PATH_STEPS-10))} → … (${ids.length-LLM_PATH_STEPS} more steps) … → ${names(ids.slice(-10))}`;
   return [`Dataset: ${data.dataset}`,`Cases: ${data.trace_count}; events: ${data.event_count}; activities: ${data.activities.length}`,
     "Activities (up to 50):",...data.activities.slice(0,50).map(item=>`${item.name}: ${item.count} events`),
     "Directly-follows edges (up to 50):",...data.edges.slice(0,50).map(edge=>`${names([edge.source,edge.target])}: ${edge.count}`),
-    "Trace variants (up to 20):",...data.variants.slice(0,20).map(item=>`${names(item.activities)}: ${item.count} cases`)].join("\n");
+    "Trace variants (up to 20):",...data.variants.slice(0,20).map(item=>`${path(item.activities)}: ${item.count} cases`)].join("\n");
 }
 export function llmKnowledgeOptions(variant:KnowledgeInjectionVariant,context:string,question:string,schema:string):KnowledgeInjectionOptions {
   if(!question.trim())throw new Error("Enter a question or instruction.");

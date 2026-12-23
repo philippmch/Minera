@@ -1806,6 +1806,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
   text-overflow: ellipsis;
 }
 
+.variant-more { color: var(--ink-45); white-space: nowrap; }
+
 .variant-arrow {
   font-family: var(--font-mono);
   color: var(--ink-45);

@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
-#include <iomanip>
 #include <limits>
 #include <map>
 #include <optional>
@@ -17,11 +16,13 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "minera/timestamp.hpp"
 #include "frame_times.hpp"
 #include "ocel_frame_types.hpp"
+#include "ocel_ids.hpp"
 #include "python_float_text.hpp"
 
 namespace minera {
@@ -29,6 +30,14 @@ namespace {
 
 using IndexMap = std::map<std::string, std::size_t>;
 using ObjectPair = std::pair<std::size_t, std::size_t>;
+// Pairs of objects in ascending order, each once (round MU: sets of millions
+// of pairs took most of the time on a log of 100,000 events).
+using ObjectPairs = std::vector<ObjectPair>;
+
+void sort_unique(ObjectPairs& pairs) {
+  std::sort(pairs.begin(), pairs.end());
+  pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+}
 
 struct Column {
   std::string name;
@@ -37,10 +46,8 @@ struct Column {
 
 struct Lifecycle {
   std::vector<std::size_t> event_indices;
-  std::vector<std::string> activities;
-  std::vector<double> timestamps;
-  std::set<std::string> unique_activities;
-  std::map<std::pair<std::string, std::string>, std::size_t> paths;
+  std::vector<std::uint32_t> activities;  // places in activity_names
+  std::size_t unique_activities = 0;
   std::optional<double> start;
   std::optional<double> end;
 };
@@ -73,6 +80,16 @@ void json_string(std::ostringstream& out, std::string_view value) {
     }
   }
   out << '"';
+}
+
+// A finite number as a stream of 17 digits prints it.
+void append_number(std::string& out, double value) {
+  std::array<char, 40> buffer{};
+  constexpr double kWhole = 1e15;
+  const bool whole = std::abs(value) < kWhole && value == std::trunc(value) && !(value == 0.0 && std::signbit(value));
+  const auto end = whole ? std::to_chars(buffer.data(), buffer.data() + buffer.size(), static_cast<std::int64_t>(value)).ptr
+                         : std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::general, 17).ptr;
+  out.append(buffer.data(), end);
 }
 
 std::optional<double> numeric_value(const OcelValue& value) {
@@ -577,18 +594,31 @@ std::vector<std::string> object_type_names(const Ocel& log) {
   return ordered_unique(std::move(values));
 }
 
-std::set<ObjectPair> interaction_edges(
+// Each value's place in `names`.
+std::vector<std::uint32_t> name_places(const std::vector<std::string>& names,
+                                       std::size_t count,
+                                       const std::function<const std::string&(std::size_t)>& name_of) {
+  std::unordered_map<std::string_view, std::uint32_t> place;
+  for (std::size_t at = 0; at < names.size(); ++at)
+    place.emplace(names[at], static_cast<std::uint32_t>(at));
+  std::vector<std::uint32_t> places(count);
+  for (std::size_t row = 0; row < count; ++row) places[row] = place.at(name_of(row));
+  return places;
+}
+
+ObjectPairs interaction_edges(
     const Ocel& log, const std::vector<std::vector<std::size_t>>& event_objects,
     OcelInteractionGraphSource source) {
-  std::set<ObjectPair> edges;
+  ObjectPairs edges;
   for (const auto& objects : event_objects) {
     std::vector<std::size_t> unique = objects;
     std::sort(unique.begin(), unique.end());
     unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
     for (std::size_t left = 0; left < unique.size(); ++left)
       for (std::size_t right = left + 1; right < unique.size(); ++right)
-        edges.emplace(unique[left], unique[right]);
+        edges.emplace_back(unique[left], unique[right]);
   }
+  sort_unique(edges);
   if (source == OcelInteractionGraphSource::kEventCooccurrence) return edges;
   IndexMap ids;
   for (std::size_t i = 0; i < log.objects.size(); ++i)
@@ -597,17 +627,18 @@ std::set<ObjectPair> interaction_edges(
     const auto left = ids.find(relation.source_id);
     const auto right = ids.find(relation.target_id);
     if (left != ids.end() && right != ids.end() && left->second != right->second)
-      edges.insert(std::minmax(left->second, right->second));
+      edges.push_back(std::minmax(left->second, right->second));
   }
+  sort_unique(edges);
   return edges;
 }
 
 struct ObjectGraphFamilies {
-  std::set<ObjectPair> interaction;
-  std::set<ObjectPair> descendants;
-  std::set<ObjectPair> inheritance;
-  std::set<ObjectPair> cobirth;
-  std::set<ObjectPair> codeath;
+  ObjectPairs interaction;
+  ObjectPairs descendants;
+  ObjectPairs inheritance;
+  ObjectPairs cobirth;
+  ObjectPairs codeath;
 };
 
 std::vector<std::vector<std::size_t>> unique_event_objects(
@@ -627,39 +658,39 @@ ObjectGraphFamilies build_object_graph_families(
   for (const auto& objects : event_objects_unique)
     for (std::size_t left = 0; left < objects.size(); ++left)
       for (std::size_t right = left + 1; right < objects.size(); ++right)
-        graphs.interaction.emplace(objects[left], objects[right]);
+        graphs.interaction.emplace_back(objects[left], objects[right]);
 
   std::vector<std::size_t> forward_events(log.events.size());
   std::iota(forward_events.begin(), forward_events.end(), 0);
   {
-    std::set<std::size_t> seen;
+    std::vector<char> seen(log.objects.size(), 0);
     for (const auto event : forward_events) {
       const auto& objects = event_objects_unique[event];
       std::vector<std::size_t> unseen;
       for (const auto object : objects)
-        if (!seen.contains(object)) unseen.push_back(object);
+        if (!seen[object]) unseen.push_back(object);
       for (const auto object : objects) {
-        if (!seen.contains(object)) continue;
-        for (const auto child : unseen) graphs.descendants.emplace(object, child);
+        if (!seen[object]) continue;
+        for (const auto child : unseen) graphs.descendants.emplace_back(object, child);
       }
       for (std::size_t left = 0; left < unseen.size(); ++left)
         for (std::size_t right = left + 1; right < unseen.size(); ++right)
-          graphs.cobirth.emplace(unseen[left], unseen[right]);
-      seen.insert(unseen.begin(), unseen.end());
+          graphs.cobirth.emplace_back(unseen[left], unseen[right]);
+      for (const auto object : unseen) seen[object] = 1;
     }
   }
   {
-    std::set<std::size_t> seen;
+    std::vector<char> seen(log.objects.size(), 0);
     for (auto event = forward_events.rbegin(); event != forward_events.rend();
          ++event) {
       const auto& objects = event_objects_unique[*event];
       std::vector<std::size_t> unseen;
       for (const auto object : objects)
-        if (!seen.contains(object)) unseen.push_back(object);
+        if (!seen[object]) unseen.push_back(object);
       for (std::size_t left = 0; left < unseen.size(); ++left)
         for (std::size_t right = left + 1; right < unseen.size(); ++right)
-          graphs.codeath.emplace(unseen[left], unseen[right]);
-      seen.insert(unseen.begin(), unseen.end());
+          graphs.codeath.emplace_back(unseen[left], unseen[right]);
+      for (const auto object : unseen) seen[object] = 1;
     }
   }
 
@@ -676,33 +707,41 @@ ObjectGraphFamilies build_object_graph_families(
       if (last[source] != event) continue;
       for (const auto target : objects)
         if (source != target && first[target] == event)
-          graphs.inheritance.emplace(source, target);
+          graphs.inheritance.emplace_back(source, target);
     }
   }
-  std::vector<ObjectPair> reciprocal;
-  for (const auto& edge : graphs.inheritance)
-    if (graphs.inheritance.contains({edge.second, edge.first})) reciprocal.push_back(edge);
-  for (const auto& edge : reciprocal) graphs.inheritance.erase(edge);
+  for (auto* family : {&graphs.interaction, &graphs.descendants, &graphs.inheritance,
+                       &graphs.cobirth, &graphs.codeath})
+    sort_unique(*family);
+  const auto both_ways = graphs.inheritance;
+  std::erase_if(graphs.inheritance, [&](const ObjectPair& edge) {
+    return std::binary_search(both_ways.begin(), both_ways.end(), ObjectPair{edge.second, edge.first});
+  });
   return graphs;
 }
 
-std::map<std::string, std::vector<std::size_t>> event_relations(
-    const Ocel& log, const IndexMap& event_index, const IndexMap& object_index,
-    std::vector<std::vector<std::size_t>>& event_objects,
-    std::vector<std::vector<std::size_t>>& object_events) {
-  std::map<std::string, std::vector<std::size_t>> result;
+// By relation: the rows of its event and its object.
+struct RelationRows {
+  std::vector<std::uint32_t> event, object;
+};
+
+RelationRows event_relations(const Ocel& log, std::vector<std::vector<std::size_t>>& event_objects,
+                             std::vector<std::vector<std::size_t>>& object_events) {
+  ocel_ids::Relations places(log);
+  if (places.events.size() != log.events.size() || places.events.contains(""))
+    throw std::invalid_argument("OCEL feature events require unique non-empty ids");
+  if (places.objects.size() != log.objects.size() || places.objects.contains(""))
+    throw std::invalid_argument("OCEL feature objects require unique non-empty ids");
   event_objects.assign(log.events.size(), {});
   object_events.assign(log.objects.size(), {});
-  for (const auto& relation : log.relations) {
-    const auto event_it = event_index.find(relation.event_id);
-    const auto object_it = object_index.find(relation.object_id);
-    if (event_it == event_index.end() || object_it == object_index.end())
+  // Each id has one row, so its place is its row.
+  for (std::size_t row = 0; row < log.relations.size(); ++row) {
+    if (!places.listed(row))
       throw std::invalid_argument("OCEL feature relation references an unknown id");
-    event_objects[event_it->second].push_back(object_it->second);
-    object_events[object_it->second].push_back(event_it->second);
-    result[relation.event_id].push_back(object_it->second);
+    event_objects[places.event_of[row]].push_back(places.object_of[row]);
+    object_events[places.object_of[row]].push_back(places.event_of[row]);
   }
-  return result;
+  return {std::move(places.event_of), std::move(places.object_of)};
 }
 
 // pm4py reads each event's instant as Timestamp.timestamp(): a time with
@@ -789,22 +828,26 @@ class TableBuilder {
     columns_.push_back({std::move(name), std::move(values)});
   }
 
+  // `limit` keeps the first rows alone; the ids and types come for those.
   OcelFeatureTable finish(OcelFeatureVariant variant,
                           std::vector<std::string> row_ids,
-                          std::vector<std::string> row_types) && {
+                          std::vector<std::string> row_types,
+                          std::optional<std::size_t> limit = std::nullopt) && {
+    const auto shown = std::min(rows_, limit.value_or(rows_));
     OcelFeatureTable table;
+    table.total_rows = rows_;
     table.variant = variant;
     table.row_ids = std::move(row_ids);
     table.row_types = std::move(row_types);
     table.feature_names.reserve(columns_.size());
     for (const auto& column : columns_)
       table.feature_names.push_back(column.name);
-    table.values.assign(rows_, std::vector<double>(columns_.size(), 0.0));
-    for (std::size_t column = 0; column < columns_.size(); ++column)
-      for (std::size_t row = 0; row < rows_; ++row) {
-        const auto value = columns_[column].values[row];
-        table.values[row][column] = std::isfinite(value) ? value : 0.0;
-      }
+    table.values.assign(shown, std::vector<double>(columns_.size(), 0.0));
+    for (std::size_t column = 0; column < columns_.size(); ++column) {
+      const auto values = std::move(columns_[column].values);
+      for (std::size_t row = 0; row < shown; ++row)
+        table.values[row][column] = std::isfinite(values[row]) ? values[row] : 0.0;
+    }
     return table;
   }
 
@@ -839,14 +882,15 @@ void add_event_columns(TableBuilder& builder, const Ocel& log,
         "@@event_timestamp", "@@event_timestamp_dayofweek",
         "@@event_timestamp_hour", "@@event_timestamp_month",
         "@@event_timestamp_day"};
-    for (std::size_t field = 0; field < names.size(); ++field) {
-      std::vector<double> values(log.events.size(), 0.0);
-      for (std::size_t row = 0; row < log.events.size(); ++row)
-        if (times[row])
-          values[row] = calendar_features(log.events[row].timestamp,
-                                          *times[row])[field];
-      builder.add(names[field], std::move(values));
+    std::array<std::vector<double>, 5> values;
+    for (auto& column : values) column.assign(log.events.size(), 0.0);
+    for (std::size_t row = 0; row < log.events.size(); ++row) {
+      if (!times[row]) continue;
+      const auto fields = calendar_features(log.events[row].timestamp, *times[row]);
+      for (std::size_t field = 0; field < names.size(); ++field) values[field][row] = fields[field];
     }
+    for (std::size_t field = 0; field < names.size(); ++field)
+      builder.add(names[field], std::move(values[field]));
   }
   const bool include_event_num_rel_objs =
       options.include_event_num_rel_objs_features.value_or(
@@ -863,17 +907,20 @@ void add_event_columns(TableBuilder& builder, const Ocel& log,
       builder.add("@@event_num_rel_objs", std::move(counts));
     }
     if (include_event_num_rel_objs_type) {
-      for (const auto& type : object_types) {
-        std::vector<double> values(log.events.size(), 0.0);
-        for (std::size_t row = 0; row < log.events.size(); ++row) {
-          std::set<std::size_t> seen_objects;
-          for (const auto object : event_objects[row])
-            if (object_types_by_index[object] == type &&
-                seen_objects.insert(object).second)
-              values[row] += 1.0;
+      const auto type_of = name_places(object_types, object_types_by_index.size(), [&](std::size_t object) -> const std::string& {
+        return object_types_by_index[object];
+      });
+      std::vector<std::vector<double>> values(object_types.size());
+      for (auto& column : values) column.assign(log.events.size(), 0.0);
+      std::vector<std::size_t> last_event(log.objects.size(), log.events.size());
+      for (std::size_t row = 0; row < log.events.size(); ++row)
+        for (const auto object : event_objects[row]) {
+          if (last_event[object] == row) continue;
+          last_event[object] = row;
+          values[type_of[object]][row] += 1.0;
         }
-        builder.add("@@event_num_rel_objs_type_" + type, std::move(values));
-      }
+      for (std::size_t type = 0; type < object_types.size(); ++type)
+        builder.add("@@event_num_rel_objs_type_" + object_types[type], std::move(values[type]));
     }
     if (options.include_relation_features && !compatibility_names) {
       std::map<std::string, std::size_t> event_index;
@@ -1009,7 +1056,6 @@ void add_event_columns(TableBuilder& builder, const Ocel& log,
   const bool include_new_interactions = options.include_new_interactions_features.value_or(
       options.include_interaction_features);
   if (include_new_interactions) {
-    std::set<std::pair<std::size_t, std::size_t>> seen_pairs;
     std::vector<double> new_interactions(log.events.size(), 0.0);
     // Reference new_interactions quirk: its "seen" set is never updated, so
     // every event counts all ordered relation pairs with a lexically smaller
@@ -1019,14 +1065,20 @@ void add_event_columns(TableBuilder& builder, const Ocel& log,
         for (const auto right : event_objects[row])
           if (log.objects[left].id < log.objects[right].id)
             new_interactions[row] += 1.0;
-    for (std::size_t row = 0; !compatibility_names && row < event_objects.size(); ++row) {
-      std::vector<std::size_t> objects = event_objects[row];
-      std::sort(objects.begin(), objects.end());
-      objects.erase(std::unique(objects.begin(), objects.end()), objects.end());
-      for (std::size_t left = 0; left < objects.size(); ++left)
-        for (std::size_t right = left + 1; right < objects.size(); ++right)
-          if (seen_pairs.insert({objects[left], objects[right]}).second)
-            new_interactions[row] += 1.0;
+    if (!compatibility_names) {
+      // Each pair of objects counts at its first event.
+      std::vector<std::pair<ObjectPair, std::size_t>> pairs;
+      for (std::size_t row = 0; row < event_objects.size(); ++row) {
+        std::vector<std::size_t> objects = event_objects[row];
+        std::sort(objects.begin(), objects.end());
+        objects.erase(std::unique(objects.begin(), objects.end()), objects.end());
+        for (std::size_t left = 0; left < objects.size(); ++left)
+          for (std::size_t right = left + 1; right < objects.size(); ++right)
+            pairs.push_back({{objects[left], objects[right]}, row});
+      }
+      std::sort(pairs.begin(), pairs.end());
+      for (std::size_t at = 0; at < pairs.size(); ++at)
+        if (at == 0 || pairs[at].first != pairs[at - 1].first) new_interactions[pairs[at].second] += 1.0;
     }
     builder.add(options.feature_name_style == OcelFeatureNameStyle::kCompatibility
                     ? "@@ev_new_interactions"
@@ -1036,8 +1088,13 @@ void add_event_columns(TableBuilder& builder, const Ocel& log,
 }
 
 std::vector<Lifecycle> make_lifecycles(
-    const Ocel& log, const std::vector<std::vector<std::size_t>>& object_events,
+    const Ocel& log, const std::vector<std::string>& activities,
+    const std::vector<std::vector<std::size_t>>& object_events,
     const std::vector<std::optional<double>>& times) {
+  const auto activity_of = name_places(activities, log.events.size(), [&](std::size_t event) -> const std::string& {
+    return log.events[event].activity;
+  });
+  std::vector<std::size_t> last_object(activities.size(), log.objects.size());
   std::vector<Lifecycle> lifecycles(log.objects.size());
   for (std::size_t object = 0; object < log.objects.size(); ++object) {
     auto& lifecycle = lifecycles[object];
@@ -1045,18 +1102,17 @@ std::vector<Lifecycle> make_lifecycles(
     // timestamp: relation rows may intentionally describe a non-monotonic
     // history, and path/first/last semantics follow that stream.
     lifecycle.event_indices = object_events[object];
+    lifecycle.activities.reserve(lifecycle.event_indices.size());
     for (const auto event : lifecycle.event_indices) {
-      lifecycle.activities.push_back(log.events[event].activity);
-      lifecycle.unique_activities.insert(log.events[event].activity);
-      if (times[event]) lifecycle.timestamps.push_back(*times[event]);
-      else lifecycle.timestamps.push_back(std::numeric_limits<double>::quiet_NaN());
-    }
-    for (std::size_t i = 1; i < lifecycle.activities.size(); ++i)
-      ++lifecycle.paths[{lifecycle.activities[i - 1], lifecycle.activities[i]}];
-    for (const auto timestamp : lifecycle.timestamps) {
-      if (!std::isfinite(timestamp)) continue;
-      if (!lifecycle.start) lifecycle.start = timestamp;
-      lifecycle.end = timestamp;
+      const auto activity = activity_of[event];
+      lifecycle.activities.push_back(activity);
+      if (last_object[activity] != object) {
+        last_object[activity] = object;
+        ++lifecycle.unique_activities;
+      }
+      if (!times[event] || !std::isfinite(*times[event])) continue;
+      if (!lifecycle.start) lifecycle.start = *times[event];
+      lifecycle.end = *times[event];
     }
   }
   return lifecycles;
@@ -1135,7 +1191,7 @@ void add_object_columns(TableBuilder& builder, const Ocel& log,
     if (options.include_lifecycle_unique_activity_features.value_or(true)) {
       std::vector<double> unique(log.objects.size(), 0.0);
       for (std::size_t row = 0; row < log.objects.size(); ++row)
-        unique[row] = static_cast<double>(lifecycles[row].unique_activities.size());
+        unique[row] = static_cast<double>(lifecycles[row].unique_activities);
       builder.add("@@object_lifecycle_unq_act", std::move(unique));
     }
     if (options.include_lifecycle_duration_features.value_or(true)) {
@@ -1152,30 +1208,29 @@ void add_object_columns(TableBuilder& builder, const Ocel& log,
       builder.add("@@object_lifecycle_end_timestamp", std::move(end));
     }
     if (options.include_lifecycle_activity_features.value_or(true)) {
-      for (const auto& activity : activities) {
-        std::vector<double> values(log.objects.size(), 0.0);
-        for (std::size_t row = 0; row < log.objects.size(); ++row)
-          values[row] = static_cast<double>(std::count(
-              lifecycles[row].activities.begin(), lifecycles[row].activities.end(), activity));
-        builder.add("@@ocel_lif_activity_" + activity, std::move(values));
-      }
+      std::vector<std::vector<double>> values(activities.size());
+      for (auto& column : values) column.assign(log.objects.size(), 0.0);
+      for (std::size_t row = 0; row < log.objects.size(); ++row)
+        for (const auto activity : lifecycles[row].activities) values[activity][row] += 1.0;
+      for (std::size_t activity = 0; activity < activities.size(); ++activity)
+        builder.add("@@ocel_lif_activity_" + activities[activity], std::move(values[activity]));
     }
     if (options.include_lifecycle_path_features.value_or(false)) {
-      std::set<std::pair<std::string, std::string>> paths;
-      for (const auto& lifecycle : lifecycles)
-        for (const auto& [path, count] : lifecycle.paths) {
-          (void)count;
-          paths.insert(path);
+      std::map<std::pair<std::string, std::string>, std::vector<double>> paths;
+      std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<double>*> column_of;
+      for (std::size_t row = 0; row < log.objects.size(); ++row) {
+        const auto& steps = lifecycles[row].activities;
+        for (std::size_t i = 1; i < steps.size(); ++i) {
+          auto& column = column_of[{steps[i - 1], steps[i]}];
+          if (column == nullptr) {
+            column = &paths[{activities[steps[i - 1]], activities[steps[i]]}];
+            column->assign(log.objects.size(), 0.0);
+          }
+          (*column)[row] += 1.0;
         }
-      for (const auto& path : paths) {
-        std::vector<double> values(log.objects.size(), 0.0);
-        for (std::size_t row = 0; row < log.objects.size(); ++row) {
-          const auto it = lifecycles[row].paths.find(path);
-          if (it != lifecycles[row].paths.end()) values[row] = static_cast<double>(it->second);
-        }
-        builder.add("@@ocel_lif_path_" + path.first + "##" + path.second,
-                    std::move(values));
       }
+      for (auto& [path, values] : paths)
+        builder.add("@@ocel_lif_path_" + path.first + "##" + path.second, std::move(values));
     }
     if (options.include_lifecycle_wip_features.value_or(false)) {
       std::vector<double> wip(log.objects.size(), 0.0);
@@ -1271,12 +1326,11 @@ void add_object_columns(TableBuilder& builder, const Ocel& log,
         OcelInteractionGraphSource::kEventCooccurrence);
     const auto interactions = interaction_edges(
         log, event_objects, graph_source);
-    std::vector<std::set<std::size_t>> neighbors(log.objects.size());
-    std::set<std::size_t> active_objects;
-    for (const auto& objects : event_objects) {
-      std::set<std::size_t> unique(objects.begin(), objects.end());
-      active_objects.insert(unique.begin(), unique.end());
-    }
+    // Each pair stands once, so an object has as many neighbors as pairs.
+    std::vector<std::size_t> neighbors(log.objects.size(), 0);
+    std::vector<char> active_objects(log.objects.size(), 0);
+    for (const auto& objects : event_objects)
+      for (const auto object : objects) active_objects[object] = 1;
     if (graph_source == OcelInteractionGraphSource::kEventAndO2O) {
       IndexMap object_ids;
       for (std::size_t row = 0; row < log.objects.size(); ++row)
@@ -1284,45 +1338,47 @@ void add_object_columns(TableBuilder& builder, const Ocel& log,
       for (const auto& relation : log.o2o) {
         if (const auto source = object_ids.find(relation.source_id);
             source != object_ids.end())
-          active_objects.insert(source->second);
+          active_objects[source->second] = 1;
         if (const auto target = object_ids.find(relation.target_id);
             target != object_ids.end())
-          active_objects.insert(target->second);
+          active_objects[target->second] = 1;
       }
     }
     for (const auto& edge : interactions) {
-      neighbors[edge.first].insert(edge.second);
-      neighbors[edge.second].insert(edge.first);
+      ++neighbors[edge.first];
+      ++neighbors[edge.second];
     }
     if (include_degree_centrality_features) {
       std::vector<double> degree(log.objects.size(), 0.0);
       for (std::size_t row = 0; row < neighbors.size(); ++row)
-        if (active_objects.contains(row))
-          degree[row] = static_cast<double>(neighbors[row].size());
+        if (active_objects[row])
+          degree[row] = static_cast<double>(neighbors[row]);
       // The reference graph holds only objects with an interaction, and
       // scales by the reciprocal of n - 1, so values such as 3 * 0.2 keep
       // its rounding.
       std::size_t nodes = 0;
       for (std::size_t row = 0; row < neighbors.size(); ++row)
-        if (active_objects.contains(row) && !neighbors[row].empty()) ++nodes;
+        if (active_objects[row] && neighbors[row] != 0) ++nodes;
       const auto scale = nodes > 1 ? 1.0 / static_cast<double>(nodes - 1) : 1.0;
       for (std::size_t row = 0; row < degree.size(); ++row)
-        if (active_objects.contains(row)) degree[row] *= scale;
+        if (active_objects[row]) degree[row] *= scale;
       builder.add("@@object_degree_centrality", std::move(degree));
     }
     if (include_interaction_by_type_features) {
-      for (const auto& type : object_types) {
-        std::vector<double> values(log.objects.size(), 0.0);
-        for (std::size_t row = 0; row < neighbors.size(); ++row)
-          for (const auto neighbor : neighbors[row])
-            if (log.objects[neighbor].type == type) values[row] += 1.0;
-        const auto prefix = options.feature_name_style ==
-                                    OcelFeatureNameStyle::kCompatibility
-                                ? "@@object_interaction_graph_"
-                                : "@@object_interaction_graph_ot_";
-        builder.add(prefix + type,
-                    std::move(values));
+      const auto type_of = name_places(object_types, log.objects.size(), [&](std::size_t object) -> const std::string& {
+        return log.objects[object].type;
+      });
+      std::vector<std::vector<double>> values(object_types.size());
+      for (auto& column : values) column.assign(log.objects.size(), 0.0);
+      for (const auto& [left, right] : interactions) {
+        values[type_of[right]][left] += 1.0;
+        values[type_of[left]][right] += 1.0;
       }
+      const auto prefix = options.feature_name_style == OcelFeatureNameStyle::kCompatibility
+                              ? "@@object_interaction_graph_"
+                              : "@@object_interaction_graph_ot_";
+      for (std::size_t type = 0; type < object_types.size(); ++type)
+        builder.add(prefix + object_types[type], std::move(values[type]));
     }
   }
 
@@ -1346,18 +1402,16 @@ void add_object_columns(TableBuilder& builder, const Ocel& log,
   if (include_general_graph_features) {
     const auto graphs = build_object_graph_families(log, event_objects);
 
-    const auto undirected_degrees = [&](const std::set<ObjectPair>& graph) {
-      std::vector<std::set<std::size_t>> neighbors(log.objects.size());
-      for (const auto& [left, right] : graph) {
-        neighbors[left].insert(right);
-        neighbors[right].insert(left);
-      }
+    // Each pair stands once, the lower object first.
+    const auto undirected_degrees = [&](const ObjectPairs& graph) {
       std::vector<double> result(log.objects.size(), 0.0);
-      for (std::size_t row = 0; row < result.size(); ++row)
-        result[row] = static_cast<double>(neighbors[row].size());
+      for (const auto& [left, right] : graph) {
+        result[left] += 1.0;
+        result[right] += 1.0;
+      }
       return result;
     };
-    const auto add_directed_degrees = [&](const std::set<ObjectPair>& graph,
+    const auto add_directed_degrees = [&](const ObjectPairs& graph,
                                           bool incoming, std::string name) {
       std::vector<double> values(log.objects.size(), 0.0);
       for (const auto& [source, target] : graph)
@@ -1465,7 +1519,7 @@ void add_object_columns(TableBuilder& builder, const Ocel& log,
   }
 
   if (options.include_obj_con_in_graph_features) {
-    std::set<ObjectPair> selected_graph;
+    ObjectPairs selected_graph;
     switch (options.object_neighbor_graph) {
       case OcelObjectNeighborGraph::kInteraction:
         selected_graph = interaction_edges(
@@ -1482,11 +1536,10 @@ void add_object_columns(TableBuilder& builder, const Ocel& log,
       default:
         throw std::invalid_argument("OCEL object_neighbor_graph is invalid");
     }
-    std::vector<std::set<std::size_t>> neighbors(log.objects.size());
-    for (const auto& [left, right] : selected_graph) {
-      neighbors[left].insert(right);
-      neighbors[right].insert(left);
-    }
+    // In ascending order: the pairs come sorted, those with a lower object first.
+    std::vector<std::vector<std::size_t>> neighbors(log.objects.size());
+    for (const auto& [left, right] : selected_graph) neighbors[right].push_back(left);
+    for (const auto& [left, right] : selected_graph) neighbors[left].push_back(right);
 
     // Obtain the complete ordinary object feature set, with all derived
     // relation/neighbor controls disabled to avoid self-referential columns.
@@ -1582,11 +1635,14 @@ void add_related_object_columns(
   }
 }
 
+// The columns of the first `rows` relations. A relation's prefix is the
+// object's events before it, so the columns count along the relations (round
+// MU: each relation kept its own prefix, which for an object of 27,000
+// events took all the memory there was).
 void add_prefix_columns(
     TableBuilder& builder, const Ocel& log, const OcelFeatureOptions& options,
-    const std::vector<std::string>& activities, const IndexMap& event_index,
-    const IndexMap& object_index,
-    const std::vector<std::optional<double>>& times) {
+    const std::vector<std::string>& activities, const RelationRows& relations,
+    std::size_t rows, const std::vector<std::optional<double>>& times) {
   const bool include_length = options.include_prefix_length_features.value_or(
       options.include_prefix_features);
   const bool include_timediff = options.include_prefix_timediff_features.value_or(
@@ -1595,54 +1651,60 @@ void add_prefix_columns(
       options.include_prefix_features);
   if (!include_length && !include_timediff && !include_one_hot) return;
 
-  std::vector<std::vector<std::size_t>> seen_events(log.objects.size());
-  std::vector<std::vector<std::size_t>> prefixes(log.relations.size());
-  std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>>
-      duplicate_prefixes;
-  for (std::size_t row = 0; row < log.relations.size(); ++row) {
-    const auto event = event_index.find(log.relations[row].event_id);
-    const auto object = object_index.find(log.relations[row].object_id);
-    if (event == event_index.end() || object == object_index.end())
-      throw std::invalid_argument("OCEL feature prefix relation references an unknown id");
-    auto& seen = seen_events[object->second];
-    const auto identity = std::make_pair(event->second, object->second);
-    if (const auto duplicate = duplicate_prefixes.find(identity);
-        duplicate != duplicate_prefixes.end()) {
-      // Duplicate relation rows represent the same event/object identity. A
-      // duplicate keeps the canonical prefix snapshot while the first row is
-      // still the only row that advances the object-local history.
-      prefixes[row] = duplicate->second;
-      continue;
+  // Duplicate relation rows represent the same event/object identity. A
+  // duplicate keeps the canonical prefix snapshot while the first row is
+  // still the only row that advances the object-local history.
+  std::vector<std::uint32_t> canonical(rows);
+  std::vector<std::uint32_t> length(rows);
+  std::vector<std::uint32_t> first_event(rows);
+  {
+    std::unordered_map<std::uint64_t, std::uint32_t> first_row;
+    first_row.reserve(rows);
+    std::vector<std::uint32_t> seen(log.objects.size(), 0), first(log.objects.size(), 0);
+    for (std::size_t row = 0; row < rows; ++row) {
+      const auto event = relations.event[row], object = relations.object[row];
+      const auto [found, added] = first_row.try_emplace(
+          (static_cast<std::uint64_t>(event) << 32) | object, static_cast<std::uint32_t>(row));
+      canonical[row] = found->second;
+      if (!added) {
+        length[row] = length[found->second];
+        first_event[row] = first_event[found->second];
+        continue;
+      }
+      if (seen[object] == 0) first[object] = event;
+      length[row] = seen[object]++;
+      first_event[row] = first[object];
     }
-    prefixes[row] = seen;
-    duplicate_prefixes.emplace(identity, prefixes[row]);
-    if (std::find(seen.begin(), seen.end(), event->second) == seen.end())
-      seen.push_back(event->second);
   }
 
-  if (include_length) {
-    std::vector<double> values(log.relations.size(), 0.0);
-    for (std::size_t row = 0; row < values.size(); ++row)
-      values[row] = static_cast<double>(prefixes[row].size());
-    builder.add("@@ev_obj_pref_length", std::move(values));
-  }
+  if (include_length) builder.add("@@ev_obj_pref_length", std::vector<double>(length.begin(), length.end()));
   if (include_timediff) {
-    std::vector<double> values(log.relations.size(), 0.0);
-    for (std::size_t row = 0; row < values.size(); ++row) {
-      const auto event = event_index.at(log.relations[row].event_id);
-      if (!prefixes[row].empty() && times[event] &&
-          times[prefixes[row].front()])
-        values[row] = *times[event] - *times[prefixes[row].front()];
+    std::vector<double> values(rows, 0.0);
+    for (std::size_t row = 0; row < rows; ++row) {
+      const auto& time = times[relations.event[row]];
+      const auto& start = times[first_event[row]];
+      if (length[row] != 0 && time && start) values[row] = *time - *start;
     }
     builder.add("@@ev_obj_pref_timediff", std::move(values));
   }
   if (include_one_hot) {
-    for (const auto& activity : activities) {
-      std::vector<double> values(log.relations.size(), 0.0);
-      for (std::size_t row = 0; row < values.size(); ++row)
-        for (const auto event : prefixes[row])
-          if (log.events[event].activity == activity) values[row] += 1.0;
-      builder.add("@@ev_obj_pref_act_" + activity, std::move(values));
+    const auto activity_of = name_places(activities, log.events.size(), [&](std::size_t event) -> const std::string& {
+      return log.events[event].activity;
+    });
+    std::vector<std::uint32_t> seen(log.objects.size());
+    for (std::size_t activity = 0; activity < activities.size(); ++activity) {
+      std::fill(seen.begin(), seen.end(), 0u);
+      std::vector<double> values(rows, 0.0);
+      for (std::size_t row = 0; row < rows; ++row) {
+        if (canonical[row] != row) {
+          values[row] = values[canonical[row]];
+          continue;
+        }
+        const auto object = relations.object[row];
+        values[row] = seen[object];
+        if (activity_of[relations.event[row]] == activity) ++seen[object];
+      }
+      builder.add("@@ev_obj_pref_act_" + activities[activity], std::move(values));
     }
   }
 }
@@ -1825,17 +1887,8 @@ OcelFeatureTable extract_ocel_features(const Ocel& log,
     throw std::invalid_argument(
         "OCEL lifecycle metric controls apply only to the objects variant");
   }
-  IndexMap event_index, object_index;
-  for (std::size_t i = 0; i < log.events.size(); ++i) {
-    if (log.events[i].id.empty() || !event_index.emplace(log.events[i].id, i).second)
-      throw std::invalid_argument("OCEL feature events require unique non-empty ids");
-  }
-  for (std::size_t i = 0; i < log.objects.size(); ++i) {
-    if (log.objects[i].id.empty() || !object_index.emplace(log.objects[i].id, i).second)
-      throw std::invalid_argument("OCEL feature objects require unique non-empty ids");
-  }
   std::vector<std::vector<std::size_t>> event_objects, object_events;
-  event_relations(log, event_index, object_index, event_objects, object_events);
+  const auto relation_rows = event_relations(log, event_objects, object_events);
   const auto times = event_times(log);
   // Round EL: a raw time column (OcelRawTime) raises under the reference
   // names as the reference does (below).
@@ -1851,7 +1904,7 @@ OcelFeatureTable extract_ocel_features(const Ocel& log,
   std::vector<std::string> object_types_by_index;
   object_types_by_index.reserve(log.objects.size());
   for (const auto& object : log.objects) object_types_by_index.push_back(object.type);
-  const auto lifecycles = make_lifecycles(log, object_events, times);
+  const auto lifecycles = make_lifecycles(log, activities, object_events, times);
 
   // Round EF: under the reference names, an event or object without
   // relations (a CSV import, or a classic JSON whose objects or events frame
@@ -1981,10 +2034,11 @@ OcelFeatureTable extract_ocel_features(const Ocel& log,
                       object_events, times, object_types_by_index);
     add_related_object_columns(builder, log, options, activities, object_types,
                                object_events, event_objects, times, lifecycles);
+    const auto shown = std::min(log.events.size(), options.row_limit.value_or(log.events.size()));
     std::vector<std::string> ids;
-    ids.reserve(log.events.size());
-    for (const auto& event : log.events) ids.push_back(event.id);
-    return std::move(builder).finish(variant, std::move(ids), {});
+    ids.reserve(shown);
+    for (std::size_t row = 0; row < shown; ++row) ids.push_back(log.events[row].id);
+    return std::move(builder).finish(variant, std::move(ids), {}, shown);
   }
   if (variant == OcelFeatureVariant::kObjects) {
     TableBuilder builder(log.objects.size(), options.max_features);
@@ -2013,23 +2067,25 @@ OcelFeatureTable extract_ocel_features(const Ocel& log,
       table.row_ids = std::move(filtered_ids);
       table.row_types = std::move(filtered_types);
       table.values = std::move(filtered_values);
+      table.total_rows = table.row_ids.size();
+    }
+    if (options.row_limit && *options.row_limit < table.row_ids.size()) {
+      table.row_ids.resize(*options.row_limit);
+      table.row_types.resize(*options.row_limit);
+      table.values.resize(*options.row_limit);
     }
     return table;
   }
 
-  const auto row_count = log.relations.size();
+  const auto row_count = std::min(log.relations.size(), options.row_limit.value_or(log.relations.size()));
 
   TableBuilder builder(row_count, options.max_features);
   const auto project = [&](const OcelFeatureTable& source, bool project_event) {
     for (std::size_t column = 0; column < source.feature_names.size(); ++column) {
       std::vector<double> values;
       values.reserve(row_count);
-      for (const auto& relation : log.relations) {
-        const auto index = project_event
-                               ? event_index.at(relation.event_id)
-                               : object_index.at(relation.object_id);
-        values.push_back(source.values[index][column]);
-      }
+      const auto& rows = project_event ? relation_rows.event : relation_rows.object;
+      for (std::size_t row = 0; row < row_count; ++row) values.push_back(source.values[rows[row]][column]);
       builder.add(source.feature_names[column], std::move(values));
     }
   };
@@ -2065,20 +2121,23 @@ OcelFeatureTable extract_ocel_features(const Ocel& log,
         std::move(object_types_for_rows));
     project(object_table, false);
   }
-  add_prefix_columns(builder, log, options, activities, event_index, object_index,
-                     times);
+  add_prefix_columns(builder, log, options, activities, relation_rows, row_count, times);
   std::vector<std::string> row_ids, row_types;
   row_ids.reserve(row_count);
   row_types.reserve(row_count);
-  std::map<std::string, std::size_t> seen_ids;
-  for (const auto& relation : log.relations) {
+  std::unordered_map<std::string, std::size_t> seen_ids;
+  seen_ids.reserve(row_count);
+  for (std::size_t row = 0; row < row_count; ++row) {
+    const auto& relation = log.relations[row];
     auto id = relation.event_id + "::" + relation.object_id;
     const auto count = seen_ids[id]++;
     if (count != 0) id += "#" + std::to_string(count + 1);
     row_ids.push_back(std::move(id));
-    row_types.push_back(log.objects[object_index.at(relation.object_id)].type);
+    row_types.push_back(log.objects[relation_rows.object[row]].type);
   }
-  return std::move(builder).finish(variant, std::move(row_ids), std::move(row_types));
+  auto table = std::move(builder).finish(variant, std::move(row_ids), std::move(row_types));
+  table.total_rows = log.relations.size();
+  return table;
 }
 
 std::string serialize_ocel_features_json(const OcelFeatureTable& table) {
@@ -2086,7 +2145,8 @@ std::string serialize_ocel_features_json(const OcelFeatureTable& table) {
   if (table.row_ids.size() != table.values.size() ||
       (!table.row_types.empty() && table.row_types.size() != table.row_ids.size()))
     throw std::invalid_argument("OCEL feature table row metadata is inconsistent");
-  std::set<std::string> row_ids;
+  std::unordered_set<std::string_view> row_ids;
+  row_ids.reserve(table.row_ids.size());
   for (const auto& row_id : table.row_ids)
     if (row_id.empty() || !row_ids.insert(row_id).second)
       throw std::invalid_argument("OCEL feature table row ids must be unique and non-empty");
@@ -2126,18 +2186,18 @@ std::string serialize_ocel_features_json(const OcelFeatureTable& table) {
     if (i) out << ',';
     json_string(out, table.feature_names[i]);
   }
-  out << "],\"values\":[" << std::setprecision(17);
+  out << "],\"values\":[";
+  auto text = std::move(out).str();
   for (std::size_t row = 0; row < table.values.size(); ++row) {
-    if (row) out << ',';
-    out << '[';
+    text += row ? ",[" : "[";
     for (std::size_t column = 0; column < table.values[row].size(); ++column) {
-      if (column) out << ',';
-      out << table.values[row][column];
+      if (column) text += ',';
+      append_number(text, table.values[row][column]);
     }
-    out << ']';
+    text += ']';
   }
-  out << "]}";
-  return out.str();
+  text += "]}";
+  return text;
 }
 
 }  // namespace minera

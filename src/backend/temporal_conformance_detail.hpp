@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -15,6 +16,18 @@ namespace minera::detail {
 inline constexpr std::size_t kTemporalConformanceTracesPerThread = 2000;
 std::size_t temporal_conformance_traces_per_thread() noexcept;
 void set_temporal_conformance_traces_per_thread(std::size_t traces) noexcept;
+
+// Round MU: a case of 13,000 events has 93 million pairs. From this many pairs
+// in a log on, the profile takes each event's pairs with one earlier activity
+// at once (their count, mean and spread), and from this many events in a case
+// on, the check looks only at the pairs that can be out of range. Tests lower
+// both to compare with the walk over every pair.
+struct TemporalLongCases {
+  std::uint64_t profile_pairs = 100'000'000;
+  std::size_t check_events = 2'000;
+};
+TemporalLongCases temporal_long_cases() noexcept;
+void set_temporal_long_cases(TemporalLongCases limits) noexcept;
 
 // temporal_conformance_json in a compact form (round MF, the app's Behavior
 // view): each distinct (source, target) pair once under "pairs", and each

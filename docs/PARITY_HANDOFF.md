@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MT (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–MU (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,72 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round MU, the sixty-seventh usability round: a case of thousands of steps no
+longer holds up a log, and the object-centric tables and downloads work at any
+size (OCEL/performance line, beside LM-C108 to LM-C110). MT's CI run
+51245708677: green on Linux and Windows, macOS cancelled without a runner.
+
+Logs taken "by product" or "by employee" from an object-centric log have few
+cases of thousands of steps (order5's products: 20 cases of up to 14,000
+events). On those, in the browser:
+
+| products of order5 | before | now |
+|---|---|---|
+| open | 20 s | 6.6 s |
+| Process map, Behavior | 8.4, 42.6 s | 0.55, 0.47 s |
+| Ask a model | 13 s | 0.26 s |
+| Event log | 273,000 elements | 5,300 |
+
+- `temporal_profile.cpp` counts the pairs of steps of a very long case in closed
+  form instead of going through all of them; the profile check does so too
+  (`temporal_conformance_detail.hpp`).
+- `PathSteps.tsx` shows the start and the end of a long path and the rest on a
+  click (variants, deviating cases, event log). A prompt gets the first 100
+  steps of a path (`LLM_PATH_STEPS`).
+
+order5 (111,103 events, 759,073 relations), "Feature matrices, statistics,
+descriptions and object graphs":
+
+| | before | now |
+|---|---|---|
+| each event with each of its objects | server out of memory | 1.2-2.7 s, 256 KB |
+| features per event, per object | 2.8, 5.6 s | 0.9, 0.7 s |
+| description for a model | 8 s | 0.5 s (whole 1.0 s) |
+| graph of events, objects and changes | 137 MB | 0.7 s, 122 KB |
+| flows between activities | 75 MB | 2.7 s, 362 KB |
+
+- `ocel_features.cpp` and `describe_ocel_tuples` work on numbers for ids and
+  sorted lists instead of sets of strings.
+- `preview_rows=N` (opt-in, default answers unchanged) on `/api/ocel/features`,
+  `/statistics`, `/description`, `/graph` and `/event-object-graph`: above
+  20,000 rows the first N with the counts of all (`ocel_analysis_preview.hpp`).
+  The app shows them and asks for the whole result when something is downloaded
+  (206 MB of JSON in 6 s, the same as 327 MB of CSV in 13 s, longest pause 0.45 s, with a build
+  beside).
+- "Simulate a log" asks for `model_summary=true` from 5 MB on (the answer 168
+  -> 0.1 MB). Where the default search ends without a run through the model it
+  goes on to the server's million states by itself (order5: 1,488 events in 3 s;
+  before, "No events were generated").
+- Object-centric XML above the 128 MB upload limit opens, compressed by the page
+  as JSON and SQLite are: 147 MB with 222,000 events in 12 s.
+- The panel's texts in plain words, and the page goes to the result.
+
+Same answers: 26 analysis paths on 25 small logs and order5's whole answers by
+hash; `/api/mine` on the products and employees logs but for the run id.
+
+Checks: `minera_review_mu_tests` (closed form and features against plain
+counting, first rows, descriptions; also ASan/UBSan and clang),
+`minera_server_review_mu_tests`, `usability-mu.test.ts`. Full build, ctest 883 of 883,
+vitest 12,511 of 12,511 (then the 76 files near the change with LM-C110 merged),
+fixture replay 2,673 unchanged. Harness: `round-mu.tgz`.
+
+Next round (MV): downloading the flows between activities of order5 (86 MB of
+CSV) holds the page for 3.7 s, as the answer is parsed in one go. They take 2.7 s
+and SQLite of 222,000 events 7 s to import, both with a flat profile. MS's leads
+stand: the 221 travel permits, the permit log's heuristics net, POWL through
+`to_process_tree`, 1.6 million events, variant picks on the permit map (0.4 s),
+BPIC 2017 ILP (6.6 s) and Heuristics++ (3.5 s), BPIC 2012 Find links.
 
 Round MT, the sixty-sixth usability round: object-centric logs of a real size
 open and answer in seconds, and their graph can be read (OCEL/performance line,

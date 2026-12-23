@@ -7113,17 +7113,16 @@ OcelTupleDescription describe_ocel_tuples(const Ocel& log,
   require_ocel_relation_column(log, "ocel:activity");
   OcelTupleDescription result;
   result.includes_timestamps = options.include_timestamps;
-  std::map<std::string, const OcelEvent*> events;
-  for (const auto& event : log.events) events[event.id] = &event;
-  std::map<std::string, std::string> object_types;
-  for (const auto& object : log.objects) object_types[object.id] = object.type;
-  std::map<std::string, std::vector<std::string>> related_by_event;
-  std::map<std::string, std::vector<std::string>> events_by_object;
-  for (const auto& relation : log.relations) {
-    if (!events.count(relation.event_id) || !object_types.count(relation.object_id))
-      continue;
-    related_by_event[relation.event_id].push_back(relation.object_id);
-    events_by_object[relation.object_id].push_back(relation.event_id);
+  // Events and objects by their ids' places (round MU: maps of the ids and a
+  // time read again for each comparison took 5 s with 111,000 events).
+  const ocel_ids::Relations places(log);
+  const auto event_at = [&](std::uint32_t place) -> const OcelEvent& { return log.events[places.event_row[place]]; };
+  std::vector<std::vector<std::uint32_t>> related_by_event(places.events.size());
+  std::vector<std::vector<std::uint32_t>> events_by_object(places.objects.size());
+  for (std::size_t row = 0; row < log.relations.size(); ++row) {
+    if (!places.listed(row)) continue;
+    related_by_event[places.event_of[row]].push_back(places.object_of[row]);
+    events_by_object[places.object_of[row]].push_back(places.event_of[row]);
   }
   // Round EL: a raw time column (OcelRawTime) raises at the first object's
   // lifecycle, its last event's timestamp() taken first, with or without
@@ -7132,10 +7131,10 @@ OcelTupleDescription describe_ocel_tuples(const Ocel& log,
   // s54_0163).
   if (ocel_raw_event_times(log))
     for (const auto& object : log.objects)
-      if (const auto found = events_by_object.find(object.id); found != events_by_object.end()) {
-        auto kind = events.at(found->second.back())->raw_time;
-        for (auto id = found->second.rbegin(); id != found->second.rend(); ++id)
-          if (const auto own = events.at(*id)->raw_time; !ocel_raw_time_missing(own)) {
+      if (const auto& found = events_by_object[places.objects.find(object.id)]; !found.empty()) {
+        auto kind = event_at(found.back()).raw_time;
+        for (auto place = found.rbegin(); place != found.rend(); ++place)
+          if (const auto own = event_at(*place).raw_time; !ocel_raw_time_missing(own)) {
             kind = own;
             break;
           }
@@ -7144,59 +7143,63 @@ OcelTupleDescription describe_ocel_tuples(const Ocel& log,
       }
   // Related objects sort by id; a repeated event_object row lists its
   // object again ("o1, o1"), as pm4py keeps the rows (round CA).
-  for (auto& [event_id, objects] : related_by_event) std::sort(objects.begin(), objects.end());
+  {
+    const auto order = ocel_ids::by_id(places.objects);
+    std::vector<std::uint32_t> rank(order.size());
+    for (std::size_t at = 0; at < order.size(); ++at) rank[order[at]] = static_cast<std::uint32_t>(at);
+    for (auto& objects : related_by_event)
+      std::sort(objects.begin(), objects.end(), [&](std::uint32_t left, std::uint32_t right) { return rank[left] < rank[right]; });
+  }
   // Events order by their exact instant (nanoseconds apart sort apart, round
   // BX), then activity and id.
-  const auto event_less = [&](const std::string& left_id,
-                              const std::string& right_id) {
-    const auto* left = events.at(left_id);
-    const auto* right = events.at(right_id);
-    const auto left_time = parse_timestamp_exact(left->timestamp);
-    const auto right_time = parse_timestamp_exact(right->timestamp);
+  std::vector<std::optional<ParsedExactTimestamp>> instants(places.events.size());
+  std::vector<char> nat(places.events.size());
+  for (std::uint32_t place = 0; place < instants.size(); ++place) {
+    instants[place] = parse_timestamp_exact(event_at(place).timestamp);
+    nat[place] = ocel_frame::nat_time_text(event_at(place).timestamp) ? 1 : 0;
+  }
+  const auto event_less = [&](std::uint32_t left_place, std::uint32_t right_place) {
+    const auto& left = event_at(left_place);
+    const auto& right = event_at(right_place);
+    const auto& left_time = instants[left_place];
+    const auto& right_time = instants[right_place];
     if (left_time && right_time && (left_time->seconds != right_time->seconds ||
                                     left_time->nanoseconds != right_time->nanoseconds))
       return left_time->seconds != right_time->seconds ? left_time->seconds < right_time->seconds
                                                        : left_time->nanoseconds < right_time->nanoseconds;
     // Round EG: a NaT time sorts after every time (pandas puts NaT last);
     // two NaT times tie.
-    const bool left_nat = ocel_frame::nat_time_text(left->timestamp);
-    const bool right_nat = ocel_frame::nat_time_text(right->timestamp);
-    if (left_nat != right_nat) return right_nat;
+    if (nat[left_place] != nat[right_place]) return nat[right_place] != 0;
     // Round EF: one instant spelled two ways (a classic JSON with "Z" and
     // "+00:00" times) is one time; only unreadable texts order as texts.
-    if (!left_nat && !(left_time && right_time) && left->timestamp != right->timestamp)
-      return left->timestamp < right->timestamp;
-    if (left->activity != right->activity)
-      return left->activity < right->activity;
-    return left_id < right_id;
+    if (!nat[left_place] && !(left_time && right_time) && left.timestamp != right.timestamp)
+      return left.timestamp < right.timestamp;
+    if (left.activity != right.activity)
+      return left.activity < right.activity;
+    return left.id < right.id;
   };
-  std::vector<std::string> event_ids;
-  for (const auto& [event_id, event] : events) {
-    (void)event;
-    event_ids.push_back(event_id);
-  }
-  std::sort(event_ids.begin(), event_ids.end(), event_less);
+  auto event_order = ocel_ids::by_id(places.events);
+  std::sort(event_order.begin(), event_order.end(), event_less);
   // Round EG: the reference takes every object's lifecycle from its
   // events' times first (with timestamps or without): NaT times are left
   // out, and an object whose events all have one raises, before the lookups
   // below (observed black-box).
-  for (const auto& [object_id, object_events] : events_by_object)
-    if (std::all_of(object_events.begin(), object_events.end(), [&](const std::string& id) {
-          return ocel_frame::nat_time_text(events.at(id)->timestamp);
-        }))
+  for (const auto& object_events : events_by_object)
+    if (!object_events.empty() &&
+        std::all_of(object_events.begin(), object_events.end(), [&](std::uint32_t place) { return nat[place] != 0; }))
       throw std::invalid_argument(ocel_frame::nat_timestamp_error(log));
   // Round EF: the reference looks every event up among the related objects,
   // in this order, so an event without relations (kept by a CSV import or a
   // classic JSON whose objects frame dropped its objects) raises KeyError
   // with its id; with timestamps, so does an object without events, the
   // first by id, after the events (observed black-box).
-  for (const auto& event_id : event_ids)
-    if (!related_by_event.count(event_id))
-      throw std::invalid_argument("KeyError: " + ocel_frame::python_str_repr(event_id));
+  for (const auto place : event_order)
+    if (related_by_event[place].empty())
+      throw std::invalid_argument("KeyError: " + ocel_frame::python_str_repr(event_at(place).id));
   if (options.include_timestamps) {
     std::vector<std::string> unrelated_objects;
     for (const auto& object : log.objects)
-      if (!events_by_object.count(object.id)) unrelated_objects.push_back(object.id);
+      if (events_by_object[places.objects.find(object.id)].empty()) unrelated_objects.push_back(object.id);
     if (!unrelated_objects.empty())
       throw std::invalid_argument(
           "KeyError: " + ocel_frame::python_str_repr(
@@ -7208,16 +7211,20 @@ OcelTupleDescription describe_ocel_tuples(const Ocel& log,
     for (const auto& event : log.events) texts.push_back(event.timestamp);
     return ocel_frame::shared_nonzero_offset(texts);
   }();
-  for (const auto& event_id : event_ids) {
-    const auto* event = events.at(event_id);
+  result.event_count = event_order.size();
+  if (options.row_limit && *options.row_limit < event_order.size()) event_order.resize(*options.row_limit);
+  for (const auto place : event_order) {
+    const auto& event = event_at(place);
     OcelTupleEventDescription description;
-    description.activity = event->activity;
-    description.related_objects = related_by_event[event_id];
-    if (options.include_timestamps) description.timestamp = description_time(event->timestamp, frame_offset);
+    description.activity = event.activity;
+    description.related_objects.reserve(related_by_event[place].size());
+    for (const auto object : related_by_event[place])
+      description.related_objects.emplace_back(places.objects.id(object));
+    if (options.include_timestamps) description.timestamp = description_time(event.timestamp, frame_offset);
     result.events.push_back(std::move(description));
   }
 
-  for (auto& [object_id, object_events] : events_by_object) {
+  for (auto& object_events : events_by_object) {
     std::sort(object_events.begin(), object_events.end(), event_less);
     object_events.erase(std::unique(object_events.begin(), object_events.end()),
                         object_events.end());
@@ -7227,18 +7234,15 @@ OcelTupleDescription describe_ocel_tuples(const Ocel& log,
     description.id = object.id;
     description.type = object.type;
     if (options.include_timestamps) {
-      const auto it = events_by_object.find(object.id);
-      if (it != events_by_object.end() && !it->second.empty()) {
+      const auto& own = events_by_object[places.objects.find(object.id)];
+      if (!own.empty()) {
         // NaT times sort last and stay out of the lifecycle (round EG).
-        const auto timed_end = std::find_if(it->second.begin(), it->second.end(), [&](const std::string& id) {
-          return ocel_frame::nat_time_text(events.at(id)->timestamp);
-        });
-        const auto* first = events.at(it->second.front());
-        const auto* last = events.at(*std::prev(timed_end));
-        description.lifecycle_start = description_time(first->timestamp, frame_offset);
-        description.lifecycle_end = description_time(last->timestamp, frame_offset);
-        const auto start = parse_timestamp_exact(first->timestamp);
-        const auto end = parse_timestamp_exact(last->timestamp);
+        const auto timed_end = std::find_if(own.begin(), own.end(), [&](std::uint32_t place) { return nat[place] != 0; });
+        const auto first = own.front(), last = *std::prev(timed_end);
+        description.lifecycle_start = description_time(event_at(first).timestamp, frame_offset);
+        description.lifecycle_end = description_time(event_at(last).timestamp, frame_offset);
+        const auto& start = instants[first];
+        const auto& end = instants[last];
         if (!start || !end)
           throw std::invalid_argument("OCEL description requires valid timestamps");
         // end.timestamp() - start.timestamp(): epoch seconds rounded to the
@@ -7251,12 +7255,17 @@ OcelTupleDescription describe_ocel_tuples(const Ocel& log,
   }
   std::sort(result.objects.begin(), result.objects.end(),
             [](const auto& left, const auto& right) { return left.id < right.id; });
+  result.object_count = result.objects.size();
+  if (options.row_limit && *options.row_limit < result.objects.size()) result.objects.resize(*options.row_limit);
   return result;
 }
 
 std::string describe_ocel_text(const Ocel& log,
                                const OcelDescriptionOptions& options) {
-  const auto description = describe_ocel_tuples(log, options);
+  return describe_ocel_text(describe_ocel_tuples(log, options));
+}
+
+std::string describe_ocel_text(const OcelTupleDescription& description) {
   std::ostringstream out;
   out << "\n\nevents:\n";
   for (const auto& event : description.events) {
@@ -7344,20 +7353,27 @@ std::string serialize_ocel_description_json(
   if (variant != OcelDescriptionVariant::kVariant1 &&
       variant != OcelDescriptionVariant::kVariant2)
     throw std::invalid_argument("OCEL description variant is invalid");
+  return serialize_ocel_description_json(describe_ocel_tuples(log, options), variant,
+                                         options.row_limit ? std::min(*options.row_limit, log.events.size()) : log.events.size(),
+                                         options.row_limit ? std::min(*options.row_limit, log.objects.size()) : log.objects.size());
+}
+
+std::string serialize_ocel_description_json(
+    const OcelTupleDescription& description, OcelDescriptionVariant variant,
+    std::size_t event_count, std::size_t object_count) {
   std::ostringstream out;
   out << "{\"family\":\"OCEL_DESCRIPTION\",\"variant\":\""
       << ocel_description_variant_name(variant)
       << "\",\"includes_timestamps\":"
-      << (options.include_timestamps ? "true" : "false")
-      << ",\"event_count\":" << log.events.size()
-      << ",\"object_count\":" << log.objects.size();
+      << (description.includes_timestamps ? "true" : "false")
+      << ",\"event_count\":" << event_count
+      << ",\"object_count\":" << object_count;
   if (variant == OcelDescriptionVariant::kVariant1) {
     out << ",\"text\":";
-    write_string(out, describe_ocel_text(log, options));
+    write_string(out, describe_ocel_text(description));
     out << '}';
     return out.str();
   }
-  const auto description = describe_ocel_tuples(log, options);
   out << ",\"events\":[";
   for (std::size_t index = 0; index < description.events.size(); ++index) {
     if (index != 0) out << ',';

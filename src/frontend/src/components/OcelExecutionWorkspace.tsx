@@ -8,7 +8,7 @@ import { cellText } from "../transformation-workspace";
 import { nativeStringBytes } from "../native-multipart";
 import { nativeJson } from "../native-json";
 import { ocelPreparedCsv } from "../ocel-preparation";
-import { CONFORMANCE_VARIANTS,PLAYOUT_INTEGERS,PLAYOUT_SWITCHES,defaultOcelConformance,defaultOcelPlayout,conformanceFields,playoutNumberFields,requestExecutionConformance,requestExecutionPlayout,simulatedOcelFile,ocelExecutionAllTablesCsv,type OcelExecutionRun,type OcelConformanceForm } from "../ocel-execution";
+import { CONFORMANCE_VARIANTS,PLAYOUT_INTEGERS,PLAYOUT_SWITCHES,defaultOcelConformance,defaultOcelPlayout,conformanceFields,playoutNumberFields,requestExecutionConformance,requestExecutionPlayout,playoutCanSearchFurther,PLAYOUT_MOST_STATES,simulatedOcelFile,ocelExecutionAllTablesCsv,type OcelExecutionRun,type OcelConformanceForm } from "../ocel-execution";
 import { OcelNetModel } from "./OcelNetModel";
 import { comparisonSummary,playoutCounts,shortList } from "../ocel-execution-summary";
 import type { OcelConformanceResult,OcelPlayoutResult } from "../types";
@@ -18,8 +18,8 @@ const formatCount=(n:number)=>n.toLocaleString('en-US');
 
 function ExecutionSummary({run,locked,canOpen,onOpen,onDownload,onSearchFurther}:{run:OcelExecutionRun;locked:boolean;canOpen:boolean;onOpen:()=>void;onDownload:()=>void;onSearchFurther:()=>void}) {
  if(run.method==='playout'){
-  const {events,objects}=playoutCounts(run.result as OcelPlayoutResult);
-  if(!events)return <div className="ocel-execution-summary"><p><strong>No events were generated.</strong> The search through the model stopped before any run through it finished.</p><div className="query-actions"><button className="btn-open" disabled={locked} onClick={onSearchFurther}>Search further</button></div></div>;
+  const {events,objects}=playoutCounts(run.result as OcelPlayoutResult),canSearchFurther=playoutCanSearchFurther(run.query);
+  if(!events)return <div className="ocel-execution-summary"><p><strong>No events were generated.</strong> The search through the model stopped before any run through it finished.{canSearchFurther?"":" Filter the log to fewer object types or activities first, or set other limits under Advanced simulation settings."}</p>{canSearchFurther&&<div className="query-actions"><button className="btn-open" disabled={locked} onClick={onSearchFurther}>Search further</button></div>}</div>;
   return <div className="ocel-execution-summary"><p><strong>{formatCount(events)} events</strong> across {formatCount(objects)} {objects===1?'object':'objects'}, played out from a model of this log.</p><div className="query-actions"><button className="btn-open" disabled={locked||!canOpen} onClick={onOpen}>Open the simulated log</button><button className="btn-ghost" onClick={onDownload}>Download simulated OCEL</button></div></div>;
  }
  const summary=comparisonSummary(run.result as OcelConformanceResult);
@@ -35,8 +35,9 @@ export function OcelExecutionWorkspace({file,busy,onOpen}:{file:File|null;busy:b
  const selected=run?.tables[selection];const rows=selected?Array.from({length:Math.max(0,Math.min(25,selected.count-page*25))},(_,i)=>selected.rowAt(page*25+i)):[];const c=(key:keyof typeof comparison,value:unknown)=>setComparison(form=>({...form,[key]:value}));const p=(key:keyof typeof simulation,value:unknown)=>setSimulation(form=>({...form,[key]:value}));
  const download=(type:'data'|'report'|'csv'|'all_csv'|'model'|'log')=>{if(!run)return;let blob:Blob;let name:string;if(type==='all_csv'){blob=ocelExecutionAllTablesCsv(run);name='minera-ocel-execution-all-tables.csv';}else if(type==='csv'){if(!selected)return;blob=ocelPreparedCsv(selected);name=`minera-ocel-execution-${selection.replaceAll('/','-')}.csv`;}else if(type==='log'){const generated=simulatedOcelFile(run);blob=generated;name=generated.name;}else{const text=type==='report'?run.report_json:type==='data'?run.raw:'model'in run.result?nativeJson(run.result.model):'{}';blob=new Blob([nativeStringBytes(text)],{type:'application/json'});name=`minera-ocel-execution-${type}.json`;}downloadQueryBlob(blob,name);};
  // The default search can stop before any run through the model finishes (the
- // OCEL 2.0 example: no events at 200,000 states, 988 at a million).
- const searchFurther=()=>{const next={...simulation,integers:{...simulation.integers,max_states:String(Math.max(1000000,Number(simulation.integers.max_states)*5||0))}};setSimulation(next);void execute(next);};
+ // OCEL 2.0 example: no events at 200,000 states, 988 at a million); round MU:
+ // it then goes on by itself, so this is for a limit somebody set.
+ const searchFurther=()=>{const next={...simulation,integers:{...simulation.integers,max_states:String(PLAYOUT_MOST_STATES)}};setSimulation(next);void execute(next);};
  const canOpen=run?.method==='playout'&&'log'in run.result&&Object.keys(run.result.log['ocel:events'] as Record<string,unknown>).length>0;
  return <><section className="panel ocel-execution-workspace"><div className="panel-head"><h2>Compare and simulate OCEL</h2><span className="panel-meta">{(file?sourceDisplayName(file):null)??'No current OCEL source'}</span></div>
  <div className="tabs" role="tablist" aria-label="Compare or simulate">{([['conformance','Compare with another log'],['playout','Simulate a log']] as const).map(([id,label])=><button key={id} type="button" role="tab" aria-selected={method===id} className={method===id?'tab active':'tab'} disabled={locked} onClick={()=>{setMethod(id);setRun(null);setError(null);}}>{label}</button>)}</div>
