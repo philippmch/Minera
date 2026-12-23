@@ -70,14 +70,14 @@ describe("round LM-C33: a big log's Event log figures worked out in slices", () 
     const work = inChunks(1000, () => undefined);
     while (!work.next().done) pauses += 1;
     expect(pauses).toBe(Math.ceil(1000 / SLICE_CASES) - 1);
-    // The counting of 3,000 cases pauses many times (a few milliseconds a slice).
+    // The counting of 3,000 cases pauses many times (a few milliseconds a slice). Round MV: a log not counted yet, as the answer is kept.
     let steps = 0;
-    const counting = attributeBreakdownSlices(traces);
+    const counting = attributeBreakdownSlices([...traces]);
     while (!counting.next().done) steps += 1;
     expect(steps).toBeGreaterThan(3000 / SLICE_CASES);
     const stop = new AbortController();
     stop.abort();
-    await expect(inSlices(attributeBreakdownSlices(traces), stop.signal)).rejects.toThrow("Stopped");
+    await expect(inSlices(attributeBreakdownSlices([...traces]), stop.signal)).rejects.toThrow("Stopped");
   });
 
   it("shows a small log's columns at once and a big one's as being counted", () => {

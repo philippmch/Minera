@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MU (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–MV (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,58 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round MV, the sixty-eighth usability round: big Excel, JSON, Parquet and SQLite
+files open without holding the page, a full Excel sheet opens at all, and the
+Report of a big log takes half the time (big logs/speed/memory line, beside
+LM-C111 and LM-C112). Page only, no C++.
+
+Made-up purchasing logs of 14 columns, in the browser, four cores. "Hold" is the
+longest time the page answered nothing.
+
+| file | before: columns shown, open, hold | now |
+|---|---|---|
+| Excel, 1,048,575 rows (a full sheet) | refused: "no sheet with a header row and data" | 9.4 s, 29 s, 0.5 s |
+| Excel, 523,856 rows | 8.6 s, 24 s, 7.3 s | 4.7 s, 12.6 s, 0.2 s |
+| JSON, 261 MB | 4.9 s, 15.5 s, 3.5 s | 4.1 s, 12.5 s, 0.2 s |
+| Parquet | 2.4 s, 13.1 s, 1.9 s | 2.5 s, 11.0 s, 0.2 s |
+| SQLite | 4.5 s, 16.8 s, 1.6 s | 5.1 s, 13.6 s, 0.5 s |
+
+The Report: 7.8 -> 3.6 s on 80,000 cases, 12.5 -> 7.0 s on 160,000 (longest hold
+0.8 -> 0.2 s).
+
+- `xlsx-cells.ts` reads a sheet from its bytes as they are inflated, with turns
+  for the page (`readThrough`). The sheet was one text before, and a full one is
+  longer than a browser's longest string (512 MB): it came back empty.
+- `xlsx-table.ts` takes a workbook's parts with the reader of zip archives, so
+  "Zip64" workbooks open (Apache POI writes large exports so), as do sheets whose
+  elements have a prefix (`x:row`). The CSV is written in pieces.
+- `parsedInPieces` (`json-table.ts`) parses a long list some megabytes at a time;
+  Parquet and SQLite take turns by page and row.
+- `openableLogFile` remembers what a file was read as: it was read once for the
+  column picker and again on "Open".
+- `sharedSlices` (`slices.ts`): what several views ask of a log's cases is worked
+  out once (columns by value, unfinished cases), and by two views asking at once
+  together. One schedule and one calendar measure for all views make that work.
+- `inSlices`: work begun in one task shares one budget. A view that started a
+  dozen pieces as it appeared gave each 24 ms, one after another.
+- `placesOf` on a grouping names all groups of a case in one look
+  (1.8 s of the Report on 80,000 cases); a case's period is written out once.
+
+Same answers: the text of eight views (Event log, Timing, Compare, Rules, Report,
+Resources, Behavior, Dotted chart), old page against new, on five logs; parts of
+random logs asked both ways.
+
+Checks: `usability-mv.test.ts` (17). tsc and vitest 12,730 of
+12,730. No C++
+changed, so no native build or replay. Harness: `round-mv.tgz`.
+
+Next round (MW): opening half a million events takes 5.5 s on the server, which
+is most of what is left for every format; 0.15-0.3 s holds right after opening
+(search index, first drawing); Resources of a full sheet waits 3.5 s for
+`/api/organizational-sna`. Very large .ods and .xls files are still read in one
+go. MU's lead stands: the CSV of flows between activities of order5 holds the
+page for 3.7 s. So do MS's.
 
 Round MU, the sixty-seventh usability round: a case of thousands of steps no
 longer holds up a log, and the object-centric tables and downloads work at any

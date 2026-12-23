@@ -166,7 +166,7 @@ describe("round LM-C31: a JSON export read once", () => {
     writer.record(new Map([["id", "2"]]));
     writer.record(new Map([["id", "3"], ["late", "x"], ["note", "n"]]));
     expect(writer.rows).toBe(3);
-    expect(await writer.file("t.csv").text()).toBe('id,note,late\n1,"a, ""b""\nc",\n2,,\n3,n,x\n');
+    expect(await (await writer.file("t.csv")).text()).toBe('id,note,late\n1,"a, ""b""\nc",\n2,,\n3,n,x\n');
   });
 
   it("opens a large JSON array and JSON Lines with a field that first appears late, as before", async () => {

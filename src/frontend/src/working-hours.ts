@@ -64,8 +64,14 @@ export function workingSchedule(setting: WorkingSetting, clock: LogClock): Worki
   if (!setting.on) return null;
   const parsed = parseBusinessHours(setting.text);
   if ("error" in parsed || !parsed.slots.length) return null;
-  return { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time)), dayHours: scheduleDayHours(parsed.slots) };
+  // Round MV: one schedule for the views of a log: what one of them worked out by its measure answers the others.
+  const known = schedules.get(clock);
+  if (known?.text === setting.text) return known.schedule;
+  const schedule = { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time)), dayHours: scheduleDayHours(parsed.slots) };
+  schedules.set(clock, { text: setting.text, schedule });
+  return schedule;
 }
+const schedules = new WeakMap<LogClock, { text: string; schedule: WorkingSchedule }>();
 
 /**
  * The schedule the case-duration filter counts in (round LM-C10): the weekly

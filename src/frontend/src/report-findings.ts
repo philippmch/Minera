@@ -20,7 +20,7 @@ import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from "./process-map-detail";
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
-import { resourceWork } from "./resource-work";
+import { resourceWorkSlices } from "./resource-work";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "./over-time";
@@ -28,14 +28,14 @@ import { changeTables, logChangeSlices } from "./log-changes";
 import { wholly, type Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
 import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
-import { caseDurationsWithStarts, caseSteps, findStartSource, stepTiming } from "./step-durations";
+import { caseDurationsWithStarts, caseDurationWithStartSlices, caseSteps, findStartSource, stepTiming, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
-import { stepStays, stepStayTable } from "./step-stays";
+import { stepStays, stepStaySlices, stepStayTable } from "./step-stays";
 import { systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
-import { calendarSeconds, caseDurations, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
+import { calendarSeconds, caseDurations, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaits, workingSchedule, type WorkingSetting } from "./working-hours";
-import { workLabel, workOverTime } from "./work-over-time";
+import { workLabel, workOverTimeSlices } from "./work-over-time";
 
 export interface ReportRequest {
   data: MineraExport;
@@ -75,16 +75,13 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const schedule = workingSchedule(request.working, clock), measure: Measure = schedule?.measure ?? calendarSeconds;
   const duration = (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds);
   const source = findStartSource(traces), fromStarts = source?.kind === "column";
-  const durations = fromStarts ? caseDurationsWithStarts(traces, source, measure) : caseDurations(traces, measure);
-  yield;
+  const durations = yield* fromStarts ? caseDurationWithStartSlices(traces, source, measure) : caseDurationSlices(traces, measure);
   const summary = summarizeDurations(durations);
   const buckets = schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly);
   yield;
-  const timing = source ? stepTiming(data, traces, source, ROWS, measure) : null;
-  yield;
-  const stays = source ? null : stepStays(activities, traces, measure, ROWS);
-  yield;
-  const waits = timing ? timing.waits : schedule ? traceWaits(data, traces, measure, ROWS) : waitingSteps(data, ROWS);
+  const timing = source ? yield* stepTimingSlices(data, traces, source, ROWS, measure) : null;
+  const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS);
+  const waits = timing ? timing.waits : schedule ? yield* traceWaitSlices(data, traces, measure, ROWS) : waitingSteps(data, ROWS);
   yield;
   // Start and complete events are one step, not a step done twice.
   const repeats = source?.kind === "lifecycle"
@@ -98,10 +95,8 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const waitingLonger = yield* waitStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
   const stepsLonger = source ? yield* stepDurationStandOutSlices(traces, activities, source, measure, 5) : [];
   const far = yield* farDateSlices(traces);
-  const work = workOverTime(traces, undefined, clock, far?.within);
-  yield;
-  const people = data.resources?.resources.length ? resourceWork(traces, activities) : null;
-  yield;
+  const work = yield* workOverTimeSlices(traces, undefined, clock, far?.within);
+  const people = data.resources?.resources.length ? yield* resourceWorkSlices(traces, activities) : null;
   const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
     `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress at once: `,
     { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,

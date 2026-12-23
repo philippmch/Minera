@@ -15,7 +15,16 @@ export interface JsonFeed {
 }
 
 export const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
-export const objects = (value: Json | undefined): JsonObject[] => Array.isArray(value) ? value.filter(isObject) : [];
+/** The records of a long list: every reader of a system's JSON looks through it, twenty of them one after another (round MV). */
+const longLists = new WeakMap<Json[], JsonObject[]>();
+export const objects = (value: Json | undefined): JsonObject[] => {
+  if (!Array.isArray(value)) return [];
+  if (value.length < 1000) return value.filter(isObject);
+  let kept = longLists.get(value);
+  if (!kept) longLists.set(value, kept = value.filter(isObject));
+  // A list of its own, as the caller may put it in another order.
+  return kept.slice();
+};
 export const inner = (value: Json | undefined, ...path: string[]): Json | undefined => path.reduce<Json | undefined>((at, key) => isObject(at) ? at[key] : undefined, value);
 export const word = (value: Json | undefined): string => typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : "";
 export const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;

@@ -5,7 +5,7 @@
 import { saysNothing } from "./attribute-breakdown";
 import type { ChosenAmount } from "./case-amounts";
 import { NO_VALUE } from "./case-columns";
-import { caseSpanSlices, everyGroup, startGrouping } from "./case-groups";
+import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
 import { LATER, personOfBoth, ruleWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
 import { MET, MISSED, type TargetCount } from "./case-target";
 import { errorsAmong } from "./chance";
@@ -164,7 +164,7 @@ export interface BrokenPeriod { name: string; from: string; cases: number; broke
 export interface BrokenOverTime { periods: readonly BrokenPeriod[]; since: number | null; }
 
 export function* brokenOverTimeSlices({ met }: RuleResult, table: FlatCases, clock: LogClock): Slices<BrokenOverTime | null> {
-  const spans = yield* caseSpanSlices(table, () => 0), grouping = startGrouping(spans, clock, null), groups = grouping ? everyGroup(grouping) : [];
+  const spans = yield* caseSpanSlices(table, () => 0), grouping = yield* startGroupingSlices(spans, clock, null), groups = grouping ? everyGroup(grouping) : [];
   if (groups.length < 2 || groups.length > 60) return null;
   yield;
   const periods: BrokenPeriod[] = [];

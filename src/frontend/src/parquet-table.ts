@@ -9,6 +9,7 @@
 // "YYYY-MM-DD HH:MM:SS[.fff]" (with "+00:00" when stored as UTC instants, as
 // pandas writes them to CSV), dates "YYYY-MM-DD".
 
+import { turnTaker } from "./slices";
 import { zstdDecompress } from "./zstd";
 
 // ---------------------------------------------------------------- Thrift (compact protocol)
@@ -457,9 +458,9 @@ function byteArraysCells(arrays: readonly Uint8Array[], column: LeafColumn): str
 const ENCODINGS = ["plain", "", "dictionary", "RLE", "bit-packed", "delta", "delta length", "delta strings", "dictionary", "byte stream split"];
 
 /** One column of a row group: a cell text per row, null for a missing value. */
-async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number): Promise<(string | null)[]>;
-async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number, lists: true): Promise<(string[] | null)[]>;
-async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number, lists = false): Promise<(string | string[] | null)[]> {
+async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number, turn: () => Promise<void> | undefined): Promise<(string | null)[]>;
+async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number, turn: () => Promise<void> | undefined, lists: true): Promise<(string[] | null)[]>;
+async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number, turn: () => Promise<void> | undefined, lists = false): Promise<(string | string[] | null)[]> {
   const codec = num(meta, 4) ?? 0;
   const total = num(meta, 5) ?? 0;
   const dataOffset = num(meta, 9) ?? 0;
@@ -478,6 +479,7 @@ async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: Le
     open = null; openNull = false;
   };
   while (seen < total) {
+    await turn();
     const reader = new ThriftReader(bytes, at);
     const header = reader.struct();
     const pageType = num(header, 1) ?? 0;
@@ -635,7 +637,8 @@ export interface ParquetCsv {
 }
 
 /** A flat Parquet table as CSV text. Rows are written a row group at a time, so big files need little more memory than their CSV. */
-export async function parquetCsv(data: ArrayBuffer): Promise<ParquetCsv> {
+export async function parquetCsv(data: ArrayBuffer, signal?: AbortSignal): Promise<ParquetCsv> {
+  const turn = turnTaker(signal);
   const bytes = new Uint8Array(data);
   const tail = bytes.length >= 8 ? String.fromCharCode(...bytes.subarray(bytes.length - 4)) : "";
   if (tail === "PARE") throw new Error("this Parquet file is encrypted. Save it without encryption, or as CSV, and open that file.");
@@ -698,16 +701,16 @@ export async function parquetCsv(data: ArrayBuffer): Promise<ParquetCsv> {
       if (valueLeaf) {
         const valueMeta = byPath.get(valueLeaf.path);
         if (!valueMeta) throw new Error(`the Parquet file is damaged (column "${valueLeaf.path}" is missing in a row group).`);
-        const keys = await readColumnChunk(bytes, chunkMeta, leaf, groupRows, true);
-        const values = await readColumnChunk(bytes, valueMeta, valueLeaf, groupRows, true);
+        const keys = await readColumnChunk(bytes, chunkMeta, leaf, groupRows, turn, true);
+        const values = await readColumnChunk(bytes, valueMeta, valueLeaf, groupRows, turn, true);
         columns.push(keys.map((row, index) => (row === null ? null : mapCell(row, values[index] ?? []))));
         continue;
       }
-      columns.push(await readColumnChunk(bytes, chunkMeta, leaf, groupRows));
+      columns.push(await readColumnChunk(bytes, chunkMeta, leaf, groupRows, turn));
     }
-    // Rows in pieces of 20,000, so no single string grows past what the browser allows.
-    for (let start = 0; start < groupRows; start += 20_000) {
-      const end = Math.min(groupRows, start + 20_000);
+    // Rows in pieces of 5,000, so no single string grows past what the browser allows.
+    for (let start = 0; start < groupRows; start += 5_000) {
+      const end = Math.min(groupRows, start + 5_000);
       const lines: string[] = [];
       for (let row = start; row < end; row++) {
         let line = "";
@@ -719,6 +722,7 @@ export async function parquetCsv(data: ArrayBuffer): Promise<ParquetCsv> {
         lines.push(line);
       }
       parts.push(lines.join("\n") + "\n");
+      await turn();
     }
     rows += groupRows;
   }

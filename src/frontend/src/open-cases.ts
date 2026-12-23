@@ -31,7 +31,8 @@ import { farDateSlices, isNear } from "./far-dates";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import { lateEntrySlices } from "./late-entries";
 import type { Trace } from "./types";
-import { inChunks, wholly, type Slices } from "./slices";
+import { calendarSeconds } from "./calendar-seconds";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 
 /** The share of the times a case went on from a step (came to it) within that step's usual wait. */
 export const OPEN_WAIT_SHARE = 0.95;
@@ -170,7 +171,13 @@ export function* begunCaseSlices(traces: readonly Trace[], activities: readonly 
 const YEAR = 365 * 86_400_000;
 
 /** Round LM-C33: `caseEndings` in slices (see slices.ts): the Event log no longer waits on it (0.7 s on a million events). */
-export function* caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
+export function caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
+  // Round MV: worked out once for the views that ask for it.
+  return endingsOf(traces, [activities.join("\u0000"), span?.[0], span?.[1], measure ?? calendarSeconds], () => endingSlices(traces, activities, span, measure));
+}
+const endingsOf = sharedSlices<CaseEndings>();
+
+function* endingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
   const steps = activities.length;
   const withStep = new Uint32Array(steps), ending = new Uint32Array(steps), starting = new Uint32Array(steps);
   const seen = new Int32Array(steps).fill(-1);
@@ -244,7 +251,7 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
   yield;
   const atStart = side(firsts, starting, before, (time) => time - start, start, false);
   yield;
-  const length = measure ?? ((from: number, to: number) => (to - from) / 1000);
+  const length = measure ?? calendarSeconds;
   const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin!), usualSteps(ending), lasts, ending, withStep, length, farCases) : null;
   yield;
   if (!atEnd && !atStart) return { open: null, stopped };

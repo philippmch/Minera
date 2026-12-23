@@ -6,6 +6,7 @@
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
 import { amountCell, amountShare } from "./amount-text";
+import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
 import { casesOfLogSlices } from "./flat-cases";
 import { stepPairSlices } from "./step-spans";
@@ -15,7 +16,7 @@ import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ranks, standIns, STANDING_TIMES, type Standing } from "./stand-ins";
 import { findStartSource, HOLD_COLUMN, parseStartTime, SEEN_UNTIL, type StartSource } from "./step-durations";
 
@@ -268,7 +269,7 @@ function neighbourAt(at: Float64Array, index: number, after: boolean): number {
  * shared "Count working hours only" setting).
  */
 export type SpanMeasure = (start: number, end: number) => number;
-const calendar: SpanMeasure = (start, end) => (end - start) / 1000;
+const calendar: SpanMeasure = calendarSeconds;
 
 /** Round LM-C78: when each event's step began: its start where the log's `source` column has one no later than its end, else the event's own time. */
 const begins = new WeakMap<Trace, Float64Array>();
@@ -359,7 +360,16 @@ export function stepStartKey(traces: readonly Trace[]): string | null {
   return source?.kind === "column" ? source.key : null;
 }
 
+const breakdownsOf = sharedSlices<AttributeBreakdown[]>();
+
+/** Round LM-C33: `attributeBreakdowns` in slices; round MV: every column of a log is counted once for the views that ask. */
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
+  const { key, activity, measure = calendar, lists, amounts } = options;
+  if (key !== undefined || activity !== undefined || lists) return yield* countedSlices(traces, options);
+  return [...yield* breakdownsOf(traces, [measure, amounts ?? null], () => countedSlices(traces, options))];
+}
+
+function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Slices<AttributeBreakdown[]> {
   const { key: only, activity, measure = calendar, lists, amounts = null } = options;
   // Round LM-C38: the column each step's start is read from (Timing's step durations) is a time of the event like
   // its timestamp, not a value to split the cases by ("Startdatum Startzeit" opened the panel, 13,284 values by month).
@@ -1171,17 +1181,22 @@ export function requestText(request: BreakdownFilterRequest): string {
   return `cases with ${key} ${row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}${activity ? ` on “${activity}”` : ""}`;
 }
 
-/** Whether a case holds a request's value (on any step, or on its step). */
-export function requestTest(request: Pick<BreakdownFilterRequest, "key" | "level" | "row" | "activityIndex" | "valueStep">): (trace: Trace) => boolean {
-  const { key, level, row, activityIndex: step, valueStep } = request;
-  if (valueStep !== undefined) return (trace) => trace.events.some((event) => event.activity === valueStep);
+/** Whether a value written in a column is one of a row of its breakdown. */
+export function rowTest(row: AttributeValueRow): (value: string | null | undefined) => boolean {
   const members = new Set(row.period ? row.period.members : row.item ? row.item.members : [row.value]);
-  const hit = (value: string | null | undefined) => {
+  return (value) => {
     if (value === null || value === undefined || value === "") return false;
     if (row.item) return listParts(value, row.item.separator).includes(row.value);
     if (row.band) { const text = value.trim(); if (!NUMBER.test(text)) return false; const number = Number(text); return number >= row.band.min && number <= row.band.max; }
     return members.has(value);
   };
+}
+
+/** Whether a case holds a request's value (on any step, or on its step). */
+export function requestTest(request: Pick<BreakdownFilterRequest, "key" | "level" | "row" | "activityIndex" | "valueStep">): (trace: Trace) => boolean {
+  const { key, level, row, activityIndex: step, valueStep } = request;
+  if (valueStep !== undefined) return (trace) => trace.events.some((event) => event.activity === valueStep);
+  const hit = rowTest(row);
   return (trace) => level === "case" ? hit(trace.attributes?.[key])
     : trace.events.some((event) => (step === undefined || event.activity === step) && hit(event.attributes?.[key]));
 }

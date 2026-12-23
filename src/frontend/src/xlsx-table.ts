@@ -1,7 +1,7 @@
 // Excel workbooks (.xlsx, .xlsm) open as logs: the sheet with the log is
 // read in the browser and handed on as a CSV, so a sheet exported from an ERP
 // or ticket system needs no "Save as CSV" step first (round KX). An .xlsx is a
-// zip of XML parts; the cells, shared strings and date formats are all this
+// zip of XML parts; the cells (xlsx-cells.ts), shared strings and date formats are all this
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
 import { unionPlan, type UnionNote } from "./csv-union";
@@ -9,65 +9,61 @@ import { looksLikeTimeOfDay } from "./csv-date-time";
 import { rowsUnderHeader } from "./csv-preamble";
 import { ABOUT, CUSTOM_PROPERTIES } from "./sheet-export";
 import { inSlices, wholly, type Slices } from "./slices";
+import { readThrough, SharedStringReader, SheetReader, xmlText, type NumberShown } from "./xlsx-cells";
+import { archiveEntries, type ArchiveEntry } from "./zip-archive";
 import { eachFileACase, fileColumnName } from "./csv-file-cases";
 import { isEventTable, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
 
-interface ZipEntry { name: string; method: number; compressed: number; offset: number; }
+const NOT_WORKBOOK = "the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file.";
+const DAMAGED = "the workbook is damaged. Save the sheet as CSV (UTF-8) and open that file.";
 
-const u16 = (bytes: Uint8Array, at: number) => bytes[at] | (bytes[at + 1] << 8);
-const u32 = (bytes: Uint8Array, at: number) => (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0;
-
-export function zipEntries(bytes: Uint8Array): Map<string, ZipEntry> {
-  let end = -1;
-  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 65535); at--)
-    if (u32(bytes, at) === 0x06054b50) { end = at; break; }
-  if (end < 0) throw new Error("the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file.");
-  const count = u16(bytes, end + 10);
-  let at = u32(bytes, end + 16);
-  if (at === 0xffffffff || count === 0xffff) throw new Error("this workbook is too large to read in the browser. Save the sheet as CSV (UTF-8) and open that file.");
-  const entries = new Map<string, ZipEntry>();
-  const names = new TextDecoder();
-  for (let i = 0; i < count && u32(bytes, at) === 0x02014b50; i++) {
-    const nameLength = u16(bytes, at + 28), extra = u16(bytes, at + 30), comment = u16(bytes, at + 32);
-    const name = names.decode(bytes.subarray(at + 46, at + 46 + nameLength));
-    entries.set(name, { name, method: u16(bytes, at + 10), compressed: u32(bytes, at + 20), offset: u32(bytes, at + 42) });
-    at += 46 + nameLength + extra + comment;
-  }
-  return entries;
+/** The parts of a workbook by their path (told without regard to case: some programs write "xl/SharedStrings.xml"). */
+export type WorkbookParts = Map<string, ArchiveEntry>;
+/** Round MV: read as the archives of logs are, so that a workbook written as "Zip64" (Apache POI's way for large exports) opens. */
+export async function workbookParts(file: Blob): Promise<WorkbookParts> {
+  try { return new Map((await archiveEntries(file)).map((entry) => [entry.path.replace(/^\//, "").toLowerCase(), entry])); }
+  catch { throw new Error(NOT_WORKBOOK); }
 }
+const partOf = (parts: WorkbookParts, path: string) => parts.get(path.toLowerCase());
 
-export async function entryText(bytes: Uint8Array, entry: ZipEntry): Promise<string> {
-  const local = entry.offset;
-  if (u32(bytes, local) !== 0x04034b50) throw new Error("the workbook is damaged. Save the sheet as CSV (UTF-8) and open that file.");
-  const start = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
-  const data = bytes.subarray(start, start + entry.compressed);
-  if (entry.method === 0) return new TextDecoder().decode(data);
+/** A part's bytes as they are unpacked. */
+async function partStream(file: Blob, entry: ArchiveEntry): Promise<ReadableStream<Uint8Array>> {
+  const local = new Uint8Array(await file.slice(entry.offset, entry.offset + 30).arrayBuffer());
+  if (local.length < 30 || local[0] !== 0x50 || local[1] !== 0x4b || local[2] !== 3 || local[3] !== 4) throw new Error(DAMAGED);
+  const start = entry.offset + 30 + (local[26] | (local[27] << 8)) + (local[28] | (local[29] << 8));
+  const data = file.slice(start, start + entry.compressed).stream() as ReadableStream<Uint8Array<ArrayBuffer>>;
+  if (entry.method === 0) return data;
   if (entry.method !== 8) throw new Error("the workbook uses a compression the browser cannot read. Save the sheet as CSV (UTF-8) and open that file.");
   if (typeof DecompressionStream === "undefined") throw new Error("this browser cannot read Excel files. Save the sheet as CSV (UTF-8) and open that file.");
-  const stream = new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return await new Response(stream).text();
+  return data.pipeThrough(new DecompressionStream("deflate-raw"));
 }
 
-const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-export function xmlText(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, name: string) => {
-    if (name[0] !== "#") return ENTITY[name.toLowerCase()] ?? whole;
-    const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : whole;
-  });
+/** A part taken apart by `reader`; what goes wrong with it in words. */
+async function readPart(file: Blob, entry: ArchiveEntry, reader: { push(piece: Uint8Array): void }, signal?: AbortSignal): Promise<void> {
+  try { await readThrough(await partStream(file, entry), reader, signal); } catch (cause) {
+    if (signal?.aborted) throw cause;
+    if (cause instanceof RangeError || cause instanceof DOMException && /memory|quota/i.test(cause.message)) throw new Error("the browser ran out of memory while reading the workbook. Save the sheet as CSV (UTF-8) and open that file.");
+    throw cause instanceof TypeError ? new Error(DAMAGED) : cause;
+  }
 }
+
+/** The text a browser holds at most is a little over 536 million letters; a longer one comes out empty. */
+const TEXT_LIMIT = 500_000_000;
+/** A whole part as text: for the small ones, and an OpenDocument sheet's. */
+export async function partText(file: Blob, entry: ArchiveEntry | undefined, signal?: AbortSignal): Promise<string> {
+  if (!entry) return "";
+  if (entry.size > TEXT_LIMIT) throw new Error("this spreadsheet is larger than the browser can read. Save it as .xlsx or as CSV (UTF-8) and open that file.");
+  const pieces: string[] = [], decoder = new TextDecoder();
+  await readPart(file, entry, { push: (piece) => { pieces.push(decoder.decode(piece, { stream: true })); } }, signal);
+  return pieces.join("") + decoder.decode();
+}
+
+export type { NumberShown };
 
 const attribute = (tag: string, name: string) => {
   const match = new RegExp(`\\s${name}="([^"]*)"`).exec(tag);
   return match ? xmlText(match[1]) : undefined;
-};
-
-/** The text of a string item: every <t> run, without phonetic hints. */
-const runsText = (xml: string) => {
-  let text = "";
-  for (const match of xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g)) text += xmlText(match[1] ?? "");
-  return text;
 };
 
 export const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 45, 46, 47, 50, 57]);
@@ -78,9 +74,6 @@ export function isDateFormat(code: string): boolean {
 }
 
 const BUILTIN_CLOCK_FORMATS = new Set([18, 19, 20, 21, 45, 47]), BUILTIN_ELAPSED_FORMATS = new Set([46]);
-/** What a cell's number stands for by its format: a day (with a time or not), a time of day, an amount of time ("[h]:mm"), or false for a number. */
-export type NumberShown = "date" | "clock" | "elapsed" | false;
-
 /**
  * Round LM-C71: a number format's kind. A "Time" column beside a "Date" column held "1899-12-30 08:04:00" once opened,
  * so the two were not joined and every step stood at midnight of its day.
@@ -108,13 +101,25 @@ function dateStyles(styles: string): NumberShown[] {
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
+const DAY_MS = 86400000;
+/** The days written last, as a sheet's dates repeat them: a day's text is asked for once per event. */
+const writtenDays = new Map<number, string>();
+function dayText(day: number): string {
+  let text = writtenDays.get(day);
+  if (text === undefined) {
+    const date = new Date(day * DAY_MS);
+    text = `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`;
+    if (writtenDays.size > 20_000) writtenDays.clear();
+    writtenDays.set(day, text);
+  }
+  return text;
+}
+const SIXTY = Array.from({ length: 60 }, (_, n) => two(n));
 /** An Excel date serial as "YYYY-MM-DD HH:MM:SS" (".mmm" when it has milliseconds). */
 export function excelDate(serial: number, date1904 = false): string {
-  const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
-  const date = new Date(epoch + Math.round(serial * 86400000));
-  const day = `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`;
-  const ms = date.getUTCMilliseconds();
-  return `${day} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}${ms ? "." + String(ms).padStart(3, "0") : ""}`;
+  const at = (date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)) + Math.round(serial * DAY_MS), day = Math.floor(at / DAY_MS);
+  const within = at - day * DAY_MS, seconds = Math.floor(within / 1000), ms = within - seconds * 1000;
+  return `${dayText(day)} ${SIXTY[Math.floor(seconds / 3600)]}:${SIXTY[Math.floor(seconds / 60) % 60]}:${SIXTY[seconds % 60]}${ms ? "." + String(ms).padStart(3, "0") : ""}`;
 }
 
 /** A cell's number as it is shown: a day and time, "08:04:00" for a time of day, "36:15:00" for an amount of time. */
@@ -125,66 +130,48 @@ export function shownNumber(serial: number, shown: Exclude<NumberShown, false>, 
   return `${two(Math.floor(seconds / 3600))}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`;
 }
 
-const columnIndex = (reference: string) => {
-  let index = 0;
-  for (const char of reference.toUpperCase()) {
-    const code = char.charCodeAt(0);
-    if (code < 65 || code > 90) break;
-    index = index * 26 + (code - 64);
-  }
-  return index - 1;
-};
-
 /** A sheet's rows of cell texts, in sheet order (gaps as empty cells). */
 export function sheetRows(sheet: string, shared: readonly string[], dates: readonly NumberShown[], date1904 = false): string[][] {
-  const rows: string[][] = [];
-  for (const row of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
-    const cells: string[] = [];
-    let next = 0;
-    for (const cell of (row[1] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const tag = " " + cell[1], body = cell[2] ?? "";
-      const reference = attribute(tag, "r");
-      const index = reference ? columnIndex(reference) : next;
-      next = index + 1;
-      const type = attribute(tag, "t") ?? "n";
-      const value = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
-      let text = "";
-      if (type === "s") text = value === undefined ? "" : shared[Number(value)] ?? "";
-      else if (type === "inlineStr") text = runsText(/<is>([\s\S]*?)<\/is>/.exec(body)?.[1] ?? "");
-      else if (type === "b") text = value === "1" ? "TRUE" : value === "0" ? "FALSE" : "";
-      else if (value !== undefined) {
-        text = xmlText(value);
-        const number = Number(text), shown = dates[Number(attribute(tag, "s") ?? 0)];
-        if (type === "n" && text !== "" && Number.isFinite(number) && shown) text = shownNumber(number, shown, date1904);
-      }
-      while (cells.length < index) cells.push("");
-      cells[index] = text;
-    }
-    rows.push(cells);
-  }
-  while (rows.length && rows[rows.length - 1].every((text) => text === "")) rows.pop();
-  return rows;
+  const reader = new SheetReader(shared, dates, (serial, shown) => shownNumber(serial, shown, date1904));
+  reader.push(new TextEncoder().encode(sheet));
+  return reader.end();
 }
 
 const csvCell = (text: string) => /[",\r\n]/.test(text) || text !== text.trim() ? `"${text.replace(/"/g, '""')}"` : text;
 
-/** Rows as CSV, from the first row with a value (the header) on, every row as wide as the widest. */
-export function rowsCsv(rows: readonly string[][]): string {
+/** Letters of a CSV written at a time. */
+const CSV_PIECE = 1 << 20;
+/** Rows as CSV, from the first row with a value (the header) on, every row as wide as the widest; in pieces, as a big sheet's is longer than one text can be. */
+export function* rowsCsvSlices(rows: readonly string[][]): Slices<string[]> {
   const start = rows.findIndex((row) => row.some((text) => text !== ""));
-  if (start < 0) return "";
-  const body = rows.slice(start);
-  // A loop, not Math.max(...rows): a spread of 262,000 rows overflows the stack.
+  if (start < 0) return [""];
   let width = 0;
-  for (const row of body) width = Math.max(width, row.length);
-  return body.map((row) => Array.from({ length: width }, (_, i) => csvCell(row[i] ?? "")).join(",")).join("\n") + "\n";
+  for (let at = start; at < rows.length; at++) width = Math.max(width, rows[at].length);
+  const pieces: string[] = [];
+  let piece = "";
+  for (let at = start; at < rows.length; at++) {
+    const row = rows[at];
+    for (let column = 0; column < width; column++) {
+      if (column) piece += ",";
+      const text = row[column];
+      if (text) piece += csvCell(text);
+    }
+    piece += "\n";
+    if (piece.length >= CSV_PIECE) { pieces.push(piece); piece = ""; }
+    if (at % 256 === 255) yield;
+  }
+  pieces.push(piece);
+  return pieces;
 }
+export const rowsCsv = (rows: readonly string[][]): string => wholly(rowsCsvSlices(rows)).join("");
 
 /** One sheet of a workbook: its name, whether Excel hides it, and its rows. */
 export interface WorkbookSheet { name: string; hidden: boolean; rows: string[][]; }
 
 /** What `xlsxTable` opened: the CSV, the sheets it holds, its data rows, and the workbook's other sheets with data. */
 export interface WorkbookTable {
-  csv: string;
+  /** Its CSV in pieces. */
+  parts: string[];
   /** The sheets read, in workbook order (several when they share their columns). */
   opened: string[];
   /** Data rows opened (below the header). */
@@ -203,7 +190,13 @@ export interface WorkbookTable {
   byFile?: string;
 }
 
-const filled = (rows: readonly string[][]) => rows.filter((row) => row.some((text) => text !== ""));
+/** A sheet's rows with a value; asked for a dozen times while a table is chosen, and none of them changes the rows. */
+const filledRows = new WeakMap<readonly string[][], string[][]>();
+const filled = (rows: readonly string[][]) => {
+  let kept = filledRows.get(rows);
+  if (!kept) filledRows.set(rows, kept = rows.filter((row) => row.some((text) => text !== "")));
+  return kept;
+};
 /** The header (first filled row) and the data rows below it. */
 const headerAndBody = (rows: readonly string[][]) => { const kept = filled(rows); return { header: kept[0] ?? [], body: kept.slice(1) }; };
 const headerKey = (header: readonly string[]) => { const names = header.map((name) => name.trim()); while (names.length && !names[names.length - 1]) names.pop(); return JSON.stringify(names); };
@@ -232,20 +225,22 @@ export function sheetLogScore(rows: readonly string[][]): [number, number, numbe
 const better = (a: readonly number[], b: readonly number[]) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
 
 /** Round LM-C105: what a workbook written by Minera says of its log (`about` of xlsxBlob), "" for any other. Excel keeps it when the workbook is saved again. */
-export async function workbookAbout(data: ArrayBuffer): Promise<string> {
-  const bytes = new Uint8Array(data), entry = zipEntries(bytes).get(CUSTOM_PROPERTIES);
+export async function workbookAbout(data: ArrayBuffer | Blob, known?: WorkbookParts): Promise<string> {
+  const file = data instanceof Blob ? data : new Blob([data]), entry = partOf(known ?? await workbookParts(file), CUSTOM_PROPERTIES);
   if (!entry) return "";
-  const property = [...(await entryText(bytes, entry)).matchAll(/<property\b([^>]*)>([\s\S]*?)<\/property>/g)].find((match) => attribute(`<property ${match[1]}>`, "name") === ABOUT);
+  const property = [...(await partText(file, entry)).matchAll(/<property\b([^>]*)>([\s\S]*?)<\/property>/g)].find((match) => attribute(`<property ${match[1]}>`, "name") === ABOUT);
   return property ? xmlText(/<vt:lpwstr>([\s\S]*?)<\/vt:lpwstr>/.exec(property[2])?.[1] ?? "") : "";
 }
 
+/** The names of elements without a prefix: libraries for .NET write "x:sheet", "x:row". */
+const unprefixed = (xml: string) => /<x:/.test(xml) ? xml.replace(/<(\/?)x:/g, "<$1") : xml;
+
 /** Every worksheet of a workbook, in workbook order. */
-export async function workbookSheets(data: ArrayBuffer): Promise<WorkbookSheet[]> {
-  const bytes = new Uint8Array(data);
-  const entries = zipEntries(bytes);
-  const read = async (name: string) => { const entry = entries.get(name); return entry ? entryText(bytes, entry) : ""; };
+export async function workbookSheets(data: ArrayBuffer | Blob, signal?: AbortSignal, known?: WorkbookParts): Promise<WorkbookSheet[]> {
+  const file = data instanceof Blob ? data : new Blob([data]), parts = known ?? await workbookParts(file);
+  const read = async (path: string) => unprefixed(await partText(file, partOf(parts, path), signal));
   const workbook = await read("xl/workbook.xml");
-  if (!workbook) throw new Error("the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file.");
+  if (!workbook) throw new Error(NOT_WORKBOOK);
   const date1904 = /<workbookPr\b[^>]*\sdate1904="(1|true)"/.test(workbook);
   const rels = await read("xl/_rels/workbook.xml.rels");
   const targets = new Map<string, string>();
@@ -253,14 +248,16 @@ export async function workbookSheets(data: ArrayBuffer): Promise<WorkbookSheet[]
     const id = attribute(match[0], "Id"), target = attribute(match[0], "Target");
     if (id && target) targets.set(id, target.startsWith("/") ? target.slice(1) : `xl/${target}`);
   }
-  const shared = [...(await read("xl/sharedStrings.xml")).matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g)].map((match) => runsText(match[1] ?? ""));
-  const dates = dateStyles(await read("xl/styles.xml"));
+  const strings = new SharedStringReader(), texts = partOf(parts, "xl/sharedStrings.xml");
+  if (texts) await readPart(file, texts, strings, signal);
+  const shared = strings.end(), dates = dateStyles(await read("xl/styles.xml"));
   const sheets: WorkbookSheet[] = [];
   for (const match of workbook.matchAll(/<sheet\s[^>]*>/g)) {
-    const path = targets.get(attribute(match[0], "r:id") ?? "") ?? "";
-    if (!entries.has(path)) continue;
-    const state = attribute(match[0], "state");
-    sheets.push({ name: attribute(match[0], "name") ?? path, hidden: state === "hidden" || state === "veryHidden", rows: sheetRows(await read(path), shared, dates, date1904) });
+    const entry = partOf(parts, targets.get(attribute(match[0], "r:id") ?? "") ?? "");
+    if (!entry) continue;
+    const state = attribute(match[0], "state"), reader = new SheetReader(shared, dates, (serial, shown) => shownNumber(serial, shown, date1904));
+    await readPart(file, entry, reader, signal);
+    sheets.push({ name: attribute(match[0], "name") ?? entry.path, hidden: state === "hidden" || state === "veryHidden", rows: reader.end() });
   }
   return sheets;
 }
@@ -274,12 +271,15 @@ export async function workbookSheets(data: ArrayBuffer): Promise<WorkbookSheet[]
  * word. Now the most log-like visible sheet opens, joined with every other
  * visible sheet that has the same header; `sheet` opens that sheet alone.
  */
-export async function xlsxTable(data: ArrayBuffer, sheet?: string): Promise<WorkbookTable> {
-  return inSlices(sheetsTableSlices(await workbookSheets(data), sheet));
+export async function xlsxTable(data: ArrayBuffer | Blob, sheet?: string): Promise<WholeTable> {
+  return whole(await inSlices(sheetsTableSlices(await workbookSheets(data), sheet)));
 }
+/** A table with its CSV as one text. */
+type WholeTable = Omit<WorkbookTable, "parts"> & { csv: string };
+const whole = ({ parts, ...table }: WorkbookTable): WholeTable => ({ csv: parts.join(""), ...table });
 
 /** Round LM-C63: the same for the sheets of any workbook (.xls, .ods, a web page's tables). */
-export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?: "sheet" | "table"): WorkbookTable => wholly(sheetsTableSlices(all, sheet, kind));
+export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?: "sheet" | "table"): WholeTable => whole(wholly(sheetsTableSlices(all, sheet, kind)));
 export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string, kind: "sheet" | "table" = "sheet"): Slices<WorkbookTable> {
   const full = all.filter((candidate) => filled(candidate.rows).length >= 2);
   // Round LM-C88: "Case movements 2025" over the header of a sheet kept its columns from being told, and from being joined
@@ -328,15 +328,15 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
       const info = lookupInfo(plan, chosen.map((part) => part.name).join(", "), body.length, matched);
       info.added = info.added.map((added) => ({ ...added, name: `the ${kind} “${added.name}”`, via: added.via && `the ${kind} “${added.via}”` }));
       info.skipped = [];
-      return { csv: rowsCsv([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length, ...told, ...(byFile !== undefined ? { byFile } : {}) };
+      return { parts: yield* rowsCsvSlices([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length, ...told, ...(byFile !== undefined ? { byFile } : {}) };
     }
     // Round LM-C74: the events beside sheets with more of the cases' steps (their payments).
     const stepped = isEventTable(names, body.slice(0, 5000)) ? yield* stepSheets(withData.filter((candidate) => !candidate.hidden), kind, true) : null;
     if (stepped) return stepped;
   }
-  const titled = chosen.length === 1 ? full.find((sheet) => sheet.name === chosen[0].name) : undefined, whole = titled && titled.rows !== chosen[0].rows ? headerAndBody(titled.rows) : null;
+  const titled = chosen.length === 1 ? full.find((sheet) => sheet.name === chosen[0].name) : undefined, entire = titled && titled.rows !== chosen[0].rows ? headerAndBody(titled.rows) : null;
   return {
-    csv: rowsCsv(whole ? [whole.header, ...besideClocks(whole.body)] : [header, ...body]),
+    parts: yield* rowsCsvSlices(entire ? [entire.header, ...besideClocks(entire.body)] : [header, ...body]),
     opened: chosen.map((part) => part.name),
     rows: body.length,
     others: others.map(sheetRowsOf),
@@ -377,7 +377,7 @@ function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = fa
   const others = [...parts.values()].filter((_, at) => unused.has(tables[at].name)).flat(), left = new Set(others);
   const steps = { ...made.info, skipped: [], tables: made.info.tables.map((table) => ({ ...table, name: sheetName(table.name), ...(table.via ? { via: sheetName(table.via) } : {}) })) };
   const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: sheetName(added.name), via: added.via && sheetName(added.via) })) };
-  return { csv: made.parts.join(""), opened: sheets.filter((sheet) => !left.has(sheet)).map((sheet) => sheet.name), rows: made.rows, others: others.map(sheetRowsOf), own: made.own, steps, ...(lookups ? { lookups } : {}) };
+  return { parts: made.parts, opened: sheets.filter((sheet) => !left.has(sheet)).map((sheet) => sheet.name), rows: made.rows, others: others.map(sheetRowsOf), own: made.own, steps, ...(lookups ? { lookups } : {}) };
 }
 const sheetRowsOf = (sheet: WorkbookSheet) => ({ name: sheet.name, rows: filled(sheet.rows).length - 1 });
 
@@ -395,6 +395,6 @@ function besideClocks(rows: string[][]): string[][] {
 }
 
 /** The sheet that holds the log (see `xlsxTable`), as CSV text. */
-export async function xlsxCsv(data: ArrayBuffer, sheet?: string): Promise<string> {
+export async function xlsxCsv(data: ArrayBuffer | Blob, sheet?: string): Promise<string> {
   return (await xlsxTable(data, sheet)).csv;
 }

@@ -8,6 +8,7 @@
 // so how many there are is said, and leaving them out is one click.
 import { csvRecords } from "./app-logic";
 import { rowHash } from "./row-hash";
+import { inChunks, wholly, type Slices } from "./slices";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
 
@@ -15,18 +16,24 @@ import { keepStepsTogether } from "./csv-step-marks";
 const ENOUGH = 0.02;
 
 /** Whether enough events happen again at the same moment in the same case (what a repeated row looks like once opened). */
-export function repeatsEvents(traces: readonly { events: readonly { activity: number; timestamp?: string | null }[] }[]): boolean {
+export const repeatsEvents = (traces: TimedCases): boolean => wholly(repeatsEventSlices(traces));
+type TimedCases = readonly { events: readonly { activity: number; timestamp?: string | null }[] }[];
+
+/** Round MV: in slices, as every log opened is asked. */
+export function* repeatsEventSlices(traces: TimedCases): Slices<boolean> {
   let events = 0, again = 0;
-  for (const trace of traces) {
-    const seen = new Map<string, Set<number>>();
-    for (const { activity, timestamp } of trace.events) {
-      events++;
-      if (!timestamp) continue;
-      let at = seen.get(timestamp);
-      if (!at) seen.set(timestamp, at = new Set());
-      if (at.has(activity)) again++; else at.add(activity);
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const seen = new Map<string, Set<number>>();
+      for (const { activity, timestamp } of traces[index].events) {
+        events++;
+        if (!timestamp) continue;
+        let at = seen.get(timestamp);
+        if (!at) seen.set(timestamp, at = new Set());
+        if (at.has(activity)) again++; else at.add(activity);
+      }
     }
-  }
+  });
   return again > 0 && again >= events * ENOUGH;
 }
 

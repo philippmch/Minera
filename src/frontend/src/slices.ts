@@ -49,16 +49,48 @@ export function nextTurn(): Promise<void> {
  * turn in between; rejects with `SlicesStopped` once `signal` is aborted.
  */
 export async function inSlices<T>(work: Slices<T>, signal?: AbortSignal, budget = 24): Promise<T> {
-  let started = performance.now();
+  let started = startedTogether();
   for (;;) {
-    if (signal?.aborted) throw new SlicesStopped();
-    const step = work.next();
-    if (step.done) return step.value;
     if (performance.now() - started >= budget) {
       await nextTurn();
       started = performance.now();
     }
+    if (signal?.aborted) throw new SlicesStopped();
+    const step = work.next();
+    if (step.done) return step.value;
   }
+}
+
+let together: number | null = null;
+/**
+ * Round MV: when the sliced work begun in this task began: a view that starts a dozen of them as it appears shares one
+ * budget among them. Each took its own there, one after another, and the page stood still for 0.4 s once a log opened.
+ */
+function startedTogether(): number {
+  if (together === null) {
+    together = performance.now();
+    void nextTurn().then(() => { together = null; });
+  }
+  return together;
+}
+
+/**
+ * Round MV: for work that waits for the browser anyway (a file read piece by
+ * piece): call it often, it gives the page a turn once `budget` milliseconds of
+ * work have gone by. Rejects with the signal's reason once that is aborted.
+ */
+export function turnTaker(signal?: AbortSignal, budget = 24): () => Promise<void> | undefined {
+  let started = performance.now();
+  const turn = async () => { await nextTurn(); signal?.throwIfAborted(); started = performance.now(); };
+  return () => performance.now() - started >= budget ? turn() : undefined;
+}
+
+/** Pieces of text as a file's parts, made bytes one after another: a hundred megabytes at once hold the page. */
+export async function textParts(pieces: readonly string[], signal?: AbortSignal): Promise<BlobPart[]> {
+  if (pieces.length < 3) return [...pieces];
+  const parts: Blob[] = [], turn = turnTaker(signal);
+  for (const piece of pieces) { parts.push(new Blob([piece])); await turn(); }
+  return parts;
 }
 
 /** Cases a slice of `inChunks` reads. */
@@ -74,6 +106,32 @@ export function* inChunks(count: number, visit: (from: number, to: number) => vo
     visit(from, Math.min(count, from + SLICE_CASES));
     if (from + SLICE_CASES < count) yield;
   }
+}
+
+/** The answers `sharedSlices` keeps for one log, the latest first: calendar time and one schedule of working hours. */
+const SHARED_ANSWERS = 2;
+
+/**
+ * Round MV: sliced work over a log's cases that several views ask for (the
+ * Event log, Timing, Compare and the report each counted the log's columns
+ * again, a second on 80,000 cases): done once for the same `log` and `by`, and
+ * by two views asking at the same time together. The answer lives as long as
+ * the log's cases; nobody may change it.
+ */
+export function sharedSlices<T>(): (log: object, by: readonly unknown[], make: () => Slices<T>) => Slices<T> {
+  interface Shared { by: readonly unknown[]; work: Slices<T>; answer: { value: T } | null; }
+  const logs = new WeakMap<object, Shared[]>();
+  return function* (log, by, make) {
+    const all = logs.get(log) ?? [];
+    let shared = all.find((other) => other.by.length === by.length && other.by.every((item, index) => Object.is(item, by[index])));
+    if (!shared) logs.set(log, [shared = { by, work: make(), answer: null }, ...all].slice(0, SHARED_ANSWERS));
+    while (!shared.answer) {
+      let step: IteratorResult<void, T>;
+      try { step = shared.work.next(); } catch (error) { logs.set(log, logs.get(log)!.filter((other) => other !== shared)); throw error; }
+      if (step.done) shared.answer = { value: step.value }; else yield;
+    }
+    return shared.answer.value;
+  };
 }
 
 /** An answer known at once, as sliced work. */

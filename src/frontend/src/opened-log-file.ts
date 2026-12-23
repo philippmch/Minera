@@ -12,7 +12,7 @@ import { blankTableFile } from "./blank-table";
 import { isProgramLogName, keepProgramLogNote, programLogFile, programLogNote } from "./program-log";
 import { requestOpenableOcel } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
-import { entryText, rowsCsv, sheetsTableSlices, workbookAbout, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
+import { partText, rowsCsvSlices, sheetsTableSlices, workbookAbout, workbookParts, workbookSheets, type WorkbookSheet } from "./xlsx-table";
 import { keepOpenedDownload } from "./log-setups";
 import { isCompoundHead, xlsSheets } from "./xls-sheets";
 import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
@@ -40,7 +40,7 @@ import { keepMended } from "./csv-mended";
 import { keepFilledDown } from "./csv-filled-down";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
-import { inSlices } from "./slices";
+import { inSlices, textParts } from "./slices";
 import { unionTells, unionText, type UnionNote } from "./csv-union";
 import { encodingPick, keepEncodingPick, likelyEncoding, pieceDecoder, readsGarbled, TWICE } from "./text-encoding";
 import { stepTablesText, type StepTablesInfo } from "./step-tables";
@@ -314,16 +314,18 @@ const WORKBOOK_NAME = /\.(xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml)$/i;
 const isZipHead = (head: Uint8Array) => head[0] === 0x50 && head[1] === 0x4b && head[2] === 3 && head[3] === 4;
 const isWorkbookBytes = (head: Uint8Array) => isZipHead(head) || isCompoundHead(head);
 
+const csvFile = async (pieces: readonly string[], name: string, signal?: AbortSignal): Promise<File> => new File(await textParts(pieces, signal), name, { type: "text/csv" });
+
 /** The sheets of a workbook in whatever format it is under its name (".xls" is often a web page's table), or null for plain text. */
-async function sheetsOf(data: ArrayBuffer): Promise<{ sheets: WorkbookSheet[]; page: boolean } | null> {
-  const bytes = new Uint8Array(data);
-  if (isCompoundHead(bytes)) return { sheets: xlsSheets(bytes), page: false };
-  if (isZipHead(bytes)) {
-    const entries = zipEntries(bytes), content = entries.get("content.xml");
-    if (entries.has("xl/workbook.bin")) throw new Error("this spreadsheet format (Excel binary, .xlsb) cannot be opened directly. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.");
-    keepOpenedDownload(await workbookAbout(data));
-    return { sheets: content && !entries.has("xl/workbook.xml") ? openDocumentSheets(await entryText(bytes, content)) : await workbookSheets(data), page: false };
+async function sheetsOf(file: File, signal?: AbortSignal): Promise<{ sheets: WorkbookSheet[]; page: boolean } | null> {
+  if (isZipHead(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
+    const parts = await workbookParts(file), content = parts.get("content.xml");
+    if (parts.has("xl/workbook.bin")) throw new Error("this spreadsheet format (Excel binary, .xlsb) cannot be opened directly. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.");
+    keepOpenedDownload(await workbookAbout(file, parts));
+    return { sheets: content && !parts.has("xl/workbook.xml") ? openDocumentSheets(await partText(file, content, signal)) : await workbookSheets(file, signal, parts), page: false };
   }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (isCompoundHead(bytes)) return { sheets: xlsSheets(bytes), page: false };
   const kind = markupKind(new TextDecoder("latin1").decode(bytes.subarray(0, 1 << 14)));
   if (!kind) return null;
   const sheets = markupSheets(bytes, kind);
@@ -356,7 +358,7 @@ async function databaseLog(file: File, source: TableSource, signal?: AbortSignal
     const view = prepared.rows.length >= prepared.count ? prepared : await databaseView(file, prepared.name, signal).catch((cause: unknown) => { if (signal?.aborted || picked !== undefined) throw cause; return null; });
     if (view) {
       const tables = countedTables(source).counted.map(({ name, rows }) => ({ name, rows }));
-      const log = new File([rowsCsv([view.names, ...view.rows])], `${file.name}.csv`, { type: "text/csv" });
+      const log = await csvFile(await inSlices(rowsCsvSlices([view.names, ...view.rows]), signal), `${file.name}.csv`, signal);
       workbookNotes.set(log, { workbook: file, opened: [view.name], rows: view.rows.length, others: [...listed(view.name), ...tables], picked: picked !== undefined, page: true, view: true });
       return log;
     }
@@ -364,8 +366,8 @@ async function databaseLog(file: File, source: TableSource, signal?: AbortSignal
   const found = await inSlices(databaseSheets(source, picked), signal);
   signal?.throwIfAborted();
   if (!found) return null;
-  const { sheets, large, others, naming, secret } = found, table = large ? { csv: large.parts, opened: [large.name], rows: large.rows, others: [] } : await inSlices(sheetsTableSlices(sheets, picked, "table"), signal);
-  const log = new File([table.csv].flat(), `${file.name}.csv`, { type: "text/csv" });
+  const { sheets, large, others, naming, secret } = found, table = large ? { parts: large.parts, opened: [large.name], rows: large.rows, others: [] } : await inSlices(sheetsTableSlices(sheets, picked, "table"), signal);
+  const log = await csvFile(table.parts, `${file.name}.csv`, signal);
   if ("own" in table && table.own !== undefined) markOwnColumns(log, table.own);
   workbookNotes.set(log, { ...("lookups" in table ? { lookups: table.lookups } : {}), ...("steps" in table && table.steps ? { steps: table.steps } : {}), workbook: file, opened: table.opened, rows: table.rows, others: [...[...table.others, ...others].filter((other) => !naming.includes(other.name)), ...listed()], picked: picked !== undefined, page: true, ...(naming.length ? { naming } : {}), ...(secret.length ? { secret } : {}) });
   return log;
@@ -389,6 +391,20 @@ const readXml = async (file: File, signal?: AbortSignal) => inSlices(xmlDocument
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
   // Round MT: an object-centric log the backend wrote needs no look through its text.
   if (isObjectCentricFile(file)) return file;
+  const before = readBefore.get(file);
+  if (before) return before;
+  const opened = await openedLogFile(file, signal);
+  if (opened !== file) readBefore.set(file, opened);
+  return opened;
+}
+/**
+ * Round MV: what a file was read as, for as long as the file is held. A table is read once for its columns to be chosen
+ * and again to be opened with them, which for a workbook of half a million rows was the longer part of either. Another
+ * sheet, list or encoding is asked for with a file of its own (`fileWithPick`).
+ */
+const readBefore = new WeakMap<File, File>();
+
+async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   // Round LM-C90: Gerrit's answers begin with a line that keeps web pages from reading them.
   if (/\.json$/i.test(file.name) && await file.slice(0, 4).text() === ")]}'") file = new File([file.slice(4)], file.name, { type: file.type, lastModified: file.lastModified });
   const opened = await convertedLogFile(file, signal);
@@ -462,11 +478,11 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   const sheetXml = /\.xml$/i.test(file.name) && markupKind(await file.slice(0, 1 << 14).text()) === "spreadsheetml";
   if (WORKBOOK_NAME.test(file.name) || sheetXml || head && (isWorkbookBytes(head) || /^\s*<(!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(head)))) {
     // The sheet with the log (round LM-C12: not just the first sheet with data), as the CSV it would be saved as.
-    const found = await sheetsOf(await file.arrayBuffer());
+    const found = await sheetsOf(file, signal);
     signal?.throwIfAborted();
     if (!found) return textTable(await textWorkbook(file), signal);
     const table = await inSlices(sheetsTableSlices(found.sheets, sheetPicks.get(file), found.page ? "table" : "sheet"), signal);
-    const csv = new File([table.csv], `${file.name}.csv`, { type: "text/csv" });
+    const csv = await csvFile(table.parts, `${file.name}.csv`, signal);
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.byFile !== undefined) markFileCases(csv, table.byFile);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
@@ -475,9 +491,9 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   }
   if (/\.parquet$/i.test(file.name)) {
     // The table as the CSV pandas would write, row group by row group.
-    const { parts, skipped } = await parquetCsv(await file.arrayBuffer());
+    const { parts, skipped } = await parquetCsv(await file.arrayBuffer(), signal);
     signal?.throwIfAborted();
-    const table = new File(parts, `${file.name}.csv`, { type: "text/csv" });
+    const table = await csvFile(parts, `${file.name}.csv`, signal);
     if (skipped.length) leftOut.set(table, skipped);
     return table;
   }

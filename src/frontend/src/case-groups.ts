@@ -3,14 +3,14 @@
 // or repeat, by who worked on them, by how long they take, or the cases the
 // filters keep against those they leave out.
 
-import { requestTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { requestTest, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { countTarget, MET, MISSED, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import type { CaseSides, GroupName, Pair } from "./compare";
 import { clockDay, clockText, type LogClock } from "./log-clock";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 
 /** One group to pick: its cases are found when it is picked (`holds`, by the case's position). */
@@ -35,6 +35,8 @@ export interface Grouping {
   groups: readonly CaseGroup[];
   /** Round LM-C105: the group to begin with, where that is not the first. */
   first?: string;
+  /** Round MV: calls `into` with the place in `groups` of each group the case is in, once each: every group's cases in one look at a case. */
+  placesOf?: (index: number, into: (place: number) => void) => void;
 }
 
 /** The other side when none is picked: every other case. */
@@ -167,34 +169,56 @@ function startPeriods(first: string, last: string): StartPeriods {
 }
 
 /** Cases by when they started: from a day on (against those before it), or in one of the log's months (hours, days, weeks, quarters, years). */
-export function startGrouping(spans: CaseSpans, clock: LogClock, since: string | null): Grouping | null {
-  const times: string[] = [], known: string[] = [];
-  for (const time of spans.first) { const text = Number.isNaN(time) ? "" : clockText(clock, time, "minute").replace(" ", "T"); times.push(text); if (text) known.push(text); }
-  known.sort();
-  if (!known.length) return null;
-  const first = known[0], last = known[known.length - 1], periods = startPeriods(first, last);
+export const startGrouping = (spans: CaseSpans, clock: LogClock, since: string | null): Grouping | null => wholly(startGroupingSlices(spans, clock, since));
+
+/** Round MV: `startGrouping` in slices, and each case's period read once: asking every period of a year whether it holds a case wrote out the case's month again for each. */
+export function* startGroupingSlices(spans: CaseSpans, clock: LogClock, since: string | null): Slices<Grouping | null> {
+  const size = spans.first.length, times: string[] = new Array<string>(size).fill("");
+  let first = "", last = "", cases = 0;
+  yield* inChunks(size, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const time = spans.first[index];
+      if (Number.isNaN(time)) continue;
+      const text = times[index] = clockText(clock, time, "minute").replace(" ", "T");
+      if (!cases++ || text < first) first = text;
+      if (text > last) last = text;
+    }
+  });
+  if (!cases) return null;
+  const periods = startPeriods(first, last);
   // A day's cases are parted at an hour, longer logs at a day.
   const oneDay = first.slice(0, 10) === last.slice(0, 10), moment = oneDay ? periods.of : (time: string) => time.slice(0, 10);
   if (moment(first) === moment(last)) return null;
-  const counts = new Map<string, number>();
-  for (const time of known) { const period = periods.of(time); counts.set(period, (counts.get(period) ?? 0) + 1); }
-  const from = since && since > first && since <= last ? since : oneDay ? `${middleOf(known.map(moment))}:00` : middleOf(known.map(moment));
+  const counts = new Map<string, number>(), moments = new Map<string, number>(), own: string[] = new Array<string>(size).fill("");
+  yield* inChunks(size, (lower, upper) => {
+    for (let index = lower; index < upper; index++) {
+      const time = times[index];
+      if (!time) continue;
+      const period = own[index] = periods.of(time), at = moment(time);
+      counts.set(period, (counts.get(period) ?? 0) + 1);
+      moments.set(at, (moments.get(at) ?? 0) + 1);
+    }
+  });
+  const from = since && since > first && since <= last ? since : oneDay ? `${middleOf(moments, cases)}:00` : middleOf(moments, cases);
   const madeUp = !oneDay && madeUpLog(first, last), said = (day: string) => madeUp ? `day ${madeUpDay(Date.parse(day))}` : dayWords(day);
-  const later = known.reduce((sum, time) => sum + (time >= from ? 1 : 0), 0);
+  let later = 0;
+  for (const time of times) if (time && time >= from) later++;
   return { id: "start", label: "When they started", column: false, groups: [
     { id: "since", from, cases: later, holds: (index) => times[index] !== "" && times[index] >= from, name: { short: `From ${said(from)} on`, words: `cases started from ${said(from)} on` } },
-    { id: "before", from, cases: known.length - later, holds: (index) => times[index] !== "" && times[index] < from, name: { short: `Before ${said(from)}`, words: `cases started before ${said(from)}` } },
+    { id: "before", from, cases: cases - later, holds: (index) => times[index] !== "" && times[index] < from, name: { short: `Before ${said(from)}`, words: `cases started before ${said(from)}` } },
     ...(counts.size > 1 ? [...counts].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([period, cases]): CaseGroup => {
       const name = periods.name(period);
-      return { id: `period:${name.short}`, cases, from: periods.from(period), holds: (index) => times[index] !== "" && periods.of(times[index]) === period, name };
+      return { id: `period:${name.short}`, cases, from: periods.from(period), holds: (index) => own[index] === period, name };
     }) : []),
   ] };
 }
 
 /** The day (or hour) that parts the cases about in half: the first one after the earliest with half the cases before it. */
-function middleOf(sorted: readonly string[]): string {
-  const middle = sorted[Math.floor(sorted.length / 2)];
-  return middle > sorted[0] ? middle : sorted.find((other) => other > middle)!;
+function middleOf(counts: ReadonlyMap<string, number>, cases: number): string {
+  const sorted = [...counts.keys()].sort(), half = Math.floor(cases / 2);
+  let at = 0;
+  for (let before = counts.get(sorted[0])!; before <= half; before += counts.get(sorted[at])!) at++;
+  return sorted[Math.max(1, at)];
 }
 
 /** Cases by a step they go through, or do more than once. */
@@ -216,7 +240,14 @@ function stepGrouping(cases: FlatCases): Grouping | null {
   // Round LM-C105: to begin with, the step that parts the cases most evenly: the first of the list is one nearly all go through.
   const apart = (group: CaseGroup) => Math.min(group.cases!, size - group.cases!);
   const first = groups.length ? groups.reduce((best, group) => apart(group) > apart(best) ? group : best).id : undefined;
-  return groups.length ? { id: "step", label: "The steps they take", column: false, groups, first } : null;
+  // The groups by the step they go through, the first ones listed.
+  const placed = new Int32Array(names.length).fill(-1), met = new Int32Array(groups.length);
+  let look = 0;
+  groups.forEach((group, place) => { if (group.id === `through:${names[group.given!]}`) placed[group.given!] = place; });
+  return groups.length ? { id: "step", label: "The steps they take", column: false, groups, first, placesOf: (index, into) => {
+    look++;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) { const place = placed[steps[at]]; if (place >= 0 && met[place] !== look) { met[place] = look; into(place); } }
+  } } : null;
 }
 
 /** Cases by who worked on them. */
@@ -230,13 +261,21 @@ function resourceGrouping(traces: readonly Trace[]): Grouping | null {
   const groups = [...counts].filter(([, cases]) => cases < traces.length).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, LISTED)
     .map(([name, cases]): CaseGroup => ({ id: name, cases, holds: (index) => traces[index].events.some((event) => event.resource === name),
       name: { short: name, words: `cases “${name}” worked on` } }));
-  return groups.length ? { id: "resource", label: "Who worked on them", column: false, groups } : null;
+  const placed = new Map(groups.map((group, place) => [group.id, place])), met = new Set<number>();
+  return groups.length ? { id: "resource", label: "Who worked on them", column: false, groups, placesOf: (index, into) => {
+    met.clear();
+    for (const { resource } of traces[index].events) { const place = resource ? placed.get(resource) : undefined; if (place !== undefined && !met.has(place)) { met.add(place); into(place); } }
+  } } : null;
 }
+
+/** Values of a column whose groups are remembered (amounts differ in most cases). */
+const KNOWN_VALUES = 10_000;
 
 /** Cases by a column's values, ranges, periods or list items, and those without one. */
 export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdown): Grouping | null {
   const { key, level } = entry;
-  const groups = entry.values.filter((row) => row.cases < traces.length).map((row): CaseGroup => {
+  const rows = entry.values.filter((row) => row.cases < traces.length);
+  const groups = rows.map((row): CaseGroup => {
     const test = requestTest({ key, level, row });
     return { id: row.value, cases: row.cases, holds: (index) => test(traces[index]),
       name: { short: row.label, words: `cases with ${key} ${row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
@@ -244,7 +283,29 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
   const without = traces.length - entry.cases;
   if (groups.length && without > 0) groups.push({ id: "\u0000none", cases: without, name: { short: `No ${key}`, words: `cases without ${key}` },
     holds: (index) => level === "case" ? !traces[index].attributes?.[key] : !traces[index].events.some((event) => event.attributes?.[key]) });
-  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups } : null;
+  const tests = rows.map(rowTest), none = groups.length > rows.length ? rows.length : -1, known = new Map<string, readonly number[]>(), met = new Set<number>();
+  const read = (value: string | null | undefined): readonly number[] => {
+    if (!value) return [];
+    let places = known.get(value);
+    if (!places) {
+      places = tests.flatMap((test, place) => test(value) ? [place] : []);
+      if (known.size < KNOWN_VALUES) known.set(value, places);
+    }
+    return places;
+  };
+  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, placesOf: (index, into) => {
+    const trace = traces[index];
+    if (level === "case") { const value = trace.attributes?.[key]; read(value).forEach(into); if (!value && none >= 0) into(none); return; }
+    let last: string | null = null;
+    met.clear();
+    for (const event of trace.events) {
+      const value = event.attributes?.[key];
+      if (!value || value === last) continue;
+      last = value;
+      for (const place of read(value)) if (!met.has(place)) { met.add(place); into(place); }
+    }
+    if (last === null && none >= 0) into(none);
+  } } : null;
 }
 
 /** Everything the cases shown can be told apart by; `breakdowns` (attributeBreakdowns) are the log's columns. */
@@ -260,7 +321,7 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
   const spans = yield* caseSpanSlices(cases, options.measure);
   const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.targets ?? []), ruleGrouping(options.rules ?? [], cases.names)];
   yield;
-  found.push(startGrouping(spans, options.clock, options.since));
+  found.push(yield* startGroupingSlices(spans, options.clock, options.since));
   yield;
   found.push(stepGrouping(cases));
   yield;
@@ -290,6 +351,7 @@ export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, 
   // A date's values are periods themselves.
   for (const entry of tellingColumns(breakdowns)) if (!entry.dates) { found.push(columnGrouping(traces, entry)); yield; }
   const steps = stepGrouping(cases);
+  // The groups by a step repeated come after these: placesOf goes on naming the right ones.
   if (steps) found.push({ ...steps, groups: steps.groups.filter((group) => group.id.startsWith("through:")) });
   yield;
   found.push(resourceGrouping(traces));

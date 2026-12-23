@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { doubledRows, repeatsEvents, worthSaying } from "../csv-doubled-rows";
+import { doubledRows, repeatsEventSlices, worthSaying } from "../csv-doubled-rows";
+import { SLICED_EVENTS } from "../slices";
+import { useSliced } from "./useSliced";
 
 /** Round LM-C79: an export that holds rows twice counts their steps twice; one click reads each row once. */
 export function DoubledRowsNotice({ data, file, onApply }: { data: MineraExport; file: File; onApply: () => void }) {
-  const traces = loadedTraces(useTraces(data, true)), repeats = useMemo(() => repeatsEvents(traces), [traces]);
+  const traces = loadedTraces(useTraces(data, true)), repeats = useSliced(() => repeatsEventSlices(traces), [traces], data.event_count < SLICED_EVENTS);
   const [found, setFound] = useState<{ again: number; rows: number } | null>(null);
   useEffect(() => {
     if (!repeats) return;

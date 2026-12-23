@@ -18,7 +18,7 @@ import { keepEncodingPick } from "./text-encoding";
 import { nameWords } from "./csv-step-pairs";
 import { isJsonFeed, jsonFeed } from "./json-feeds";
 import { answerTable } from "./json-answers";
-import { inSlices } from "./slices";
+import { inSlices, textParts, turnTaker } from "./slices";
 import { isEventTable, STEP_TABLE_ROWS, stepTablesCsvSlices, stepTablesText, tableNoun, type StepTablesInfo } from "./step-tables";
 import { joinedTableFile, keyColumns, lookupInfo, lookupNoticeText, markOwnColumns, planLookups, tableSample, type LookupInfo, type ParsedTable } from "./lookup-join";
 
@@ -445,17 +445,17 @@ export class GrowingCsvWriter {
     this.pendingLength += text.length;
     if (cells.length < this.pendingWidth) this.pendingWidth = cells.length;
     this.rows += 1;
-    if (this.pendingLength > 1 << 22) this.fold();
+    if (this.pendingLength > 1 << 20) this.fold();
   }
   private fold(): void {
     if (this.pending.length) this.parts.push({ text: this.pending.join(""), width: this.pendingWidth });
     this.pending = []; this.pendingLength = 0; this.pendingWidth = Number.POSITIVE_INFINITY;
   }
-  file(name: string): File {
+  async file(name: string, signal?: AbortSignal): Promise<File> {
     this.fold();
-    const width = this.names.length;
-    const body = this.parts.map(part => part.width >= width ? part.text : padded(part.text, width));
-    return new File([this.names.map(csvCell).join(",") + "\n", ...body], name, { type: "text/csv" });
+    const width = this.names.length, turn = turnTaker(signal), body = [this.names.map(csvCell).join(",") + "\n"];
+    for (const part of this.parts) { body.push(part.width >= width ? part.text : padded(part.text, width)); await turn(); }
+    return new File(await textParts(body, signal), name, { type: "text/csv" });
   }
 }
 
@@ -535,7 +535,7 @@ async function jsonLinesTable(file: File, signal?: AbortSignal): Promise<File | 
   }
   const records = writer.rows;
   if (!records) return null;
-  const csv = writer.file(`${file.name}.csv`);
+  const csv = await writer.file(`${file.name}.csv`, signal);
   if (bad) notes.set(csv, { name: file.name, source: file, records, others: [], badLines: { count: bad, first: firstBad } });
   return csv;
 }
@@ -596,7 +596,7 @@ export async function jsonArrayTable(file: File, signal?: AbortSignal): Promise<
     const record = recordOf(item);
     if (record) writer.record(flattenRecord(record));
   }
-  return writer.rows ? writer.file(`${file.name}.csv`) : null;
+  return writer.rows ? writer.file(`${file.name}.csv`, signal) : null;
 }
 
 /** Whether text holds one JSON value per line (two or more lines that each parse as a record). */
@@ -604,6 +604,41 @@ function looksLikeJsonLines(head: string): boolean {
   const lines = head.split("\n").map(line => line.trim()).filter(Boolean).slice(0, 3);
   if (lines.length < 2) return false;
   return lines.slice(0, 2).every(line => { try { return isObject(JSON.parse(line) as Json); } catch { return false; } });
+}
+
+/** Letters of a long list parsed at a time. */
+const PARSED_PIECE = 1 << 21;
+/**
+ * Round MV: a document that is one long list, parsed a few megabytes at a time with turns for the page (250 MB at once
+ * held it for more than a second). A piece ends where one record's "}" is followed by "," and the next one's "{": where
+ * that is inside a record or a text the piece does not parse, and a later place is tried. Anything else is parsed whole.
+ */
+export async function parsedInPieces(text: string, signal?: AbortSignal, size = PARSED_PIECE): Promise<Json> {
+  const start = /^\s*\[/.exec(text)?.[0].length;
+  if (start === undefined || text.length < 4 * size) return JSON.parse(text) as Json;
+  // The records of a list start with the same field, those of the lists inside them mostly with another.
+  const field = /^\s*\{\s*("(?:[^"\\]|\\.)*")/.exec(text.slice(start, start + 1000))?.[1].replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+  const items: Json[] = [], turn = turnTaker(signal), next = new RegExp(`\\}\\s*,\\s*(?=\\{${field ? `\\s*${field}\\s*:` : ""})`, "g");
+  let from = start, reach = size, failed = 0;
+  while (text.length - from > reach) {
+    next.lastIndex = from + reach;
+    const end = next.exec(text);
+    if (!end) break;
+    let piece: Json[];
+    try { piece = JSON.parse(`[${text.slice(from, end.index + 1)}]`) as Json[]; } catch {
+      if (++failed > 20) return JSON.parse(text) as Json;
+      // Records of several megabytes, or lists of records within them: the next place, and longer pieces.
+      reach = failed % 4 ? end.index + 1 - from : reach * 2;
+      await turn();
+      continue;
+    }
+    for (const item of piece) items.push(item);
+    from = next.lastIndex;
+    reach = size;
+    await turn();
+  }
+  try { for (const item of JSON.parse(`[${text.slice(from)}`) as Json[]) items.push(item); } catch { return JSON.parse(text) as Json; }
+  return items;
 }
 
 /** Above this a .json file is not parsed whole in the browser; JSON Lines have no limit. */
@@ -648,9 +683,10 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
   let value: Json, ocel: boolean;
   try {
     const text = await file.text();
-    value = JSON.parse(text.replace(/^\uFEFF/, "")) as Json;
+    value = await parsedInPieces(text.replace(/^\uFEFF/, ""), signal);
     ocel = isObjectCentric(value) && !text.includes("\uFFFD");
   } catch (cause) {
+    if (signal?.aborted) throw cause;
     throw new Error(`${file.name} is not valid JSON (${cause instanceof Error ? cause.message : String(cause)}).`);
   }
   signal?.throwIfAborted();
@@ -696,13 +732,13 @@ function resolvedRecords(value: Json): Json {
 
 /** The records of a parsed document as a CSV file (round LM-C82: also of an XML document, read as one). */
 export async function recordsTable(file: File, value: Json, signal?: AbortSignal): Promise<File | null> {
-  const name = `${file.name}.csv`;
+  const name = `${file.name}.csv`, turn = turnTaker(signal);
   value = resolvedRecords(value);
   const feed = picks.get(file) === undefined ? jsonFeed(value) : null;
   if (feed) {
     const writer = new GrowingCsvWriter();
-    for (const record of feed.records) writer.record(flattenRecord(record as JsonObject));
-    const csv = writer.file(name);
+    for (const record of feed.records) { writer.record(flattenRecord(record as JsonObject)); await turn(); }
+    const csv = await writer.file(name, signal);
     notes.set(csv, { name: file.name, source: file, records: writer.rows, others: [], feed: { text: feed.text, ...(feed.plain !== undefined ? { plain: feed.plain } : {}) } });
     return csv;
   }
@@ -736,8 +772,10 @@ export async function recordsTable(file: File, value: Json, signal?: AbortSignal
     const stepped = await steppedLists(recordLists(value), file, false, signal);
     if (stepped) return stepped;
   }
-  const forEachRow = (use: (fields: Map<string, string>) => void) => {
+  const forEachRow = async (use: (fields: Map<string, string>) => void) => {
+    let read = 0;
     for (const item of items) {
+      if (++read % 64 === 0) await turn();
       const record = recordOf(item);
       if (!record) continue;
       if (!nested) { use(flattenRecord(record)); continue; }
@@ -755,10 +793,10 @@ export async function recordsTable(file: File, value: Json, signal?: AbortSignal
     }
   };
   const writer = new GrowingCsvWriter();
-  forEachRow(fields => writer.record(fields));
+  await forEachRow(fields => writer.record(fields));
   const rows = writer.rows;
   if (!rows) return null;
-  let csv = writer.file(name);
+  let csv = await writer.file(name, signal);
   // Round LM-C29: the document's other lists that describe the events ("cases", "customers" by an id the events
   // carry) add their columns to them, unless a list was asked for.
   let lookups: LookupInfo | undefined;

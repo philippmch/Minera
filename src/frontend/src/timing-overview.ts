@@ -3,6 +3,7 @@
 import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
 import { eventTimes } from "./attribute-breakdown";
+import { calendarSeconds } from "./calendar-seconds";
 import { inChunks, wholly, type Slices } from "./slices";
 
 /** Milliseconds since the epoch, or NaN; tolerates more than three fraction digits. */
@@ -14,7 +15,7 @@ export interface CaseDuration { caseId: string; seconds: number; events: number;
 
 /** Seconds from one instant (epoch ms) to a later one: on the calendar, or (round LM-C8) in working hours only. */
 export type Measure = (start: number, end: number) => number;
-export const calendarSeconds: Measure = (start, end) => (end - start) / 1000;
+export { calendarSeconds };
 
 /** First-to-last event duration of every case with at least one readable time. */
 export const caseDurations = (traces: readonly Trace[], measure: Measure = calendarSeconds): CaseDuration[] => wholly(caseDurationSlices(traces, measure));

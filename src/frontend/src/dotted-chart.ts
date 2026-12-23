@@ -154,13 +154,13 @@ const colorColumns = new WeakMap<readonly Trace[], DottedColorColumn[]>();
 /** Round LM-C70: dottedColorColumns in slices; the answer is kept with the cases. */
 export function* dottedColorColumnSlices(traces: readonly Trace[]): Slices<DottedColorColumn[]> {
   const columns: DottedColorColumn[] = [{ by: { kind: "step" }, label: "Step", values: 0 }];
-  const resources = new Set<string>();
-  const seen = new Map<string, { level: "case" | "event"; key: string; values: Set<string>; dates: number; texts: number }>();
+  const resources = new Set<string>(), order: Seen[] = [];
+  const seen = { case: new Map<string, Seen>(), event: new Map<string, Seen>() };
+  interface Seen { level: "case" | "event"; key: string; values: Set<string>; dates: number; texts: number }
   const note = (level: "case" | "event", key: string, value: string | null | undefined) => {
     if (value === null || value === undefined || value === "") return;
-    const id = `${level}\u0000${key}`;
-    let entry = seen.get(id);
-    if (!entry) { entry = { level, key, values: new Set(), dates: 0, texts: 0 }; seen.set(id, entry); }
+    let entry = seen[level].get(key);
+    if (!entry) { entry = { level, key, values: new Set(), dates: 0, texts: 0 }; seen[level].set(key, entry); order.push(entry); }
     if (entry.values.size > DOTTED_MAX_VALUES) return;
     entry.values.add(value);
     entry.texts++;
@@ -169,20 +169,19 @@ export function* dottedColorColumnSlices(traces: readonly Trace[]): Slices<Dotte
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
       const trace = traces[index];
-      for (const [key, value] of Object.entries(trace.attributes ?? {})) note("case", key, value);
+      for (const key in trace.attributes) note("case", key, trace.attributes[key]);
       for (const event of trace.events) {
         if (event.resource && resources.size <= DOTTED_MAX_VALUES) resources.add(event.resource);
-        for (const [key, value] of Object.entries(event.attributes ?? {})) note("event", key, value);
+        for (const key in event.attributes) note("event", key, event.attributes[key]);
       }
     }
   });
   if (resources.size > 1) columns.push({ by: { kind: "resource" }, label: "Resource", values: resources.size });
-  const caseKeys = new Set([...seen.values()].filter((entry) => entry.level === "case").map((entry) => entry.key));
-  for (const entry of seen.values()) {
+  for (const entry of order) {
     const count = entry.values.size;
     if (count < 2 || count > DOTTED_MAX_VALUES || entry.dates * 2 > entry.texts) continue;
     // A column held by the case and its events alike is offered once, as the case's.
-    if (entry.level === "event" && caseKeys.has(entry.key)) continue;
+    if (entry.level === "event" && seen.case.has(entry.key)) continue;
     columns.push({ by: { kind: entry.level, key: entry.key }, label: entry.key, values: count });
   }
   colorColumns.set(traces, columns);

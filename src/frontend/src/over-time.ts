@@ -3,7 +3,7 @@
 // shorter is a finding of its own, not one to be looked for.
 
 import type { SpanMeasure } from "./attribute-breakdown";
-import { caseSpanSlices, everyGroup, startGrouping } from "./case-groups";
+import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
 import { runningCaseSlices, targetResultSlices, type CaseTarget, type TargetResult } from "./case-target";
 import { casesOfLogSlices, flatSpan, type FlatCases } from "./flat-cases";
 import { groupOverviewSlices, type GroupOverview } from "./group-overview";
@@ -29,7 +29,7 @@ export const targetsOfLogSlices = ({ table, running, end }: LogCases, targets: r
 
 /** The months (quarters, years) the cases started in side by side, as the Compare view shows them; null for a log of one. */
 export function* periodOverviewSlices({ table, running }: Pick<LogCases, "table" | "running">, clock: LogClock, measure: SpanMeasure, targets: readonly TargetResult[] = []): Slices<GroupOverview | null> {
-  const spans = yield* caseSpanSlices(table, measure), grouping = startGrouping(spans, clock, null);
+  const spans = yield* caseSpanSlices(table, measure), grouping = yield* startGroupingSlices(spans, clock, null);
   yield;
   const periods = grouping ? everyGroup(grouping) : [];
   return periods.length > 1 ? yield* groupOverviewSlices(table, periods, measure, true, { running, targets }) : null;

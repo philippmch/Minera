@@ -3,7 +3,7 @@
 // (part-changes.ts) and what cases do more often than they did (share-changes.ts) each ask every part, and asking each
 // case for its value again took most of the time.
 import type { SpanMeasure } from "./attribute-breakdown";
-import { caseSpanSlices, everyGroup, startGrouping, type CaseGroup, type Grouping } from "./case-groups";
+import { caseSpanSlices, everyGroup, startGroupingSlices, type CaseGroup, type Grouping } from "./case-groups";
 import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
@@ -24,7 +24,7 @@ export interface CasePeriods {
 
 /** The periods (months, weeks, hours...) the cases started in, null where there are too few to tell a change by. */
 export function* casePeriodSlices(table: FlatCases, clock: LogClock, measure: SpanMeasure): Slices<CasePeriods | null> {
-  const spans = yield* caseSpanSlices(table, measure), grouping = startGrouping(spans, clock, null), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
+  const spans = yield* caseSpanSlices(table, measure), grouping = yield* startGroupingSlices(spans, clock, null), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
   if (periods.length < 4 || size < 4 * FEWEST) return null;
   const of = new Int16Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });
@@ -37,10 +37,16 @@ export interface LogPart { group: CaseGroup; by: string; column: boolean; cases:
 /** The parts large enough to have changed. */
 export function* logPartSlices(groupings: readonly Grouping[], size: number): Slices<LogPart[]> {
   const found: LogPart[] = [];
-  for (const { id, groups, column } of groupings) for (const group of [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS)) {
-    const cases: number[] = [];
-    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (group.holds(index)) cases.push(index); });
-    found.push({ group, by: id, column, cases: Int32Array.from(cases) });
+  for (const { id, groups, column, placesOf } of groupings) {
+    const large = [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS), own = large.map((): number[] => []);
+    if (!large.length) continue;
+    if (placesOf) {
+      const lists = groups.map((group) => own[large.indexOf(group)]);
+      let at = 0;
+      const into = (place: number) => { lists[place]?.push(at); };
+      yield* inChunks(size, (from, to) => { for (at = from; at < to; at++) placesOf(at, into); });
+    } else yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) large.forEach((group, place) => { if (group.holds(index)) own[place].push(index); }); });
+    large.forEach((group, place) => found.push({ group, by: id, column, cases: Int32Array.from(own[place]) }));
   }
   return found;
 }
