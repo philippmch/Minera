@@ -4,6 +4,7 @@
 #include "minera/cancellation.hpp"
 #include "minera/timestamp.hpp"
 #include "minera/xes_event_log_importer.hpp"
+#include "key_places.hpp"
 #include "parallel_parts.hpp"
 
 #include <algorithm>
@@ -1436,6 +1437,28 @@ void for_each_log_record(const EventLog& log,
     // The grouping cell comes last so a prefixed trace alias can never
     // overwrite the authoritative case glue field.
     case_cells.emplace_back(std::move(*case_projection));
+    // Many case cells are looked for among an event's own by one lookup of
+    // each of those (round MX: 80 case attributes were searched for among
+    // all of a row's fields, themselves included, on every event).
+    constexpr std::size_t kFewCaseCells = 8;
+    std::unordered_map<std::string_view, std::size_t> case_index;
+    if (case_cells.size() > kFewCaseCells) {
+      std::vector<SharedCell> distinct;
+      distinct.reserve(case_cells.size());
+      for (auto& cell : case_cells) {
+        const auto [found, added] = case_index.emplace(cell.read().key.str(), distinct.size());
+        if (added) distinct.push_back(std::move(cell));
+        else {
+          // The index's text is the first cell's, which goes with it.
+          const auto at = found->second;
+          case_index.erase(found);
+          distinct[at] = std::move(cell);
+          case_index.emplace(distinct[at].read().key.str(), at);
+        }
+      }
+      case_cells = std::move(distinct);
+    }
+    std::vector<bool> placed;
     for (const auto& event : trace.events) {
       poll();
       LogConversionRecord record;
@@ -1443,7 +1466,20 @@ void for_each_log_record(const EventLog& log,
       // Room for the case cells and the glue cell up front: growth by
       // doubling left up to half of each record's storage unused.
       record.fields.reserve(record.fields.size() + case_cells.size());
-      for (const auto& cell : case_cells) record.fields.upsert_cell(cell);
+      if (case_index.empty()) {
+        for (const auto& cell : case_cells) record.fields.upsert_cell(cell);
+      } else {
+        placed.assign(case_cells.size(), false);
+        const auto own_fields = record.fields.size();
+        for (std::size_t at = 0; at < own_fields; ++at) {
+          const auto found = case_index.find(std::as_const(record.fields)[at].key.str());
+          if (found == case_index.end() || placed[found->second]) continue;
+          placed[found->second] = true;
+          record.fields.upsert_cell(case_cells[found->second]);
+        }
+        for (std::size_t c = 0; c < case_cells.size(); ++c)
+          if (!placed[c]) record.fields.push_back_cell(case_cells[c]);
+      }
       if (options.remove_null_fields) {
         erase_if(record.fields, [&](const auto& field) {
           return field.is_null &&
@@ -1706,12 +1742,17 @@ LogConversionTable event_log_to_table(const EventLog& log,
     std::vector<std::string> columns;
     std::vector<EventTable::Row> rows;
   };
-  constexpr std::size_t kTracesPerThread = 2048;
   const std::size_t events = log.event_count();
-  std::vector<Part> parts(events < 100000 ? 1 : std::min<std::size_t>(4, log.traces.size()));
+  // Round MX: also a log of fewer events with many attributes each.
+  std::size_t cells = 0;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) cells += event.attributes.size();
+  const bool wide = events < 100000 && cells >= 1000000;
+  const std::size_t traces_per_thread = wide ? std::max<std::size_t>(1, log.traces.size() / 4) : 2048;
+  std::vector<Part> parts(events < 100000 && !wide ? 1 : std::min<std::size_t>(4, log.traces.size()));
   const std::size_t part_size = (log.traces.size() + parts.size() - 1) / std::max<std::size_t>(1, parts.size());
   detail::in_parallel_parts_polled(
-      parts.size() < 2 ? 1 : log.traces.size(), parts.size() < 2 ? 1 : kTracesPerThread, options.cancelled,
+      parts.size() < 2 ? 1 : log.traces.size(), parts.size() < 2 ? 1 : traces_per_thread, options.cancelled,
       [&](std::size_t begin, std::size_t end, const std::function<bool()>& stopped) {
         // Parts as in_parallel_parts cuts them (or the whole log as one).
         Part* part = &parts.front();
@@ -1724,22 +1765,26 @@ LogConversionTable event_log_to_table(const EventLog& log,
         }
         auto part_options = options;
         part_options.cancelled = stopped;
+        constexpr std::size_t kNoColumn = static_cast<std::size_t>(-1);
         std::unordered_map<std::string, std::size_t> column_indexes;
+        // The columns the parts of a record belong to (kNoColumn: not kept).
+        detail::KeyPlaces<std::size_t> places;
+        const auto column_of = [&](const std::string& key) {
+          const auto [found, added] = column_indexes.emplace(key, part->columns.size());
+          if (added) part->columns.push_back(key);
+          return found->second;
+        };
+        std::vector<std::size_t> of_field;
         std::size_t part_events = 0;
         for (std::size_t trace = begin; trace < end; ++trace) part_events += log.traces[trace].events.size();
         part->rows.reserve(part_events);
         for_each_log_record(log, part_options, [&](LogConversionRecord&& record) {
-          for (const auto& field : std::as_const(record.fields)) {
-            if (kept(field) && column_indexes.emplace(field.key, part->columns.size()).second)
-              part->columns.push_back(field.key);
-          }
+          of_field.clear();
+          for (const auto& field : std::as_const(record.fields))
+            of_field.push_back(kept(field) ? places.at(of_field.size(), field.key, column_of) : kNoColumn);
           EventTable::Row row(part->columns.size());
-          for (std::size_t at = 0; at < record.fields.size(); ++at) {
-            const auto& field = std::as_const(record.fields)[at];
-            if (!kept(field)) continue;
-            auto& cell = row[column_indexes.at(field.key)];
-            cell = record.fields.take_cell(at);
-          }
+          for (std::size_t at = 0; at < of_field.size(); ++at)
+            if (of_field[at] != kNoColumn) row[of_field[at]] = record.fields.take_cell(at);
           part->rows.push_back(std::move(row));
         }, begin, end);
       });

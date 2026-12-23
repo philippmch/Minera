@@ -4,6 +4,7 @@
 #include "minera/dataframe_columns.hpp"
 #include "minera/csv_date_order.hpp"
 #include "minera/pandas_read_csv.hpp"
+#include "key_places.hpp"
 #include "parallel_parts.hpp"
 
 #include <algorithm>
@@ -279,6 +280,9 @@ void apply_lone_cr_blank_quirk(std::string& record, char delimiter, std::size_t 
 // NA, so these exact cell texts mark a missing first-class value. Whitespace
 // is not NA in pandas.
 bool is_reference_na_token(std::string_view value) {
+  // Nearly every text is told by its length or its first letter.
+  if (value.size() > 8) return false;
+  if (!value.empty() && std::string_view("#-1<Nn").find(value.front()) == std::string_view::npos) return false;
   static constexpr std::string_view kTokens[] = {
       "",     "#N/A", "#N/A N/A", "#NA",  "-1.#IND", "-1.#QNAN", "-NaN",
       "-nan", "1.#IND", "1.#QNAN", "<NA>", "N/A",     "NA",       "NULL",
@@ -2420,9 +2424,14 @@ std::size_t read_threads(std::size_t items, std::size_t per_thread) {
 
 constexpr std::size_t kRowsPerPart = 32768;
 
+// The rows worth a thread of a table of so many columns: as many cells as in
+// kRowsPerPart rows of 16 (round MX: 50,000 rows of 220 were read on one).
+std::size_t rows_per_part(std::size_t columns) {
+  return std::max<std::size_t>(1024, kRowsPerPart * 16 / std::max<std::size_t>(16, columns));
+}
+
 template <typename Build, typename Poll>
-void run_rows_in_order(std::size_t count, const Build& build, Poll& poll) {
-  const std::size_t threads = read_threads(count, kRowsPerPart);
+void run_rows_in_order(std::size_t count, std::size_t threads, const Build& build, Poll& poll) {
   if (threads <= 1) {
     for (std::size_t i = 0; i < count; ++i) {
       poll();
@@ -2724,8 +2733,12 @@ CsvEventData import_csv_event_data_impl(
 
   // Per part of the rows and column: the texts whose cells are shared.
   std::vector<std::vector<RepeatedCells>> repeated;
+  const std::size_t row_threads = read_threads(record_count, rows_per_part(header.size()));
   if (options.share_cells)
-    repeated.assign(read_threads(record_count, kRowsPerPart), std::vector<RepeatedCells>(header.size()));
+    repeated.assign(row_threads, std::vector<RepeatedCells>(header.size()));
+
+  std::vector<char> extra_columns(header.size(), 0);
+  for (const auto index : attribute_indices) extra_columns[index] = 1;
 
   const auto build_row = [&](std::size_t record, std::size_t part) {
     const std::size_t line_number = record_lines[record];
@@ -2890,9 +2903,7 @@ CsvEventData import_csv_event_data_impl(
           continue;
         }
         const bool is_timestamp = timestamp_index && index == *timestamp_index;
-        const bool extra_column =
-            std::find(attribute_indices.begin(), attribute_indices.end(),
-                      index) != attribute_indices.end();
+        const bool extra_column = extra_columns[index] != 0;
         const bool attribute_column =
             (resource_index && index == *resource_index) ||
             (lifecycle_index && index == *lifecycle_index) || extra_column;
@@ -2944,7 +2955,7 @@ CsvEventData import_csv_event_data_impl(
     row.event = std::move(event);
     pending[record] = std::move(row);
   };
-  run_rows_in_order(record_count, build_row, poll);
+  run_rows_in_order(record_count, row_threads, build_row, poll);
   repeated = {};
   record_text = std::string();
   record_spans = {};
@@ -3144,19 +3155,46 @@ CsvEventData import_csv_event_data_impl(
       DataFrameColumn column;
       bool literal = false;
     };
+    // Where each row holds each column's cell among its attributes (place + 1,
+    // 0 for a row without one), found in one pass over the rows (round MX:
+    // every column searched every row's attributes for its own, half of
+    // opening 50,000 rows of 220 columns).
+    std::vector<std::uint16_t> attribute_places;
+    if (header.size() < std::numeric_limits<std::uint16_t>::max()) {
+      attribute_places.assign(pending.size() * header.size(), 0);
+      std::unordered_map<std::string_view, std::size_t> index_of;
+      for (std::size_t index = 0; index < header.size(); ++index) index_of.emplace(header[index], index);
+      detail::in_parallel_parts(pending.size(), 8192, [&](std::size_t begin, std::size_t end) {
+        detail::KeyPlaces<std::size_t> places;
+        const auto place_of = [&](const std::string& key) {
+          const auto found = index_of.find(key);
+          return found != index_of.end() ? found->second : header.size();
+        };
+        for (std::size_t row = begin; row < end; ++row) {
+          const auto& cells = pending[row].event.attributes.cells();
+          auto* at = attribute_places.data() + row * header.size();
+          for (std::size_t i = 0; i < cells.size() && i < header.size(); ++i)
+            if (const auto index = places.at(i, cells[i].read().key, place_of); index < header.size() && at[index] == 0)
+              at[index] = static_cast<std::uint16_t>(i + 1);
+        }
+      });
+    }
     const auto type_column = [&](std::size_t index, FirstClassAttributeRole role) {
       TypedColumn result;
       std::vector<std::string> cells;
       std::vector<char> padded;
       cells.reserve(pending.size());
       padded.reserve(pending.size());
-      for (const auto& row : pending) {
+      for (std::size_t r = 0; r < pending.size(); ++r) {
         const std::string* text = nullptr;
-        const auto& event = row.event;
+        const auto& event = pending[r].event;
         if (role == FirstClassAttributeRole::kResource) {
           if (!event.resource.empty()) text = &event.resource;
         } else if (role == FirstClassAttributeRole::kLifecycle) {
           if (!event.lifecycle.empty()) text = &event.lifecycle;
+        } else if (!attribute_places.empty()) {
+          if (const auto at = attribute_places[r * header.size() + index]; at != 0)
+            text = &event.attributes[at - 1].value;
         } else {
           for (const auto& attribute : event.attributes)
             if (attribute.key == header_keys[index]) {  // one pointer compare (round LX)
@@ -3223,9 +3261,11 @@ CsvEventData import_csv_event_data_impl(
         // cell), its blank cells '' and its NA spellings their text, so
         // each row holds a value there (the frame sorts '' first, cycle
         // time reads a 'str').
+        std::unordered_map<std::string_view, std::size_t> header_places;
+        for (std::size_t at = 0; at < header.size(); ++at) header_places.emplace(header[at], at);
         const auto place = [&](const std::string& key) {
-          const auto found = std::find(header.begin(), header.end(), key);
-          return static_cast<std::size_t>(found - header.begin());
+          const auto found = header_places.find(key);
+          return found != header_places.end() ? found->second : header.size();
         };
         // Round IV: the frame views read the table's cells, so they keep
         // that text too (the table cleared NA spellings) and skip the NaN
@@ -3279,7 +3319,7 @@ CsvEventData import_csv_event_data_impl(
     {
       // One column per task, taken in turn by up to four threads.
       std::atomic<std::size_t> next{0};
-      const std::size_t threads = std::min(read_threads(pending.size(), 32768 / 4),
+      const std::size_t threads = std::min(read_threads(pending.size(), rows_per_part(header.size()) / 4),
                                            std::max<std::size_t>(typed_indices.size(), 1));
       // A column that fails is thrown in header order, as typed in turn.
       std::vector<std::exception_ptr> failures(header.size());

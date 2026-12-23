@@ -28,6 +28,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <fstream>
@@ -303,11 +304,18 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
     field = 0; row_filled = 0; row_has_text = false; row_open = false;
     state = Quote::kFieldStart;
   };
+  // What ends an unquoted field.
+  std::array<bool, 256> ends{};
+  for (const char c : {delimiter, '\r', '\n'}) ends[static_cast<unsigned char>(c)] = true;
   for (; i < bytes.size(); ++i) {
     const char c = bytes[i];
     if (state == Quote::kQuoted) {
       if (c == '"') state = Quote::kQuoteInQuoted;
-      else field_filled = true;
+      else {
+        field_filled = true;
+        // On to the next quote (round MX).
+        i = std::min(bytes.find('"', i), bytes.size()) - 1;
+      }
       continue;
     }
     if (state == Quote::kQuoteInQuoted && c == '"') {state = Quote::kQuoted; continue;}
@@ -327,7 +335,11 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
     if (c == delimiter) {end_field(i); ++field; field_begin = i + 1; row_has_text = true; state = Quote::kFieldStart; continue;}
     if (state == Quote::kFieldStart && c == '"') {state = Quote::kQuoted; row_has_text = true; continue;}
     state = Quote::kUnquoted;
-    if (c != ' ' && c != '\t') row_has_text = field_filled = true;
+    if (c != ' ' && c != '\t') {
+      row_has_text = field_filled = true;
+      // The rest of the field tells nothing more (round MX).
+      while (i + 1 < bytes.size() && !ends[static_cast<unsigned char>(bytes[i + 1])]) ++i;
+    }
   }
   if (row_open || state != Quote::kFieldStart) end_row(bytes.size());
   estimate.text_bytes = bytes.size() > header_end ? bytes.size() - header_end : 0;

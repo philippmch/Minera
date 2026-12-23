@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MW (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–MX (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,60 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round MX, the seventieth usability round: tables of a hundred columns and more,
+and cases of many attributes, open and answer in seconds (big logs/speed/memory
+line, beside LM-C116 to LM-C119). MW's CI run 51307504009: green on Linux and
+Windows, macOS cancelled without a runner. Backend only.
+
+Exports of SAP, ServiceNow or a data warehouse often have 100 to 220 columns.
+Every column looked its own cells up by name among all of an event's, so the
+work grew with the square of the columns. Made-up logs, four cores:
+
+| | before | now |
+|---|---|---|
+| open 200,000 rows of 100 columns (CSV) | 9.6 s | 5.2 s |
+| - with Clustering, peak | 4.6 GB | 1.6 GB |
+| open 50,000 rows of 220 columns (CSV) | 7.0 s | 2.7 s |
+| - Clustering | 25.9 s, peak 2.4 GB | 3.6 s, 0.75 GB |
+| - Resources (handover of work) | 4.5-5.5 s | 0.3 s |
+| open 20,000 events of 165 attributes (XES) | 6.4-7.9 s | 2.2 s |
+| - Clustering | 6.4-7.2 s | 0.8 s |
+| open 20,000 cases of 80 case attributes (XES) | 5.2 s | 3.2 s |
+| - Clustering | 27.9-31.4 s | 3.5 s |
+| 523,856 rows of 14 columns (MW's log) | 7.4-7.6 s, with Clustering 2.8 GB | the same, 2.0 GB |
+
+- `key_places.hpp`: `KeyPlaces` remembers what a key means by its place in the
+  event and by the address of its shared text, so a pass over the events asks
+  once for each key. A text that is not shared is looked up each time (its
+  address may be another's later).
+- The frame view (`frame_in_place`), an XES frame's columns, the flat table, the
+  default features, the CSV reader's column types and the answer's
+  `event_attributes` read each event once. The frame view shares the cells that
+  repeat instead of making one an event.
+- A wide table is read on several threads from fewer rows on (as many cells as
+  32,768 rows of 16 columns), and `event_attributes` are counted per column on up
+  to four.
+- A case's attributes are no longer copied to read one of them.
+
+Same answers, old server against new: 646 different small logs (every CSV and XES
+of the fixtures and 300 random ones with gaps, NA spellings, integers past 64
+bits, keys held twice, nested and mixed cells), the whole open, by columns and
+by reference, and 28,600 other requests (features of eight kinds, clustering,
+resources, conversions, statistics, preparation); four random logs of 20,000 rows
+of 70 columns or 5,000 cases of 40 attributes; and the logs above (the whole open,
+clustering, the case with 80 attributes also in the other analyses).
+
+Checks: `minera_review_mx_tests` (also under ASan and UBSan, its wide tables under
+TSan). Full build, ctest 886 of 886, replay 2,673 unchanged. Harness: `round-mx.tgz` (`sweep.py` posts a list of logs and some
+sixty requests each to two servers; `genodd.py` makes the random logs).
+
+Next round (MY): on wide logs the Report still takes 7-8 s (in turns, the page
+answers meanwhile), Features 3.4 s, `/api/traces` 1.6 s, reading 200,000 rows of
+100 columns 3 s; an XES frame's column types are checked on one thread (0.6 s of
+80 case attributes). 60,000 events of 165 attributes as XES are 164 MB, over the
+upload limit unless packed. MW's leads stand (`/api/traces` after an open,
+nothing read ahead without the column picker), and so do MV's and MS's.
 
 Round MW, the sixty-ninth usability round: a big table is read while its columns
 are still being checked, a filter no longer sends the file again, and the server

@@ -1,5 +1,6 @@
 #include "minera/dataframe_columns.hpp"
 #include "dataframe_frame_in_place.hpp"
+#include "key_places.hpp"
 #include "parallel_parts.hpp"
 #include "minera/csv_event_log_importer.hpp"
 #include "minera/timestamp.hpp"
@@ -15,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace minera {
@@ -58,11 +60,8 @@ std::array<Selected, 2> optional_fields(const Event& event) {
 
 // The value an event holds for `key` in the frame: its last attribute of
 // that key (a dict keeps the last), else a selected first-class field.
-std::optional<EventAttribute> xes_value(const Event& event, const std::string& key) {
-  const EventAttribute* found = nullptr;
-  for (const auto& attribute : event.attributes)
-    if (attribute.key == key && attribute.first_class_role != FirstClassAttributeRole::kCaseId)
-      found = &attribute;
+// `found` is that attribute, or null.
+std::optional<EventAttribute> xes_value(const Event& event, const std::string& key, const EventAttribute* found) {
   std::optional<EventAttribute> result;
   if (found) {
     result = *found;
@@ -85,6 +84,14 @@ std::optional<EventAttribute> xes_value(const Event& event, const std::string& k
   result->first_class_state = FirstClassAttributeState::kMissing;
   result->first_class_source_key.clear();
   return result;
+}
+
+std::optional<EventAttribute> xes_value(const Event& event, const std::string& key) {
+  const EventAttribute* found = nullptr;
+  for (const auto& attribute : event.attributes)
+    if (attribute.key == key && attribute.first_class_role != FirstClassAttributeRole::kCaseId)
+      found = &attribute;
+  return xes_value(event, key, found);
 }
 
 EventAttribute float_cell(const std::string& key, double value) {
@@ -168,34 +175,25 @@ std::optional<EventAttribute> csv_utc_date_cell(const std::string& key, const st
 
 namespace {
 
-std::optional<EventAttribute> csv_value(const Event& event, const DataFrameColumn& column,
-                                        std::vector<char>& listed) {
-  if (column.role == FirstClassAttributeRole::kCaseId ||
-      column.role == FirstClassAttributeRole::kTimestamp) {
-    // A copied column replaces an attribute column of the same name.
-    for (std::size_t i = 0; i < event.attributes.size(); ++i)
-      if (event.attributes[i].key == column.key) listed[i] = 1;
-    if (column.role == FirstClassAttributeRole::kCaseId)
-      return event.has_case_id() && event.case_id_state != FirstClassAttributeState::kNull
-                 ? std::optional(csv_dataframe_cell(column, event.case_id))
-                 : std::nullopt;
+// A CSV event's cell in `column`; `text` is what its attributes hold there (the
+// last filled one of the column's key), read by a column without a role only.
+std::optional<EventAttribute> csv_value(const Event& event, const DataFrameColumn& column, const std::string* text) {
+  if (column.role == FirstClassAttributeRole::kCaseId)
+    return event.has_case_id() && event.case_id_state != FirstClassAttributeState::kNull
+               ? std::optional(csv_dataframe_cell(column, event.case_id))
+               : std::nullopt;
+  if (column.role == FirstClassAttributeRole::kTimestamp) {
     if (!event.has_timestamp() || event.timestamp_state == FirstClassAttributeState::kNull)
       return std::nullopt;
     return csv_utc_date_cell(column.key, event.timestamp);
   }
-  const std::string* text = nullptr;
+  if (column.role != FirstClassAttributeRole::kNone) text = nullptr;
   if (column.role == FirstClassAttributeRole::kResource) {
     if (event.resource_state == FirstClassAttributeState::kPresent && !event.resource.empty())
       text = &event.resource;
   } else if (column.role == FirstClassAttributeRole::kLifecycle) {
     if (event.lifecycle_state == FirstClassAttributeState::kPresent && !event.lifecycle.empty())
       text = &event.lifecycle;
-  }
-  for (std::size_t i = 0; i < event.attributes.size(); ++i) {
-    if (listed[i] || event.attributes[i].key != column.key) continue;
-    listed[i] = 1;
-    if (column.role == FirstClassAttributeRole::kNone && !event.attributes[i].is_null)
-      text = &event.attributes[i].value;
   }
   if (!text) return std::nullopt;
   return csv_dataframe_cell(column, *text);
@@ -232,17 +230,14 @@ void note_mixed_ints(SeenColumn& entry) {
   }
 }
 
-void note_cell(std::map<std::string, SeenColumn>& seen, const std::string& key,
-               const EventAttribute& value, std::size_t row) {
-  auto [entry, inserted] = seen.try_emplace(key);
-  if (inserted) entry->second.order = seen.size();
+void note_cell(SeenColumn& entry, const EventAttribute& value, std::size_t row) {
   (void)row;  // rows without the key are filled in after the inference
   // A float NaN cell (pm4py writes a frame's NaN as <float value="nan">) is
   // a missing value to pandas' inference: text with NaN is a str column,
   // dates with NaN a datetime column (observed on read_xes).
   if (const auto* real = std::get_if<double>(&value.typed_value);
       real && std::isnan(*real) && cell_type(value) == CellType::kFloat) {
-    entry->second.nan = true;
+    entry.nan = true;
     return;
   }
   // Round IS (observed black-box): a valueless value (None) is a missing
@@ -251,18 +246,18 @@ void note_cell(std::map<std::string, SeenColumn>& seen, const std::string& key,
   // of None alone stays objects.
   if (value.is_null && value.container == AttributeContainerKind::kScalar && value.children.empty() &&
       !value.scalar_wrapper && !value.scalar_children_list) {
-    ++entry->second.none;
-    entry->second.missing_seen = true;
+    ++entry.none;
+    entry.missing_seen = true;
     return;
   }
-  ++entry->second.count;
-  entry->second.types[static_cast<int>(cell_type(value))] = true;
+  ++entry.count;
+  entry.types[static_cast<int>(cell_type(value))] = true;
   if (const auto* natural = std::get_if<std::uint64_t>(&value.typed_value))
     if (*natural > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-      entry->second.above_int64 = true;
+      entry.above_int64 = true;
   if (const auto* integer = std::get_if<std::int64_t>(&value.typed_value))
-    if (*integer < 0) entry->second.negative = true;
-  note_mixed_ints(entry->second);
+    if (*integer < 0) entry.negative = true;
+  note_mixed_ints(entry);
 }
 
 // The columns in first-seen order, each typed as pandas types its cells over
@@ -306,15 +301,6 @@ bool trace_case_id_attribute(const Trace& trace, const EventAttribute& attribute
          (!trace.case_id_source_key.empty() && attribute.key == trace.case_id_source_key);
 }
 
-// The value a trace holds for `key` in the frame (a dict keeps the last).
-std::optional<EventAttribute> xes_trace_value(const Trace& trace, const std::string& key) {
-  const EventAttribute* found = nullptr;
-  for (const auto& attribute : trace.attributes)
-    if (attribute.key == key && !trace_case_id_attribute(trace, attribute)) found = &attribute;
-  if (!found) return std::nullopt;
-  return *found;
-}
-
 // A typed XES cell as its column holds it: a float64 column holds its ints
 // as floats.
 EventAttribute xes_column_cell(const DataFrameColumn& column, EventAttribute cell) {
@@ -329,43 +315,129 @@ EventAttribute xes_column_cell(const DataFrameColumn& column, EventAttribute cel
 
 }  // namespace
 
+namespace {
+
+// The columns the rows of an XES frame name, one after another (round MX: each
+// row's attributes were searched once for every one of them, and copied; an
+// XES log of 220 attributes an event spent half of its opening here).
+class SeenColumns {
+ public:
+  // The column of a row's attribute at `place`, whose last value counts.
+  void add(std::size_t place, const EventAttribute& attribute) {
+    const auto column = places_.at(place, attribute.key, [this](const std::string& key) { return index_of(key); });
+    if (!last_[column]) touched_.push_back(column);
+    last_[column] = &attribute;
+  }
+  [[nodiscard]] bool has(const std::string& key) const {
+    const auto found = index_.find(key);
+    return found != index_.end() && last_[found->second];
+  }
+  // Notes the row: value_of(key, attribute) gives the cell of each column
+  // added, `more` the cells beside them.
+  template <class ValueOf>
+  void end_row(std::size_t row, const ValueOf& value_of,
+               const std::vector<std::pair<std::string, EventAttribute>>& more = {}) {
+    fresh_.clear();
+    const auto note = [&](std::size_t column, const EventAttribute& value) {
+      if (!noted_[column]) {
+        noted_[column] = 1;
+        fresh_.push_back(column);
+      }
+      note_cell(seen_[column], value, row);
+    };
+    for (const auto column : touched_) {
+      const auto& attribute = *std::exchange(last_[column], nullptr);
+      if (plain_cell(attribute)) note(column, attribute);
+      else if (const auto value = value_of(*keys_[column], attribute)) note(column, *value);
+    }
+    touched_.clear();
+    for (const auto& [key, value] : more) note(index_of(key), value);
+    // Columns first seen in one row stand in the order of their names.
+    std::sort(fresh_.begin(), fresh_.end(), [&](std::size_t a, std::size_t b) { return *keys_[a] < *keys_[b]; });
+    for (const auto column : fresh_) seen_[column].order = ++orders_;
+  }
+  [[nodiscard]] std::map<std::string, SeenColumn> columns() const {
+    std::map<std::string, SeenColumn> out;
+    for (const auto& [key, column] : index_)
+      if (noted_[column]) out.emplace(key, seen_[column]);
+    return out;
+  }
+  // An attribute that is its cell as it stands.
+  static bool plain_cell(const EventAttribute& attribute) {
+    return attribute.first_class_role == FirstClassAttributeRole::kNone &&
+           attribute.first_class_state == FirstClassAttributeState::kMissing &&
+           attribute.first_class_source_key.empty();
+  }
+
+ private:
+  std::size_t index_of(const std::string& key) {
+    const auto [found, added] = index_.emplace(key, seen_.size());
+    if (added) {
+      keys_.push_back(&found->first);
+      seen_.emplace_back();
+      last_.push_back(nullptr);
+      noted_.push_back(0);
+    }
+    return found->second;
+  }
+  detail::KeyPlaces<std::size_t> places_;
+  std::unordered_map<std::string, std::size_t> index_;
+  std::vector<const std::string*> keys_;
+  std::vector<SeenColumn> seen_;
+  std::vector<const EventAttribute*> last_;
+  std::vector<char> noted_;
+  std::vector<std::size_t> touched_, fresh_;
+  std::size_t orders_ = 0;
+};
+
+}  // namespace
+
 DataFrameColumns xes_dataframe_columns(const EventLog& log) {
-  std::map<std::string, SeenColumn> seen;
-  std::map<std::string, SeenColumn> trace_seen;
+  SeenColumns seen, trace_seen;
   std::size_t events = 0;
   std::size_t traces = 0;
+  std::vector<std::pair<std::string, EventAttribute>> selected;
   for (const auto& trace : log.traces) {
     // read_xes's frame has rows only for events: a trace without events is
     // not in it, and its attributes type nothing.
     if (!trace.events.empty()) {
       ++traces;
-      std::map<std::string, EventAttribute> cells;
-      for (const auto& attribute : trace.attributes)
-        if (!trace_case_id_attribute(trace, attribute))
-          if (auto value = xes_trace_value(trace, attribute.key)) cells[attribute.key] = std::move(*value);
-      for (const auto& [key, value] : cells) note_cell(trace_seen, key, value, traces - 1);
+      std::size_t place = 0;
+      for (const auto& attribute : trace.attributes) {
+        if (!trace_case_id_attribute(trace, attribute)) trace_seen.add(place, attribute);
+        ++place;
+      }
+      trace_seen.end_row(traces - 1, [](const std::string&, const EventAttribute& attribute) {
+        return std::optional<EventAttribute>(attribute);
+      });
     }
     for (const auto& event : trace.events) {
       ++events;
       // One cell per key and event.
-      std::map<std::string, EventAttribute> cells;
+      std::size_t place = 0;
       for (const auto& attribute : event.attributes) {
+        const auto at = place++;
         if (attribute.first_class_role == FirstClassAttributeRole::kCaseId) continue;
         if (event.activity_attribute && attribute.key == event.activity_attribute->key) continue;
         if (event.timestamp_attribute && attribute.key == event.timestamp_attribute->key) continue;
-        if (auto value = xes_value(event, attribute.key)) cells[attribute.key] = std::move(*value);
+        seen.add(at, attribute);
       }
+      selected.clear();
       for (const auto& field : optional_fields(event))
-        if (*field.attribute)
+        if (*field.attribute && !seen.has((*field.attribute)->key) &&
+            std::none_of(selected.begin(), selected.end(),
+                         [&](const auto& cell) { return cell.first == (*field.attribute)->key.str(); }))
           if (auto value = xes_value(event, (*field.attribute)->key))
-            cells[(*field.attribute)->key] = std::move(*value);
-      for (const auto& [key, value] : cells) note_cell(seen, key, value, events - 1);
+            selected.emplace_back((*field.attribute)->key, std::move(*value));
+      seen.end_row(events - 1, [&](const std::string& key, const EventAttribute& attribute) {
+        return xes_value(event, key, &attribute);
+      }, selected);
     }
   }
   DataFrameColumns result;
   result.csv_text = false;
-  result.columns = typed_columns(seen, events);
-  result.trace_columns = typed_columns(trace_seen, traces);
+  result.columns = typed_columns(seen.columns(), events);
+  result.trace_columns = typed_columns(trace_seen.columns(), traces);
   return result;
 }
 
@@ -373,8 +445,10 @@ std::optional<EventAttribute> dataframe_event_cell(const DataFrameColumns& frame
                                                   const DataFrameColumn& column,
                                                   const Event& event) {
   if (frame.csv_text) {
-    std::vector<char> listed(event.attributes.size(), 0);
-    return csv_value(event, column, listed);
+    const std::string* text = nullptr;
+    for (const auto& attribute : event.attributes)
+      if (!attribute.is_null && attribute.key == column.key) text = &attribute.value;
+    return csv_value(event, column, text);
   }
   auto cell = xes_value(event, column.key);
   if (!cell) return std::nullopt;
@@ -420,6 +494,32 @@ Event copy_event_without_attributes(const Event& event) {
   return copy;
 }
 
+// The cells a thread framed last, by the source's cell (round MX): a table's
+// repeated values share one cell in memory (SharedCell, round ML), and so do
+// theirs in the frame, which were a new one each: 200,000 rows of 100 columns
+// took 3.4 GB. Holding the source's cell keeps its address its own.
+class FramedCells {
+ public:
+  explicit FramedCells(std::size_t columns) : seen_(columns), missing_(columns) {}
+  template <class Frame>
+  SharedCell framed(std::size_t column, const SharedCell& source, const Frame& frame) {
+    auto& slots = seen_[column];
+    if (slots.empty()) slots.resize(kSlots);
+    auto& slot = slots[(reinterpret_cast<std::uintptr_t>(&source.read()) >> 5) % kSlots];
+    if (!slot.first.shares(source)) slot = {source, SharedCell(frame())};
+    return slot.second;
+  }
+  SharedCell missing(std::size_t index, const DataFrameColumn& column) {
+    if (!missing_[index]) missing_[index] = missing_cell(column);
+    return missing_[index];
+  }
+
+ private:
+  static constexpr std::size_t kSlots = 61;
+  std::vector<std::vector<std::pair<SharedCell, SharedCell>>> seen_;
+  std::vector<SharedCell> missing_;
+};
+
 void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, const EventLog* source = nullptr) {
   if (!result.dataframe_columns) return;
   const auto wanted = [event_keys](const std::string& key) {
@@ -432,12 +532,38 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
   // for every column besides the event's own attributes held 5 KB an event
   // when three of 16 columns were wanted (the handover network on Road
   // Traffic Fines: 2.1 of its 2.4 GB; round LU).
-  std::size_t wanted_columns = 0;
-  for (const auto& column : frame.columns)
-    if (wanted(column.key)) ++wanted_columns;
+  std::vector<std::size_t> wanted_columns;
+  // Round MX: every attribute of an event is asked once which column it
+  // belongs to (each column searched all of them by name before).
+  constexpr std::size_t kLeftOut = static_cast<std::size_t>(-1), kExtra = kLeftOut - 1;
+  std::unordered_map<std::string_view, std::size_t> column_of;
+  for (std::size_t c = 0; c < frame.columns.size(); ++c) {
+    const bool taken = wanted(frame.columns[c].key);
+    if (taken) wanted_columns.push_back(c);
+    column_of.emplace(frame.columns[c].key, taken ? c : kLeftOut);
+  }
+  // The column of an attribute's key, or whether the event keeps it beside
+  // the columns.
+  const auto place_of = [&](const std::string& key) {
+    const auto found = column_of.find(key);
+    return found != column_of.end() ? found->second : wanted(key) ? kExtra : kLeftOut;
+  };
+  std::unordered_map<std::string_view, std::size_t> trace_column_of;
+  for (std::size_t c = 0; c < frame.trace_columns.size(); ++c) trace_column_of.emplace(frame.trace_columns[c].key, c);
+  const auto trace_place_of = [&](const std::string& key) {
+    const auto found = trace_column_of.find(key);
+    return found != trace_column_of.end() ? found->second : kLeftOut;
+  };
   // Each trace is framed on its own: up to four threads share the traces
   // (round LT; Road Traffic Fines' 150,000 cases took 2 s on one).
   detail::in_parallel_parts(result.traces.size(), 4096, [&](std::size_t first_trace, std::size_t last_trace) {
+  detail::KeyPlaces<std::size_t> places;
+  FramedCells cells(frame.columns.size());
+  // The event's last attribute in each column, and the attributes beside them.
+  std::vector<std::size_t> last(frame.columns.size(), kLeftOut), extra;
+  // The same for a trace's own attributes.
+  detail::KeyPlaces<std::size_t> trace_places;
+  std::vector<std::size_t> trace_column, trace_last(frame.trace_columns.size(), kLeftOut);
   for (std::size_t trace_index = first_trace; trace_index < last_trace; ++trace_index) {
     auto& trace = result.traces[trace_index];
     // From a source, the trace's context is copied and each event's fields
@@ -452,31 +578,39 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
     // one NaN or NaT), in place of its own attribute of that key.
     if (!frame.trace_columns.empty() || frame.csv_text) {
       std::vector<EventAttribute> attributes;
+      attributes.reserve(std::max(trace.attributes.size(), frame.trace_columns.size()));
       std::vector<char> done(frame.trace_columns.size(), 0);
+      // Each attribute's column, and the value the frame holds in it: a dict
+      // keeps the last (an XES frame's case id is a column of its own).
+      trace_column.clear();
       for (const auto& attribute : trace.attributes) {
+        const auto at = trace_column.size();
+        trace_column.push_back(trace_places.at(at, attribute.key, trace_place_of));
+        if (trace_column[at] != kLeftOut && (frame.csv_text || !trace_case_id_attribute(trace, attribute)))
+          trace_last[trace_column[at]] = at;
+      }
+      for (std::size_t at = 0; at < trace.attributes.size(); ++at) {
+        const auto& attribute = trace.attributes[at];
         // A CSV trace's concept:name is the case id (format_dataframe's
         // copy replaces a case:concept:name column beside another case
         // column).
         if (frame.csv_text && attribute.key == "concept:name") continue;
-        const auto column = std::find_if(frame.trace_columns.begin(), frame.trace_columns.end(),
-                                         [&](const auto& c) { return c.key == attribute.key; });
-        if (column != frame.trace_columns.end() && column->role == FirstClassAttributeRole::kCaseId)
+        const auto* column = trace_column[at] == kLeftOut ? nullptr : &frame.trace_columns[trace_column[at]];
+        if (column && column->role == FirstClassAttributeRole::kCaseId)
           continue;  // the case id under its own header, added below
-        if (column == frame.trace_columns.end() || trace_case_id_attribute(trace, attribute)) {
+        if (!column || trace_case_id_attribute(trace, attribute)) {
           attributes.push_back(attribute);
           continue;
         }
-        auto& emitted = done[column - frame.trace_columns.begin()];
+        auto& emitted = done[trace_column[at]];
         if (emitted) continue;
         emitted = 1;
         if (!frame.csv_text) {
-          attributes.push_back(xes_column_cell(*column, *xes_trace_value(trace, attribute.key)));
+          attributes.push_back(xes_column_cell(*column, trace.attributes[trace_last[trace_column[at]]]));
           continue;
         }
-        const auto last = std::find_if(trace.attributes.rbegin(), trace.attributes.rend(),
-                                       [&](const auto& a) { return a.key == attribute.key; });
-        attributes.push_back(last->is_null ? missing_cell(*column)
-                                           : csv_dataframe_cell(*column, last->value));
+        const auto& kept = trace.attributes[trace_last[trace_column[at]]];
+        attributes.push_back(kept.is_null ? missing_cell(*column) : csv_dataframe_cell(*column, kept.value));
       }
       for (std::size_t i = 0; i < frame.trace_columns.size(); ++i) {
         if (done[i]) continue;
@@ -493,25 +627,42 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
       // The event whose cells are read: the source's, or this one.
       const Event& from = from_trace ? from_trace->events[event_index] : event;
       AttributeList attributes;
-      attributes.reserve(wanted_columns + 2);
-      std::vector<char> listed(from.attributes.size(), 0);
-      for (const auto& column : frame.columns) {
-        if (!wanted(column.key)) {
-          // Left out, as the attributes this column would have listed.
-          for (std::size_t i = 0; i < from.attributes.size(); ++i)
-            if (from.attributes[i].key == column.key) listed[i] = 1;
-          continue;
-        }
+      attributes.reserve(wanted_columns.size() + 2);
+      const auto& from_cells = from.attributes.cells();
+      extra.clear();
+      for (std::size_t i = 0; i < from_cells.size(); ++i) {
+        const auto& attribute = from_cells[i].read();
+        const auto column = places.at(i, attribute.key, place_of);
+        if (column == kLeftOut) continue;
+        if (column == kExtra) extra.push_back(i);
+        else if (frame.csv_text ? !attribute.is_null : attribute.first_class_role != FirstClassAttributeRole::kCaseId)
+          last[column] = i;
+      }
+      for (const auto c : wanted_columns) {
+        const auto& column = frame.columns[c];
+        const auto at = std::exchange(last[c], kLeftOut);
+        const EventAttribute* found = at == kLeftOut ? nullptr : &from_cells[at].read();
         std::optional<EventAttribute> cell;
         if (frame.csv_text) {
-          cell = csv_value(from, column, listed);
+          if (found && column.role == FirstClassAttributeRole::kNone) {
+            attributes.push_back_cell(
+                cells.framed(c, from_cells[at], [&] { return csv_dataframe_cell(column, found->value); }));
+            continue;
+          }
+          cell = csv_value(from, column, nullptr);
         } else {
-          cell = xes_value(from, column.key);
-          for (std::size_t i = 0; i < from.attributes.size(); ++i)
-            if (from.attributes[i].key == column.key) listed[i] = 1;
+          // A cell that is the frame's as it stands is shared, not copied
+          // (round MX); one a float64 column holds as a float is not.
+          if (found && SeenColumns::plain_cell(*found) &&
+              (column.type != DataFrameColumnType::kFloat64 || std::holds_alternative<double>(found->typed_value))) {
+            attributes.push_back_cell(from_cells[at]);
+            continue;
+          }
+          cell = xes_value(from, column.key, found);
           if (cell) cell = xes_column_cell(column, std::move(*cell));
         }
-        attributes.push_back(cell ? std::move(*cell) : missing_cell(column));
+        if (cell) attributes.push_back(std::move(*cell));
+        else attributes.push_back_cell(cells.missing(c, column));
       }
       if (frame.csv_text) {
         const auto index_cell = [&](const char* key, const std::vector<std::int64_t>& values) {
@@ -525,8 +676,7 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
         // format_dataframe overwrites a concept:name column with the
         // activity column's copy.
         if (from.activity_source_key != "concept:name")
-          for (std::size_t i = 0; i < from.attributes.size(); ++i)
-            if (from.attributes[i].key == "concept:name") listed[i] = 1;
+          std::erase_if(extra, [&](std::size_t i) { return from_cells[i].read().key == "concept:name"; });
         // The resource and lifecycle columns keep their headers: there is no
         // org:resource (or lifecycle:transition) unless that is the header.
         event.resource.clear();
@@ -538,9 +688,8 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
         event.lifecycle_attribute.reset();
         event.lifecycle_source_key.clear();
       }
-      for (std::size_t i = 0; i < from.attributes.size(); ++i) {
-        if (listed[i] || !wanted(from.attributes[i].key)) continue;
-        if (from_trace) attributes.push_back_cell(from.attributes.cells()[i]);
+      for (const auto i : extra) {
+        if (from_trace) attributes.push_back_cell(from_cells[i]);
         else attributes.push_back_cell(event.attributes.take_cell(i));
       }
       event.attributes = std::move(attributes);
