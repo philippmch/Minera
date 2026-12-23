@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MV (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–MW (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -18294,6 +18294,33 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C116, the import/filter/statistics/export line after LM-C115: an opened case says how long each step took, a long page has links to its
+parts, and what waits depend on is told once a value. A university's admissions (5,000 applications, 37,515 events; planted: the computer science
+programme slower since December 2024, an automatic eligibility check since March 2025) and a German laboratory's samples (6,000, 49,208 events,
+semicolons and Windows-1252; planted: one HPLC device slow since August 2025, one person slow at the release) were looked at as their managers
+would. Frontend only.
+
+- **An opened case** (`case-events.ts`, `CaseRow`): its events have headings and a column "After", how long each came after the one before (in working
+  hours where those are set), with the longest pause marked where it is 30 % of the case or more. What stays the same through the case is said
+  once above; each row repeated programme, customer and region before. On a phone an event is two lines; the table was 100 to 150 px too wide.
+- **The parts of a long page** (`PageSections.tsx`): a row that stays at the top names the page's headings, each a click away, and marks the one being
+  read. The cases of a log lay below all that was found about them. Shown from two headings on, on pages over 1.6 windows high.
+- **What waits depend on** (`oneLineAValue`): one line a value, with up to two further places in it: "Eilprobe: typically 16.9h from “Vier-Augen-Prüfung” to
+  “Freigabe”, the other cases 1.6d shorter, also from …". Four lines on urgent samples had left room for one other finding. In the report too;
+  the table has a row a place.
+- **Columns that name periods** (`period-values.ts`): "since Mar 2025 cases with intake “Autumn” make up 100% of all" is no longer told, nor for terms, fiscal
+  years, quarters, weeks or sprints. A system or plant that took over from another still is.
+- **Systems by name**: "AutoCheck", "Auto Approve" and "LIMS" are; "Auto Levante" and "Auto Claims" are not. A registry, an archive and a laboratory are
+  not asked about as outside.
+- **Widths**: long step names no longer run into each other in the headings of Eventually Follows; Resources fits a phone.
+
+Both logs were followed through every view and the report, on a phone's width too; saved as CSV, Excel and XES they open again with the same figures.
+Tests: `usability-lmc116.test.ts` (22); full vitest on MW's base 12,670 of 12,670. No C++ change, so no native tests and no fixture replay. Column guessing is unchanged.
+
+LM-C117 ideas: the row above Cases on a phone takes half a screen before the first case (three download buttons, options, search, order); what the rules
+find and Timing's targets could point at each other; Octopus Deploy's "Category", Cerner's "ACTION_PERSONNEL_ID" and Nagios' log (see LM-C115); the
+older ones listed there.
 
 Round LM-C115, the import/filter/statistics/export line after LM-C114: "What changed" says since when steps change places, more goes without
 staff, or a system does part of a step; who may be outside is asked about. An emergency department's log (6,000 visits, 39,453 events; planted: blood

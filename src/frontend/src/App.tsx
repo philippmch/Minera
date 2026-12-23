@@ -79,6 +79,7 @@ import {
 import { modelLayouts } from "./model-layouts";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
+import { PageSections } from "./components/PageSections";
 import { Advanced, PageHeader } from "./components/ui";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
 import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash } from "./routing";
@@ -2126,6 +2127,7 @@ export default function App() {
           {exportable && exportToggle}
         </>}
       />
+      <PageSections key={shownTab} />
       {error && <div className="error-banner" role="alert">{error}{sampleButton}</div>}
       {columnPicker}
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}

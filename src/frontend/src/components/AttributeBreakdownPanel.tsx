@@ -2,7 +2,7 @@ import { dottedColorColumns } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOutSlices, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, standOutSlices, wholeCases, wholeLogCounts,
-  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
+  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
 import { stepDurationStandOutSlices, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
@@ -397,6 +397,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
                 {": typically "}<strong>{duration(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {duration(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
+                {item.further && <>, also {furtherWaitWords(item, activities, duration)}</>}
                 {standOutKeep(item, item.onStep ? item.step : null)}
               </li>
             ))}

@@ -13,6 +13,8 @@ import { type MineraExport, type Trace, formatDuration, numberFormat } from "../
 import { amountFigures, amountHeader, amountReading, amountsOfLogSlices, amountText } from "../case-amounts";
 import { useChosenAmount } from "./AmountSelect";
 import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
+import { gapsBefore, sameThroughout } from "../case-events";
+import { calendarSeconds } from "../calendar-seconds";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { dataClock, sentenceTime, timeLike, type LogClock } from "../log-clock";
 import { caseEndingSlices, mostStop } from "../open-cases";
@@ -95,7 +97,7 @@ const CASE_STRIP_STEPS = 240;
 /** Round MU: the events an opened case shows at first, and with each "Show more events". */
 const CASE_EVENTS_PAGE = 1_000;
 
-function CaseRow({
+export function CaseRow({
   trace,
   data,
   showResource,
@@ -142,6 +144,13 @@ function CaseRow({
   const calendar = working ? caseDurationSeconds(trace, undefined, startSource) : duration;
   const spanWords = startSource?.kind === "column" ? "first step start to last event" : "first to last event";
 
+  const measure = working?.schedule.measure;
+  const same = useMemo(() => open && showAttributes ? sameThroughout(trace) : [], [open, showAttributes, trace]), once = new Set(same.map(([key]) => key));
+  const { gaps, longest } = useMemo(() => open ? gapsBefore(trace, measure ?? calendarSeconds) : { gaps: null, longest: -1 }, [open, trace, measure]);
+  const details = open && showAttributes && trace.events.some((event) => event.attributes && Object.keys(event.attributes).some((key) => !once.has(key)));
+  const gapWords = (gap: number) => Number.isNaN(gap) ? "" : gap <= 0 ? dateOnly ? "same day" : "at once" : working ? shortWorking(gap, working.schedule.dayHours) : dateOnly ? dayDuration(gap) : formatDuration(gap);
+  const inWords = (entries: readonly (readonly [string, unknown])[]) => entries.map(([key, value]) => `${key}: ${value}`).join(" · ");
+
   return (
     <li className={open ? "case open" : "case"}>
       <div className="case-row" onClick={() => setOpen(!open)}>
@@ -172,12 +181,8 @@ function CaseRow({
           ))}
         </span>
       </div>
-      {open && trace.attributes && (
-        <div className="case-attrs">
-          {Object.entries(trace.attributes)
-            .map(([key, value]) => `${key}: ${value}`)
-            .join(" · ")}
-        </div>
+      {open && (trace.attributes || same.length > 0) && (
+        <div className="case-attrs">{inWords([...Object.entries(trace.attributes ?? {}), ...same.filter(([key]) => !trace.attributes || !(key in trace.attributes))])}</div>
       )}
       {open && showOnChart && (
         <div className="case-actions">
@@ -186,6 +191,8 @@ function CaseRow({
       )}
       {open && (
         <table className="case-events-table">
+          {trace.events.length > 1 && <thead><tr><th aria-label="Number" /><th>Step</th>{showLifecycle && <th>Status</th>}{showResource && <th>Who</th>}{details && <th>Details</th>}<th className="case-event-time">Time</th>
+            <th className="case-event-gap" title={working ? `How long after the event before, in working hours (${working.words})` : "How long after the event before"}>After</th></tr></thead>}
           <tbody>
             {trace.events.slice(0, shownEvents).map((event, i) => (
               <tr key={i}>
@@ -199,16 +206,9 @@ function CaseRow({
                 {showResource && (
                   <td className="case-event-resource">{event.resource ?? "—"}</td>
                 )}
-                {showAttributes && (
-                  <td className="case-event-attrs">
-                    {event.attributes
-                      ? Object.entries(event.attributes)
-                          .map(([key, value]) => `${key}: ${value}`)
-                          .join(" · ")
-                      : "—"}
-                  </td>
-                )}
+                {details && <td className="case-event-attrs">{inWords(Object.entries(event.attributes ?? {}).filter(([key]) => !once.has(key))) || <span className="case-event-none">—</span>}</td>}
                 <td className="case-event-time">{formatTimestamp(event.timestamp, dateOnly, wholeMinutes)}</td>
+                {trace.events.length > 1 && <td className={i === longest ? "case-event-gap case-event-longest" : "case-event-gap"} title={i === longest ? "The longest pause of this case" : undefined}>{gapWords(gaps?.[i] ?? NaN)}</td>}
               </tr>
             ))}
           </tbody>

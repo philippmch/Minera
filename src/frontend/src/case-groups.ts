@@ -10,6 +10,7 @@ import { countTarget, MET, MISSED, targetCasesWords, targetHead, targetLateHead,
 import type { CaseSides, GroupName, Pair } from "./compare";
 import { clockDay, clockText, type LogClock } from "./log-clock";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
+import { namesPeriods } from "./period-values";
 import { inChunks, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -350,8 +351,8 @@ function ruleGrouping(rules: readonly RuleResult[], names: readonly string[]): G
 /** Round LM-C102: the parts of a log a change may be in: the cases with a column's value, through a step, or a person's. */
 export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[]): Slices<Grouping[]> {
   const found: (Grouping | null)[] = [];
-  // A date's values are periods themselves.
-  for (const entry of tellingColumns(breakdowns)) if (!entry.dates) { found.push(columnGrouping(traces, entry)); yield; }
+  // A date's values are periods themselves, and so are those of an intake or a fiscal year.
+  for (const entry of tellingColumns(breakdowns)) if (!namesPeriods(entry)) { found.push(columnGrouping(traces, entry)); yield; }
   const steps = stepGrouping(cases);
   // The groups by a step repeated come after these: placesOf goes on naming the right ones.
   if (steps) found.push({ ...steps, groups: steps.groups.filter((group) => group.id.startsWith("through:")) });

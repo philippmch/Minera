@@ -2227,6 +2227,8 @@ export interface WaitStandOut {
   row: AttributeValueRow;
   /** Round LM-C21: other columns with the same cases and waits, named once in this line. */
   also?: string[];
+  /** Round LM-C116: where else its cases wait longer (or shorter, as here), the widest gap first. */
+  further?: readonly WaitStandOut[];
 }
 
 /** Which row of a column a value is in (-1: none of those listed), remembering the last one looked up. */
@@ -2489,11 +2491,29 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     .sort(byGap).slice(0, STANDING_MOST);
   const own = (yield* withoutStandIns(traces, told, perCase, (item) => ({ id: `${item.step}:${item.direction}`, step: item.step, onStep: item.onStep }),
     (item, index, event) => waits.of(traces[index], event, item.direction === "after"))).slice(0, WAITS_TOLD_APART);
-  const picked = toldOnce((yield* alongTheSameWay(traces, own, perCase, lookups, waits))
-    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => !item.onStep)
+  const picked = oneLineAValue(toldOnce((yield* alongTheSameWay(traces, own, perCase, lookups, waits))
+    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return picked;
 }
+
+/** Other waits of a value named in its line. */
+const FURTHER_WAITS = 2;
+/**
+ * Round LM-C116: the first `limit` values of `sorted`, each with the other places its cases wait longer (or shorter)
+ * at: urgent samples are quicker at every step, and four lines that said so left room for one other finding.
+ */
+function oneLineAValue(sorted: readonly WaitStandOut[], limit: number): WaitStandOut[] {
+  const lines = new Map<string, WaitStandOut[]>();
+  for (const item of sorted) {
+    const id = item.onStep ? item.label + item.direction : JSON.stringify([item.level, item.key, item.value, item.median > item.othersMedian]), line = lines.get(id);
+    if (line) line.push(item); else if (lines.size < limit) lines.set(id, [item]);
+  }
+  return [...lines.values()].map(([item, ...others]) => others.length ? { ...item, further: others.slice(0, FURTHER_WAITS) } : item);
+}
+/** The further places of a line in words, each wait beside the others': "from “Received” to “Prepared” (7 hours, the others 20 hours)". */
+export const furtherWaitWords = ({ further }: WaitStandOut, activities: readonly string[], duration: (seconds: number) => string): string =>
+  further?.map((item) => `${waitWords(item, activities)} (${duration(item.median)}, the others ${duration(item.othersMedian)})`).join(" and ") ?? "";
 
 /** The widest waits told apart by the step on their other side before the few shown are picked. */
 const WAITS_TOLD_APART = 24;
@@ -2578,7 +2598,7 @@ export function waitStandOutTable(items: readonly WaitStandOut[], activities: re
       { header: "Value" }, { header: "Wait" }, { header: "Cases with it", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" },
       { header: "Other cases", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" }, { header: "Longer or shorter" },
     ],
-    rows: items.map((item) => [withAlso(item), waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
+    rows: items.flatMap((item) => [item, ...item.further ?? []]).map((item) => [withAlso(item), waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
   };
 }
 

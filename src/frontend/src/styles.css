@@ -1348,7 +1348,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
   white-space: nowrap;
   color: var(--ink-70);
 }
-.efg-table thead th { vertical-align: bottom; border-bottom: 1px solid var(--line); white-space: normal; min-width: 7ch; max-width: 18ch; overflow-wrap: normal; }
+.efg-table thead th { vertical-align: bottom; border-bottom: 1px solid var(--line); white-space: normal; min-width: 7ch; max-width: 18ch; overflow-wrap: anywhere; hyphens: auto; }
 .efg-table thead .efg-corner { white-space: nowrap; max-width: none; }
 .efg-table tbody th { border-right: 1px solid var(--line); }
 /* The steps' names stay beside a wide matrix as it is scrolled. */
@@ -1515,12 +1515,16 @@ main p, main li, main summary { overflow-wrap: break-word; }
 
 .case-events-table td:nth-child(2) { font-weight: 600; }
 
+.case-events-table th { padding: 4px 18px 4px 0; font: 500 10.5px var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; text-align: left; color: var(--ink-45); border-bottom: 1px solid var(--line-soft); }
 .case-event-time {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--ink-70);
-  text-align: right;
+  white-space: nowrap;
 }
+.case-events-table .case-event-gap { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-70); text-align: right; white-space: nowrap; }
+.case-events-table th.case-event-gap { font-size: 10.5px; color: var(--ink-45); }
+.case-events-table .case-event-longest { color: var(--copper-deep); font-weight: 600; }
 
 .case-event-resource {
   font-family: var(--font-mono);
@@ -3346,4 +3350,19 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .system-chip button { border: 0; background: none; color: var(--ink-70); cursor: pointer; padding: 0 5px; font-size: 14px; line-height: 1.4; }
 .system-chip button:hover, .system-chip button:focus-visible { color: var(--ink); }
 .system-mark { white-space: nowrap; }
+@media (max-width: 600px) { .system-mark { white-space: normal; } .system-mark select { max-width: 100%; } }
 .system-work .query-actions { margin: 0 0 12px; }
+
+/* Round LM-C116: on a phone each event of an opened case is a line with its step and pause, and who and when below it; the table was wider than the page. */
+@media (max-width: 600px) {
+  .case-events-table, .case-events-table tbody { display: block; }
+  .case-events-table thead, .case-event-none { display: none; }
+  .case-events-table tr { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+  .case-events-table td, .case-events-table td:first-child { padding: 0; border-bottom: none; }
+  .case-events-table td:first-child { grid-area: 1 / 1; }
+  .case-events-table td:nth-child(2) { grid-area: 1 / 2; overflow-wrap: anywhere; }
+  .case-events-table td.case-event-gap { grid-area: 1 / 3; }
+  .case-events-table td.case-event-resource { grid-area: 2 / 2; overflow-wrap: anywhere; }
+  .case-events-table td.case-event-time { grid-area: 2 / 3; }
+  .case-events-table td.case-event-lifecycle, .case-events-table td.case-event-attrs { grid-column: 2 / -1; }
+}
