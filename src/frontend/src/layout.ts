@@ -265,8 +265,8 @@ export function edgeKey(source: number, target: number): string {
   return `${source}>${target}`;
 }
 
-/** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone). */
-export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>): GraphLayout {
+/** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone); `gapY` px lie between two rows. */
+export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, gapY = GAP_Y): GraphLayout {
   const ids = [START, ...data.activities.map((_, id) => id).filter((id) => !hidden?.has(id)), END];
 
   const edges: WorkEdge[] = data.edges.map((edge) => ({ ...edge }));
@@ -453,7 +453,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
       boxes.set(id, { x: x + widths[i] / 2, y: y + boxH / 2, w: widths[i], h: boxH });
       x += widths[i] + gap(i);
     });
-    y += rowH + GAP_Y;
+    y += rowH + gapY;
   }
 
   // Fan edge attach points across node tops/bottoms so paths don't overlap.

@@ -133,6 +133,15 @@ export function rowsUnderHeader(rows: readonly string[][]): string[][] | null {
 }
 
 /**
+ * Round LM-C108: the bytes of a byte order mark the file starts with. Text read from a file comes without it, so all that
+ * was cut off a file was cut three bytes too early: a report with a title over its header, saved with the mark as Excel and
+ * many web applications do, did not open. The sample is the file's first bytes read as text; a letter cut off at its end
+ * reads as a mark of three bytes, never less than it had.
+ */
+const SAMPLE_BYTES = 1 << 16;
+const markBytes = (file: File, sample: string): number => Math.min(file.size, SAMPLE_BYTES) > new TextEncoder().encode(sample).length ? 3 : 0;
+
+/**
  * The lines above a CSV file's header, and the file without them (a slice of
  * the same bytes; the file is UTF-8 as opened), or null when its first line is
  * the header. Round LM-C6: a row of group titles over the names is left out as
@@ -156,12 +165,12 @@ export function withoutPreamble(file: File, sample: string, truncated: boolean):
   const options = {type: file.type || "text/csv", lastModified: file.lastModified};
   if (grouped) {
     // The group row and the names row give way to one header line; the rows follow from the next line break on.
-    const bytes = new TextEncoder().encode(sample.slice(0, ends[count + 1])).length;
+    const bytes = new TextEncoder().encode(sample.slice(0, ends[count + 1])).length + markBytes(file, sample);
     const header = grouped.names.map(name => csvField(name, grouped.delimiter)).join(grouped.delimiter);
     return {file: new File([header, file.slice(bytes)], file.name, options), skipped, groups: grouped.groups, renamed: grouped.renamed};
   }
   const start = sample.indexOf(records[count], ends[count - 1]);
   if (start < 0) return null;
-  const bytes = new TextEncoder().encode(sample.slice(0, start)).length;
+  const bytes = new TextEncoder().encode(sample.slice(0, start)).length + markBytes(file, sample);
   return {file: new File([file.slice(bytes)], file.name, options), skipped};
 }

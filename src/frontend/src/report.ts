@@ -21,6 +21,7 @@ import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import { mostStop, type CaseEndings } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import type { StepDuration, StepWait } from "./step-durations";
+import type { StepSpan } from "./step-spans";
 import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
 import type { MineraExport } from "./types";
@@ -94,6 +95,8 @@ export interface ReportFindings {
   stepDurations: readonly StepDuration[];
   stays: readonly StepStay[] | null;
   waits: readonly (WaitingStep | StepWait)[];
+  /** Round LM-C108: steps that wait for each other while others go on. */
+  spans?: readonly StepSpan[];
   endings: CaseEndings | null;
   longer: readonly DurationStandOut[];
   byStep: readonly StepStandOut[];
@@ -336,6 +339,11 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the ${f.amount!.label} of the cases in progress comes to ${amountText(tied.all)}; the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
       rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
+  if (f.spans?.length) waits.push(
+    { kind: "subheading", text: "Steps that wait for each other while others go on" },
+    { kind: "text", small: true, text: ["Other steps often come between these, so the waits above show only parts of this time."] },
+    { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Cases", right: true }, { header: "Half within", right: true }, { header: "Nine in ten within", right: true }],
+      rows: f.spans.slice(0, ROWS).map((span) => [name(span.from), name(span.to), count(span.cases), duration(span.median), duration(span.p90)]) });
   if (waits.length && measured) waits.unshift({ kind: "text", small: true, text: [measured.trim()] });
   add("waits", waits);
 

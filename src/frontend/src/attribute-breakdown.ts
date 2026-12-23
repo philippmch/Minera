@@ -7,6 +7,8 @@
 // keeps or leaves out its cases in one click.
 import { amountCell, amountShare } from "./amount-text";
 import { errorsAmong } from "./chance";
+import { casesOfLogSlices } from "./flat-cases";
+import { stepPairSlices } from "./step-spans";
 import { lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
@@ -2359,6 +2361,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const byStep = new Map<number, Map<string, Map<string, OnStep>>>();
   let seen = new Int32Array(64).fill(-1);
   const rows = new Int32Array(perCase.length);
+  const waits = waitsFrom(new Map((yield* stepPairSlices(yield* casesOfLogSlices(traces, activities))).map(({ from, to }) => [to, from])), starts, measure);
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
     const trace = traces[index];
@@ -2372,7 +2375,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       if (step >= seen.length) { const grown = new Int32Array(Math.max(step + 1, seen.length * 2)).fill(-1); grown.set(seen); seen = grown; }
       if (seen[step] === index) continue;
       seen[step] = index;
-      const before = waitAt(trace, starts, position, false, measure);
+      const before = waits.of(trace, position, false);
       if (!Number.isNaN(before)) {
         push(allBefore, step, before);
         if (perCase.length) {
@@ -2382,7 +2385,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
         }
       }
       if (varying.size === 0) continue;
-      const after = waitAt(trace, starts, position, true, measure);
+      const after = waits.of(trace, position, true);
       if (!Number.isNaN(after)) push(allAfter, step, after);
       const attributes = event.attributes;
       if (!attributes) continue;
@@ -2464,8 +2467,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     (item) => allOf(item.direction === "before" ? allBefore : allAfter, item.step), () => true)
     .sort(byGap).slice(0, STANDING_MOST);
   const own = (yield* withoutStandIns(traces, told, perCase, (item) => ({ id: `${item.step}:${item.direction}`, step: item.step, onStep: item.onStep }),
-    (item, index, event) => waitAt(traces[index], starts, event, item.direction === "after", measure))).slice(0, WAITS_TOLD_APART);
-  const picked = toldOnce((yield* alongTheSameWay(traces, own, perCase, lookups, measure))
+    (item, index, event) => waits.of(traces[index], event, item.direction === "after"))).slice(0, WAITS_TOLD_APART);
+  const picked = toldOnce((yield* alongTheSameWay(traces, own, perCase, lookups, waits))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => !item.onStep)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return picked;
@@ -2485,9 +2488,8 @@ const byGap = (a: { median: number; othersMedian: number }, b: { median: number;
  * along that way is left out; where hardly any other case takes it, the line
  * compares with all of them and names no step.
  */
-function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut[], perCase: readonly AttributeBreakdown[], lookups: ReadonlyArray<(text: string | null | undefined) => number>, measure: SpanMeasure): Slices<WaitStandOut[]> {
+function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut[], perCase: readonly AttributeBreakdown[], lookups: ReadonlyArray<(text: string | null | undefined) => number>, waits: Waits): Slices<WaitStandOut[]> {
   if (items.length === 0) return [];
-  const starts = logStartSource(traces);
   type Sides = { part: number[]; others: number[] };
   const ways = items.map(() => new Map<number, Sides>());
   const tests = items.map((item) => {
@@ -2502,8 +2504,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
       items.forEach((item, at) => {
         const position = events.findIndex((event) => event.activity === item.step);
         if (position < 0) return;
-        const times = eventTimes(trace), after = item.direction === "after";
-        const other = neighbourAt(times, position, after), wait = waitAt(trace, starts, position, after, measure);
+        const after = item.direction === "after", other = waits.other(trace, position, after), wait = waits.of(trace, position, after);
         if (other < 0 || Number.isNaN(wait)) return;
         const test = tests[at], row = test ? test.lookup(valueInCase(trace, test.entry)) : -1;
         // A value that stands for none is no other value.
@@ -2528,6 +2529,24 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(item.median - item.othersMedian)) kept.push({ ...item, ...compared, neighbour: way });
   });
   return kept;
+}
+
+/** Round LM-C108: the wait at an event: where other steps go on beside the one it waits for (step-spans.ts), the time from that one's first time in the case. */
+interface Waits { of: (trace: Trace, position: number, after: boolean) => number; other: (trace: Trace, position: number, after: boolean) => number; }
+function waitsFrom(partners: ReadonlyMap<number, number>, starts: StartSource | null, measure: SpanMeasure): Waits {
+  const partner = (trace: Trace, position: number, after: boolean) => {
+    const from = after ? undefined : partners.get(trace.events[position].activity);
+    return from === undefined ? undefined : trace.events.findIndex((event) => event.activity === from);
+  };
+  return {
+    of: (trace, position, after) => {
+      const first = partner(trace, position, after);
+      if (first === undefined) return waitAt(trace, starts, position, after, measure);
+      const start = first < 0 || first >= position ? NaN : eventTimes(trace)[first], end = beginTimes(trace, starts)[position];
+      return end >= start ? measure(start, end) : NaN;
+    },
+    other: (trace, position, after) => partner(trace, position, after) ?? neighbourAt(eventTimes(trace), position, after),
+  };
 }
 
 /** Round LM-C20: the waits' stand-outs as a sheet (waits in hours). */

@@ -104,6 +104,12 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
     valueAt = names.findIndex((name) => /^(?:current[ _-]?)?value$/i.test(name.trim()));
     if (fieldAt < 0) fieldAt = columnNamed();
   }
+  // Round LM-C108: ServiceNow's metric instances: what was measured ("Incident State Duration") in "definition", the state it was in "value".
+  const measured = fieldAt < 0 && valueAt < 0 && names.some((name) => /^(?:mi_)?start(?:[ _]?(?:time|at))?$/i.test(name.trim()));
+  if (measured) {
+    fieldAt = names.findIndex((name) => /^(?:mi_|metric[ _.]?)?definition(?:\.name)?$/i.test(name.trim()));
+    valueAt = names.findIndex((name) => /^(?:mi_)?value$/i.test(name.trim()));
+  }
   if (fieldAt < 0 || valueAt < 0) return null;
   const counts = new Map<string, number>();
   for (const row of rows) {
@@ -115,7 +121,7 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
   if (!counts.size || counts.size > Math.max(3, filled * 0.5) || counts.size > 200) return null;
   const fields = [...counts].map(([name, count]) => ({ name, rows: count })).sort((a, b) => b.rows - a.rows || a.name.localeCompare(b.name));
   const old = names.find((name) => OLD_VALUE.test(name.trim())) ?? null;
-  const preferred = fields.find((field) => STATE_FIELD.test(field.name))?.name ?? fields.find((field) => OWN_STATE_FIELD.test(field.name))?.name ?? null;
+  const preferred = fields.find((field) => STATE_FIELD.test(field.name))?.name ?? fields.find((field) => OWN_STATE_FIELD.test(field.name))?.name ?? (measured ? fields.find((field) => /\b(?:state|status|stage)(?: duration)?$/i.test(field.name.trim()))?.name : undefined) ?? null;
   return { field: names[fieldAt], value: names[valueAt], old, fields, preferred };
 }
 

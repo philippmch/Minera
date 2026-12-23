@@ -6,13 +6,14 @@
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { partGroupingSlices, type CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
-import { gapWords, meansDiffer, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
+import { gapWords, meansDiffer, timeWords, type ComparisonText, type GroupName } from "./compare";
 import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { originTimes, type ChangeOrigin } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
+import { caseTimesWalk } from "./step-spans";
 import type { Trace } from "./types";
 import type { CaseTime } from "./value-changes";
 
@@ -89,11 +90,13 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
 export function* partReasonSlices({ table }: Pick<LogCases, "table">, part: LogPart, change: PartChange, { of }: CasePeriods, measure: SpanMeasure): Slices<PartChange> {
   const count = table.names.length, gap = change.mean[1] - change.mean[0], entries = new Map<number, { from: number | null; to: number; sums: [number, number]; squares: [number, number]; own: number; last: number }>();
   const touched: { from: number | null; to: number; sums: [number, number]; squares: [number, number]; own: number; last: number }[] = [];
+  // Round LM-C108: where steps go on side by side, the time from the one a step waits for, not from whichever came before it.
+  const walk = yield* caseTimesWalk(table, measure);
   yield* inChunks(part.cases.length, (lower, upper) => { for (let place = lower; place < upper; place++) {
     const index = part.cases[place], at = of[index];
     if (at < 0 || !change.periods[at].usable) continue;
     const side = at < change.at ? 0 : 1;
-    walkCaseTimes(table, index, measure, (from, to, _shown, spent) => {
+    walk(index, (from, to, spent) => {
       const key = (from ?? count) * (count + 1) + to;
       let entry = entries.get(key);
       if (!entry) entries.set(key, entry = { from, to, sums: [0, 0], squares: [0, 0], own: 0, last: -1 });

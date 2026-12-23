@@ -46,8 +46,10 @@ export function lifecycleWords(names: readonly string[], rows: readonly string[]
   const [id, step, lifecycle] = [columns.id, columns.step, columns.lifecycle].map((name) => names.indexOf(name));
   if (id < 0 || step < 0 || lifecycle < 0) return null;
   const words = new Map<string, StepMark>(), marked: { id: string; step: string; mark: StepMark }[] = [];
+  // Round LM-C108: a column of 0 and 1 alone (jBPM's "type"): entered and left.
+  const numbered = rows.every((row) => /^\s*[01]?\s*$/.test(row[lifecycle] ?? ""));
   for (const row of rows) {
-    const value = (row[lifecycle] ?? "").trim(), mark = stepMark(value);
+    const value = (row[lifecycle] ?? "").trim(), mark = numbered && value ? value === "0" ? "start" : "complete" : stepMark(value);
     if (!mark) continue;
     words.set(value, mark);
     marked.push({ id: row[id] ?? "", step: row[step] ?? "", mark });

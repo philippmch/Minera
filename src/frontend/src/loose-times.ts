@@ -125,6 +125,8 @@ function looseTime(value: string): LooseTime | null {
   let text = value.replace(/[\u200e\u200f]/g, "").replace(/\s+/g, " ").trim();
   // JavaScript's "Mon Feb 03 2025 08:05:00 GMT+0100 (Central European Standard Time)".
   text = text.replace(/ \([^()]*\)$/, "").replace(/ (?:GMT|UTC)(?=[+-]\d)/, " ");
+  // Round LM-C108: Go's "2025-09-01 08:00:00.5 +0000 UTC" (its clock's "m=+0.012" behind it), as its services and Uber's data export write times.
+  text = text.replace(/( ?[+-]\d{2}:?\d{2}) (?:[A-Z]{3,5}|[+-]\d{2,4})(?: m=[+-][\d.]+)?$/, "$1");
   // Round LM-C99: "2025.09.01. 10:48" and "2025. 9. 1. 오전 10:48" (Hungary, Korea), a dot after the day too; and the
   // halves of the day where they are written before the hour. "1. 9. 2025 10:48", as Czechs and Croats space it.
   text = text.replace(/^(\d{4})\. ?(\d{1,2})\. ?(\d{1,2})\.(?= |$)/, "$1-$2-$3").replace(/^(\d{4})\. (\d{1,2})\. (\d{1,2})$/, "$1-$2-$3").replace(/^(\d{1,2})\. (\d{1,2})\. ?(\d{4})\.?(?= |$)/, "$1.$2.$3").replace(/^(\d{4}) ?[年년] ?(\d{1,2}) ?[月월] ?(\d{1,2}) ?[日일](?= |$|\d)/, "$1-$2-$3 ").trim()

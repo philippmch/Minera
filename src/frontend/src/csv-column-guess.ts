@@ -85,7 +85,8 @@ const PAGE_WORD = /(^|[^a-z])(page|screen|view|seite|pagina)([^a-z]|$)/;
 /** What a log's line says ("message" beside "service.name"). */
 const SAID_WORD = /(^|[^a-z])(message|msg|display[ _-]?message|meldung|nachricht|mensaje)([^a-z]|$)/;
 export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP);
-const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie|csn)([^a-z]|$)|number|nummer/;
+/** Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
+const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
 export const caseNamed = (name: string) => {
   // Round LM-C83: "case:name" is the record's own "name" beside its events' (see json-table.ts), not a case by that word.
@@ -138,6 +139,11 @@ const CARE_STEP = /(^|[^a-z])(ma(ß|ss)nahme|behandlung|leistung|prozedur|unters
 const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|kurzel|instructeur|interviewer|arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
 /** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does. */
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
+/** Round LM-C108: the status a change document or JCDS sets ("I0002"), rather than the transaction it was set in. */
+const SAP_STATUS = /^(stat|statu|jstat|estat)$/;
+/** Round LM-C108: what a workflow engine calls its steps (jBPM's "nodeName" beside "nodeType"), no computer. */
+const FLOW_NODE = /^node[ _]?(name|label)$/i, FLOW_NODE_BESIDE = /^node[ _]?(type|instance[ _]?id)$/i;
+const flowNode = (name: string, names: readonly string[]) => FLOW_NODE.test(name.trim()) && names.some(other => FLOW_NODE_BESIDE.test(other.trim()));
 // Round LM-C105: "STC_EFF_DT" of a claims file, "ts_ms" and "event_ts_utc" of a log's messages.
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])at$|(^|[^a-z])(ts|dt|dttm|dts)([^a-z](ms|us|ns|s|sec|secs|millis|utc|gmt|local))?$/;
 // Round LM-C67: "Time Out", "outtime", "Departure", "Date exited" beside when it was entered.
@@ -305,8 +311,10 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const eachItsOwn = (column: ColumnProfile) => column.filled >= 20 && column.distinct > column.filled * 0.9;
     // Round LM-C84: a text most rows go without (the "source" of a few entries of a timeline) is no step of theirs.
     const most = Math.max(...labels.map(column => column.filled));
+    // Round LM-C108: what an event came with is not called for it ("event_properties.Subject" beside "metric.name").
+    const own = (name: string) => name.replace(/^event[_ ]?(?:properties|params|data|attributes|details)\./i, "");
     const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(column.name) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
@@ -503,6 +511,8 @@ export function guessLifecycleColumn(names: readonly string[], rows: readonly st
     const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
     if (values.length < Math.max(1, rows.length * 0.5)) return;
     // Round LM-C78: or the start and end words of other languages and tools ("Beginn", "Ende"; "done"), both of them.
+    // Round LM-C108: and jBPM's "type" beside its nodes, 0 where one was entered and 1 where it was left.
+    if (!best && /^(log[ _]?)?type$/i.test(name.trim()) && names.some(other => flowNode(other, names)) && values.includes("0") && values.includes("1") && values.every(value => value === "0" || value === "1")) { best = {name, score: 1}; return; }
     const marks = values.map(stepMark), marked = marks.includes("start") && marks.includes("complete");
     const words = values.filter((value, at) => LIFECYCLE_VALUE.test(value) || (marked && marks[at] !== null));
     if (words.length < values.length * 0.95) return;

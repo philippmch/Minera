@@ -670,9 +670,34 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
   return recordsTable(file, value, signal);
 }
 
+/**
+ * Round LM-C108: records as JSON:API writes them (Klaviyo, App Store Connect, many services): what a record holds under
+ * "attributes", what it belongs to under "relationships" by type and id, and those once beside the list, in "included".
+ * An event's kind is such a record ("metric": "Placed Order"), so the steps were called by an e-mail's subject. Each
+ * record gets its attributes as its own and the fields of what it belongs to under that name.
+ */
+function resolvedRecords(value: Json): Json {
+  if (!isObject(value) || !Array.isArray(value.data) || !value.data.length) return value;
+  const resource = (item: Json): item is JsonObject => isObject(item) && typeof item.type === "string" && isObject(item.attributes);
+  if (!value.data.every(resource) || !value.data.some(item => isObject(item.relationships))) return value;
+  const included = new Map<string, JsonObject>(), key = (item: JsonObject) => `${plainText(item.type ?? null)}\u0000${plainText(item.id ?? null)}`;
+  for (const item of Array.isArray(value.included) ? value.included : []) if (resource(item)) included.set(key(item), item.attributes as JsonObject);
+  const data = value.data.map(item => {
+    const { attributes, relationships, ...own } = item as JsonObject, to: JsonObject = {};
+    for (const [name, relation] of Object.entries(isObject(relationships) ? relationships : {})) {
+      const linked = isObject(relation) ? relation.data : undefined;
+      if (isObject(linked) && linked.id !== undefined) to[name] = { id: linked.id, ...included.get(key(linked)) };
+    }
+    return { ...own, ...to, ...attributes as JsonObject };
+  });
+  const { included: _, ...rest } = value;
+  return { ...rest, data };
+}
+
 /** The records of a parsed document as a CSV file (round LM-C82: also of an XML document, read as one). */
 export async function recordsTable(file: File, value: Json, signal?: AbortSignal): Promise<File | null> {
   const name = `${file.name}.csv`;
+  value = resolvedRecords(value);
   const feed = picks.get(file) === undefined ? jsonFeed(value) : null;
   if (feed) {
     const writer = new GrowingCsvWriter();

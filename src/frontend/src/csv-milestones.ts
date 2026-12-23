@@ -14,7 +14,7 @@
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
-import { looksLikeDate, plannedColumnName, surelyStep } from "./csv-column-guess";
+import { caseNamed, looksLikeDate, plannedColumnName, surelyStep } from "./csv-column-guess";
 import { clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, type DatedNote } from "./csv-notes";
@@ -63,8 +63,8 @@ export interface MilestoneColumns {
   fillers?: boolean;
 }
 
-/** An id's name ("Issue key", "Order ID", "Ticket", "Auftragsnr", "Case"). */
-const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|number|nummer)([^a-z]|$)/;
+/** An id's name ("Issue key", "Order ID", "Ticket", "Auftragsnr", "Case"; round LM-C108: "trip_uuid"). */
+const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|uuid|guid|nr|no|key|ref|number|nummer)([^a-z]|$)/;
 /** A kind of row, not an id ("Issue Type", "Order status", "Ticket category"). */
 const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie|(^|[^a-z])(count|total|anzahl|amount|qty)([^a-z]|$)/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */
@@ -364,10 +364,11 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // Round LM-C62: unless each case keeps its dates through its rows: an order's lines, one row an article (Shopify's
   // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
   // Round LM-C90: rows that each hold one stay in a place ("careunit, intime, outtime" of a hospital's transfers) are the
-  // events of whoever comes back in them, though each has an id of its own.
+  // events of whoever comes back in them, though each has an id of its own. Round LM-C108: also under "SessionNumber" (Blue Prism's
+  // session log: each stage of a robot's run was a case of two steps, its start and its end).
   const spans = dates.filter((date) => date.step).map((date) => plain(date.name.trim()).replace(/^(?:visit|encounter|stay|admission|episode|treatment)[ _](?=\w)/, ""));
   if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => PLACE_NAME.test(plain(name)))
-    && ids.some((id) => !id.unique && id.filled >= rows.length * 0.95 && id.filled >= id.distinct * 1.5)) return null;
+    && (ids.some((id) => !id.unique && id.filled >= rows.length * 0.95 && id.filled >= id.distinct * 1.5) || names.some((name) => caseNamed(name) && comesBack(name)))) return null;
   // Round LM-C100: so are a patient's visits, each with an id, a kind and its start and end (Synthea's "encounters").
   if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => VISITOR_NAME.test(plain(name.trim())) && comesBack(name)) && names.some((name) => KIND_OF_VISIT.test(plain(name)) && comesBack(name))) return null;
   if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;

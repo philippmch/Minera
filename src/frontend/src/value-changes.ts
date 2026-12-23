@@ -13,12 +13,12 @@ import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { amountText } from "./amount-text";
-import { timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
+import { timeWords, type ComparisonText, type GroupName } from "./compare";
 import { changePoint } from "./group-overview";
 import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
-import { pairTimes, stepPairSlices } from "./step-spans";
+import { caseTimesWalk } from "./step-spans";
 import { originShares, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
 
@@ -83,18 +83,6 @@ function* rankSlices(values: readonly CaseValue[], until: Int32Array, which: Int
     yield;
   }
   return { values, until, which, numbers, ranks, grow };
-}
-
-/**
- * Round LM-C107: the times of a case as `walkCaseTimes` gives them, but where steps go on side by side ("CT ordered", the
- * pulse, a lab result, "CT started") the time from the one a step waits for, not the pieces the others cut it into.
- */
-function* caseTimesWalk(table: LogCases["table"], measure: SpanMeasure): Slices<(index: number, visit: (from: number | null, to: number, seconds: number) => void) => void> {
-  const pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
-  return (index, visit) => {
-    walkCaseTimes(table, index, measure, (from, to, _shown, own) => { if (from === null || !paired.has(to)) visit(from, to, own); });
-    spans?.(index, (pair, seconds) => visit(pairs[pair].from, pairs[pair].to, seconds));
-  };
 }
 
 /** The times each case spends at the places most time goes to. */

@@ -8,7 +8,7 @@ import { caseTargets, countTarget, MISSED, targetByValue, targetColumns, targetL
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
-import { computeLayout, type GraphLayout } from "./layout";
+import { computeLayout, edgeKey, type GraphLayout } from "./layout";
 import { dataClock, logSpan } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { caseEndingSlices, caseEndWords, runningIds, unfinishedIds } from "./open-cases";
@@ -26,9 +26,10 @@ import type { Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
 import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
 import { caseDurationsWithStarts, caseSteps, findStartSource, stepTiming } from "./step-durations";
+import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStays, stepStayTable } from "./step-stays";
 import { calendarSeconds, caseDurations, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
-import type { MineraExport, Trace } from "./types";
+import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaits, workingSchedule, type WorkingSetting } from "./working-hours";
 import { workLabel, workOverTime } from "./work-over-time";
 
@@ -101,6 +102,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
   const standing = yield* standingSlices(cases.table, cases.running, cases.end, measure, amount), tied = yield* tiedUpSlices(cases.table, amount);
+  const spans = yield* stepSpansSlices(cases.table, measure);
   const plan = amount && cases.table.amounts ? againstPlan(cases.table.amounts, amount) : null;
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
@@ -114,7 +116,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
-    summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits,
+    summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits, spans,
     endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings,
     longer, byStep, waitingLonger, stepsLonger, work, resourceWork: people, map: request.map, mapNote: request.mapNote,
     bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null,
@@ -167,6 +169,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
     if (findings.stays?.length) tables.push(stepStayTable(stepStays(activities, traces, measure), working, tied));
     const waits = timing ? timing.waits : working ? traceWaits(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
     if (waits.length) tables.push(waitTable(waits, working, undefined, tied));
+    if (findings.spans?.length) tables.push(stepSpansTable(findings.spans, activities, Boolean(working)));
   }
   if (sections.has("differences")) {
     if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));
@@ -185,17 +188,36 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
 const PAGE_MAP = { width: 900, height: 1250 };
 /** Fewer steps than this say too little of the process. */
 const FEWEST_STEPS = 5;
+/** Round LM-C108: rows this close (px) where the usual distance leaves steps off the page. */
+const PAGE_GAP = 36;
+/** Starts and ends of fewer cases than this share are left off a map that leaves something off, but for a step's only way in or out. */
+const TRICKLE = 0.01;
+
+/** The paths of a page's map (`all`: every one its detail shows): a case or two that stop at each step draw a line from every one of them to the end. */
+function pagePaths(data: MineraExport, all: boolean): { shown: Set<string>; total: number } {
+  const paths = pathsAtDetail(data, defaultPathDetail(data)), least = all ? 0 : TRICKLE * data.trace_count;
+  const shown = data.edges.filter(({ source, target }) => source !== target && paths.shown.has(edgeKey(source, target)));
+  const into = new Set(shown.map(({ target }) => target)), out = new Set(shown.map(({ source }) => source));
+  data.activities.forEach((activity, id) => {
+    if (activity.start_count < least && into.has(id)) paths.shown.delete(edgeKey(START, id));
+    if (activity.end_count < least && out.has(id)) paths.shown.delete(edgeKey(id, END));
+  });
+  return paths;
+}
 
 /**
  * The process map with as many of the steps most cases have as can be read on a page, at the path detail the Process map
- * opens with, and in words what it leaves off. `build` lays a map out (tests pass a stand-in).
+ * opens with, and in words what it leaves off. `build` lays a map out (tests pass a stand-in). Round LM-C108: in closer
+ * rows where that keeps more of them (a permit's map ended at its reviews, without the decision).
  */
-export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?: ReadonlySet<number>) => GraphLayout = computeLayout): { layout: GraphLayout; note: string | null } {
+export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?: ReadonlySet<number>, gapY?: number) => GraphLayout = computeLayout): { layout: GraphLayout; note: string | null } {
   const total = data.activities.length;
   for (let steps = Math.min(total, 40); ; steps--) {
-    const activities = activitiesAtDetail(data, (100 * steps) / total, "cases");
-    const paths = pathsAtDetail(activities.data, defaultPathDetail(activities.data));
-    const layout = build(withPaths(activities.data, paths.shown), activities.hidden);
-    if (steps <= FEWEST_STEPS || layout.fit.w <= PAGE_MAP.width && layout.fit.h <= PAGE_MAP.height) return { layout, note: reportMapNote(paths, activities, data.activities) };
+    const activities = activitiesAtDetail(data, (100 * steps) / total, "cases"), fits = ({ fit }: GraphLayout) => fit.w <= PAGE_MAP.width && fit.h <= PAGE_MAP.height;
+    for (const all of steps === total ? [true, false] : [false]) {
+      const paths = pagePaths(activities.data, all), drawn = withPaths(activities.data, paths.shown), wide = build(drawn, activities.hidden);
+      const layout = fits(wide) || wide.fit.w > PAGE_MAP.width ? wide : build(drawn, activities.hidden, PAGE_GAP);
+      if (fits(layout) || steps <= FEWEST_STEPS && !(all && total > FEWEST_STEPS)) return { layout, note: reportMapNote(paths, activities, data.activities) };
+    }
   }
 }

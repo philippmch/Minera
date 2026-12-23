@@ -18110,6 +18110,37 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C108, the import/filter/statistics/export line after LM-C107: reviews that run side by side, the report's map, and
+exports that opened by the wrong columns. Building permits of 5,177 cases (three reviews assigned together, done in any order;
+planted: the structural review slower in the north since January) and a German telecom's 6,500 orders were walked through as
+their managers would, and 27 exports of tools no round had tried were opened. Frontend only.
+
+- **Side by side, each with its own start** (`step-spans.ts`): "Structural review completed" was paired with whichever step
+  always came right before it. A step whose name shares a rare word with it is now its partner first ("Structural review
+  assigned"), the nearest one otherwise. "What changed", the part of the cases that became slower and the Event log's
+  stand-outs all measure from the partner and name it: "17.3 days more between “Structural review assigned” and “Structural
+  review completed”". The pairs are in the report and its Excel workbook, too ("Steps that wait for each other while others go on").
+- **The report's map to the end of the process** (`report-findings.ts` `pageMap`): a long process was cut off to fit the page,
+  7 of the 17 permit steps, none after the reviews. It is now drawn with closer rows where it needs them, then without starts
+  and ends of under 1% of the cases, before steps are left out: all 17.
+- **A title over the header in a file with a byte order mark** (`csv-preamble.ts`): three bytes too few were cut off, and the
+  report did not open ("CSV column not found: case_id"). Excel's "CSV UTF-8" writes that mark.
+- **Exports by the right columns**: times as Go and Uber's data export write them ("2025-09-01 08:00:00 +0000 UTC"; the log
+  could not be opened) and a "trip_uuid" as the case; Maximo's WONUM rather than the pump worked on; SAP's STAT in JCDS rather than the
+  transaction; jBPM's nodeName, its type 0 and 1 as the start and end of a step; ServiceNow's metric instances by the state of
+  each incident; Blue Prism's session log by its sessions rather than a case for each line.
+- **JSON:API answers** (`json-table.ts` `resolvedRecords`; Klaviyo and others): the records kept once in "included" are put
+  with those that name them, so the steps are "Received Email" and "Placed Order" rather than an e-mail's subject.
+
+Of 772 sample tables of earlier rounds two read differently, both the same ServiceNow metric export, meant to. 50 logs with the
+start times dealt out anew and 25 with the districts, types and channels dealt out anew: no false alarm. Tests:
+`usability-lmc108.test.ts`. No C++ change, so no native tests and no fixture replay.
+
+LM-C109 ideas: Compare still tells its times by neighbouring steps where they run side by side; Prefect's task runs
+("extract_orders-0") could drop their number, and Power Automate's start time is not taken as the start; and from before:
+looking for the order of a 64 MB file's dates takes up to 2.3 s, a CSV download in another browser goes by the guesses, a browser's
+performance trace, views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C107, the import/filter/statistics/export line after LM-C106: which number of a date is the day, steps that run side
 by side, and late entries. An emergency department of 4,200 visits (labs, scans and pulse at once; planted: since September a
 scan starts later), a factory line of 6,000 units and 13 exports of tools no round had tried (applicant tracking, insurance

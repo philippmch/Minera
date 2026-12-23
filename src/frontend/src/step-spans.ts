@@ -5,6 +5,7 @@
 // "how long do they wait for the scan" was in none of the tables: each wait was cut in pieces by whatever came between.
 // Each step is looked at here together with the one that always comes before it, whatever is done in the meantime.
 import type { SpanMeasure } from "./attribute-breakdown";
+import { walkCaseTimes } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
@@ -29,7 +30,19 @@ function firstOnes({ offsets, steps, ends }: FlatCases, index: number, seen: Int
 }
 
 const known = new WeakMap<FlatCases, StepPair[]>();
-/** Each step that others often come in front of, with the nearest of the steps that always come before it. */
+/** Round LM-C108: a word this few steps have in their names ties them together ("Structural review assigned", "Structural review completed"); "review" of six steps does not. */
+const FEW_HOLD = 3;
+const wordsOf = (name: string) => new Set(name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 || /\d/.test(word)));
+
+/** Round LM-C108: how closely the names of each two steps belong together (0: not at all), at `a * count + b`. */
+function kinship(names: readonly string[]): Float64Array {
+  const words = names.map(wordsOf), holders = new Map<string, number[]>(), count = names.length, kin = new Float64Array(count * count);
+  words.forEach((own, step) => { for (const word of own) holders.set(word, [...holders.get(word) ?? [], step]); });
+  for (const held of holders.values()) if (held.length > 1 && held.length <= FEW_HOLD) for (const a of held) for (const b of held) if (a !== b) kin[a * count + b] += 1 / held.length;
+  return kin;
+}
+
+/** Each step that others often come in front of, with the nearest of the steps that always come before it; one of the same name's words first (round LM-C108). */
 export function* stepPairSlices(table: FlatCases): Slices<StepPair[]> {
   let pairs = known.get(table);
   if (!pairs) known.set(table, pairs = yield* findPairs(table));
@@ -52,31 +65,42 @@ function* findPairs(table: FlatCases): Slices<StepPair[]> {
       if (own[at] > table.offsets[index]) right[steps[own[at] - 1] * count + to]++;
     }
   } });
-  const found: StepPair[] = [];
+  // Round LM-C108: where three reviews run side by side, the nearest step before "Structural review completed" was "Fire
+  // review assigned" as likely as "Structural review assigned", and the other two reviews had none.
+  const kin = kinship(table.names), found: (StepPair & { kin?: boolean })[] = [];
   for (let to = 0; to < count; to++) {
     if (holds[to] < FEWEST || back[to] >= SENDS_BACK * holds[to]) continue;
-    let best = -1;
+    let best = -1, own = -1;
+    const nearer = (from: number, than: number) => than < 0 || away[from * count + to] / before[from * count + to] < away[than * count + to] / before[than * count + to];
     for (let from = 0; from < count; from++) {
       const cell = from * count + to;
-      if (from !== to && before[cell] >= ALWAYS * holds[to] && (best < 0 || away[cell] / before[cell] < away[best * count + to] / before[best * count + to])) best = from;
+      if (from === to || before[cell] < ALWAYS * holds[to]) continue;
+      if (nearer(from, best)) best = from;
+      if (kin[cell] > 0 && (own < 0 || kin[cell] > kin[own * count + to] || kin[cell] === kin[own * count + to] && nearer(from, own))) own = from;
     }
+    if (own >= 0 && own !== best && right[own * count + to] < RIGHT_AFTER * holds[to]) found.push({ from: own, to, kin: true });
     if (best >= 0 && right[best * count + to] < RIGHT_AFTER * holds[to]) found.push({ from: best, to });
   }
   if (!found.length) return found;
   // What comes in between must go on beside them: done before already, or as well after the second one. A step now and
   // then on the way from one to the other ("Ask for papers") is part of the way, and the waits around it say it all.
   const beside = new Int32Array(found.length), between = new Int32Array(found.length), place = new Int32Array(count);
+  // Round LM-C108: so does a step whose own other end ("Fire review completed") may come after the second one.
+  const mates = table.names.map((_, step) => table.names.flatMap((_, other) => kin[step * count + other] > 0 ? [other] : []));
+  const goesOn = (step: number, to: number) => mates[step].some((mate) => mate !== to && before[to * count + mate] >= EITHER_WAY * (before[to * count + mate] + before[mate * count + to]) && before[to * count + mate] > 0);
   const eitherWay = (step: number, to: number) => { const [first, last] = [before[step * count + to], before[to * count + step]]; return Math.min(first, last) >= EITHER_WAY * (first + last) && last > 0; };
+  const aside = new Map(found.map(({ to }) => [to, table.names.map((_, step) => eitherWay(step, to) || goesOn(step, to))]));
   seen.fill(-1);
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     firstOnes(table, index, seen, own);
     for (const at of own) place[steps[at]] = at;
     found.forEach(({ from, to }, pair) => {
       if (seen[from] !== index || seen[to] !== index) return;
-      for (let at = place[from] + 1; at < place[to]; at++) { between[pair]++; if (seen[steps[at]] === index && place[steps[at]] < place[from] || eitherWay(steps[at], to)) beside[pair]++; }
+      for (let at = place[from] + 1; at < place[to]; at++) { between[pair]++; if (seen[steps[at]] === index && place[steps[at]] < place[from] || aside.get(to)![steps[at]]) beside[pair]++; }
     });
   } });
-  return found.filter((_, pair) => beside[pair] > 0.5 * between[pair]);
+  const held = found.filter((_, pair) => beside[pair] > 0.5 * between[pair]);
+  return held.filter((one) => one.kin || !held.some((other) => other.kin && other.to === one.to)).map(({ from, to }) => ({ from, to }));
 }
 
 /** A case's time from the first time it was through `from` to the first time it came to `to`; NaN without both in that order. */
@@ -91,6 +115,18 @@ export function pairTimes(table: FlatCases, pairs: readonly StepPair[], measure:
       visit(pair, until > start ? measure(start, until) : 0);
     });
     seen.fill(-1);
+  };
+}
+
+/**
+ * Round LM-C107: the times of a case as `walkCaseTimes` gives them, but where steps go on side by side ("CT ordered", the
+ * pulse, a lab result, "CT started") the time from the one a step waits for, not the pieces the others cut it into.
+ */
+export function* caseTimesWalk(table: FlatCases, measure: SpanMeasure): Slices<(index: number, visit: (from: number | null, to: number, seconds: number) => void) => void> {
+  const pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
+  return (index, visit) => {
+    walkCaseTimes(table, index, measure, (from, to, _shown, own) => { if (from === null || !paired.has(to)) visit(from, to, own); });
+    spans?.(index, (pair, seconds) => visit(pairs[pair].from, pairs[pair].to, seconds));
   };
 }
 
