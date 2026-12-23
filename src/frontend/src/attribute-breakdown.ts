@@ -17,6 +17,7 @@ import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
+import { bandLabel, bandLimits, bandWords, numberBandsOf, type NumberBand } from "./number-bands";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ranks, standIns, STANDING_TIMES, type Standing } from "./stand-ins";
@@ -28,7 +29,7 @@ export interface AttributeValueRow {
   label: string;
   /** The value itself; for a band, its smallest and largest value. */
   value: string;
-  band?: { min: number; max: number };
+  band?: NumberBand;
   /** Round LM-C16: a month, quarter or year of a date column, and the values written in it (what Keep sends). */
   period?: { members: string[] };
   /**
@@ -186,7 +187,6 @@ const median = (sorted: ArrayLike<number>) => sorted.length === 0 ? null
 
 interface Tally { cases: number; events: number; lastCase: number }
 
-const numberText = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 /**
  * Round LM-C19: each case's span (first to last event, seconds), kept per
@@ -606,36 +606,25 @@ function listItems(values: ReadonlyArray<readonly [string, number]>, separator: 
 }
 
 /**
- * Five bands of about as many cases each, bounded by values the column holds,
- * so keeping a band ("1,000 – 4,999") keeps exactly the cases counted in it.
+ * Five bands of about as many cases each, ending at round numbers near there
+ * (number-bands.ts), so keeping a band ("1,000 – 4,999") keeps exactly the
+ * cases counted in it.
  * A case with values in two bands (a column that changes within cases)
  * counts in each.
  */
 function numberBands(values: Array<[number, Tally]>, defer: DeferGroups): () => AttributeValueRow[] {
   values.sort((a, b) => a[0] - b[0]);
-  const total = values.reduce((sum, [, tally]) => sum + tally.cases, 0);
-  const bounds: Array<[number, number]> = [];
-  let start = 0, taken = 0;
-  for (let band = 1; band <= 5 && start < values.length; band++) {
-    // What is left, shared evenly by the bands left (a value held by most cases fills a band alone).
-    const share = (total - taken) / (6 - band);
-    let end = start, inBand = 0;
-    while (end < values.length && (inBand < share || end === start)) inBand += values[end++][1].cases;
-    taken += inBand;
-    if (band === 5) end = values.length;
-    bounds.push([values[start][0], values[end - 1][0]]);
-    start = end;
-  }
+  const bands = numberBandsOf(values.map(([value, tally]) => [value, tally.cases])), whole = values.every(([value]) => Number.isInteger(value));
   const bandOf = (value: number) => {
-    for (let index = 0; index < bounds.length; index++) if (value <= bounds[index][1]) return index;
-    return bounds.length - 1;
+    for (let index = 0; index < bands.length; index++) if (value <= bands[index].max) return index;
+    return bands.length - 1;
   };
-  const grouped = defer(bounds.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null);
+  const grouped = defer(bands.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null);
   return () => {
     const groups = grouped();
-    return withDurations(bounds.map(([min, max], index) => ({
-      label: min === max ? numberText(min) : `${numberText(min)} – ${numberText(max)}`,
-      value: `${min}..${max}`, band: { min, max }, ...groups.tallies[index],
+    return withDurations(bands.map((band, index) => ({
+      label: bandLabel(band, whole, index === 0, index === bands.length - 1),
+      value: `${band.min}..${band.max}`, band, ...groups.tallies[index],
     })), groups.sorted);
   };
 }
@@ -1181,7 +1170,7 @@ export type BreakdownFilterRequest = {
 export function requestText(request: BreakdownFilterRequest): string {
   const { key, row, activity, valueStep } = request;
   if (valueStep !== undefined) return `cases through “${row.label}”`;
-  return `cases with ${key} ${row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}${activity ? ` on “${activity}”` : ""}`;
+  return `cases with ${key} ${row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}${activity ? ` on “${activity}”` : ""}`;
 }
 
 /** Whether a value written in a column is one of a row of its breakdown. */
@@ -1290,9 +1279,10 @@ function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequ
     return { filters: { ...base, removeCaseIds: [...new Set([...removed, ...row.picked.ids])], removeCaseIdsText: text }, replaces: null };
   }
   if (row.band) {
-    const replaces = base.numericAttributeKey && base.numericAttributeKey !== key ? base.numericAttributeKey : null;
+    // Round LM-C125: the first and the last range are open: what the next export has beyond them is kept too.
+    const limits = bandLimits(row.band, row.label), replaces = base.numericAttributeKey && base.numericAttributeKey !== key ? base.numericAttributeKey : null;
     return {
-      filters: { ...base, numericAttributeKey: key, numericAttributeMin: row.band.min, numericAttributeMax: row.band.max, numericAttributeMode: "traces", numericAttributePositive: keep },
+      filters: { ...base, numericAttributeKey: key, numericAttributeMin: limits.min, numericAttributeMax: limits.max, numericAttributeMode: "traces", numericAttributePositive: keep },
       replaces,
     };
   }
@@ -1638,7 +1628,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
     if (Math.abs(gap) < 3 * errorsOf(wholeShare)) return;
     found.push({ key, level, step, label, value, cases, share, wholeCases: wholeCount, wholeShare, row });
   };
-  const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
+  const valueWords = (row: AttributeValueRow) => row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
   // Round LM-C21: columns (and steps) whose values none of these cases has hold exactly the cases
   // left out: the filter left out (or kept) by that column. Its other values now hold all their cases
   // here, which says only that the filter worked ("Finance on Approve: 86% of these, 0% of the other
@@ -1856,7 +1846,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, part: Float64Array | undefined, row: AttributeValueRow, base = all, among?: string) => {
     if (part && !saysNothing(value) && comparable(base.length, part.length)) looked.push({ item: { key, level, step, label, value, row, ...(base !== all && among ? { among } : {}) }, part, base });
   };
-  const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
+  const valueWords = (row: AttributeValueRow) => row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
   for (const entry of breakdowns) {
     yield;
     // Round LM-C21: a column only some cases carry (one value per case, every value listed) is read
@@ -2258,7 +2248,7 @@ function* placed<T extends { key: string; level: "case" | "event"; label: string
   for (const entry of entries) {
     const lookup = rowLookup(entry), of = new Int16Array(traces.length);
     yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) of[index] = lookup(valueInCase(traces[index], entry)); });
-    columns.push({ id: `${entry.level}:${entry.key}`, of, labels: entry.values.map((row) => saysNothing(row.value) ? null : `${entry.key} ${row.band ? `in ${row.label}` : `“${row.label}”`}`) });
+    columns.push({ id: `${entry.level}:${entry.key}`, of, labels: entry.values.map((row) => saysNothing(row.value) ? null : `${entry.key} ${row.band ? bandWords(row.label) : `“${row.label}”`}`) });
   }
   const places = yield* whereLongerSlices(asked.map((one) => one.finding), columns);
   const told = items.map((item) => { const place = places[asked.findIndex((one) => one.item === item)]; return place ? { ...item, within: place } : item; });
@@ -2481,7 +2471,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const found: WaitStandOut[] = [];
   const parts = new Map<WaitStandOut, Float64Array>();
   const keep = (item: WaitStandOut, part: Float64Array) => { found.push(item); parts.set(item, part); };
-  const valueWords = (row: AttributeValueRow) => row.band ? `in ${row.label}` : `“${row.label}”`;
+  const valueWords = (row: AttributeValueRow) => row.band ? bandWords(row.label) : `“${row.label}”`;
   // Round LM-C78: how many values there are to look at, at every step together (chance.ts).
   let looked = 0;
   for (const [step, groups] of byCase) for (const list of groups) if (comparable(allBefore.get(step)?.length ?? 0, list.length)) looked++;

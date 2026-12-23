@@ -8,6 +8,7 @@ import { monthDays, tabColumn, tableOfSheet, tablesOfSheet, weeksAsOne, type She
 import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { guessCsvRoles } from "./csv-column-guess";
+import { sheetWithoutClosing } from "./csv-closing";
 import { rowsUnderHeader } from "./csv-preamble";
 import { cellLooks, likeRow, lookColumns, themeColours } from "./row-looks";
 import { BinarySheetReader, BinaryStringReader, BinaryStyleReader, BinaryWorkbookReader } from "./xlsb-cells";
@@ -194,6 +195,8 @@ export interface WorkbookTable {
   byFile?: string;
   /** Round LM-C119: what was left out beside the table, and the blocks read as one. */
   layout?: SheetLayoutNote;
+  /** Round LM-C125: the lines under the tables that were left out ("Total 86396"). */
+  closing?: string[];
 }
 
 /** A sheet's rows with a value; asked for a dozen times while a table is chosen, and none of them changes the rows. */
@@ -315,12 +318,20 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
     if (!tables) return [candidate];
     return tables.map((rows, index) => { const name = index ? `${candidate.name}, table ${index + 1}` : candidate.name; layouts.set(name, { beside: [], tables: tables.length }); return { ...candidate, name, rows }; });
   });
+  const closings = new Map<string, string[]>();
   const read = yield* sheetTableSlices(apart.map((candidate) => {
     if (layouts.has(candidate.name)) return candidate;
     const table = tableOfSheet(candidate.rows);
     if (table) layouts.set(candidate.name, table.note);
     return table ? { ...candidate, rows: table.rows } : candidate;
+  }).map((candidate) => {
+    // Round LM-C125: a sheet a month, each with its sum below; and an "Orders" sheet's beside the events.
+    const closed = kind === "sheet" ? sheetWithoutClosing(candidate.rows) : null;
+    if (closed) closings.set(candidate.name, closed.lines);
+    return closed ? { ...candidate, rows: closed.rows } : candidate;
   }), sheet, kind);
+  const closing = read.opened.flatMap((name) => closings.get(name) ?? []);
+  if (closing.length) read.closing = closing;
   const found = [...read.opened.flatMap((name) => layouts.get(name) ?? []), ...(read.layout ? [read.layout] : [])];
   if (weeks && read.opened.includes(weeks.name)) read.opened = weeks.names;
   if (!found.length) return read;

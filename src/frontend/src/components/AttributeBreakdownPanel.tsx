@@ -1,3 +1,4 @@
+import { bandWords } from "../number-bands";
 import { dottedColorColumns } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
@@ -323,7 +324,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const casesWith = (row: AttributeValueRow) => stepName !== null && !caseOnStep ? `cases where “${stepName}” had ${entry.key} ${valueText(row)}` : `cases with ${entry.key} ${valueText(row)}`;
   // A year of months reads whole.
   const shownRows = entry.datePeriod ? 12 : SHOWN;
-  const valueText = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
+  const valueText = (row: AttributeValueRow) => row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
   // Round LM-C45: a text value (not a range, a period or numbers) can be named anew or merged into another.
   const renamable = (row: AttributeValueRow) => onRenameValue !== undefined && !row.band && !row.period && !row.item && !row.picked && !entry.numeric && !entry.dates;
   const renameId = (row: AttributeValueRow) => `${entry.level}:${entry.key}\u0000${row.value}`;

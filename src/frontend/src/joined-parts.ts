@@ -3,6 +3,7 @@
 // The robot approves invoices below 500 since April: "cases with Amount in 16.18 – 266.32 take 3.5 days shorter" and
 // "cases with Amount in 266.39 – 487.94 take 3.5 days shorter" are one thing that happened, cut in two by where the
 // ranges happen to end.
+import { bandWords, joinedBandLabel } from "./number-bands";
 import type { CaseGroup } from "./case-groups";
 import type { LogPart } from "./log-parts";
 import type { PartChange } from "./part-changes";
@@ -83,7 +84,7 @@ function beside(a: LogPart, b: LogPart, all: readonly LogPart[]): CaseGroup | nu
   const [low, high] = [a.group, b.group].sort((x, y) => (x.band?.min ?? 0) - (y.band?.min ?? 0));
   if (a.by !== b.by || !low.band || !high.band || all.some(({ by, group }) => by === a.by && group.band && group.band.min > low.band!.max && group.band.max < high.band!.min)) return null;
   // "16.18 – 266.32" and "266.39 – 487.94": from the one's first number to the other's last.
-  const label = `${low.name.short.split(" – ")[0]} – ${high.name.short.split(" – ").at(-1)}`;
-  return { id: `${low.id}|${high.id}`, name: { ...low.name, short: label, words: low.name.words.replace(low.name.short, label) }, band: { min: low.band.min, max: high.band.max },
+  const label = joinedBandLabel(low.name.short, high.name.short, high.band.below);
+  return { id: `${low.id}|${high.id}`, name: { ...low.name, short: label, words: low.name.words.replace(bandWords(low.name.short), bandWords(label)) }, band: { min: low.band.min, max: high.band.max, from: low.band.from, below: high.band.below },
     holds: (index) => low.holds(index) || high.holds(index), ...(low.cases !== undefined && high.cases !== undefined ? { cases: low.cases + high.cases } : {}) };
 }

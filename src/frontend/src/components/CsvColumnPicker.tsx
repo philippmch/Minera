@@ -7,6 +7,7 @@ import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
+import {closingText} from "../csv-closing";
 import {mendedNote, mendedText} from "../csv-mended";
 import {TextEncodingNotice} from "./TextEncodingNotice";
 import {filledDownColumns, filledDownText} from "../csv-filled-down";
@@ -218,7 +219,7 @@ export interface PreparedTable {file: File; options: MineOptions}
 /** How long the choices stand before a big table is read ahead with them. */
 const AHEAD_AFTER_MS = 600;
 
-export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: onOpenFile, onAhead, onCancel, onReadAs, guessed = false, asBefore = false, again = true, skippedLines = [], groupTitles, repeated = [], initial, initialJoin, initialSteps, initialStepBy, initialStepsApart = false, initialTook, initialStatuses, initialPause}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: onOpenFile, onAhead, onCancel, onReadAs, guessed = false, asBefore = false, again = true, skippedLines = [], closing = [], groupTitles, repeated = [], initial, initialJoin, initialSteps, initialStepBy, initialStepsApart = false, initialTook, initialStatuses, initialPause}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
   /** Round MW: a big table's choices have stood for a moment: it can be read ahead, as `prepare` gives it. */
   onAhead?: (prepare: () => Promise<PreparedTable>) => void;
   /** Round LM-C76: the log these columns were chosen on before; `auto`: this one has the same and opens by itself. */
@@ -247,6 +248,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   initial?: Partial<Record<CsvPickerRole, string>>;
   /** Round LM-C5: the title lines found above the header and left out. */
   skippedLines?: readonly string[];
+  /** Round LM-C125: the lines under the table, left out as well. */
+  closing?: readonly string[];
   /** Round LM-C6: the group titles found above the names and left out, and the names that now carry them. */
   groupTitles?: {groups: readonly string[]; renamed: readonly string[]};
   /** Round LM-C60: the names the header gave several columns, read as one. */
@@ -564,6 +567,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {readAmounts(file).length > 0 && <p className="filters-hint">{amountsText(readAmounts(file))}</p>}
     {repeated.length > 0 && <p className="filters-hint">{repeatedColumnsText(repeated)}</p>}
     {skippedLines.length > 0 && <p className="filters-hint">{skippedLines.length === 1 ? "The line" : `The ${skippedLines.length} lines`} above the header {skippedLines.length === 1 ? "was" : "were"} left out: {skippedLines.map(line => `“${skippedText(line)}”`).join(", ")}.</p>}
+    {closing.length > 0 && <p className="filters-hint">{closingText(closing)}</p>}
     <div className="query-options">
       {CSV_PICKER_ROLES.map(role => <Fragment key={role.key}><label className="filters-field"><span>{role.label}</span>
         <select value={picked[role.key] ?? ""} onChange={event => picks(role.key, event.target.value || undefined)}>

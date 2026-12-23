@@ -86,22 +86,23 @@ describe("Cases by attribute (round LM-C15)", () => {
     const amount = all.find((entry) => entry.key === "Amount")!;
     expect(amount.numeric).toBe(true);
     expect(amount.values.map((row) => [row.label, row.cases])).toEqual([
-      ["0.5 – 190.5", 20], ["200.5 – 390.5", 20], ["400.5 – 590.5", 20], ["600.5 – 790.5", 20], ["800.5 – 990.5", 20],
+      // Round LM-C125: at round numbers.
+      ["under 200", 20], ["200 – 400", 20], ["400 – 600", 20], ["600 – 800", 20], ["800 or more", 20],
     ]);
-    expect(amount.values[0].band).toEqual({ min: 0.5, max: 190.5 });
+    expect(amount.values[0].band).toEqual({ min: 0.5, max: 190.5, below: 200 });
     expect(amount.values[0].median).toBe(10.5 * 3600);
     expect(all.find((entry) => entry.key === "Order No")!.values).toEqual([]);
     expect(all.find((entry) => entry.key === "Note")!.values).toEqual([]);
     // Columns with a breakdown come first.
     expect(all.map((entry) => entry.key)).toEqual(["Amount", "Note", "Order No"]);
     const sheet = breakdownTable(amount, 100);
-    expect([...sheet.rows][0]).toEqual(["0.5 – 190.5", 20, 0.2, 40, 10.5, 10.5]);
+    expect([...sheet.rows][0]).toEqual(["under 200", 20, 0.2, 40, 10.5, 10.5]);
   });
   it("gives a value most cases hold a band of its own and shares the rest, and puts dates by month (LM-C16)", () => {
     const paid = Array.from({ length: 100 }, (_, i) => tr(`p${i}`, 1, { Paid: i < 60 ? "0" : String(10 + i), Deadline: `2011-${String(1 + (i % 12)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}T01:06:40.000+01:00` }));
     const all = attributeBreakdowns(paid);
     expect(all.find((entry) => entry.key === "Paid")!.values.map((row) => [row.label, row.cases])).toEqual([
-      ["0", 60], ["70 – 79", 10], ["80 – 89", 10], ["90 – 99", 10], ["100 – 109", 10],
+      ["0", 60], ["70 – 79", 10], ["80 – 89", 10], ["90 – 99", 10], ["100 or more", 10],
     ]);
     const deadline = all.find((entry) => entry.key === "Deadline")!;
     expect(deadline.dates).toBe(true);

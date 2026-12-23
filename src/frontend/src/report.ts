@@ -11,7 +11,7 @@ import { brokenSentences, ruleSentence, smallShare, type BrokenOverTime, type Of
 import { ruleWords, type RuleResult } from "./case-rules";
 import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
-import { endShare } from "./how-they-end";
+import { endsInShort, toldOfEnds, endShare } from "./how-they-end";
 import { shareText } from "./share-words";
 import { amountRows, comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
@@ -56,7 +56,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "rules" | "work" | "differences" | "comparison" | "steps" | "resources";
+export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "rules" | "work" | "differences" | "ends" | "comparison" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; }
 
@@ -75,6 +75,7 @@ export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] 
   { id: "durations", title: "How long cases take" },
   { id: "waits", title: "Where the time goes" },
   { id: "rules", title: "Rules cases should keep" },
+  { id: "ends", title: "How cases end" },
   { id: "differences", title: "What cases differ by" },
   { id: "comparison", title: "Groups of cases compared" },
   { id: "work", title: "Work over time" },
@@ -244,7 +245,8 @@ function summaryItems(f: ReportFindings): ReportText[][] {
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) items.push([`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
-  const activityNames = data.activities.map((activity) => activity.name), changed = wholeChangeSentence(f.periods, f.changes, activityNames, duration);
+  const board = f.overview?.value.board, activityNames = data.activities.map((activity) => activity.name), changed = wholeChangeSentence(f.periods, f.changes, activityNames, duration);
+  if (board) items.push(...endsInShort(board, activityNames));
   if (changed) items.push(changed);
   for (const part of f.changes?.parts ?? []) items.push(partChangeSentence(part, duration, activityNames));
   // The first two in short; "What changed" has them all.
@@ -281,7 +283,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
   const [outcome] = f.outcomes ?? [];
-  if (outcome && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
+  if (outcome && !(board && toldOfEnds(board, outcome.label)) && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
     const [share, others] = outcomeShares(outcome);
     items.push([`${share} of the cases with `, { b: outcome.label }, ` go through ${outcomeSteps(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
   }
@@ -406,7 +408,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   add("differences", differences);
 
   if (f.comparison) add("comparison", comparisonBlocks(f, f.comparison));
-  else if (f.overview) add("comparison", overviewBlocks(f, f.overview));
+  else if (f.overview) add(f.overview.value.board ? "ends" : "comparison", overviewBlocks(f, f.overview));
 
   if (f.workPictures.length) add("work", [
     ...(f.workNote ? [{ kind: "text" as const, text: f.workNote }] : []),
@@ -594,7 +596,8 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
   const worth = (own: AmountFigures | undefined) => value.amount ? [own?.cases ? amountText(own.total) : "–"] : [];
   const drawn = label === "When they started" ? periodsPicture(value, duration) : null, { board } = value, ended = board ? endsPicture(board) : null, unfinished = value.rows.some((row) => row.unfinished);
   return [
-    { kind: "text", text: [`Groups of cases (${OWN_GROUPS.has(label) ? label.charAt(0).toLowerCase() + label.slice(1) : `by ${label}`}), each beside all the others.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
+    // Round LM-C125: how the cases end is a part of its own, told without a detour over Compare.
+    ...(board ? [] : [{ kind: "text" as const, text: [`Groups of cases (${OWN_GROUPS.has(label) ? label.charAt(0).toLowerCase() + label.slice(1) : `by ${label}`}), each beside all the others.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] }]),
     { kind: "list", items: overviewSentences(value, duration) },
     ...(ended ? [{ kind: "subheading" as const, text: "How they ended, by when they started" }, { kind: "picture" as const, ...ended }] : []),
     ...(board?.periods.some((period) => period.unfinished) ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler still run or may yet go on, and those over so soon may end otherwise than the rest will."] }] : []),

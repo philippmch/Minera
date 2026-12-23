@@ -13,6 +13,7 @@
 // Round LM-C119: of a column's values the odd one out is named ("App: 56% are assessed first, 100% of the others", where the
 // line named "Telephone", as did e-mail and the desk), a further step a value's cases part at goes on its line, where
 // the difference lies is said ("above all with Trade “Plumbing”"), and one that is of the months only is left out.
+import { bandWords } from "./number-bands";
 import { saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
@@ -279,7 +280,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
 }
 
-const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: number }) => { const value = column.entry.values[row]; return value.band || value.period ? `in ${value.label}` : `“${value.label}”`; };
+const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: number }) => { const value = column.entry.values[row]; return value.band ? bandWords(value.label) : value.period ? `in ${value.label}` : `“${value.label}”`; };
 const labelOf = (item: { column: { entry: AttributeBreakdown }; row: number }) => `${item.column.entry.key} ${valueOf(item)}`;
 
 /** "; also with “Enterprise” (66%) and “Public” (61%)", or nothing. */

@@ -203,7 +203,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
     if (findings.stepsLonger?.length) tables.push(inUnit(stepDurationStandOutTable(findings.stepsLonger, activities)));
   }
   if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
-  else if (sections.has("comparison") && findings.overview) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Side by side" ? table : { ...table, name: "Time by group" }));
+  else if (findings.overview && sections.has(findings.overview.value.board ? "ends" : "comparison")) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Where the time goes" ? { ...table, name: "Time by group" } : table));
   if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock, null, findings.worth && findings.amount ? { worth: findings.worth, label: findings.amount.label } : null));
   if (sections.has("resources")) { tables.push(resourceTable(data, findings.resourceWork, findings.resourceWaits)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
   return tables;

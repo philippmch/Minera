@@ -32,6 +32,7 @@ import { exportBaseName } from "./log-csv";
 import { csvNeedsColumnChoice, guessLifecycleColumn, resourceBeside } from "./csv-column-guess";
 import {dateOrderOf, dateOrderText, fileWithDatesTurned} from "./csv-date-order";
 import { withoutPreamble } from "./csv-preamble";
+import { closingOf, closingText, withoutClosing } from "./csv-closing";
 import { incompleteRowsText, untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
@@ -355,7 +356,7 @@ export default function App() {
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
-  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; groupTitles?: {groups: string[]; renamed: string[]}; repeated?: RepeatedColumn[];
+  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; closing?: readonly string[]; groupTitles?: {groups: string[]; renamed: string[]}; repeated?: RepeatedColumn[];
     /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
     initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean; again?: boolean; tab?: Tab;
     /** Round LM-C58: a change history's choices (its activity's second column, the field read alone), chosen again. */
@@ -431,6 +432,8 @@ export default function App() {
     untimedRows?: UntimedRows;
     /** Round LM-C84: rows left out for an empty case or activity. */
     incompleteRows?: IncompleteRows;
+    /** Round LM-C125: the lines under the table that were left out ("Total", "End of report"). */
+    closing?: readonly string[];
     /** Round LM-C7: the sample of the cases opened in place of a log too large for the backend. */
     sample?: LogSample;
     /** Round LM-C9: the files a log opened from several was made of. */
@@ -849,6 +852,15 @@ export default function App() {
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
+      // Round LM-C125: so are the lines under the table: a sum, a count of its rows, "End of report".
+      const closed = sample === null || written ? null : await withoutClosing(file, sample), closing = [...closingOf(file), ...closed?.lines ?? []];
+      if (!accepts()) return;
+      if (closed) {
+        file = opened = keepLeftOutColumns(file, closed.file);
+        if (preamble) markHeading(file, preamble.skipped);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
       // Round LM-C72: a table that starts with its first event, no column names above it, has its columns numbered.
       const numbered = sample === null || miningOptions?.miningInputFormat === "table" ? null : withNumberedColumns(file, sample, file.size > 1 << 16);
       if (numbered) {
@@ -949,7 +961,7 @@ export default function App() {
           const alike = own === undefined && !!like?.caseColumn && !!like.activityColumn && !!like.timestampColumn && Object.values(like).every(name => header.includes(name));
           const initial = own === undefined ? alike ? like! : undefined : ownColumnRoles(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), own, fileCaseColumn(file));
           const made = before?.chosen.made;
-          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined, repeated: repeated?.joined, initial, alike,
+          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, closing, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined, repeated: repeated?.joined, initial, alike,
             ...(before && made ? {initial: before.chosen.roles, ...madeColumns(made), before: before.log, auto: before.certain} : {})});
           return;
         } else {
@@ -1019,7 +1031,7 @@ export default function App() {
         if (!accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : asPicked ?? picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(asPicked ?? picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
-        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), mendedNote(asPicked ?? picked) && mendedText(mendedNote(asPicked ?? picked)!), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
+        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), mendedNote(asPicked ?? picked) && mendedText(mendedNote(asPicked ?? picked)!), closingText(closing, !!joined || (workbook?.opened.length ?? 0) > 1), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
         const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result);
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;
@@ -1046,6 +1058,7 @@ export default function App() {
           clock: analysis ? dataClock(analysis) : undefined,
           untimedRows: analysis?.trace_summary?.untimed_rows,
           incompleteRows: analysis?.trace_summary?.incomplete_rows,
+          closing: closing.length ? closing : undefined,
           sample: drawn,
           combined: joined,
           narrowed: fewer,
@@ -2067,7 +2080,7 @@ export default function App() {
       if (table && live()) await startMineAhead(table.file, table.options);
     } catch {/* the open meets it itself, and says so */}
   };
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker onAhead={prepare => void readAhead(columnChoice, prepare)} key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined); if (chosen.tab) reopenTab.current = chosen.tab;}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker onAhead={prepare => void readAhead(columnChoice, prepare)} key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined); if (chosen.tab) reopenTab.current = chosen.tab;}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} closing={columnChoice.closing} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   // Round LM-C94: with `split`, only the pause that starts a new case is another one, and the log opens without asking.
@@ -2339,6 +2352,9 @@ export default function App() {
       )}
       {source && !mining && shownTab === "log" && source.sample && (
         <div className="lifecycle-steps-notice" role="status"><p>{sampleNotice(source.sample)}</p></div>
+      )}
+      {source && !mining && shownTab === "log" && source.closing && (
+        <div className="lifecycle-steps-notice" role="status"><p>{closingText(source.closing, !!source.combined || (workbookNote(source.file)?.opened.length ?? 0) > 1)}</p></div>
       )}
       {source && !mining && shownTab === "log" && incompleteRowsText(source.incompleteRows) && (
         <div className="lifecycle-steps-notice" role="status"><p>{incompleteRowsText(source.incompleteRows, source.options?.caseColumn, source.options?.activityColumn)}</p></div>

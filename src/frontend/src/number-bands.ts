@@ -1,0 +1,75 @@
+// Round LM-C125: ranges of numbers that end at round ones.
+//
+// The ranges of an amount ended wherever a fifth of the cases did: "Amount claimed in 4,258.25 – 48,033.59: 49% are
+// rejected". Nobody sets a limit of 4,258.25, and next month's export has other ends. A range now ends at the roundest
+// number near there ("4,000 or more"), and the first and the last one are open, as a filter on them is.
+const numberText = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+const OPEN = /^(under|up to) /, MORE = " or more";
+
+/** A range: the smallest and largest value held, and the round numbers it starts at and stays below, where it has them. */
+export interface NumberBand { min: number; max: number; from?: number; below?: number; }
+
+/** How far from where a fifth of the cases end a round number may be, as a share of a range's cases. */
+const NEAR = 0.25;
+
+/** The roundest number above `low` and up to `high`, of those as round the one nearest to `target`. */
+function roundest(low: number, high: number, target: number): number | null {
+  for (let power = Math.ceil(Math.log10(Math.max(Math.abs(low), Math.abs(high)))), last = power - 6; power >= last; power--) for (const part of [1, 0.5]) {
+    const step = part * 10 ** power, near = [Math.floor(target / step), Math.ceil(target / step)].map((times) => Number((times * step).toPrecision(12))).filter((cut) => cut > low && cut <= high);
+    if (near.length) return near.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0] + 0;
+  }
+  return null;
+}
+
+/** Five ranges of about as many cases each, of values in order with their cases; a value held by most cases is one by itself. */
+export function numberBandsOf(values: readonly (readonly [value: number, cases: number])[]): NumberBand[] {
+  const total = values.reduce((sum, [, cases]) => sum + cases, 0), starts: number[] = [];
+  let start = 0, taken = 0;
+  for (let band = 1; band <= 5 && start < values.length; band++) {
+    // What is left, shared evenly by the bands left.
+    const share = (total - taken) / (6 - band);
+    let end = start, inBand = 0;
+    while (end < values.length && (inBand < share || end === start)) inBand += values[end++][1];
+    taken += inBand;
+    starts.push(start);
+    start = band === 5 ? values.length : end;
+  }
+  const cuts = new Array<number | undefined>(starts.length + 1).fill(undefined), size = NEAR * total / 5;
+  for (let band = 1; band < starts.length; band++) {
+    const at = starts[band], first = starts[band - 1] + 1, last = (starts[band + 1] ?? values.length) - 1;
+    // A range of one value stays one.
+    if (at === first || at === last && band < starts.length - 1) continue;
+    let low = at, high = at, moved = 0;
+    while (low > first && (moved += values[low - 1][1]) <= size) low--;
+    moved = 0;
+    while (high < last && (moved += values[high][1]) <= size) high++;
+    const cut = roundest(values[low - 1][0], values[high][0], values[at][0]);
+    if (cut === null) continue;
+    cuts[band] = cut;
+    starts[band] = values.findIndex(([value]) => value >= cut);
+  }
+  return starts.map((from, band) => ({ min: values[from][0], max: values[(starts[band + 1] ?? values.length) - 1][0], ...(cuts[band] === undefined ? {} : { from: cuts[band] }), ...(cuts[band + 1] === undefined ? {} : { below: cuts[band + 1] }) }));
+}
+
+/** "under 1,000", "1,000 – 2,500", "4,000 or more"; `whole`: whole numbers only, "1,000 – 2,499". `open`: whether it is the first, the last of all. */
+export function bandLabel({ min, max, from, below }: NumberBand, whole: boolean, first: boolean, last: boolean): string {
+  if (first && below !== undefined && min !== max) return `under ${numberText(below)}`;
+  if (last && from !== undefined && min !== max) return `${numberText(from)}${MORE}`;
+  if (min === max) return numberText(min);
+  return `${numberText(from ?? min)} – ${numberText(below === undefined ? max : whole ? below - 1 : below)}`;
+}
+
+/** What a filter on a range asks for: nothing beyond the first and the last. */
+export const bandLimits = ({ min, max, from, below }: NumberBand, label: string): { min?: number; max?: number } =>
+  label.startsWith("under ") ? { max } : label.endsWith(MORE) ? { min: from } : { min: from ?? min, max: below !== undefined && label.endsWith(` ${numberText(below - 1)}`) ? below - 1 : max };
+
+/** A range in a sentence, after its column's name: "in 1,000 – 2,500", "under 1,000", "of 4,000 or more". */
+export const bandWords = (label: string): string => OPEN.test(label) ? label : label.endsWith(MORE) ? `of ${label}` : `in ${label}`;
+
+/** Two ranges beside each other as one; `below`: where the higher one ends. */
+export function joinedBandLabel(low: string, high: string, below?: number): string {
+  const top = high.split(" – ").at(-1)!, from = low.split(" – ")[0];
+  if (high.endsWith(MORE)) return `${from}${MORE}`;
+  return OPEN.test(low) ? below === undefined ? `up to ${top}` : `under ${numberText(below)}` : `${from} – ${top}`;
+}

@@ -8,6 +8,7 @@ import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, csvDataR
 import { completeRecordsEnd } from "./csv-date-time";
 import { withNumberedColumns } from "./csv-headerless";
 import { withoutPreamble } from "./csv-preamble";
+import { closingOf, markClosing, withoutClosing } from "./csv-closing";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
 import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
@@ -109,15 +110,19 @@ async function filledTable(file: File, signal?: AbortSignal): Promise<File> {
   if (!isTable(file.name)) return file;
   const sample = await file.slice(0, 1 << 16).text(), preamble = withoutPreamble(file, sample, file.size > 1 << 16);
   // Round LM-C72: parts of an extract without column names (their first events differ) share numbered ones.
-  const numbered = preamble ? null : withNumberedColumns(file, sample, file.size > 1 << 16);
-  let headed = preamble?.file ?? numbered ?? file, start = headed !== file ? await headed.slice(0, 1 << 16).text() : sample;
+  // Round LM-C125: each month's report closes with its own sum.
+  const table = preamble?.file ?? file, closed = await withoutClosing(table, preamble ? await table.slice(0, 1 << 16).text() : sample), rows = closed?.file ?? file;
+  const numbered = preamble ? null : withNumberedColumns(rows, sample, file.size > 1 << 16);
+  let headed = numbered ?? closed?.file ?? table, start = headed !== file ? await headed.slice(0, 1 << 16).text() : sample;
   // Round LM-C87: rows broken by a comma in a text, one more separator at each line's end: each file by itself.
   const faults = tableFaults(headed.name, start, headed.size > 1 << 16), mended = faults && await mendedTable(headed, faults, signal);
   if (mended) { headed = mended; start = await headed.slice(0, 1 << 16).text(); }
   // Round LM-C82: numbered steps too: a file whose cases had more of them has more columns than the others.
   const read = await fileWithNumberedSteps(headed, start, headed.size > 1 << 16) ?? await fileWithStepsDown(headed, start, headed.size > 1 << 16) ?? await fileWithFilledDown(headed, start, headed.size > 1 << 16);
   if (read && mended) keepMended(mended, read);
-  return read ?? mended ?? numbered ?? file;
+  const made = read ?? mended ?? numbered ?? rows;
+  markClosing(made, [...closingOf(file), ...closed?.lines ?? []]);
+  return made;
 }
 
 /** Round LM-C81: the JSON files among `files` whose records are of one kind, opened as one log; null where they are not. */
@@ -269,6 +274,7 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
   }
   const result = new File(parts, name, {type: name.endsWith(".tsv") ? "text/tab-separated-values" : "text/csv"});
   combined.set(result, info);
+  markClosing(result, opened.flatMap(closingOf));
   return result;
 }
 

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { chosenAmount } from "../case-amounts";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
-import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupingSlices, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
+import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupingSlices, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { ruleReady, ruleResultSlices, inTables, useCaseRules, type RuleResult } from "../case-rules";
 import { caseTargets, laterCaseSlices, runningCaseSlices, targetResultSlices, useCaseTargets, type TargetResult, type TargetSetting } from "../case-target";
 import { compareSlices, type Comparison, type GroupName, type Pair } from "../compare";
@@ -72,7 +72,7 @@ function spanOf({ table, clock }: { table: FlatCases; clock: LogClock }): string
 
 /**
  * The comparison `choice` stands for: the filtered cases against the rest when nothing was picked and the log is
- * filtered. `lazy` (the report) works out nothing unless one of the two applies.
+ * filtered. `lazy` (the report) works out nothing but how the cases end (round LM-C125) unless one of the two applies.
  */
 export function useComparison({ data, traces, ready, filtered, wholeId, choice, lazy = false }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; filtered: boolean; wholeId?: string; choice: CompareChoice; lazy?: boolean;
@@ -89,7 +89,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const byFilter = rest !== null && (choice.by === "filter" || choice.by === null);
   const found = otherLogs(wholeId), others = useMemo(() => found, [found.map((log) => `${log.id}\u0000${log.filtered}`).join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
   const byLog = choice.by === LOGS && others.length > 0;
-  const needed = ready && (lazy ? !byFilter && choice.by !== null && choice.by !== "filter" && (choice.by !== LOGS || byLog) : true);
+  const needed = ready && (lazy ? !byFilter && choice.by !== "filter" && (choice.by !== LOGS || byLog) : true);
   const activities = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const flat = useSliced(() => needed ? casesOfLogSlices(traces, activities) : known(null), [needed, traces, activities], small);
   const breakdowns = useSliced(() => needed && !(lazy && byLog) ? attributeBreakdownSlices(traces, { measure }) : known(null), [needed, lazy && byLog, traces, measure], small);
@@ -115,11 +115,13 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
   const picked = useMemo(() => {
     if (byFilter) return null;
+    // Round LM-C125: the report tells how the cases end where nothing was picked, all ends side by side, and nothing where they all end one way.
+    if (lazy && choice.by === null) { const start = groupings && startingChoice(groupings, choice), ends = start?.by === "end" ? groupings!.find(({ id }) => id === "end") : undefined; return ends ? { grouping: ends, a: ends.groups[0], b: null, every: true } : null; }
     if (!byLog) return groupings ? pickGroups(groupings, choice) : null;
     if (!logs) return null;
     const a = logs.groups.find((group) => group.id === choice.a) ?? logs.groups[0];
     return { grouping: logs, a, b: logs.groups.find((group) => group.id === choice.b && group !== a) ?? logs.groups.find((group) => group !== a)!, every: choice.a === EVERY && manyGroups(logs) };
-  }, [byFilter, byLog, logs, groupings, choice]);
+  }, [byFilter, byLog, logs, groupings, choice, lazy]);
   const logOf = (group: CaseGroup) => group.id === "this" ? { table: flat!, clock } : others[Number(group.id.slice(6))];
   const joined = useSliced(function* () { return byLog && picked && !picked.every ? yield* joinLogSlices(logOf(picked.a), logOf(picked.b!), choice.same) : null; }, [byLog, picked, choice.same], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
   // Round LM-C71: all of them, the earliest first.
@@ -158,7 +160,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     if (!picked?.every || !flat || !results || !ruleResults || !later) return null;
     const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start", { running, later, targets: results, rules: ruleResults, amount: chosenAmount(flat.amounts, amountPicks), byEnd: picked.grouping.id === "end" });
     // Round LM-C123: of ends it is asked how many there are, since when, and of which cases, not where the time of those goes that never came to a step.
-    const board = value && running && picked.grouping.id === "end" ? yield* endBoardSlices(flat, running, picked.grouping, groupings!, clock, measure, later) : null;
+    const board = value && running && picked.grouping.id === "end" ? yield* endBoardSlices(flat, running, picked.grouping, groupings!, clock, measure, later, schedule?.dayHours ?? null) : null;
     return { value: value && { value: board ? withBoard(value, board) : value, label: picked.grouping.label } };
   }, [byLog, together, picked, groupings, clock, flat, measure, running, later, results, ruleResults, amountPicks], small);
   const byStart = !byLog && picked?.every === true && picked.grouping.id === "start";

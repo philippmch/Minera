@@ -3,6 +3,7 @@
 // or repeat, by who worked on them, by how long they take, or the cases the
 // filters keep against those they leave out.
 
+import { bandWords, type NumberBand } from "./number-bands";
 import { requestTest, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
@@ -26,7 +27,7 @@ export interface CaseGroup {
   /** Round LM-C68: a period's first day ("2025-03-01"); of a log of one day its first hour ("2025-03-01T14:00"). */
   from?: string;
   /** Round LM-C114: the numbers of a range. */
-  band?: { min: number; max: number };
+  band?: NumberBand;
 }
 
 /** Something the cases are told apart by. */
@@ -308,7 +309,7 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
   const groups = rows.map((row): CaseGroup => {
     const test = requestTest({ key, level, row });
     return { id: row.value, cases: row.cases, ...(row.band ? { band: row.band } : {}), holds: (index) => test(traces[index]),
-      name: { short: row.label, words: `cases with ${key} ${row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
+      name: { short: row.label, words: `cases with ${key} ${row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
   });
   const without = traces.length - entry.cases;
   if (groups.length && without > 0) groups.push({ id: "\u0000none", cases: without, name: { short: `No ${key}`, words: `cases without ${key}` },

@@ -10,12 +10,15 @@ import { everyGroup, type CaseGroup, type Grouping } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
+import { decidedSlices } from "./decided-cases";
 import { endStepSlices } from "./end-steps";
+import { endsTogetherSlices, endTogetherSentence, saysAlone, type EndTogether, type Factor } from "./ends-together";
 import type { FlatCases } from "./flat-cases";
 import type { GroupOverview } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { joinedShares } from "./joined-parts";
 import { casePeriodSlices, FEWEST, logPartSlices, TO_COME, UNFINISHED } from "./log-parts";
+import { openTooLongSentence, openTooLongSlices, type OpenTooLong } from "./open-too-long";
 import { onlyOtherMonths } from "./same-months";
 import { endShiftSlices, shareChangeSentence, type ShareChange } from "./share-changes";
 import type { SheetTable } from "./sheet-export";
@@ -26,7 +29,7 @@ import { inChunks, type Slices } from "./slices";
 export interface EndRow { name: string; over: number; cases: readonly number[]; }
 export interface EndPeriod extends EndRow { id: string; running: number; /** So many of its cases still run, or (round LM-C124) may go on after all, that the quick ends are too large a part. */ unfinished: boolean; }
 /** The cases with a value of a column, each way to end beside the cases with another value of it: 1 more often, -1 less often, 0 no further apart than chance has it. */
-export interface EndValue extends EndRow { by: string; column: string; id: string; /** "cases with Product “Fibre”". */ words: string; apart: readonly number[]; others: Omit<EndRow, "name">; /** Round LM-C124: a step on the way ("step"), beside the cases that came as far and went on without it, or did it once ("again"). */ way?: "step" | "again"; }
+export interface EndValue extends EndRow { by: string; column: string; id: string; /** "cases with Product “Fibre”". */ words: string; apart: readonly number[]; others: Omit<EndRow, "name">; /** Round LM-C124: a step on the way ("step"), beside the cases that came as far and went on without it, or did it once ("again"). */ way?: "step" | "again"; /** Round LM-C125: and were still open when the step comes. */ waited?: true; }
 export interface EndBoard {
   /** The ways to end, the most common first; `step` null for the few cases that end elsewhere. */
   ends: readonly { id: string; name: string; step: number | null }[];
@@ -40,6 +43,9 @@ export interface EndBoard {
   values: readonly EndValue[];
   /** Those told in a sentence, as places in `values` and `ends`. */
   told: readonly (readonly [value: number, end: number])[];
+  /** Round LM-C125: what leads to an end only together, and the time after which hardly any case still comes to the commonest one. */
+  together: readonly EndTogether[];
+  tooLong: OpenTooLong | null;
 }
 
 /** Values in the table, sentences about them, and about one end, at most. */
@@ -52,11 +58,15 @@ const ALWAYS = 0.98, NEVER = 0.02;
 const SEVERAL = 0.02;
 /** How much more often a value's cases may still run than the others'. */
 const STILL = 0.1;
+/** Round LM-C125: how much of a step's difference must be left beside the cases that were still open when it came. */
+const LEFT = 0.6;
+/** And how much of it among cases of the same kind, column by column: only a "Normal" change goes to the board, and only those are rejected. So many of a kind without the step are needed to say, and so many of its cases must have such beside them. */
+const SAME_KIND = 5, BESIDE = 0.5;
 /** Five points or more, and a quarter more or fewer of those that end so, or do not. */
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
 /** The board of a log whose cases end as `grouping` (endGrouping) says; `groupings`: everything they can be told apart by. */
-export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping: Grouping, groupings: readonly Grouping[], clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null): Slices<EndBoard> {
+export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping: Grouping, groupings: readonly Grouping[], clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null, dayHours: number | null = null): Slices<EndBoard> {
   const size = table.ids.length, groups = grouping.groups.filter(({ id }) => id !== "\u0000running"), width = groups.length, of = new Int16Array(size).fill(-1), all = new Array<number>(width).fill(0);
   let still = 0, over = 0;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
@@ -117,18 +127,34 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     if (!decides) found.push(...own);
   }
   // Round LM-C124: and by the steps on the way.
-  const steps = groupings.some(({ id }) => id === "step") ? yield* endStepSlices(table, of, width, FEWEST) : [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
-  for (const { step, again, cases: [rest, ways], open: [without, withIt], side } of steps) {
+  const decided = yield* decidedSlices(table, of, width);
+  const steps = groupings.some(({ id }) => id === "step") ? yield* endStepSlices(table, of, width, FEWEST, decided) : [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
+  for (const { step, again, cases: [rest, ways], open: [without, withIt], side, waited, matched } of steps) {
     yield;
     const cases = ways.reduce((sum, own) => sum + own, 0), others = rest.reduce((sum, own) => sum + own, 0), name = table.names[step];
     if (cases < FEWEST || others < FEWEST || Math.abs(withIt / (withIt + cases) - without / (without + others)) > STILL) continue;
     // Those that go on without it come to an end that is closed to the others: they are cases of another kind, not the same without the step.
     if (rest.some((count, end) => count / others >= 0.05 && ways[end] / cases <= NEVER)) continue;
+    // Round LM-C125: where a step opens an end the others never come to (the board that rejects), the rest must differ among those that come to neither.
+    const both = (counts: readonly number[]) => counts.reduce((sum, own, end) => sum + (Math.min(ways[end] / cases, rest[end] / others) > NEVER ? own : 0), 0), elsewhere = [both(ways), both(rest)];
     // An end (nearly) all or none of one side come to lies behind the step, or is reached around it only: that is the way there.
-    const apart = ways.map((count, end) => groups[end].given !== undefined && Math.min(count / cases, rest[end] / others) > NEVER && Math.max(count / cases, rest[end] / others) < ALWAYS && wide(count / cases, rest[end] / others) && sharesApart(count, cases, rest[end], others, stepErrors) ? Math.sign(count / cases - rest[end] / others) : 0);
+    const apart = ways.map((count, end) => groups[end].given !== undefined && Math.min(count / cases, rest[end] / others) > NEVER && Math.max(count / cases, rest[end] / others) < ALWAYS && wide(count / cases, rest[end] / others) && wide(count / elsewhere[0], rest[end] / elsewhere[1]) && sharesApart(count, cases, rest[end], others, stepErrors) && (!matched || (count / cases - matched[end]) / (count / cases - rest[end] / others) >= LEFT) ? Math.sign(count / cases - rest[end] / others) : 0);
+    for (let end = 0; end < width; end++) if (apart[end] && !(yield* onSameKinds(side, end, ways[end] / cases - rest[end] / others))) apart[end] = 0;
     if (!apart.some(Boolean)) continue;
-    found.push({ by: "step", column: again ? "Done more than once" : "Step on the way", id: `${again ? "again" : "through"}:${name}`, name, words: again ? `cases doing “${name}” more than once` : `cases going through “${name}”`, way: again ? "again" : "step",
+    found.push({ by: "step", column: again ? "Done more than once" : "Step on the way", id: `${again ? "again" : "through"}:${name}`, name, words: again ? `cases doing “${name}” more than once` : `cases going through “${name}”`, way: again ? "again" : "step", ...(waited === null ? {} : { waited: true as const }),
       over: cases, cases: ways, others: { over: others, cases: rest }, apart, side, weights: weightsOf(ways, cases, rest, others, apart), months: monthsOf(side) });
+  }
+  /** Whether the cases with a step end so more or less often than those without it of the same kind, whatever tells these apart. */
+  function* onSameKinds(side: (index: number) => number, end: number, gap: number): Slices<boolean> {
+    const sides = Int8Array.from(of, (way, index) => way < 0 ? -1 : side(index));
+    for (const { item, crossing } of read) {
+      const cells = item.groups.map(() => [0, 0, 0, 0]);
+      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const kind = crossing.group[index]; if (sides[index] < 0 || kind < 0) continue; cells[kind][sides[index]]++; if (of[index] === end) cells[kind][2 + sides[index]]++; } });
+      const all = cells.reduce((sum, [, own]) => sum + own, 0), held = cells.filter(([others]) => others >= SAME_KIND), beside = held.reduce((sum, [, own]) => sum + own, 0);
+      if (all < FEWEST) continue;
+      if (beside < BESIDE * all || held.reduce((sum, [others, own, theirs, ours]) => sum + ours - own * theirs / others, 0) / beside / gap < LEFT) return false;
+    }
+    return true;
   }
   const strongest = ({ weights }: Found) => Math.max(...weights);
   found.sort((a, b) => strongest(b) - strongest(a));
@@ -150,9 +176,26 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     told.push([value, end]); if (kept[value].way) toldWays++; else each[end]++;
     yield;
   }
+  // Round LM-C125: a value and a step, or two values, that lead there only together.
+  const factors: Factor[] = [
+    ...read.map(({ item, crossing }): Factor => ({ by: item.id, of: crossing.group, groups: item.groups.map(({ id, name }) => ({ words: name.words, among: name.words.replace(/^cases /, ""), left: id === "\u0000none" })) })),
+    ...steps.filter(({ again, cases }) => !again && !cases.some((ways) => { const all = ways.reduce((sum, own) => sum + own, 0); return all < FEWEST || ways.some((count) => count >= ALWAYS * all); })).map(({ step, side, waited }): Factor => ({ by: `through:${table.names[step]}`, of: Int8Array.from(of, (_, index) => side(index)), step: { without: besideValue({ way: "step", ...(waited === null ? {} : { waited: true }) }) },
+      groups: [{ words: "", among: "", left: true }, { words: `cases going through “${table.names[step]}”`, among: `going through “${table.names[step]}”` }] })),
+  ];
+  const asked = groups.map(({ given }) => given !== undefined), together = yield* endsTogetherSlices(factors, of, width, asked);
+  // Of the cases that came last only the quick ones are over.
+  const settled = when && periods.some(({ unfinished }) => unfinished) ? yield* finishedSlices() : of;
+  const tooLong = yield* openTooLongSlices(table, settled, groups.map(({ given }) => given ?? null), decided, measure, dayHours, errorsAmong(100));
+  function* finishedSlices(): Slices<Int16Array> {
+    const late = new Set(periods.filter(({ unfinished }) => unfinished).map(({ id }) => id)), left = when!.periods.map(({ id }) => late.has(id)), kept = of.slice();
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (when!.of[index] >= 0 && left[when!.of[index]]) kept[index] = -1; });
+    return kept;
+  }
   return {
+    together, tooLong,
     ends: groups.map(({ id, name, given }) => ({ id, name: name.short, step: given ?? null })), all: { name: "All cases", over, cases: all }, running: still, periods, changes,
-    values: kept.map(({ weights: _, months: __, side: ___, ...value }) => value), told,
+    values: kept.map(({ weights: _, months: __, side: ___, ...value }) => value),
+    told: told.filter(([value, end]) => { const { by, id, way, cases, over: own, others } = kept[value]; return !together.some((item) => saysAlone(item, way ? id : by, cases[end] / own - others.cases[end] / others.over)); }),
   };
 }
 
@@ -165,7 +208,7 @@ export function withBoard(overview: GroupOverview, board: EndBoard): GroupOvervi
 const quoted = (name: string) => `“${name}”`, share = (cases: number, over: number) => shareText(cases, over);
 
 /** What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often. */
-export function endBoardSentences({ ends, all, running, changes, values, told }: EndBoard, names: readonly string[]): ComparisonText[][] {
+export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong }: EndBoard, names: readonly string[]): ComparisonText[][] {
   const named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).slice(0, 4), out: ComparisonText[][] = [];
   if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, cases }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && named.length === ends.length ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}end with ${quoted(name)}` : ` with ${quoted(name)}`]), "."]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
@@ -173,11 +216,20 @@ export function endBoardSentences({ ends, all, running, changes, values, told }:
     const { words, over, cases, others, way } = values[value];
     out.push([{ b: `${share(cases[end], over)} of the ${words}` }, ` end with ${quoted(ends[end].name)}, ${share(others.cases[end], others.over)} of ${way ? besideValue(values[value]) : "the others"}.`]);
   }
+  for (const item of together) out.push(endTogetherSentence(item, ends[item.end].name));
+  if (tooLong) out.push(openTooLongSentence(tooLong, ends[tooLong.end].name, names));
   return out.map((line) => line.filter((run) => run !== ""));
 }
 
+/** Sentences of the report's first part. */
+const IN_SHORT = 4;
+/** Round LM-C125: the board in short: how large each end is and what goes with it (since when it changed is told among the changes). */
+export const endsInShort = (board: EndBoard, names: readonly string[]): ComparisonText[][] => endBoardSentences({ ...board, changes: [], told: board.told.slice(0, 2) }, names).slice(0, IN_SHORT);
+/** Whether that tells of the cases with a value ("Customer type “New customer”"). */
+export const toldOfEnds = ({ values, told, together }: EndBoard, label: string): boolean => [...told.slice(0, 2).map(([value]) => values[value]), ...together].some(({ words }) => words === `cases with ${label}`);
+
 /** What the cases of a value or a step are held against. */
-export const besideValue = ({ way }: Pick<EndValue, "way">): string => way === "again" ? "those that do it once" : way ? "those that go on without it" : "those with another value";
+export const besideValue = ({ way, waited }: Pick<EndValue, "way" | "waited">): string => way === "again" ? "those that do it once" : waited ? "those that were open as long without it" : way ? "those that go on without it" : "those with another value";
 
 /** The share of the cases that are over which end so, or "–" for those that still run. */
 export function endShare({ ends, all }: EndBoard, id: string): string {
@@ -186,12 +238,14 @@ export function endShare({ ends, all }: EndBoard, id: string): string {
 }
 
 /** The board's figures as sheets: every period and every value with every end. */
-export function endBoardTables({ ends, all, periods, values }: EndBoard): SheetTable[] {
+export function endBoardTables({ ends, all, periods, values, together }: EndBoard): SheetTable[] {
   const shares = ends.flatMap(({ name }) => [{ header: name, kind: "count" as const }, { header: `${name}, share`, kind: "percent" as const }]), cells = ({ over, cases }: Omit<EndRow, "name">) => cases.flatMap((own) => [own, over ? own / over : null]);
   return [
     ...(periods.length ? [{ name: "Ends by start", columns: [{ header: "Cases started in" }, { header: "Over", kind: "count" as const }, { header: "Still running", kind: "count" as const }, ...shares],
       rows: [...periods.map((period) => [period.name, period.over, period.running, ...cells(period)]), ["All cases", all.over, periods.reduce((sum, { running }) => sum + running, 0), ...cells(all)]] }] : []),
     ...(values.length ? [{ name: "Which cases end how", columns: [{ header: "Column" }, { header: "Value" }, { header: "Over", kind: "count" as const }, ...shares, { header: "Beyond chance" }],
       rows: values.map((value) => [value.column, value.name, value.over, ...cells(value), ends.flatMap(({ name }, end) => value.apart[end] ? [`${name}: ${value.apart[end] > 0 ? "more" : "less"} often than ${besideValue(value)}`] : []).join("; ")]) }] : []),
+    ...(together.length ? [{ name: "Only together", columns: [{ header: "Of" }, { header: "Those" }, { header: "End with" }, ...["Such cases", "Without the second", "Without the first", "Without either"].flatMap((header) => [{ header, kind: "count" as const }, { header: `${header}, end so`, kind: "percent" as const }])],
+      rows: together.map(({ words, among, end, inside, outside }) => [words, among, ends[end].name, ...[inside.withIt, inside.others, outside.withIt, outside.others].flatMap(({ cases, held }) => [cases, held / cases])]) }] : []),
   ];
 }

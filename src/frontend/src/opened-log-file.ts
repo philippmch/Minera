@@ -5,6 +5,7 @@
 // path: OCEL XML and SQLite are imported into standard OCEL JSON, and a gzip
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
+import { closingOf, markClosing } from "./csv-closing";
 import { keepEveryEvent, keepsEveryEvent } from "./csv-step-marks";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
@@ -514,6 +515,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.byFile !== undefined) markFileCases(csv, table.byFile);
     markSheetLayout(csv, table.layout);
+    markClosing(csv, table.closing ?? []);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
       workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.union ? { union: table.union } : {}), ...(table.byFile !== undefined ? { fileCases: fileCasesText(csv)! } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
     return csv;
@@ -683,6 +685,7 @@ export function keepLeftOutColumns(from: File, to: File): File {
   if (skipped) leftOut.set(to, skipped);
   keepEncodingNote(from, to);
   keepOwnColumns(from, to);
+  markClosing(to, closingOf(from));
   // Round LM-C12: and the workbook sheets it came from.
   const sheets = workbookNotes.get(from);
   if (sheets) workbookNotes.set(to, sheets);
