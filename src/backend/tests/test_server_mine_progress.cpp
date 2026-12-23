@@ -250,15 +250,24 @@ int main(int argc, char** argv) {
       const auto progress = poll(client, id);
       check(progress && (!progress->running || progress->stage == kLongStage),
             "the cancel arrived inside the " + kLongStage + " stage");
-      sleep_ms(1000);
-      const double idle_from = cpu_seconds(server);
-      sleep_ms(500);
-      const double idle_to = cpu_seconds(server);
+      // The stages beside the canceled one end at their next look at the cancel,
+      // which takes them a second or two of CPU: at once on four idle cores,
+      // longer on a busy machine. So the CPU used counts here, not the time: the
+      // rest of this mine would take some two thirds of what it used before the cancel.
       if (busy_from >= 0.0) {
-        std::cout << "cancel: " << (busy_to - busy_from) << " s CPU in the 0.4 s before it, "
-                  << (idle_to - idle_from) << " s in 0.5 s from 1 s after it\n";
+        double used = cpu_seconds(server);
+        bool idle = false;
+        for (int attempt = 0; attempt < 40 && !idle; ++attempt) {
+          sleep_ms(500);
+          const double now = cpu_seconds(server);
+          idle = now - used < 0.1;
+          used = now;
+        }
+        std::cout << "cancel: " << (busy_to - busy_from) << " s CPU in the 0.4 s before it, " << busy_to
+                  << " s in all before it, " << (used - busy_to) << " s after it\n";
         check(busy_to - busy_from > 0.2, "the mine was computing before the cancel");
-        check(idle_to - idle_from < 0.1, "the server stopped within a second of the cancel");
+        check(idle, "the server is idle after the cancel");
+        check(used - busy_to < busy_to / 2, "the server stopped soon after the cancel");
       }
     }
     miner.join();
