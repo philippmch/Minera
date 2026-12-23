@@ -2,8 +2,9 @@
 import { describe, expect, it } from "vitest";
 import { attributeBreakdowns, attributeBreakdownSlices, longerByChance } from "../src/attribute-breakdown";
 import { standingSlices } from "../src/case-worth";
-import { partGroupingSlices } from "../src/case-groups";
+import { endGrouping, partGroupingSlices, type Grouping } from "../src/case-groups";
 import { laterCaseSlices, RUNNING, STOPPED } from "../src/case-target";
+import { endBoardSlices } from "../src/how-they-end";
 import { logChangeSlices, shareChanges, wholeChangeSentence } from "../src/log-changes";
 import { UTC_CLOCK } from "../src/log-clock";
 import { casePeriodSlices, logPartSlices } from "../src/log-parts";
@@ -108,5 +109,21 @@ describe("the figures of a finding", () => {
     const table = wholly(logCasesSlices(Array.from({ length: 100 }, (_, index) => caseOf(index, FIRST + index * DAY, index < 60 ? [[0, 0]] : index < 70 ? [[0, 0], [1, 1]] : [[0, 0], [1, 1], [2, 2]])), names)).table;
     const running = Uint8Array.from({ length: 100 }, (_, index) => index < 60 ? STOPPED : index < 70 ? RUNNING : 0), end = FIRST / 1000 + 200 * 86_400;
     expect(wholly(standingSlices(table, running, end, measure, null)).map(({ activity, cases }) => [activity, cases.length])).toEqual([["Looked at", 10]]);
+  });
+});
+
+describe("how the cases of one value end", () => {
+  it("is held against all the other cases, also those whose value is too rare to be listed", () => {
+    // 60 orders of Adler and 340 of Birke, and 1,600 of customers with a few each. Adler's are cancelled half the time, all others one time in ten.
+    const names = ["Ordered", "Delivered", "Cancelled"], any = chance(5), customer = (at: number) => at % 100 < 3 ? 0 : at % 100 < 20 ? 1 : -1;
+    const { table } = wholly(logCasesSlices(Array.from({ length: 2000 }, (_, at) => caseOf(at, FIRST + at / 10 * DAY, [[0, 0], [any() < (customer(at) === 0 ? 0.5 : 0.1) ? 2 : 1, 5]])), names));
+    const running = new Uint8Array(2000);
+    const listed: Grouping = { id: "case:Customer", label: "Customer", column: true, groups: ["Adler", "Birke"].map((value, place) => ({ id: value, cases: 0, holds: (at: number) => customer(at) === place, name: { short: value, words: `cases with Customer “${value}”` } })) };
+    const board = wholly(endBoardSlices(table, running, endGrouping(table, running)!, [listed], UTC_CLOCK, measure)), adler = board.values.find(({ id }) => id === "Adler")!;
+    const cancelled = Array.from({ length: 2000 }, (_, at) => at).filter((at) => customer(at) !== 0 && table.steps[table.offsets[at + 1] - 1] === 2).length;
+    expect(adler.over).toBe(60);
+    expect(adler.others.over).toBe(1940);
+    expect(adler.others.cases.reduce((total, count) => total + count, 0)).toBe(1940);
+    expect(adler.others.cases).toContain(cancelled);
   });
 });

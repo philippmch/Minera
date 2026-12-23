@@ -110,19 +110,23 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     yield;
     // Held against the cases with another value: a missing one says something of the records.
     const known = item.groups.map((group, at) => ({ group: group as CaseGroup, at })).filter(({ group }) => group.id !== "\u0000none"), sum = (values: Float64Array, step = 1, at = 0) => known.reduce((total, own) => total + values[own.at * step + at], 0);
-    const total = sum(crossing.over), open = sum(crossing.open), totals = groups.map((_, end) => sum(crossing.cases, width, end)), own: Found[] = [];
+    // Of a column with many values only the most frequent are listed: the cases with the rest are among the others too. The 38
+    // of one customer were held against 1,938 with another, those of the customers listed, and not against all 4,533.
+    const rest = { over: 0, open: 0, cases: new Float64Array(width) };
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (crossing.group[index] < 0) { if (of[index] >= 0) { rest.over++; rest.cases[of[index]]++; } else rest.open++; } });
+    const total = sum(crossing.over) + rest.over, open = sum(crossing.open) + rest.open, totals = groups.map((_, end) => sum(crossing.cases, width, end) + rest.cases[end]), own: Found[] = [];
     let decides = false;
     for (const { group, at } of known) {
-      const side = (index: number) => of[index] < 0 || crossing.group[index] < 0 || item.groups[crossing.group[index]].id === "\u0000none" ? -1 : Number(crossing.group[index] === at);
-      const cases = crossing.over[at], others = total - cases, ways = rowOf(crossing.cases, at), rest = ways.map((count, end) => totals[end] - count);
+      const side = (index: number) => of[index] < 0 || crossing.group[index] >= 0 && item.groups[crossing.group[index]].id === "\u0000none" ? -1 : Number(crossing.group[index] === at);
+      const cases = crossing.over[at], others = total - cases, ways = rowOf(crossing.cases, at), without = ways.map((count, end) => totals[end] - count);
       if (cases < FEWEST || others < FEWEST) continue;
-      if (ways.some((count, end) => { const [a, b] = [count / cases, rest[end] / others]; return Math.max(a, b) >= ALWAYS && Math.min(a, b) <= NEVER; })) decides = true;
+      if (ways.some((count, end) => { const [a, b] = [count / cases, without[end] / others]; return Math.max(a, b) >= ALWAYS && Math.min(a, b) <= NEVER; })) decides = true;
       // More of its cases still run than of the others: the quick ends came first.
       const unsure = Math.abs(crossing.open[at] / (crossing.open[at] + cases) - (open - crossing.open[at]) / (open - crossing.open[at] + others)) > STILL;
-      const apart = ways.map((count, end) => !unsure && groups[end].given !== undefined && wide(count / cases, rest[end] / others) && sharesApart(count, cases, rest[end], others, errors) ? Math.sign(count / cases - rest[end] / others) : 0);
+      const apart = ways.map((count, end) => !unsure && groups[end].given !== undefined && wide(count / cases, without[end] / others) && sharesApart(count, cases, without[end], others, errors) ? Math.sign(count / cases - without[end] / others) : 0);
       if (!apart.some(Boolean)) continue;
-      own.push({ by: item.id, column: item.label, id: group.id, name: group.name.short, words: group.name.words, over: cases, cases: ways, others: { over: others, cases: rest }, apart, side,
-        weights: weightsOf(ways, cases, rest, others, apart), months: monthsOf(side) });
+      own.push({ by: item.id, column: item.label, id: group.id, name: group.name.short, words: group.name.words, over: cases, cases: ways, others: { over: others, cases: without }, apart, side,
+        weights: weightsOf(ways, cases, without, others, apart), months: monthsOf(side) });
     }
     if (!decides) found.push(...own);
   }

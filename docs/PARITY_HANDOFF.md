@@ -32405,6 +32405,27 @@ Wrong, and corrected:
 `minera_recheck_precision_tests` and `tests/recheck-findings.test.ts` hold these. The older tests with fixed answers
 (MR, ME, JL, JM, fast paths) differ in the precision of "Check this model" and nothing else.
 
-Not compared: BPIC 2017 and 2019 (the reference did not finish), the Rules view, targets, working hours, Clustering,
-decision rules, ILP, networks of people, batches, Compare's ends. Open: a CSV with a `start_timestamp` column, which the
-reference reads on its own for some results and not for others.
+Second part, the views left out at first:
+
+- Rules, targets and working hours: 42-45 rules and 27-33 targets for each of 15 logs, under three schedules, recounted case
+  by case: no difference. A rule's "where the column is" goes by the case's last row for columns with up to 20 values, and by
+  the first value given for others.
+- How the cases end in Compare, limits behind a step, hours and weekdays: agree, but for one wrong result, now corrected. A
+  value's cases were held against those with the other *listed* values, not against all others (help desk: 1,938 in place of
+  4,532). Over 135 logs with values or times dealt out anew, 6 had such a finding.
+- "Where the unfinished cases are" was right: a receipt case and a Sepsis case have an entry written after their end, which
+  the recount had missed.
+- Networks of people on five logs (the reference answers differently for a table and for an event log; Minera answers as for
+  an event log), roles on seven, arrivals and rework on eleven: no difference.
+- Decision rules: the values behind every named step as in the reference on eight logs, every rule's counts as recounted. The
+  table shows what the last event before the choice carries, the rules use the last value the case had.
+- Clustering: the shares on the cards as recounted on four logs. The groups are the reference's on four of five logs; on the
+  reviewing log Minera reports a tie, which the reference breaks by rounding.
+- ILP: the reference's net on the running example, other nets of tied solutions elsewhere. On the repair, reviewing and
+  teleclaims logs no case fits the net, nor the reference's own (checked for repair and teleclaims).
+- BPIC 2017: 69 checks, no difference, and its Rules, targets, ends and hours as recounted. BPIC 2019 (one case for each
+  path): 54 checks, no difference; the reference ran out of time or memory on the Inductive precision, the heuristics
+  replay, POWL and the precision of Alpha.
+
+Not compared: batches, and the reference's ILP net on larger logs, which takes it too long. Open: a CSV with a
+`start_timestamp` column, which the reference reads on its own for some results and not for others.
