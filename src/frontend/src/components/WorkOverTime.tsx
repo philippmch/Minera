@@ -405,7 +405,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       )}
       <p className="query-intro">
         Busiest {per}: <strong>{workLabel(work, busiest.start)}</strong> with {counted(busiest.events, "event")}.
-        Most cases in progress at once: <strong>{numberFormat.format(mostOpen.open)}</strong> ({workLabel(work, mostOpen.start)}).
+        Most cases in progress in {per === "10 minutes" ? per : `one ${per}`}: <strong>{numberFormat.format(mostOpen.open)}</strong> ({workLabel(work, mostOpen.start)}).
       </p>
       <FarDatesLine near={near} />
       <h3 className="work-title">Events per {per}{one !== null ? <> · {partName(one)}</> : null}</h3>

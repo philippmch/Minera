@@ -104,7 +104,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const work = yield* workOverTimeSlices(traces, undefined, clock, far?.within);
   const people = data.resources?.resources.length ? yield* resourceWorkSlices(traces, activities) : null;
   const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
-    `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress at once: `,
+    `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: `,
     { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,
   ] : null;
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);

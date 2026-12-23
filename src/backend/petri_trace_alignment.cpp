@@ -963,20 +963,9 @@ AlignmentResult reference_log_alignment(const EventLog& log, const PetriNet& net
       // Not found and not stopped: the dispatcher reports the variant
       // uncomputed, which drops the bundle's answer below.
       out.capped = outcome.exhausted;
-      out.prefix_markings.assign(names.size() + 1, workflow_marking(bundle_net, options.initial_marking, true));
     } else {
       out.cost = outcome.cost;
       out.moves = outcome.alignments.front();
-      auto marking = workflow_marking(bundle_net, options.initial_marking, true);
-      out.prefix_markings.resize(names.size() + 1);
-      std::size_t position = 0;
-      for (const auto& move : out.moves) {
-        if (move.type != AlignmentMoveType::kModel && position < names.size())
-          out.prefix_markings[position++] = marking;
-        if (move.type != AlignmentMoveType::kLog && move.transition < bundle_net.transitions().size())
-          fire_petri_transition(bundle_net.transitions()[move.transition], marking);
-      }
-      out.prefix_markings[names.size()] = marking;
     }
     const std::lock_guard<std::mutex> lock(pruned_mutex);
     pruned_searches.insert_or_assign(names, std::move(outcome));

@@ -48,38 +48,49 @@ interface Sums { timed: number[]; sums: number[]; squares: number[]; still: numb
 
 /** The parts of the log whose cases take longer or shorter since some period while the others do not, the clearest first. */
 export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, all: readonly LogPart[], { periods, of, seconds, recent }: CasePeriods): Slices<PartChange[]> {
-  const size = table.ids.length, told = new Uint8Array(size), empty = (): Sums => ({ timed: periods.map(() => 0), sums: periods.map(() => 0), squares: periods.map(() => 0), still: periods.map(() => 0), all: periods.map(() => 0) });
-  const add = (to: Sums, index: number) => {
-    const at = of[index], took = seconds[index];
-    if (at < 0 || told[index]) return;
-    to.all[at]++; to.timed[at]++; to.sums[at] += took; to.squares[at] += took * took;
-    if (running[index] === RUNNING) to.still[at]++;
+  const size = table.ids.length, told = new Uint8Array(size), every = new Uint8Array(size), empty = (): Sums => ({ timed: periods.map(() => 0), sums: periods.map(() => 0), squares: periods.map(() => 0), still: periods.map(() => 0), all: periods.map(() => 0) });
+  function* tally(members: Int32Array | null, out: Uint8Array): Slices<Sums> {
+    const to = empty();
+    yield* inChunks(members?.length ?? size, (from, until) => { for (let place = from; place < until; place++) {
+      const index = members ? members[place] : place, at = of[index], took = seconds[index];
+      if (at < 0 || out[index]) continue;
+      to.all[at]++; to.timed[at]++; to.sums[at] += took; to.squares[at] += took * took;
+      if (running[index] === RUNNING) to.still[at]++;
+    } });
+    return to;
+  }
+  const without = (whole: Sums, own: Sums): Sums => { const less = (key: keyof Sums) => whole[key].map((value, at) => value - own[key][at]); return { timed: less("timed"), sums: less("sums"), squares: less("squares"), still: less("still"), all: less("all") }; };
+  // Periods whose cases have not all finished read short.
+  const usableOf = (own: Sums, rest: Sums) => periods.map((_, at) => at).filter((at) => own.still[at] < UNFINISHED * Math.max(1, own.all[at]) && rest.still[at] < UNFINISHED * Math.max(1, rest.all[at]) && own.timed[at] + rest.timed[at] > 0 && !recent?.[at]);
+  /** The average durations before period `start` and from it on, of the part's cases and of the others, and by how many standard errors they changed otherwise. */
+  const held = (own: Sums, rest: Sums, usable: readonly number[], start: number) => {
+    const sides = (values: readonly number[]) => [false, true].map((late) => usable.reduce((total, at) => total + (at >= start === late ? values[at] : 0), 0)) as unknown as readonly [number, number];
+    const averages = (of: Sums) => { const cases = sides(of.timed), sums = sides(of.sums), squares = sides(of.squares); return { cases, sums, squares, mean: [sums[0] / cases[0], sums[1] / cases[1]] as const, spread: [0, 1].reduce((total, side) => total + Math.max(0, squares[side] / cases[side] - (sums[side] / cases[side]) ** 2) / cases[side], 0) }; };
+    const part = averages(own), others = averages(rest), gap = part.mean[1] - part.mean[0], beside = others.mean[1] - others.mean[0];
+    return { ...part, others, gap, beside, weight: Math.abs(gap - beside) / Math.sqrt(part.spread + others.spread) };
   };
-  const without = (whole: readonly number[], own: readonly number[]) => whole.map((value, at) => value - own[at]);
+  const whole = yield* tally(null, every);
   let parts = [...all];
   const found: PartChange[] = [];
   while (found.length < TOLD && parts.length) {
     let best: { change: PartChange; part: LogPart; weight: number } | null = null;
-    const again: LogPart[] = [], whole = empty();
-    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) add(whole, index); });
+    const again: LogPart[] = [], left = found.length ? yield* tally(null, told) : whole;
     for (const part of parts) {
-      const own = empty(), { cases: members } = part;
-      yield* inChunks(members.length, (from, to) => { for (let at = from; at < to; at++) add(own, members[at]); });
-      const rest: Sums = { timed: without(whole.timed, own.timed), sums: without(whole.sums, own.sums), squares: without(whole.squares, own.squares), still: without(whole.still, own.still), all: without(whole.all, own.all) };
-      // Periods whose cases have not all finished read short.
-      const usable = periods.map((_, at) => at).filter((at) => own.still[at] < UNFINISHED * Math.max(1, own.all[at]) && rest.still[at] < UNFINISHED * Math.max(1, rest.all[at]) && own.timed[at] + rest.timed[at] > 0 && !recent?.[at]);
+      const own = yield* tally(part.cases, told), rest = without(left, own), usable = usableOf(own, rest);
       const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS);
       if (!split || Math.min(...split.cases) < FEWEST) continue;
       again.push(part);
-      const sides = (values: readonly number[]) => { const kept = pick(values), sum = (side: readonly number[]) => side.reduce((total, value) => total + value, 0); return [sum(kept.slice(0, split.at)), sum(kept.slice(split.at))] as const; };
-      const spread = (held: Sums) => { const cases = sides(held.timed), sums = sides(held.sums), squares = sides(held.squares); return [0, 1].reduce((total, side) => total + Math.max(0, squares[side] / cases[side] - (sums[side] / cases[side]) ** 2) / cases[side], 0); };
-      const cases = sides(rest.timed), sums = sides(rest.sums), others = [sums[0] / cases[0], sums[1] / cases[1]] as const;
-      if (Math.min(...cases) < FEWEST) continue;
-      const gap = split.mean[1] - split.mean[0], beside = others[1] - others[0], weight = Math.abs(gap - beside) / Math.sqrt(spread(own) + spread(rest));
+      const start = usable[split.at], { gap, beside, weight, others } = held(own, rest, usable, start);
+      if (Math.min(...others.cases) < FEWEST) continue;
       // The others changed less than half as much, and by less beyond chance.
-      if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < ERRORS) continue;
-      const row = periods.map((period, at) => ({ name: period.name.short, cases: own.timed[at], mean: own.timed[at] ? own.sums[at] / own.timed[at] : NaN, usable: usable.includes(at) }));
-      if (!best || weight > best.weight) best = { part, change: { group: part.group, since: periods[usable[split.at]].name, from: periods[usable[split.at]].from ?? "", cases: split.cases, mean: split.mean, others, periods: row, at: usable[split.at] }, weight };
+      if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < ERRORS || best && weight <= best.weight) continue;
+      // Among the cases left it is a finding of its own; it is told of all the part's cases, so it must hold for them: of the
+      // telephone claims from Brisbane "14 minutes on average" was said of the fifth left once those decided were told.
+      const ownAll = found.length ? yield* tally(part.cases, every) : own, restAll = found.length ? without(whole, ownAll) : rest, counted = found.length ? usableOf(ownAll, restAll) : usable;
+      const figures = held(ownAll, restAll, counted, start), [before, since] = figures.cases;
+      if (found.length && !(Math.sign(figures.gap) === Math.sign(gap) && Math.sign(gap) * figures.beside < 0.75 * Math.abs(figures.gap) && figures.weight >= ERRORS && Math.abs(figures.gap) >= Math.max(60, 0.1 * figures.mean[0]) && meansDiffer(figures.sums[0], figures.squares[0], before, figures.sums[1], figures.squares[1], since, ERRORS))) continue;
+      const row = periods.map((period, at) => ({ name: period.name.short, cases: ownAll.timed[at], mean: ownAll.timed[at] ? ownAll.sums[at] / ownAll.timed[at] : NaN, usable: counted.includes(at) }));
+      best = { part, change: { group: part.group, since: periods[start].name, from: periods[start].from ?? "", cases: figures.cases, mean: figures.mean, others: figures.others.mean, periods: row, at: start }, weight };
     }
     if (!best) break;
     const { change, part } = best;

@@ -28,9 +28,6 @@ struct ExternalVariantOutcome {
   double cost = 0.0;
   // Every move in order, the silent model moves included.
   std::vector<AlignmentMove> moves;
-  // The model marking right before log event d is consumed (d = 0..len-1)
-  // and the final marking at index len, as the Aligner reports them.
-  std::vector<std::vector<int>> prefix_markings;
   AlignmentDiagnostics diagnostics;
 };
 

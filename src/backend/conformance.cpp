@@ -4707,6 +4707,77 @@ class EnabledActivitySearch {
   std::vector<Cell> next_;
 };
 
+// The marking a run is in before the first event and right after each event.
+// A move of the model alone waits until an event needs it: it already chooses
+// what comes next, and from the marking it leads to the other choices are
+// gone. While the markings right before the events were read, with those moves
+// made, precision came out too high on every model with silent transitions
+// (56 % instead of 40 % for the repair example's Inductive model).
+std::vector<Marking> markings_after_events(const PetriNet& net, const Marking& initial,
+                                           const std::vector<AlignmentMove>& moves) {
+  const auto& transitions = net.transitions();
+  Marking marking = initial;
+  std::vector<Marking> markings{marking};
+  std::vector<std::size_t> waiting, needed, left;
+  std::vector<char> missing(net.place_count(), 0);
+  // Moves those of `waiting` that lead to the event's transition to `needed`:
+  // backwards, each one that marks a place found empty.
+  const auto pick_needed = [&](std::size_t event) {
+    std::fill(missing.begin(), missing.end(), 0);
+    const auto ask = [&](std::size_t transition) {
+      for (const auto place : transitions[transition].inputs)
+        if (marking[place] <= 0) missing[place] = 1;
+    };
+    needed.clear();
+    left.clear();
+    ask(event);
+    for (auto at = waiting.rbegin(); at != waiting.rend(); ++at) {
+      const auto& outputs = transitions[*at].outputs;
+      if (std::any_of(outputs.begin(), outputs.end(), [&](std::size_t place) { return missing[place] != 0; })) {
+        needed.push_back(*at);
+        ask(*at);
+      } else {
+        left.push_back(*at);
+      }
+    }
+    std::reverse(needed.begin(), needed.end());
+    std::reverse(left.begin(), left.end());
+  };
+  // Whether the event's transition can fire from `marking` after `needed`,
+  // which then has happened.
+  const auto made_way = [&](std::size_t event) {
+    Marking trial = marking;
+    for (const std::size_t transition : needed) {
+      if (!petri_transition_enabled(transitions[transition], trial)) return false;
+      fire_petri_transition(transitions[transition], trial);
+    }
+    if (!petri_transition_enabled(transitions[event], trial)) return false;
+    marking = std::move(trial);
+    return true;
+  };
+  for (const auto& move : moves) {
+    const bool in_model = move.type != AlignmentMoveType::kLog && move.transition < transitions.size();
+    if (move.type == AlignmentMoveType::kModel) {
+      if (in_model) waiting.push_back(move.transition);
+      continue;
+    }
+    if (in_model) {
+      if (!petri_transition_enabled(transitions[move.transition], marking)) {
+        pick_needed(move.transition);
+        if (made_way(move.transition)) {
+          waiting.swap(left);
+        } else {
+          for (const std::size_t transition : waiting) fire_petri_transition(transitions[transition], marking);
+          waiting.clear();
+        }
+      }
+      fire_petri_transition(transitions[move.transition], marking);
+    }
+    markings.push_back(marking);
+  }
+  return markings;
+}
+
 // Alignment-based escaping-edges precision (Adriansyah, Munoz-Gama, Carmona,
 // van Dongen & van der Aalst): a prefix-automaton walk like token
 // ETConformance precision, but each prefix's model state comes from the optimal
@@ -5042,7 +5113,6 @@ class Aligner {
     // log event d (after any model/silent moves scheduled first), for
     // d = 0..len-1, plus the final marking at index len. These are the states
     // alignment-based precision inspects. Empty when the search was capped.
-    std::vector<Marking> prefix_markings;
     std::vector<ProjectedAlignmentMove> projected_model_moves;
   };
 
@@ -5478,22 +5548,9 @@ class Aligner {
       std::reverse(outcome.moves.begin(), outcome.moves.end());
       std::reverse(path.begin(), path.end());
 
-      // Prefix markings for alignment-based precision: along the optimal path,
-      // the trace position advances exactly once per consumed log event, and
-      // the state it advances from holds the model marking at that moment.
       const auto strip = [](const State& state) {
         return Marking(state.begin(), state.end() - 1);
       };
-      outcome.prefix_markings.resize(len + 1);
-      for (std::size_t i = 0; i + 1 < path.size(); ++i) {
-        const State& state = *by_id[path[i]];
-        const State& next = *by_id[path[i + 1]];
-        if (next.back() == state.back() + 1) {
-          outcome.prefix_markings[static_cast<std::size_t>(state.back())] =
-              strip(state);
-        }
-      }
-      outcome.prefix_markings[len] = strip(*by_id[path.back()]);
       for (std::size_t i=0;i+1<path.size();++i) {
         const auto& e=entries[path[i+1]]; if (e.silent || e.type==AlignmentMoveType::kLog || e.transition<0) continue;
         outcome.projected_model_moves.push_back({net_.activities()[static_cast<std::size_t>(e.ref)], static_cast<std::size_t>(e.transition), strip(*by_id[path[i]]), strip(*by_id[path[i+1]])});
@@ -5759,7 +5816,6 @@ class Aligner {
     struct GoalPath {
       double cost = 0.0;
       std::vector<AlignmentMove> moves;
-      std::vector<Marking> prefixes;
       std::vector<State> path_states;
     };
     const auto reconstruct = [&](const Node& last) {
@@ -5773,10 +5829,6 @@ class Aligner {
         const PathRecord& record = records[r];
         path.path_states.push_back(record.state);
         if (record.parent == kNoRecord) continue;
-        if (record.consumed) {
-          const State& before = records[record.parent].state;
-          path.prefixes.push_back(Marking(before.begin(), before.end() - 1));
-        }
         if (record.has_move) path.moves.push_back(record.move);
       }
       return path;
@@ -5863,7 +5915,6 @@ class Aligner {
             fire_petri_transition(net_.transitions()[t], state);
             if (visible) {
               state.back() = static_cast<int>(d + 1);
-              result.primary.prefix_markings.push_back(before);
               result.primary.projected_model_moves.push_back(
                   {names[d], t, before, Marking(state.begin(), state.end() - 1)});
               result.primary.moves.push_back({AlignmentMoveType::kSynchronous, names[d], t});
@@ -5882,7 +5933,6 @@ class Aligner {
           result.diagnostics.closed_set_length = result.diagnostics.visited_states;
           result.diagnostics.num_visited_markings = result.diagnostics.visited_states;
           result.primary.cost = 0.0;
-          result.primary.prefix_markings.push_back(Marking(final_.begin(), final_.end()));
           result.primary.complete_moves = result.primary.moves;
           return result;
         }
@@ -6089,14 +6139,12 @@ class Aligner {
             const auto& move = nodes[n].move;
             const State& before = nodes[nodes[n].parent].state;
             if (move.type == AlignmentMoveType::kSynchronous) {
-              result.primary.prefix_markings.push_back(Marking(before.begin(), before.end() - 1));
               result.primary.projected_model_moves.push_back(
                   {move.activity, move.transition, Marking(before.begin(), before.end() - 1),
                    Marking(nodes[n].state.begin(), nodes[n].state.end() - 1)});
             }
             result.primary.moves.push_back(move);
           }
-          result.primary.prefix_markings.push_back(Marking(final_.begin(), final_.end()));
           result.primary.complete_moves = result.primary.moves;
           return result;
         }
@@ -6127,8 +6175,6 @@ class Aligner {
       if (discounted && !discounted_closed.insert(node_state).second) continue;
       if (!generator && node_state == goal) {
         GoalPath path = reconstruct(node);
-        if (path.prefixes.size() == len)
-          path.prefixes.push_back(Marking(final_.begin(), final_.end()));
         goals.push_back(std::move(path));
         goal_cost = goals.front().cost;
         break;
@@ -6137,8 +6183,6 @@ class Aligner {
         if (node.cost > goal_cost + 1e-9) break;
         if (!std::isfinite(goal_cost)) goal_cost = node.cost;
         GoalPath path = reconstruct(node);
-        if (path.prefixes.size() == len)
-          path.prefixes.push_back(Marking(final_.begin(), final_.end()));
         const auto key = move_key(path.moves);
         auto& seen = generator_seen[node_state];
         if (seen.insert(key).second && goals.size() < alignment_limit) {
@@ -6321,7 +6365,6 @@ class Aligner {
     }
     result.primary.moves = std::move(primary.moves);
     result.primary.complete_moves = result.primary.moves;
-    result.primary.prefix_markings = std::move(primary.prefixes);
     for (std::size_t i = 1; i < goals.size(); ++i)
       result.alternatives.push_back(std::move(goals[i].moves));
     return result;
@@ -6366,7 +6409,6 @@ class Aligner {
     }
     result.primary.cost = found.cost;
     result.primary.moves.reserve(found.steps.size());
-    result.primary.prefix_markings.reserve(ids.size() + 1);
     std::size_t position = 0;
     for (std::size_t i = 0; i < found.steps.size(); ++i) {
       const auto& step = found.steps[i];
@@ -6382,12 +6424,8 @@ class Aligner {
                                                                         : AlignmentMoveType::kModel,
                                         name, step.transition});
       }
-      if (step.kind != Kind::kModel) {
-        result.primary.prefix_markings.push_back(std::move(found.markings[i]));
-        ++position;
-      }
+      if (step.kind != Kind::kModel) ++position;
     }
-    result.primary.prefix_markings.push_back(final_);
     result.primary.complete_moves = result.primary.moves;
     return result;
   }
@@ -9189,9 +9227,9 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       if (!silent) configured.primary.moves.push_back(move);
     }
     configured.primary.complete_moves = std::move(found.moves);
-    configured.primary.prefix_markings = std::move(found.prefix_markings);
     return configured;
   };
+  const Marking initial_marking = resolve_workflow_marking(net, options.initial_marking, true);
   std::vector<std::vector<Marking>> variant_markings;
   std::vector<std::size_t> aligned_index;  // variants with an alignment, in order
   variant_markings.reserve(variants.size());
@@ -9582,8 +9620,8 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
     item.optimal_alignments.push_back(item.moves);
     for (auto& alt : configured.alternatives)
       item.optimal_alignments.push_back(std::move(alt));
+    variant_markings.push_back(markings_after_events(net, initial_marking, item.complete_moves));
     result.variants.push_back(std::move(item));
-    variant_markings.push_back(std::move(configured.primary.prefix_markings));
     aligned_index.push_back(variant_index);
   }
   if (result.variants.empty() && !result.unaligned_variants.empty()) {

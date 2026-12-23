@@ -32373,3 +32373,38 @@ any `__int128` or compiler builtin in core code. CI (Linux, macOS, Windows)
 runs on every push to `main` since the repository became public on
 2026-11-10; integrations cannot rerun or dispatch a workflow, so only a
 push or Philipp's Re-run starts one.
+
+## Recheck of correctness — 2026-12-23
+
+Main at 735db0be against the pinned reference on real logs, and the findings the app words itself against figures worked
+out from the same logs with pandas.
+
+Compared with the reference (66-69 checks a log: statistics, variants, cycle times, the discovered models, token replay,
+precision, generalization, temporal profile, log skeleton): teleclaims, repair example, reviewing, BPIC 2012, BPIC 2013
+closed and incidents, Sepsis, hospital billing, help desk, receipt, travel permits, road traffic (100 cases). No
+difference where the reference gives the same answer every time. About 21 filters on each of eight logs, alignment costs
+and fitness on eight models, and three object-centric logs agree too.
+
+Wrong, and corrected:
+
+- "Check this model" gave a precision that was too high for models with silent steps (repair example 0.56, now 0.40 as the
+  reference): the state was read before the silent steps that lead to the next event. Costs and fitness are unchanged.
+- The evaluation page's Align-ETConformance precision of a discovered model walked its silent steps in another order than
+  the reference (road traffic 0.88, now 0.74).
+- A case that lasts exactly as long as a duration limit with fractions of a second was left out.
+- "Since ... cases take less" was told of lists that hold closed cases only: the slow ones of the last months are not in
+  them yet (`missingLonger` in case-target.ts). With start times dealt out anew teleclaims got such a finding in 11 of 15
+  logs, now in none.
+- Values that change within a case were said to make cases longer by luck (13 of 25 shuffled BPIC 2013 logs, now 0):
+  `longerByChance` asks for three standard errors among cases that did the same steps.
+- "Where the unfinished cases are" listed 79% of BPIC 2012's cases, those declined at once among them.
+- A second "since ..." finding about parts of the log gave the figures of only some of the part's cases.
+- "The others" of a value's outcomes left out the cases whose value is too rare to be listed.
+- "Most cases in progress at once" is the number in progress at any time in one period, and says so now.
+
+`minera_recheck_precision_tests` and `tests/recheck-findings.test.ts` hold these. The older tests with fixed answers
+(MR, ME, JL, JM, fast paths) differ in the precision of "Check this model" and nothing else.
+
+Not compared: BPIC 2017 and 2019 (the reference did not finish), the Rules view, targets, working hours, Clustering,
+decision rules, ILP, networks of people, batches, Compare's ends. Open: a CSV with a `start_timestamp` column, which the
+reference reads on its own for some results and not for others.

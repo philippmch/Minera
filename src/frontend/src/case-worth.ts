@@ -36,10 +36,13 @@ const FEWEST_FINISHED = 0.01;
 /**
  * The step each unfinished case is at when the log ends: one most cases go on from (`running`, runningCaseSlices).
  * The steps with the most money first, or with the most cases; empty for a log whose cases have no end to get to.
+ * Where most cases stop long before the log ends, that is how they go (`mostStop` of open-cases.ts), and only those that
+ * may still go on are listed: of BPIC 2012's applications 79% were "unfinished", the 3,429 declined at once among them.
  */
 export function* standingSlices(table: FlatCases, running: Uint8Array, end: number, measure: SpanMeasure, amount: ChosenAmount | null): Slices<StepStanding[]> {
   const size = table.ids.length, { offsets, ends, steps } = table, since = new Float64Array(size).fill(NaN), at = new Map<number, number[]>();
-  let timed = 0, unfinished = 0;
+  let timed = 0, unfinished = 0, stopped = 0;
+  for (const state of running) if (state === STOPPED) stopped++;
   yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
       let last = -1;
@@ -48,6 +51,7 @@ export function* standingSlices(table: FlatCases, running: Uint8Array, end: numb
       timed++;
       if (!running[index]) continue;
       unfinished++;
+      if (running[index] === STOPPED && 2 * stopped > size) continue;
       since[index] = end > ends[last] ? measure(ends[last], end) : 0;
       const own = at.get(steps[last]);
       if (own) own.push(index); else at.set(steps[last], [index]);

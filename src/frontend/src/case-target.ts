@@ -390,6 +390,7 @@ const WENT_ON = 5;
  */
 export function* laterCaseSlices(table: FlatCases, end: number | null = null): Slices<Float32Array> {
   const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, later = new Float32Array(size), sorted = waits.map((own, step) => usual[step] && ending[step] && own.length >= WENT_ON ? Float64Array.from(own).sort() : null);
+  yield* missingLonger(table, lastTime, logEnd, later);
   if (!sorted.some(Boolean)) return later;
   yield;
   const settled = new Float64Array(sorted.length), longest = sorted.map((own) => own ? own[Math.min(own.length - 1, Math.floor(OPEN_WAIT_SHARE * own.length))] : NaN);
@@ -400,9 +401,48 @@ export function* laterCaseSlices(table: FlatCases, end: number | null = null): S
     let low = 0, high = own.length;
     while (low < high) { const middle = low + high >> 1; if (own[middle] <= waited) low = middle + 1; else high = middle; }
     const share = own.length / (own.length + settled[lastStep[index]]), gone = low / own.length;
-    later[index] = share * (1 - gone) / (1 - share * gone);
+    later[index] = Math.max(later[index], share * (1 - gone) / (1 - share * gone));
   }
   return later;
+}
+
+/** Cases started one after another that are looked at together; earlier ones they are held against, at least and at most. */
+const STARTED_TOGETHER = 40, EARLIER_FEWEST = 10, EARLIER_MOST = 2000;
+/** The slowest twentieth of cases that took this much of the time left to them, or more: it may be the log's end that kept them so short. */
+const PRESSED = 0.35;
+/** And this share of them, at least, is missing. */
+const MISSING = 0.01;
+
+/**
+ * The same for the cases that are not there. A list of closed cases holds those of last month that closed within the
+ * month, and "since July cases take 12 days less" was told of a process in which nothing had changed: whatever took
+ * longer was still open, and so left out. Each case counts as likely to have gone on as earlier ones took longer than
+ * the time from its start to the log's end, where the slowest cases started beside it come near that end.
+ */
+function* missingLonger(table: FlatCases, lastTime: Float64Array, logEnd: number, later: Float32Array): Slices<void> {
+  const { offsets, starts, ends } = table, size = lastTime.length, first = new Float64Array(size).fill(NaN);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+    const moment = starts && starts[at] <= ends[at] ? starts[at] : ends[at];
+    if (!Number.isNaN(moment) && !(first[index] <= moment)) first[index] = moment;
+  } });
+  const order = Int32Array.from({ length: size }, (_, index) => index).filter((index) => !Number.isNaN(first[index]) && lastTime[index] >= first[index]).sort((a, b) => first[a] - first[b]);
+  const together = Math.max(3 * EARLIER_FEWEST, Math.ceil(order.length / STARTED_TOGETHER));
+  // A log often starts with a few cases over a long time: fewer are looked at together there.
+  for (let from = EARLIER_FEWEST, until; from < order.length; from = until) {
+    yield;
+    until = from + Math.min(from, together);
+    const own = order.subarray(from, until), every = Math.max(1, from / EARLIER_MOST), earlier = new Float64Array(Math.floor(from / every));
+    for (let place = 0; place < earlier.length; place++) { const index = order[Math.floor(place * every)]; earlier[place] = lastTime[index] - first[index]; }
+    earlier.sort();
+    const near = Float64Array.from(own, (index) => logEnd > first[index] ? (lastTime[index] - first[index]) / (logEnd - first[index]) : 1).sort();
+    if (near[Math.ceil(0.95 * near.length) - 1] < PRESSED) continue;
+    const shares = Float64Array.from(own, (index) => {
+      let low = 0, high = earlier.length;
+      while (low < high) { const middle = low + high >> 1; if (earlier[middle] <= logEnd - first[index]) low = middle + 1; else high = middle; }
+      return 1 - low / earlier.length;
+    });
+    if (shares.reduce((sum, share) => sum + share, 0) >= MISSING * own.length) shares.forEach((share, place) => { later[own[place]] = share; });
+  }
 }
 
 /** The step each case stopped at and when, whether cases usually end there, and how long those waited that went on from it. */

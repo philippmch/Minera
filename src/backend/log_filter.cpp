@@ -730,12 +730,24 @@ std::optional<double> working_seconds_between(
 
 namespace {
 
+// Subtracted before rounding: two instants as doubles are off by up to 1e-7
+// seconds, so a case of exactly 439,320.213 s was longer than a limit of
+// 439,320.213 s and left out.
+double exact_seconds_between(const ParsedExactTimestamp& first, const ParsedExactTimestamp& last) {
+  const auto seconds = static_cast<std::int64_t>(last.seconds) - static_cast<std::int64_t>(first.seconds);
+  const auto nanoseconds = static_cast<std::int64_t>(last.nanoseconds) - static_cast<std::int64_t>(first.nanoseconds);
+  constexpr std::int64_t kNanoseconds = 1'000'000'000, kExact = 9'000'000'000;  // 285 years
+  if (seconds < -kExact || seconds > kExact)
+    return static_cast<double>(seconds) + static_cast<double>(nanoseconds) * 1e-9;
+  return static_cast<double>(seconds * kNanoseconds + nanoseconds) / static_cast<double>(kNanoseconds);
+}
+
 std::optional<double> case_duration_seconds(const Trace& trace) {
   if (trace.events.empty()) return std::nullopt;
-  const auto first = parse_timestamp(trace.events.front().timestamp);
-  const auto last = parse_timestamp(trace.events.back().timestamp);
+  const auto first = parse_timestamp_exact(trace.events.front().timestamp);
+  const auto last = parse_timestamp_exact(trace.events.back().timestamp);
   if (!first || !last) return std::nullopt;
-  return *last - *first;
+  return exact_seconds_between(*first, *last);
 }
 
 void validate_case_performance_options(

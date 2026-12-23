@@ -111,7 +111,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     from[index + 1] = did.length;
   } });
 
-  interface Column { entry: AttributeBreakdown; /** Each finished case's row, -1 without one. */ of: Int16Array; cases: Float64Array; held: Float64Array; all: number; allHeld: Float64Array; }
+  interface Column { entry: AttributeBreakdown; /** Each finished case's row, the number of rows for a value that is not listed, -1 without a value. */ of: Int16Array; cases: Float64Array; held: Float64Array; all: number; allHeld: Float64Array; }
   const read: Column[] = [], limited: OutcomeStandOut[] = [];
   const months = startPeriods(Float64Array.from({ length: size }, (_, index) => offsets[index] < offsets[index + 1] ? started[offsets[index]] : NaN));
   let looked = 0;
@@ -122,14 +122,17 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const of = new Int16Array(size).fill(-1), cases = new Float64Array(rows.length), open = new Float64Array(rows.length), held = new Float64Array(rows.length * asked.length), allHeld = new Float64Array(asked.length), told = rows.map((row) => !saysNothing(row.value));
     let all = 0, allOpen = 0;
     yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
-      let row = -1;
-      grouping.placesOf!(index, (at) => { if (at < rows.length && row < 0) row = at; });
-      if (row < 0 || !told[row]) continue;
-      if (running[index] === OPEN) { open[row]++; allOpen++; continue; }
-      of[index] = row; cases[row]++; all++;
+      // Of a column with many values only the most frequent are listed. The cases with the rest are "the others" too: 7% of
+      // the cases with one product were held against 45% of 651 others, those with the products listed, not 37% of all 1,432.
+      let row = rows.length, without = false;
+      grouping.placesOf!(index, (at) => { if (at >= rows.length) without = true; else if (row === rows.length) row = at; });
+      if (without || row < rows.length && !told[row]) continue;
+      if (running[index] === OPEN) { if (row < rows.length) open[row]++; allOpen++; continue; }
+      of[index] = row; all++;
+      if (row < rows.length) cases[row]++;
       // Round LM-C124: one that may go on after all is known as little.
-      if (later?.[index]) { open[row] += later[index]; allOpen += later[index]; }
-      for (let at = from[index]; at < from[index + 1]; at++) { held[row * asked.length + did[at]]++; allHeld[did[at]]++; }
+      if (later?.[index]) { if (row < rows.length) open[row] += later[index]; allOpen += later[index]; }
+      for (let at = from[index]; at < from[index + 1]; at++) { if (row < rows.length) held[row * asked.length + did[at]]++; allHeld[did[at]]++; }
     } });
     // More of a value's cases still run than of the others: the quick endings came first.
     const unsure = rows.map((_, row) => { const own = open[row] / Math.max(1, open[row] + cases[row]), rest = (allOpen - open[row]) / Math.max(1, allOpen - open[row] + all - cases[row]); return Math.abs(own - rest) > RUNNING; });
@@ -264,10 +267,10 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       for (const column of read) {
         if (column === item.column) continue;
         yield;
-        const rows = column.cases.length, counts = new Float64Array(4 * (rows + 1));
+        const rows = column.cases.length, counts = new Float64Array(4 * (rows + 2));
         for (let index = 0; index < size; index++) if (item.column.of[index] >= 0) counts[4 * (column.of[index] + 1) + (item.column.of[index] === item.row ? 0 : 2) + does[index]]++;
         const shares = (at: number): OutcomeShares => ({ cases: counts[at] + counts[at + 1], held: counts[at + 1], others: counts[at + 2] + counts[at + 3], othersHeld: counts[at + 3] });
-        const every = [0, 0, 0, 0].map((_, at) => { let sum = 0; for (let row = 0; row <= rows; row++) sum += counts[4 * row + at]; return sum; });
+        const every = [0, 0, 0, 0].map((_, at) => { let sum = 0; for (let row = 0; row <= rows + 1; row++) sum += counts[4 * row + at]; return sum; });
         for (let row = 0; row < rows; row++) {
           const there = shares(4 * (row + 1)), elsewhere: OutcomeShares = { cases: every[0] + every[1] - there.cases, held: every[1] - there.held, others: every[2] + every[3] - there.others, othersHeld: every[3] - there.othersHeld };
           if (saysNothing(column.entry.values[row].value) || Math.min(there.cases, there.others, elsewhere.cases, elsewhere.others) < FEWEST) continue;

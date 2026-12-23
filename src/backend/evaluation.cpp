@@ -87,6 +87,17 @@ std::vector<std::size_t> transitions_in_name_order(const PetriNet& n,
   if (names.size() == order.size())
     std::stable_sort(order.begin(), order.end(),
                      [&](std::size_t a, std::size_t b) { return names[a] < names[b]; });
+  else if (const auto& own = n.transition_names(); own && own->size() == order.size()) {
+    // A discovered model has no PNML IDs, but its silent transitions carry the
+    // reference's names. Only their order counts: a visible transition's label
+    // is reported wherever it stands. In index order the Inductive model of
+    // 100 road traffic fines scored 0.88 instead of the reference's 0.74.
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      const auto& first = (*own)[a];
+      const auto& second = (*own)[b];
+      return first && second ? *first < *second : first.has_value() && !second.has_value();
+    });
+  }
   return order;
 }
 

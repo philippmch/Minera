@@ -2011,6 +2011,8 @@ function numberEnds<T extends Compared & { value: string; row: AttributeValueRow
 
 /** The part of a value's difference that must be left between cases alike but for the value. */
 const FAIR_SHARE = 0.4;
+/** Standard errors what is left must have: with values dealt out anew at every event, long cases still had two in five of a difference left by luck. */
+const FAIR_ERRORS = 3;
 
 /**
  * Round LM-C77: takes out of `found` the values of columns that change within
@@ -2051,19 +2053,19 @@ export function* longerByChance<T extends { key: string; value: string; step: nu
     while (low < high) { const mid = (low + high) >> 1; if (orEqual ? timed[mid] <= value : timed[mid] < value) low = mid + 1; else high = mid; }
     return low;
   };
-  type Sums = { cases: number; places: number };
+  type Sums = { cases: number; places: number; squares: number };
   interface Asked { item: T; /** The cases holding the value (on the item's step). */ holding: Sums; /** Per step: the cases whose first time there had the value. */ first: Map<number, Sums>; lastCase: number }
   const values = new Map<string, Map<string, Asked[]>>(), tests: Asked[] = [];
   for (const item of asked) {
-    const test: Asked = { item, holding: { cases: 0, places: 0 }, first: new Map(), lastCase: -1 };
+    const test: Asked = { item, holding: { cases: 0, places: 0, squares: 0 }, first: new Map(), lastCase: -1 };
     tests.push(test);
     let byValue = values.get(item.key);
     if (!byValue) values.set(item.key, byValue = new Map());
     byValue.set(item.value, [...byValue.get(item.value) ?? [], test]);
   }
   const keys = [...values], steps = new Map<number, Sums>(), seen = new Map<number, number>();
-  const add = (sums: Sums, place: number) => { sums.cases++; sums.places += place; };
-  const every: Sums = { cases: 0, places: 0 };
+  const add = (sums: Sums, place: number) => { sums.cases++; sums.places += place; sums.squares += place * place; };
+  const every: Sums = { cases: 0, places: 0, squares: 0 };
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
       const duration = durations[index];
@@ -2077,7 +2079,7 @@ export function* longerByChance<T extends { key: string; value: string; step: nu
         if (!again) {
           seen.set(activity, index);
           let step = steps.get(activity);
-          if (!step) steps.set(activity, step = { cases: 0, places: 0 });
+          if (!step) steps.set(activity, step = { cases: 0, places: 0, squares: 0 });
           add(step, place);
         }
         for (const [key, byValue] of keys) {
@@ -2087,7 +2089,7 @@ export function* longerByChance<T extends { key: string; value: string; step: nu
             if (test.lastCase !== index) { test.lastCase = index; add(test.holding, place); }
             if (again) continue;
             let first = test.first.get(activity);
-            if (!first) test.first.set(activity, first = { cases: 0, places: 0 });
+            if (!first) test.first.set(activity, first = { cases: 0, places: 0, squares: 0 });
             add(first, place);
           }
         }
@@ -2098,16 +2100,17 @@ export function* longerByChance<T extends { key: string; value: string; step: nu
   for (const { item, holding, first } of tests) {
     const whole = item.step === null ? every : steps.get(item.step)!;
     if (!holding.cases || holding.cases >= whole.cases) continue;
-    let weights = 0, sum = 0;
+    let weights = 0, sum = 0, variance = 0;
     for (const [activity, some] of first) {
       const step = steps.get(activity)!, others = step.cases - some.cases;
       if (!others) continue;
       const weight = some.cases * others / step.cases;
       weights += weight; sum += weight * apartBy(some, step);
+      variance += weight * Math.max(0, step.squares / step.cases - (step.places / step.cases) ** 2);
     }
     // Too few cases did the same steps with another value to tell.
     if (weights < DURATION_CASES / 2) continue;
-    if (sum / weights / apartBy(holding, whole) < FAIR_SHARE) chance.add(item);
+    if (sum / weights / apartBy(holding, whole) < FAIR_SHARE || Math.abs(sum) < FAIR_ERRORS * Math.sqrt(variance)) chance.add(item);
   }
   return chance;
 }
