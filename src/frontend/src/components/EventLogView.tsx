@@ -28,7 +28,9 @@ import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet, type LogColumnNames } from "../log-csv";
+import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet, type LogColumnNames } from "../log-csv";
+import { keepDownload } from "../log-setups";
+import { shownLogName } from "../opened-log-file";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
 import { caseTable, spanHeader, stepHeaders } from "../case-table";
 import { TableExport } from "./TableExport";
@@ -295,7 +297,7 @@ function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
   const [progress, setProgress] = useState<number | null>(null);
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
-  const save = (parts: string[]) => downloadBlob(csvBlob(parts), `${exportBaseName(dataset, filtered)}.csv`);
+  const save = (parts: string[]) => { downloadBlob(csvBlob(parts), `${exportBaseName(dataset, filtered)}.csv`); rememberDownload(dataset, traces, names); };
   const download = () => {
     if (traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS) return save(wholly(logCsvSlices(traces, activities, undefined, names)));
     const controller = new AbortController();
@@ -310,6 +312,13 @@ function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
       {progress !== null ? `Writing… ${Math.floor(progress * 100)} %` : "Download log as CSV"}
     </button>
   );
+}
+
+/** Round LM-C104: a download by the log's own names is read, when it is opened again here, as it was written. */
+function rememberDownload(dataset: string, traces: readonly Trace[], names?: LogColumnNames | null): void {
+  if (!names?.case_id && !names?.activity || !traces.some((trace) => trace.events[0]?.timestamp)) return;
+  const { header, roles } = downloadColumns(traces, names);
+  keepDownload(shownLogName(dataset), header, roles);
 }
 
 /** Round LM-C53: the fixed columns a download writes, by the log's own names where it had them. */
@@ -340,7 +349,7 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events, nam
       signal: controller.signal,
       onProgress: ({ rows, total }) => setProgress(total ? Math.min(1, rows / total) : 0),
     })
-      .then((blob) => downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xlsx`))
+      .then((blob) => { downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xlsx`); rememberDownload(dataset, traces, names); })
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(`Could not write the workbook: ${cause.message}`); })
       .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };

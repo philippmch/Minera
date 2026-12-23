@@ -26,9 +26,10 @@ import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-over
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { standingTotal, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
-import type { LogChanges } from "./log-changes";
+import { furtherTimes, type LogChanges } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
 import { shareChangeSentence } from "./share-changes";
+import { valueChangeSentence, valueText, type ValueChange } from "./value-changes";
 import { changePicture, periodsPicture, type ReportPicture } from "./report-pictures";
 
 export { shareText };
@@ -218,11 +219,14 @@ function summaryItems(f: ReportFindings): ReportText[][] {
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) items.push([`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
-  const changed = f.periods && changeSentence(f.periods, duration);
+  const changed = f.periods && changeSentence(f.periods, duration), activityNames = data.activities.map((activity) => activity.name);
   if (changed) items.push(changed);
-  for (const part of f.changes?.parts ?? []) items.push(partChangeSentence(part, duration));
+  for (const part of f.changes?.parts ?? []) items.push(partChangeSentence(part, duration, activityNames));
+  // The first two in short; "What changed" has them all.
+  for (const change of f.changes ? furtherTimes(f.periods, f.changes).slice(0, 2) : []) items.push(valueChangeSentence(change, activityNames, duration));
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
-  for (const share of [...f.changes?.targets ?? [], ...f.changes?.steps ?? []]) items.push(shareChangeSentence(share, data.activities.map((activity) => activity.name)));
+  for (const share of [...f.changes?.targets ?? [], ...f.changes?.steps ?? []]) items.push(shareChangeSentence(share, activityNames, duration));
+  for (const change of f.changes?.amounts ?? []) items.push(valueChangeSentence(change, activityNames, duration));
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
@@ -462,12 +466,15 @@ function periodBlocks(f: ReportFindings): ReportBlock[] {
 }
 
 /** Round LM-C103: what a part of the cases, or all of them, do otherwise than before, each finding with its periods as a picture. */
-function changeBlocks({ changes, data, duration }: ReportFindings): ReportBlock[] {
+function changeBlocks({ changes, periods, data, duration }: ReportFindings): ReportBlock[] {
   if (!changes) return [];
   const names = data.activities.map((activity) => activity.name), blocks: ReportBlock[] = [];
-  for (const part of changes.parts) blocks.push({ kind: "text", text: partChangeSentence(part, duration) }, { kind: "picture", ...changePicture(part.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable })), part.at, `Average duration of the ${part.group.name.words}, by when they started`) });
-  for (const share of [...changes.targets, ...changes.steps]) blocks.push({ kind: "text", text: shareChangeSentence(share, names) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by when they started`) });
-  const pale = [...changes.parts, ...changes.targets, ...changes.steps].some((item) => item.periods.some((row) => !row.usable));
+  for (const part of changes.parts) blocks.push({ kind: "text", text: partChangeSentence(part, duration, names) }, { kind: "picture", ...changePicture(part.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable })), part.at, `Average duration of the ${part.group.name.words}, by when they started`) });
+  const further = furtherTimes(periods, changes), valueBlocks = (list: readonly ValueChange[]) => { for (const change of list) blocks.push({ kind: "text", text: valueChangeSentence(change, names, duration) }, { kind: "picture", ...changePicture(change.periods.map((row) => ({ name: row.name, value: row.cases ? row.median : 0, words: row.cases ? valueText(change, row.median, duration) : "–", counted: row.usable })), change.at, `${change.value.kind === "time" ? `Typical time ${timeWords(change.value, names)}` : `${change.value.label} of a typical case`}${change.group ? ` of the ${change.group.name.words}` : ""}, by when they started`) }); };
+  valueBlocks(further);
+  for (const share of [...changes.targets, ...changes.steps]) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by when they started`) });
+  valueBlocks(changes.amounts);
+  const pale = [...changes.parts, ...further, ...changes.targets, ...changes.steps, ...changes.amounts].some((item) => item.periods.some((row) => !row.usable));
   return blocks.length ? [{ kind: "subheading", text: "What changed" }, ...blocks, ...(pale ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler are still running when the log ends; they are not counted in the sentences."] }] : [])] : [];
 }
 

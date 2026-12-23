@@ -21,7 +21,7 @@ import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
 import { breakdownFilters, handoverCaseFilters, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
 import { stoppedCasesFiltered } from "./open-cases";
-import type { CarriedFilters } from "./carry-filters";
+import { withoutOwnFilters, type CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
 import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
 import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
@@ -35,7 +35,7 @@ import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap
 import { TextEncodingNotice } from "./components/TextEncodingNotice";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole } from "./components/CsvColumnPicker";
 import { joinedFileChoice, rememberJoinedFile, type JoinedFileChoice } from "./csv-activity-join";
-import { chosenColumns, columnsChosenBefore, forgetChosenColumns, forgetLogSetup, keepLogSetup, logsLike, pickBefore, setupColumns, setupLike, type ChosenColumns } from "./log-setups";
+import { chosenColumns, columnsChosenBefore, forgetChosenColumns, forgetLogSetup, isDownload, keepLogSetup, logsLike, pickBefore, setupColumns, setupLike, type ChosenColumns } from "./log-setups";
 import { ownColumnCount } from "./lookup-join";
 import { ShortenedIdsNotice } from "./components/ShortenedIdsNotice";
 import { LogColumnsLine, logColumnRoles, logExportNames, useCsvHeaderNames } from "./components/LogColumnsLine";
@@ -858,7 +858,11 @@ export default function App() {
       }
       // Round LM-C89: the fields of a record kept as JSON in a cell ("AuditData", "payload") are columns of their own, and
       // steps told in sentences ("Posted invoice INV-482 …") are read without the values that change in them.
-      for (const readApart of [fileWithoutUnknownMarks, fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
+      // Round LM-C104: a log's own download has the columns made of others already; its values are read as in any table, as
+      // the file it came from can have the same column names.
+      const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
+      const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers];
+      for (const readApart of [fileWithoutUnknownMarks, ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart(file, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -1059,9 +1063,10 @@ export default function App() {
         // Round LM-C14: the filters on the log open until now are offered on this one (not on a restore, which applies its own).
         // An offer not taken up nor dismissed on the log before stays for the next one.
         // Round LM-C76: before them, what was set up on the latest log of the same columns and steps, whenever that was.
-        setCarriedFilters(restored ? null : (analysis && columns && !compareNext.current ? carriedSetup(shownLogName(file.name), columns, analysis.activities.map((a) => a.name)) : null)
+        // Round LM-C104: the download of a filtered log has been through its filters: only the targets and the comparison are offered on it.
+        setCarriedFilters(restored ? null : withoutOwnFilters(shownLogName(file.name), (analysis && columns && !compareNext.current ? carriedSetup(shownLogName(file.name), columns, analysis.activities.map((a) => a.name)) : null)
           ?? (source && appliedFilters && (hasActiveFilters(appliedFilters) || hasActiveMinerOptions(appliedFilters))
-          ? {from: source.file.name, filters: appliedFilters} : carriedFilters));
+          ? {from: source.file.name, filters: appliedFilters} : carriedFilters)));
         setFiltersActive(false); setAppliedFilters(null);
         setSourceLoadSerial(serial => serial + 1); setFilterSeed(seed => ({serial: seed.serial, removedLifecycles: []}));
         if (analysis) openData(analysis); else {setData(null); setOcelResult(null); setOcelFile(null); setOcelDataset(null); setTool("active-source"); setError(null);}

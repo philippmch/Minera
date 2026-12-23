@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
+import type { CaseGroup } from "../case-groups";
 import type { ComparisonText } from "../compare";
 import { changeSentence, type GroupOverview } from "../group-overview";
 import type { LogChanges } from "../log-changes";
-import { anyChange } from "../log-changes";
+import { anyChange, furtherTimes } from "../log-changes";
 import { partChangeSentence } from "../part-changes";
 import { shareChangeCases, shareChangeSentence } from "../share-changes";
 import { shareText } from "../share-words";
+import { valueChangeSentence, valueText, type ValueChange } from "../value-changes";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const BAR = 9, GAP = 2, HEIGHT = 34;
@@ -19,7 +21,7 @@ function ChangeBars({ values, since }: { values: readonly { label: string; value
   </svg>;
 }
 
-/** Round LM-C103: what is not as it was, and since when: how long the cases take, or a part of them, which steps they go through and how many keep their target. */
+/** Round LM-C103: what is not as it was, and since when: how long the cases take, or a part of them, which steps they go through, how many keep their target, where they wait and what they are worth. */
 export function WhatChanged({ periods, changes, names, ids, duration, busy, onFilterCases, onShowMonths, onCompareSince }: {
   periods: GroupOverview | null; changes: LogChanges | null;
   names: readonly string[]; ids: readonly string[];
@@ -33,18 +35,25 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
   if (!anyChange(periods, changes)) return null;
   const whole = periods && changeSentence(periods, duration), still = (counted: boolean) => counted ? "" : ", many still running and not counted";
   const item = (key: string, line: readonly ComparisonText[], bars: ReactNode, buttons: ReactNode) => <li key={key}>{bars}<p>{line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}{buttons}</p></li>;
+  const compare = (from: string) => onCompareSince && from && <button type="button" className="btn-ghost" title="The cases started since then beside those before, on Compare: their times, steps and paths" onClick={() => onCompareSince(from)}>Compare with before</button>;
+  // Round LM-C104: the time between two steps, and what a case is worth.
+  const value = (key: string, change: ValueChange) => { const { group } = change; return item(key, valueChangeSentence(change, names, duration), <ChangeBars since={change.at} values={change.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `typically ${valueText(change, row.median, duration)}` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.median, counted: row.usable }))} />,
+    group ? keepPart(group) : compare(change.from)); };
+  const keepPart = (group: CaseGroup) => onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to these cases, on every view, to see where their time goes" onClick={() => onFilterCases(ids.filter((_, index) => group.holds(index)), true, group.name.words)}>Keep only these</button>;
   return <div className="what-changed">
     <h3>What changed</h3>
     <ul>
       {periods?.change && whole && item("whole", whole, <ChangeBars since={periods.change.row} values={periods.rows.map((row) => ({ label: `${row.name.short}: ${row.timed ? `${duration(row.mean)} on average` : "no times"} (${count(row.cases)} cases${still(!row.unfinished)})`, value: row.mean, counted: !row.unfinished }))} />,
         onShowMonths && <button type="button" className="btn-ghost" title="The cases by when they started, side by side on Compare: how long they take and where that time goes" onClick={onShowMonths}>Show how it changed</button>)}
-      {changes?.parts.map((part) => item(`part:${part.group.name.words}`, partChangeSentence(part, duration), <ChangeBars since={part.at} values={part.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `${duration(row.mean)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.mean, counted: row.usable }))} />,
-        onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to these cases, on every view, to see where their time goes" onClick={() => onFilterCases(ids.filter((_, index) => part.group.holds(index)), true, part.group.name.words)}>Keep only these</button>))}
-      {[...changes?.targets ?? [], ...changes?.steps ?? []].map((share, place) => item(`share:${place}`, shareChangeSentence(share, names), <ChangeBars since={share.at} values={share.periods.map((row) => ({ label: `${row.name}: ${shareText(row.held, row.cases)} (${count(row.held)} of ${count(row.cases)} cases${still(row.usable)})`, value: row.cases ? row.held / row.cases : 0, counted: row.usable }))} />,
+      {changes?.parts.map((part) => item(`part:${part.group.name.words}`, partChangeSentence(part, duration, names), <ChangeBars since={part.at} values={part.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `${duration(row.mean)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.mean, counted: row.usable }))} />,
+        keepPart(part.group)))}
+      {changes && furtherTimes(periods, changes).map((change, place) => value(`time:${place}`, change))}
+      {[...changes?.targets ?? [], ...changes?.steps ?? []].map((share, place) => item(`share:${place}`, shareChangeSentence(share, names, duration), <ChangeBars since={share.at} values={share.periods.map((row) => ({ label: `${row.name}: ${shareText(row.held, row.cases)} (${count(row.held)} of ${count(row.cases)} cases${still(row.usable)})`, value: row.cases ? row.held / row.cases : 0, counted: row.usable }))} />,
         <>
-          {!share.group && onCompareSince && share.from && <button type="button" className="btn-ghost" title="The cases started since then beside those before, on Compare: their times, steps and paths" onClick={() => onCompareSince(share.from)}>Compare with before</button>}
+          {!share.group && compare(share.from)}
           {onFilterCases && share.behind.length > 0 && share.behind.length < ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${shareChangeCases(share, names)}, on every view`} onClick={() => onFilterCases(Array.from(share.behind, (index) => ids[index]), true, shareChangeCases(share, names))}>{share.behind.length === 1 ? "Keep only that one" : `Keep only those ${count(share.behind.length)}`}</button>}
         </>))}
+      {changes?.amounts.map((change, place) => value(`amount:${place}`, change))}
     </ul>
   </div>;
 }

@@ -6,13 +6,14 @@
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { partGroupingSlices, type CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
-import type { ComparisonText, GroupName } from "./compare";
+import { gapWords, meansDiffer, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
 import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
+import type { CaseTime } from "./value-changes";
 
 export interface PartChange {
   group: CaseGroup;
@@ -27,6 +28,8 @@ export interface PartChange {
   /** Round LM-C103: its cases by the period they started in, and the first of the changed ones. */
   periods: readonly { name: string; cases: number; mean: number; /** Too many of the period's cases still run to count it. */ usable: boolean }[];
   at: number;
+  /** Round LM-C104: where most of the difference comes from: what an average one of its cases spends there from then on less what it spent before. */
+  reasons?: readonly (CaseTime & { gap: number })[];
 }
 
 /** Standard errors a change must have: hundreds of parts are looked at. Parts told at most. */
@@ -79,6 +82,29 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
   return found;
 }
 
+/** Round LM-C104: a finding with the times between steps that make up most of it: "2 days more between “Send order” and “Goods receipt”". */
+export function* partReasonSlices({ table }: Pick<LogCases, "table">, part: LogPart, change: PartChange, { of }: CasePeriods, measure: SpanMeasure): Slices<PartChange> {
+  const count = table.names.length, gap = change.mean[1] - change.mean[0], entries = new Map<number, { from: number | null; to: number; sums: [number, number]; squares: [number, number]; own: number; last: number }>();
+  const touched: { from: number | null; to: number; sums: [number, number]; squares: [number, number]; own: number; last: number }[] = [];
+  yield* inChunks(part.cases.length, (lower, upper) => { for (let place = lower; place < upper; place++) {
+    const index = part.cases[place], at = of[index];
+    if (at < 0 || !change.periods[at].usable) continue;
+    const side = at < change.at ? 0 : 1;
+    walkCaseTimes(table, index, measure, (from, to, _shown, spent) => {
+      const key = (from ?? count) * (count + 1) + to;
+      let entry = entries.get(key);
+      if (!entry) entries.set(key, entry = { from, to, sums: [0, 0], squares: [0, 0], own: 0, last: -1 });
+      if (entry.last !== index) { entry.last = index; entry.own = 0; touched.push(entry); }
+      entry.own += spent;
+    });
+    for (const entry of touched) { entry.sums[side] += entry.own; entry.squares[side] += entry.own * entry.own; }
+    touched.length = 0;
+  } });
+  const [before, since] = change.cases, reasons = [...entries.values()].filter(({ sums, squares }) => meansDiffer(sums[0], squares[0], before, sums[1], squares[1], since, 4))
+    .map(({ from, to, sums }) => ({ kind: "time" as const, from, to, gap: sums[1] / since - sums[0] / before })).filter((reason) => Math.sign(reason.gap) === Math.sign(gap) && Math.abs(reason.gap) >= 0.1 * Math.abs(gap)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2);
+  return reasons.length ? { ...change, reasons } : change;
+}
+
 /** The same, of every part of a log: its columns' values, the steps cases go through and the people who work on them. */
 export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<PartChange[]> {
   const when = yield* casePeriodSlices(cases.table, clock, measure);
@@ -86,7 +112,7 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
 }
 
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeSentence({ group, since, mean, others }: PartChange, duration: (seconds: number) => string): ComparisonText[] {
+export function partChangeSentence({ group, since, mean, others, reasons }: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration);
-  return [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before. The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`];
+  return [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before${reasons?.length && names.length ? `: ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}` : ""}. The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`];
 }

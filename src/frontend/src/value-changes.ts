@@ -1,0 +1,255 @@
+// Round LM-C104: what a typical case is worth, and how long it waits at one place, when that is not as it was.
+//
+// "Since October the orders of the north are a third larger", "since then its goods come in two days later": a case may
+// take as long as before and go through the same steps, and still not be the same business. Each number a case has (its
+// amount, the time it spends between two steps or on one) is looked at here by the periods the cases started in, in all
+// cases and in every part of them, as share-changes.ts looks at what cases do.
+//
+// Amounts and waits have a few very large ones, which move an average by themselves. So the cases are compared by their
+// rank among all, and what is told is the middle one before and since.
+import type { SpanMeasure } from "./attribute-breakdown";
+import type { ChosenAmount } from "./case-amounts";
+import type { CaseGroup } from "./case-groups";
+import { RUNNING } from "./case-target";
+import { errorsAmong } from "./chance";
+import { amountText } from "./amount-text";
+import { timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
+import { changePoint } from "./group-overview";
+import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import type { LogCases } from "./over-time";
+import { inChunks, type Slices } from "./slices";
+import { middleOf } from "./timing-overview";
+
+/** A number a case has: what it is worth, or the time it spends between two steps (`from` null: on step `to` itself). */
+export type CaseValue = { kind: "amount"; label: string } | { kind: "time"; from: number | null; to: number };
+export type CaseTime = Extract<CaseValue, { kind: "time" }>;
+
+export interface ValueChange {
+  value: CaseValue;
+  /** The part of the cases it is told of; null: all of them. */
+  group: CaseGroup | null;
+  since: GroupName;
+  /** The first day of the period it is since. */
+  from: string;
+  /** The cases with such a number before and from then on, the middle one of each, and of all other cases. */
+  cases: readonly [number, number];
+  median: readonly [number, number];
+  others: readonly [number, number] | null;
+  /** Other times of the same cases that changed the same way at the same time, next to this one. */
+  also: readonly CaseTime[];
+  periods: readonly { name: string; cases: number; median: number; usable: boolean }[];
+  at: number;
+}
+
+/** Standard errors a change of all cases and one of a part must have at least, as for shares; findings about times and about the amount at most. */
+const ERRORS = 4.5, PART_ERRORS = 4.5, TIMES = 3, AMOUNTS = 1;
+/** Places in the process looked at: those the cases spend most time at. */
+const PLACES = 60;
+/** Times next to the one told that are named with it. */
+const ALSO = 2;
+/**
+ * The cases of a period that still run are those that wait long: what is over by then reads short. So a time that became
+ * longer may be read off a period with up to half its cases running, one that became shorter only where nearly all are over.
+ */
+const HALF = 0.5, NEARLY_ALL = 0.02;
+
+/** The middle ones are worth telling: a tenth apart, and a minute for times. */
+const tells = (value: CaseValue, [before, since]: readonly [number, number]) => Math.abs(since - before) >= Math.max(value.kind === "time" ? 60 : 0, 0.1 * Math.abs(before)) && since !== before;
+/** Ranks (0 to 1) this far apart on average. */
+const wide = (before: number, since: number) => Math.abs(since - before) >= 0.03;
+
+/** Each case's numbers one after the other: case `c` has `which[at]` with `numbers[at]`, `ranks[at]` among all of them, for `at` from until[c] to until[c + 1]. */
+interface Numbers { values: readonly CaseValue[]; until: Int32Array; which: Int32Array; numbers: Float64Array; ranks: Float64Array; /** Whether a case still running may yet change them. */ grow: boolean; }
+
+function* rankSlices(values: readonly CaseValue[], until: Int32Array, which: Int32Array, numbers: Float64Array, grow: boolean): Slices<Numbers> {
+  const ranks = new Float64Array(numbers.length), counts = new Int32Array(values.length + 1);
+  for (const one of which) counts[one + 1]++;
+  for (let one = 0; one < values.length; one++) counts[one + 1] += counts[one];
+  const next = counts.slice(), places = new Int32Array(numbers.length);
+  for (let at = 0; at < which.length; at++) places[next[which[at]]++] = at;
+  for (let one = 0; one < values.length; one++) {
+    const own = places.subarray(counts[one], counts[one + 1]).sort((a, b) => numbers[a] - numbers[b]);
+    // Equal numbers share the middle of their ranks.
+    for (let from = 0, to = 0; from < own.length; from = to) {
+      while (to < own.length && numbers[own[to]] === numbers[own[from]]) to++;
+      for (let at = from; at < to; at++) ranks[own[at]] = (from + to) / 2 / own.length;
+    }
+    yield;
+  }
+  return { values, until, which, numbers, ranks, grow };
+}
+
+/** The times each case spends at the places most time goes to. */
+function* timeNumbers({ table }: Pick<LogCases, "table">, measure: SpanMeasure): Slices<Numbers> {
+  const size = table.ids.length, count = table.names.length, spent = new Map<number, { sum: number; cases: number; last: number }>();
+  const keyOf = (from: number | null, to: number) => (from ?? count) * (count + 1) + to;
+  yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) walkCaseTimes(table, index, measure, (from, to, _shown, own) => {
+    const key = keyOf(from, to), place = spent.get(key);
+    if (!place) spent.set(key, { sum: own, cases: 1, last: index }); else { place.sum += own; if (place.last !== index) { place.last = index; place.cases++; } }
+  }); });
+  const kept = [...spent].filter(([, place]) => place.cases >= 2 * FEWEST && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
+  const places = new Map(kept.map(([key], at) => [key, at])), values = kept.map(([key]): CaseTime => { const from = Math.floor(key / (count + 1)); return { kind: "time", from: from === count ? null : from, to: key % (count + 1) }; });
+  const total = kept.reduce((sum, [, place]) => sum + place.cases, 0), until = new Int32Array(size + 1), which = new Int32Array(total), numbers = new Float64Array(total);
+  let end = 0;
+  yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
+    const begin = end;
+    walkCaseTimes(table, index, measure, (from, to, _shown, own) => {
+      const one = places.get(keyOf(from, to));
+      if (one === undefined) return;
+      for (let at = begin; at < end; at++) if (which[at] === one) { numbers[at] += own; return; }
+      which[end] = one; numbers[end++] = own;
+    });
+    until[index + 1] = end;
+  } });
+  return yield* rankSlices(values, until, which, numbers, true);
+}
+
+function* amountNumbers({ label, values }: ChosenAmount, grow: boolean): Slices<Numbers> {
+  const until = new Int32Array(values.length + 1), numbers: number[] = [];
+  for (let index = 0; index < values.length; index++) { if (!Number.isNaN(values[index])) numbers.push(values[index]); until[index + 1] = numbers.length; }
+  return yield* rankSlices([{ kind: "amount", label }], until, new Int32Array(numbers.length), Float64Array.from(numbers), grow);
+}
+
+/** Cases by period and those still running, and for each number (`one * periods + period`) how many cases have it, with their ranks' sums and squares. */
+interface Tally { all: Float64Array; open: Float64Array; cases: Float64Array; sums: Float64Array; squares: Float64Array; }
+const sum = (values: ArrayLike<number>, places: readonly number[]) => { let total = 0; for (const at of places) total += values[at]; return total; };
+const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof Tally) => whole[key].map((value, at) => value - own[key][at]); return { all: without("all"), open: without("open"), cases: without("cases"), sums: without("sums"), squares: without("squares") }; };
+
+interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; }
+
+function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of }: CasePeriods, most: number): Slices<ValueChange[]> {
+  const { values, until, which, numbers, ranks } = own, count = periods.length, size = of.length, found: ValueChange[] = [];
+  if (!values.length) return found;
+  const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(values.length * parts.length));
+  /** `told`: the cases already spoken of for each number. */
+  const tally = function* (members: Int32Array | null, told: ReadonlyMap<number, Uint8Array> | null): Slices<Tally> {
+    const out: Tally = { all: new Float64Array(count), open: new Float64Array(count), cases: new Float64Array(count * values.length), sums: new Float64Array(count * values.length), squares: new Float64Array(count * values.length) };
+    yield* inChunks(members?.length ?? size, (from, to) => { for (let place = from; place < to; place++) {
+      const index = members ? members[place] : place, at = of[index];
+      if (at < 0) continue;
+      out.all[at]++;
+      if (own.grow && running[index] === RUNNING) out.open[at]++;
+      for (let next = until[index]; next < until[index + 1]; next++) {
+        if (told?.get(which[next])?.[index]) continue;
+        const cell = which[next] * count + at, rank = ranks[next];
+        out.cases[cell]++; out.sums[cell] += rank; out.squares[cell] += rank * rank;
+      }
+    } });
+    return out;
+  };
+  const meanOf = (from: Tally, one: number, side: readonly number[]) => side.reduce((total, at) => total + from.sums[one * count + at], 0) / casesOf(from, one, side);
+  const casesOf = (from: Tally, one: number, side: readonly number[]) => side.reduce((total, at) => total + from.cases[one * count + at], 0);
+  const gapOf = (from: Tally, item: Pick<Candidate, "one" | "before" | "since">) => meanOf(from, item.one, item.since) - meanOf(from, item.one, item.before);
+  const varianceOf = (from: Tally, one: number, side: readonly number[]) => { const cases = casesOf(from, one, side), mean = meanOf(from, one, side); return Math.max(0, side.reduce((total, at) => total + from.squares[one * count + at], 0) / cases - mean * mean) / cases; };
+  const whole = yield* tally(null, null);
+  const all: Candidate[] = [];
+  for (const part of [null, ...parts]) {
+    const mine = part ? yield* tally(part.cases, null) : whole, rest = part ? less(whole, mine) : null, errors = part ? errorsOfPart : errorsOfAll;
+    const settled = (from: Tally, at: number, bar: number) => from.open[at] < bar * Math.max(1, from.all[at]);
+    const within = (bar: number) => periods.map((_, at) => at).filter((at) => settled(mine, at, bar) && (!rest || settled(rest, at, bar)));
+    const usual = within(UNFINISHED), loose = within(HALF), strict = within(NEARLY_ALL), over = new Set(usual);
+    for (let one = 0; one < values.length; one++) {
+      const split = (usable: readonly number[]) => {
+        const has = usable.filter((at) => whole.cases[one * count + at] > 0), pick = (from: Float64Array) => has.map((at) => from[one * count + at]);
+        const point = has.length < 4 ? null : changePoint(pick(mine.cases), pick(mine.sums), pick(mine.squares), errors, wide);
+        // A few cases that happen to lie close together make their own spread small: that of both sides together counts too.
+        return point && Math.min(...point.cases) >= FEWEST && Math.abs(point.mean[1] - point.mean[0]) >= errors * Math.sqrt(varianceOf(mine, one, has) * (2 + point.cases[0] / point.cases[1] + point.cases[1] / point.cases[0])) ? { point, usable: has } : null;
+      };
+      const longer = (usable: readonly number[]) => { const found = split(usable); return found && found.point.mean[1] > found.point.mean[0] ? found : null; }, shorter = split(strict);
+      const parted = longer(loose) ?? (usual.length < loose.length ? longer(usual) : null) ?? (shorter && shorter.point.mean[1] < shorter.point.mean[0] ? shorter : null);
+      if (!parted) continue;
+      const { point, usable } = parted, before = usable.slice(0, point.at), since = usable.slice(point.at), gap = point.mean[1] - point.mean[0], variance = varianceOf(mine, one, before) + varianceOf(mine, one, since);
+      let weight = Math.abs(gap) / Math.sqrt(variance || 1e-12);
+      if (rest) {
+        if (Math.min(casesOf(rest, one, before), casesOf(rest, one, since)) < FEWEST) continue;
+        const beside = gapOf(rest, { one, before, since });
+        weight = Math.abs(gap - beside) / Math.sqrt(variance + varianceOf(rest, one, before) + varianceOf(rest, one, since) || 1e-12);
+        // As for durations: the others changed less than half as much, and by less beyond chance.
+        if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < errors) continue;
+      }
+      if (tells(values[one], middles(one, part?.cases ?? null, null, [before, since]))) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest });
+    }
+    yield;
+  }
+  let candidates = all;
+  const clearest = (among: readonly Candidate[]) => among.reduce<Candidate | null>((best, item) => !best || item.weight > best.weight ? item : best, null);
+  while (found.length < most && candidates.length) {
+    const first = clearest(candidates)!;
+    // A part that changed by itself moves the whole log a little: it is the part that is told; and where they all did, all of them.
+    const same = candidates.filter((item) => item.one === first.one && Math.sign(item.gap) === Math.sign(first.gap));
+    const best = clearest(same.filter((item) => item.rest && Math.sign(item.gap) * gapOf(item.rest, item) < 0.25 * Math.abs(item.gap))) ?? same.find((item) => !item.part) ?? first;
+    const next = (a: CaseValue, b: CaseValue) => a.kind === "time" && b.kind === "time" && [b.from, b.to].some((step) => step !== null && (step === a.from || step === a.to));
+    // A wait that is parted by a step in between now and then is several times: they are one finding.
+    const beside = candidates.filter((item) => item !== best && item.part === best.part && item.one !== best.one && Math.sign(item.gap) === Math.sign(best.gap) && Math.abs(item.since[0] - best.since[0]) <= 1 && next(values[best.one], values[item.one])).sort((a, b) => b.weight - a.weight);
+    found.push(describe(best, beside.slice(0, ALSO).map((item) => values[item.one] as CaseTime)));
+    const told = new Map([best, ...beside].map(({ one }) => { const cases = new Uint8Array(size); if (best.part) for (const index of best.part.cases) cases[index] = 1; else cases.fill(1); return [one, cases]; }));
+    const left: Candidate[] = [];
+    for (const item of candidates) {
+      if (item === best || beside.includes(item)) continue;
+      if (told.has(item.one)) {
+        if (!best.part) continue;
+        const others = yield* tally(item.part?.cases ?? null, told);
+        if (Math.min(casesOf(others, item.one, item.before), casesOf(others, item.one, item.since)) < FEWEST || Math.sign(item.gap) * gapOf(others, item) < 0.5 * Math.abs(item.gap)) continue;
+      }
+      left.push(item);
+    }
+    candidates = left;
+  }
+  return found;
+
+  /** The middle number of the cases started in each of `sides` (lists of periods): of `members`, or all but those `without` marks. */
+  function middles(one: number, members: Int32Array | null, without: Uint8Array | null, sides: readonly (readonly number[])[]): [number, number] {
+    const side = new Int8Array(count).fill(-1), lists: number[][] = sides.map(() => []);
+    sides.forEach((places, at) => { for (const place of places) side[place] = at; });
+    for (let place = 0; place < (members?.length ?? size); place++) {
+      const index = members ? members[place] : place, at = of[index] < 0 ? -1 : side[of[index]];
+      if (at < 0 || without?.[index]) continue;
+      for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) lists[at].push(numbers[next]);
+    }
+    return lists.map((list) => list.length ? middleOf(Float64Array.from(list).sort()) : NaN) as [number, number];
+  }
+  function describe({ one, part, before, since, usable, settled }: Candidate, also: CaseTime[]): ValueChange {
+    const members = part?.cases ?? null, inPart = part && new Uint8Array(size), mine = new Float64Array(count);
+    if (inPart) for (const index of part.cases) inPart[index] = 1;
+    for (let index = 0; index < size; index++) if (of[index] >= 0 && (!inPart || inPart[index])) for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) mine[of[index]]++;
+    const each = middles(one, members, null, periods.map((_, at) => [at])) as readonly number[];
+    // The others' figure is told as it is: without the periods in which many of them still wait.
+    const over = (...sides: number[][]) => sides.map((side) => { const kept = side.filter((at) => settled.has(at)); return kept.length ? kept : side; });
+    return {
+      value: values[one], group: part?.group ?? null, since: periods[since[0]].name, from: periods[since[0]].from ?? "", cases: [sum(mine, before), sum(mine, since)], median: middles(one, members, null, [before, since]),
+      others: inPart && middles(one, null, inPart, over(before, since)), also, at: since[0], periods: periods.map((period, at) => ({ name: period.name.short, cases: mine[at], median: each[at], usable: usable.includes(at) })),
+    };
+  }
+}
+
+/** The places in the process where cases typically spend more or less time since some period, the clearest first. */
+export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure): Slices<ValueChange[]> {
+  return yield* valueChangesOf(yield* timeNumbers(cases, measure), cases.running, parts, when, TIMES);
+}
+
+/** Whether a case is typically worth more or less since some period. */
+export function* amountChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, amount: ChosenAmount, parts: readonly LogPart[], when: CasePeriods): Slices<ValueChange[]> {
+  // An amount that is put right or added up along the way is not all there while the case runs.
+  const grows = Boolean(table.amounts?.columns.find((column) => column.id === amount.id)?.added);
+  // Larger orders are no news of the cases with a large order.
+  return yield* valueChangesOf(yield* amountNumbers(amount, grows), running, parts.filter((part) => !amount.id.includes(part.by)), when, AMOUNTS);
+}
+
+/** The number as a text: a time or an amount. */
+export const valueText = ({ value }: Pick<ValueChange, "value">, number: number, duration: (seconds: number) => string): string => value.kind === "time" ? duration(number) : amountText(number);
+
+/** "Since Oct 2025 cases with Plant “Lyon” typically spend 3 days between “Send order” and “Goods receipt”, 1.6 days before. The other cases spend 1.5 days, as before." */
+export function valueChangeSentence(change: ValueChange, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+  const { value, group, since, median: [before, now], others, also } = change, said = (number: number) => valueText(change, number, duration), rest = others?.map(said), gap = now - before;
+  const beside = rest && (rest[0] === rest[1] ? `${rest[1]}, as before` : `${rest[1]}, ${rest[0]} before`);
+  if (value.kind === "time") {
+    const line: ComparisonText[] = [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${said(now)} ${timeWords(value, names)}` }, `, ${said(before)} before.`];
+    if (also.length) line.push(` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`);
+    if (beside) line.push(` The other cases spend ${beside}.`);
+    return line;
+  }
+  // "Twice as much" of nothing, or of a loss, says nothing.
+  const more = before > 0 && now > 0 ? now >= 3 * before ? `${amountText(Number((now / before).toPrecision(2)))} times what it was` : `${Math.round(100 * Math.abs(gap) / before)}% ${gap > 0 ? "higher" : "lower"}` : gap > 0 ? "higher" : "lower";
+  // No comma between two amounts: "3,236, 1,453 before" reads as three.
+  return [`${sinceWords(since)} the ${value.label} of ${group ? group.name.words : "a case"} is typically `, { b: more }, `: ${said(now)}, ${gap > 0 ? "up" : "down"} from ${said(before)}.`, ...(rest ? [` Of the other cases it is ${rest[1]}${rest[0] === rest[1] ? ", as before" : `, ${others![1] > others![0] ? "up" : "down"} from ${rest[0]}`}.`] : [])];
+}

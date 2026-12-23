@@ -113,7 +113,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const periods = useSliced(() => cases ? periodOverviewSlices(cases, clock, measure) : known(null), [cases, clock, measure], small);
   // Round LM-C102: and which part of them does so alone, where the log as a whole says nothing or blames everyone.
   // Round LM-C103: and what the cases do, or how many keep their target, that was not so before.
-  const changes = useSliced(function* () { return cases && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids) : null; }, [cases, results, endings, traces, clock, schedule, measure], small);
+  const changes = useSliced(function* () { return cases && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount) : null; }, [cases, results, endings, traces, clock, schedule, measure, amount?.values], small);
   const spanTarget = (from: string, to: string) => { const next = withSpanTarget(targetSettings, from, to); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).
   const keepLate = (target: CaseTarget, late: readonly number[]) => {

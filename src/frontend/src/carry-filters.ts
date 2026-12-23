@@ -11,6 +11,7 @@ import { setupPhrases, type CarriedSetup } from "./log-setups";
 import { describeFilters, timeFrameWords } from "./filter-summary";
 import { clockDay, parseInstant, UTC_CLOCK, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
+import { isFilteredDownload } from "./log-csv";
 
 export interface CarriedFilters {
   /** The log the filters were applied to. */
@@ -18,6 +19,12 @@ export interface CarriedFilters {
   filters: FilterOptions & MinerOptions;
   /** Round LM-C76: the targets and the comparison set up on it (log-setups.ts). */
   setup?: CarriedSetup;
+}
+
+/** Round LM-C104: what is left to offer on the log `name`: nothing of the filters whose result it is. */
+export function withoutOwnFilters(name: string, carried: CarriedFilters | null): CarriedFilters | null {
+  if (!carried || !isFilteredDownload(name, carried.from)) return carried;
+  return carried.setup && (carried.setup.targets.length > 0 || carried.setup.compare !== null) ? { ...carried, filters: {} } : null;
 }
 
 export interface CarriedFiltersOffer {

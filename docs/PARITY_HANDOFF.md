@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MR (2026-11-05 to 2026-12-22, cloud container)
+## Review-fix loop, rounds T–MR (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17990,6 +17990,37 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C104, the import/filter/statistics/export line after LM-C103: since when amounts and waits changed, and whether a
+log's own download opens as the same log. A claims log of 2,400 cases with five planted changes was walked through as its
+manager would. Frontend only.
+
+- **Amounts and times that changed** (`value-changes.ts`): Timing, the report and Excel say "Since May 2025 the Schadenhöhe
+  of cases with Schadenart “Hagel” is typically 123% higher: 3,236, up from 1,453." and "Since Jul 2025 cases with Region “Süd”
+  typically spend 9 days between “Gutachter beauftragt” and “Gutachten eingegangen”, 6 days before.", for the whole log or for
+  one part of it, beside what the other cases do. Typical means the median; the comparison is by rank, so one huge claim changes nothing.
+  Every pair of steps that follow each other and every step with a duration is looked at (the 60 most frequent places). What is
+  longer in a period whose cases still run may be said, as those can only grow; what is shorter only once they have ended. A
+  wait that explains a part's longer cases already named is told with that part, not again.
+- **What a changed step costs**: "Those that do take 3.8 days longer: 17.5 days on average since then, 13.7 days without it."
+  (`shareTakesSlices`), and a part that became slower names the wait the days come from (`partReasonSlices`).
+- **How sure**: 4.5 standard errors, both by the periods and with the spread of all cases pooled (without that a quiet period
+  gave false alarms). In 300 logs with the start times dealt out anew at random nothing was said; while the bars were being
+  set, the findings of LM-C102 and LM-C103 gave three false alarms in several hundred such logs.
+- **Amounts found** (`case-amounts.ts`): claims, loans, reserves, premiums, refunds and commissions, German compounds included.
+- **A download opened again is the same log**: 320 sample logs were saved as CSV, Excel and XES and each opened again; 24
+  came back different, now one does. The columns of a CSV or Excel download are kept in the browser (`keepDownload`, key
+  `minera.downloads`) and read by them: before, a badge log took "Event" for its step instead of "Door", a PayPal log lost its
+  times, a bike log did not open at all, and columns made of a message or a JSON cell were made a second time. A filtered
+  download is no longer offered the filters it has already been through.
+
+Tests: `usability-lmc104.test.ts`. 120,000 cases are read for all changes in about 3 s, in slices. No C++ change, so no native
+tests and no fixture replay.
+
+LM-C105 ideas: changes that go together in time told as one ("since October more claims need an expert, and those take 9 days
+longer"); amounts of more than one column; an Excel download whose times had offsets loses them, so that a second date column
+can turn into the step's start (AfterShip); a download opened in another browser still goes by the guesses; and from before: a
+browser's performance trace, views in SQL dumps, gathered lines (LM-C91) as steps or cases.
 
 Round LM-C103, the import/filter/statistics/export line after LM-C102: what the cases do differently, and since when. A
 purchasing log of 3,000 orders with two planted changes was walked through as its manager would. Frontend only.

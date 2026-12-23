@@ -66,7 +66,7 @@ describe("round LM-C103: steps taken more or less often", () => {
   });
 
   it("says nothing of steps taken as often as before", () => {
-    expect(changes(orders(({ i }) => [0, some(i, 0.4) ? 2 : 1, 3, ...(some(i * 7, 0.2) ? [4] : []), 5]))).toEqual({ parts: [], steps: [], targets: [] });
+    expect(changes(orders(({ i }) => [0, some(i, 0.4) ? 2 : 1, 3, ...(some(i * 7, 0.2) ? [4] : []), 5]))).toEqual({ parts: [], steps: [], targets: [], times: [], amounts: [] });
   });
 });
 
@@ -84,7 +84,7 @@ describe("round LM-C103: targets kept more or less often", () => {
     expect(rows).toHaveLength(found.parts.length + found.targets.length + found.steps.length);
     expect(rows.map((row) => row[0])).toEqual(rows.map((_, at) => at + 1));
     expect([...periods.rows].filter((row) => row[0] === 1).map((row) => row[1]).slice(0, 2)).toEqual(["Jan 2025", "Feb 2025"]);
-    expect(changeTables(null, { parts: [], steps: [], targets: [] }, NAMES, longDuration)).toEqual([]);
+    expect(changeTables(null, { parts: [], steps: [], targets: [], times: [], amounts: [] }, NAMES, longDuration)).toEqual([]);
   });
 
   it("shows them on Timing with their periods as bars", () => {
@@ -92,7 +92,7 @@ describe("round LM-C103: targets kept more or less often", () => {
     expect(html).toContain("What changed");
     expect(html).toContain("Keep only those");
     expect(html).toMatch(/<title>Jan 2025: 100% \(\d+ of \d+ cases\)<\/title>/);
-    expect(renderToStaticMarkup(createElement(WhatChanged, { periods: null, changes: { parts: [], steps: [], targets: [] }, names: NAMES, ids: [], duration: longDuration }))).toBe("");
+    expect(renderToStaticMarkup(createElement(WhatChanged, { periods: null, changes: { parts: [], steps: [], targets: [], times: [], amounts: [] }, names: NAMES, ids: [], duration: longDuration }))).toBe("");
   });
 });
 

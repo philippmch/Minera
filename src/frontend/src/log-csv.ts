@@ -73,6 +73,12 @@ function* logColumnSlices(traces: readonly Trace[], names?: LogColumnNames | nul
   return { resource, lifecycle, eventKeys, caseKeys, header };
 }
 
+/** The columns a download of the log has, and which of them hold its cases, steps, times, people and lifecycle. */
+export function downloadColumns(traces: readonly Trace[], names?: LogColumnNames | null): { header: string[]; roles: Partial<Record<"caseColumn" | "activityColumn" | "timestampColumn" | "resourceColumn" | "lifecycleColumn", string>> } {
+  const { header, resource, lifecycle } = logColumns(traces, names);
+  return { header, roles: { caseColumn: header[0], activityColumn: header[1], timestampColumn: header[2], ...(resource ? { resourceColumn: header[3] } : {}), ...(lifecycle ? { lifecycleColumn: header[resource ? 4 : 3] } : {}) } };
+}
+
 /** The cases as CSV text (with a header row and CRLF line ends, as spreadsheets write them). */
 export function logCsvText(traces: readonly Trace[], activityNames: readonly string[], names?: LogColumnNames | null): string {
   return wholly(logCsvSlices(traces, activityNames, undefined, names)).join("");
@@ -122,6 +128,10 @@ export function exportBaseName(dataset: string, filtered: boolean): string {
   base ||= "log";
   return filtered ? `${base} - filtered` : base;
 }
+
+/** Round LM-C104: whether a file is, by its name, the filtered download of a log ("orders - filtered (1).xlsx" of "orders.csv"). */
+export const isFilteredDownload = (name: string, log: string): boolean =>
+  exportBaseName(name, false).replace(/\s*\(\d+\)$/, "") === exportBaseName(log, true);
 
 /** Events an Excel sheet holds (one row each, below the header). */
 export const EXCEL_EVENT_LIMIT = 1_048_575;

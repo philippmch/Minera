@@ -10,7 +10,7 @@
 import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
 import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, type TargetResult } from "./case-target";
-import { sharesApart, type ComparisonText, type GroupName } from "./compare";
+import { meansDiffer, sharesApart, type ComparisonText, type GroupName } from "./compare";
 import { changePoint } from "./group-overview";
 import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
@@ -37,6 +37,8 @@ export interface ShareChange {
   at: number;
   /** The cases from then on that make the difference: those that do it where more do, else those that do not. */
   behind: Int32Array;
+  /** Round LM-C104: how long the finished cases started from then on take on average that do it, and those that do not, where that is not the same. */
+  takes?: readonly [number, number] | null;
 }
 
 /** Standard errors a change of all cases and one of a part must have at least, and findings about the steps at most. */
@@ -214,16 +216,36 @@ export function* targetChangeSlices(results: readonly TargetResult[], parts: rea
   return found;
 }
 
+/** Cases of each kind their durations are compared by, at least. */
+const TIMED = 20;
+/** Round LM-C104: the finding with what it comes to: of the cases started since then, how long those take that do it, and the others. */
+export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<LogCases, "table" | "running">, { of, seconds }: CasePeriods): Slices<ShareChange> {
+  const { deed, group } = change;
+  if (deed.kind === "target") return change;
+  const { offsets, steps, ids } = table, count = [0, 0], sums = [0, 0], squares = [0, 0];
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (of[index] < change.at || running[index] === RUNNING || !change.periods[of[index]].usable || group && !group.holds(index)) continue;
+    let times = 0;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === deed.step) times++;
+    const side = times > (deed.kind === "again" ? 1 : 0) ? 0 : 1, took = seconds[index];
+    count[side]++; sums[side] += took; squares[side] += took * took;
+  } });
+  const does = sums[0] / count[0], others = sums[1] / count[1];
+  const told = Math.min(...count) >= TIMED && Math.abs(does - others) >= Math.max(60, 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
+  return told ? { ...change, takes: [does, others] } : change;
+}
+
 const quoted = (step: number, names: readonly string[]) => `“${names[step] ?? "?"}”`;
 
 /** "Since Sep 2025 30% of the cases with Plant “Lyon” go through “Correct price”, 7% before. Of the other cases 7% do, as before." */
-export function shareChangeSentence({ deed, group, since, cases, held, others, instead }: ShareChange, names: readonly string[]): ComparisonText[] {
+export function shareChangeSentence({ deed, group, since, cases, held, others, instead, takes }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   const what = deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} more than once`;
   const said = (text: string, none: string) => text === "0%" ? none : text === "100%" ? "all" : text, before = said(share(0), "none");
   const line: ComparisonText[] = [`${sinceWords(since)} `, { b: `${said(share(1), "none")} of the ${group ? group.name.words : "cases"}` }, ` ${what}, ${before} before`];
   if (instead) line.push(`; ${said(share(1, { cases, held: instead.held }), "none")} ${held[1] / cases[1] > held[0] / cases[0] ? "still " : ""}go through ${quoted(instead.step, names)}, ${said(share(0, { cases, held: instead.held }), "none")} before`);
   line.push(".");
+  if (takes && duration) line.push(" Those that do take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); line.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
   return line;
 }

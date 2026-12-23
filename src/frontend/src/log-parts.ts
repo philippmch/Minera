@@ -31,16 +31,16 @@ export function* casePeriodSlices(table: FlatCases, clock: LogClock, measure: Sp
   return { periods, of, seconds: spans.seconds };
 }
 
-/** Some of a log's cases, by their places in it. */
-export interface LogPart { group: CaseGroup; column: boolean; cases: Int32Array; }
+/** Some of a log's cases, by their places in it; `by` is the grouping it is a group of ("event:Plant"). */
+export interface LogPart { group: CaseGroup; by: string; column: boolean; cases: Int32Array; }
 
 /** The parts large enough to have changed. */
 export function* logPartSlices(groupings: readonly Grouping[], size: number): Slices<LogPart[]> {
   const found: LogPart[] = [];
-  for (const { groups, column } of groupings) for (const group of [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS)) {
+  for (const { id, groups, column } of groupings) for (const group of [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS)) {
     const cases: number[] = [];
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (group.holds(index)) cases.push(index); });
-    found.push({ group, column, cases: Int32Array.from(cases) });
+    found.push({ group, by: id, column, cases: Int32Array.from(cases) });
   }
   return found;
 }

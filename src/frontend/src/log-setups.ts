@@ -67,7 +67,7 @@ export function logSetups(): readonly LogSetup[] {
   return kept;
 }
 /** Forgets what was read so far (tests start each case from storage). */
-export function resetLogSetups(): void { kept = null; }
+export function resetLogSetups(): void { kept = null; downloaded = null; }
 
 function store(next: LogSetup[]): void {
   kept = next.slice(0, MOST);
@@ -101,6 +101,7 @@ export function keepLogSetup(setup: Omit<LogSetup, "columns"> & { columns: reado
 
 /** The columns chosen for `log` are no longer taken for the next: a table with the same names could not be read with them. */
 export function forgetChosenColumns(log: string): void {
+  storeDownloads(downloads().filter((download) => download.log !== log));
   store(logSetups().map((setup) => { if (setup.log !== log) return setup; const { chosen: _chosen, ...rest } = setup; return rest; }));
 }
 
@@ -133,18 +134,59 @@ export function chosenColumns(options: MineOptions | undefined, joined: JoinedFi
   return { roles: Object.fromEntries(ROLES.map((role) => [role, options[role] ?? ""])) };
 }
 
+/** Whether a role is none of the table's columns but something read from them ("the date of each step"), whose names the choice does not hold. */
+const madeUp = ({ roles }: ChosenColumns) => ROLES.some((role) => roles[role]?.startsWith("\u0000"));
+
+/** The columns of a table that a choice names anywhere: as a role, a step's date, a part of a joined time. */
+function mentioned(chosen: ChosenColumns, columns: readonly string[]): string[] {
+  const known = new Set(columns), found = new Set<string>();
+  const walk = (value: unknown): void => { if (typeof value === "string") { if (known.has(value)) found.add(value); } else if (value && typeof value === "object") for (const own of Object.values(value)) walk(own); };
+  walk(chosen);
+  return [...found];
+}
+
+const DOWNLOADS = "minera.downloads";
+interface Download { log: string; columns: readonly string[]; roles: Roles; }
+let downloaded: Download[] | null = null;
+/** Round LM-C104: the logs downloaded as tables from here, the latest first: what their columns are is known, not to be guessed. */
+function downloads(): readonly Download[] {
+  if (downloaded) return downloaded;
+  try {
+    const stored = JSON.parse(readStored(DOWNLOADS) ?? "[]") as unknown;
+    downloaded = (Array.isArray(stored) ? stored : []).filter((item): item is Download => plain(item) && typeof item.log === "string" && texts(item.columns).length > 0 && readChosen(item) !== undefined);
+  } catch {
+    downloaded = [];
+  }
+  return downloaded;
+}
+function storeDownloads(next: Download[]): void {
+  downloaded = next.slice(0, MOST);
+  writeStored(DOWNLOADS, JSON.stringify(downloaded));
+}
+const downloadWith = (names: readonly string[]) => downloads().find(({ columns }) => columns.length === names.length && columns.every((name, at) => name === names[at]));
+/** Whether a table with these column names is a log downloaded from here, whose columns were all read once. */
+export const isDownload = (names: readonly string[]): boolean => downloadWith(names) !== undefined;
+/** Keeps which columns of a download are which: opened again, "Door" is not passed over for "Event", which looks more like a step. */
+export function keepDownload(log: string, columns: readonly string[], roles: Roles): void {
+  const key = JSON.stringify(columns);
+  storeDownloads([{ log, columns, roles }, ...downloads().filter((other) => JSON.stringify(other.columns) !== key)]);
+}
+
 /**
  * The columns chosen before for a table with these column names, the latest first; `certain` when everything they were
  * put together from is there again, so that nothing needs to be asked.
  */
 export function columnsChosenBefore(names: readonly string[]): { log: string; chosen: ChosenColumns; certain: boolean } | null {
   if (numberedColumns(names)) return null;
-  const has = new Set(names);
+  const has = new Set(names), own = downloadWith(names);
+  if (own) return { log: own.log, chosen: { roles: own.roles }, certain: true };
   for (const { log, columns, chosen } of logSetups()) {
     if (!chosen || !alike(columns, names)) continue;
     const { roles, made } = chosen;
     // Round LM-C93: a download of a log whose cases were made of pauses has them in a column.
     if (made?.visits && names.some((name) => /^case( \d+)?$/.test(name) && !columns.includes(name))) continue;
+    // Round LM-C104: a download of a log whose times or steps were put together from several columns has them in one: those are gone from it.
+    if (madeUp(chosen) ? columns.some((name) => !has.has(name)) : made && mentioned(chosen, columns).some((name) => !has.has(name))) continue;
     // Two columns joined, or steps made of several, go by names the header does not have.
     if (!made && !ROLES.every((role) => !roles[role] || has.has(roles[role]!))) continue;
     return { log, chosen, certain: columns.length === names.length && columns.every((name) => has.has(name)) || !made };
