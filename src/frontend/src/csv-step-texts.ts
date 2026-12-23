@@ -12,8 +12,9 @@ import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { looksLikeDate } from "./csv-column-guess";
 import { mergedSteps, stepOf } from "./program-log";
 
-const TEXT_NAME = /(?:^|[^a-z])(?:message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving)(?:$|[^a-z])/;
+const TEXT_NAME = /(?:^|[^a-z])(?:subject|betreff|onderwerp|asunto|objet|oggetto|message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving)(?:$|[^a-z])/;
 const plain = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+const REPLY_OF = /subject|betreff|onderwerp|asunto|objet|oggetto/;
 /** Different texts from which on they are read without their values, and how many steps may be left. */
 const MANY_TEXTS = 40, MOST_STEPS = 60;
 const SAMPLE_ROWS = 400;
@@ -34,11 +35,14 @@ function tellsSteps(name: string, values: readonly string[]): boolean {
   return counts.size >= 2 && counts.size <= MOST_STEPS && counts.size * 3 <= texts.size && again >= values.length * 0.8;
 }
 
+/** Round LM-C120: "RE: ", "FW: ", "AW: " before a mail's subject. */
+const REPLY = /^(?:(?:re|fwd?|aw|wg|antw|doorst|tr|rv|sv|vs)\s*(?:\[\d+\])?:\s*)+/i;
+
 /** Each text without its changing values, learned from `texts`; as it is where nothing would be left. */
 function stepsOf(texts: Iterable<string>): (text: string) => string {
-  const merged = mergedSteps([...texts].map((text) => stepOf(text.trim())).filter(Boolean));
+  const merged = mergedSteps([...texts].map((text) => stepOf(text.trim().replace(REPLY, ""))).filter(Boolean));
   // The number a text begins with ("SHOP-224: fix typo") leaves nothing behind.
-  return (text) => { const step = stepOf(text.trim()); return ((step && merged(step).step) || text.trim()).replace(/^…[\s:;,.\-–]*(?=\p{L}{2})/u, ""); };
+  return (text) => { const own = text.trim().replace(REPLY, "") || text.trim(), step = stepOf(own); return ((step && merged(step).step) || own).replace(/^…[\s:;,.\-–]*(?=\p{L}{2})/u, ""); };
 }
 
 /**
@@ -75,11 +79,12 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   const texts = new Set<string>();
   await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[index] ?? "").trim()); });
   texts.delete("");
-  const steps = stepsOf(texts), kinds = new Set([...texts].map(steps));
+  // "Order … received" of a mail about order 4711 is what was done with it.
+  const about = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean)), told = stepsOf(texts), mail = REPLY_OF.test(plain(names[index]));
+  const steps = about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told, kinds = new Set([...texts].map(steps));
   if (kinds.size > Math.max(MOST_STEPS * 2, 2) || kinds.size * 3 > texts.size) return null;
   let column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
-  const about = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean));
   let aboutColumn = `${names[index].trim()} (id)`;
   for (let n = 2; names.includes(aboutColumn); n++) aboutColumn = `${names[index].trim()} (id ${n})`;
   const changed = [...texts].find((text) => steps(text) !== text);

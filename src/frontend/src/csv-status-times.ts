@@ -39,7 +39,7 @@ const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g
 const LEAD = /^(?:total\s+)?(?:time|duration|days|hours|minutes|zeit|dauer)(?:[\s_]+spent)?[\s_]+(?:in|im|for)[\s_]+(?:status[\s_:]+)?/i;
 const TOTAL_NAME = /^(total|sum|gesamt|summe|overall)|total$|(cycle|lead|resolution|response|elapsed|age)[ _]?(time)?$|time to|first response|estimat|remaining|logged|time spent$|time tracking|(^|[^a-z])sla([^a-z]|$)|plan|target|duration$|dauer$/;
 const ID_NAME = /key|(^|[^a-z])(id|nr|no|number|nummer|case|issue|ticket|order|request|incident|auftrag|vorgang|fall)([^a-z]|$)/;
-const LAST_NAME = /updated|modified|last|changed|viewed|resolved|closed|aktualisiert|geandert/;
+const LAST_NAME = /updated|modified|(?<![bpel])last(?!er)|(?<!(?:ex|inter)[_ -]?)changed|(?<!(?:re|pre|inter)[_ -]?)viewed|resolved|closed|aktualisiert|geandert/;
 
 /** A status column's step: "Time in Code Review" and "Code Review (hours)" are "Code Review". */
 export function statusName(column: string): string {
@@ -81,7 +81,7 @@ export function statusTimes(names: readonly string[], rows: readonly string[][])
   const steps = columns.filter((column) => column.step);
   if (caseColumn === null || steps.length < (steps.every((column) => LEAD.test(column.name)) ? 2 : 3)) return null;
   // Dates of three milestones or more tell the steps better than times without an order.
-  const milestones = dates.filter((name) => !/updated|modified|last|viewed|changed/.test(plain(name)));
+  const milestones = dates.filter((name) => !/updated|modified|(?<![bpel])last(?!er)|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!(?:ex|inter)[_ -]?)changed/.test(plain(name)));
   if (milestones.length > 2) return null;
   // A status no sampled issue reached stands among the others ("Blocked" between "Review" and "Done").
   const first = names.indexOf(columns[0].name), last = names.indexOf(columns[columns.length - 1].name);

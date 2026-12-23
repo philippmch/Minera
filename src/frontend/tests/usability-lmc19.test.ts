@@ -101,7 +101,7 @@ describe("values that go with longer or shorter cases (round LM-C19)", () => {
   });
   it("downloads as a sheet in hours", () => {
     const sheet = durationStandOutTable(found);
-    expect(sheet.columns.map((column) => column.header)).toEqual(["Value", "Cases with it", "Their median duration (hours)", "Other cases", "Their median duration (hours)", "Longer or shorter", "Compared with"]);
+    expect(sheet.columns.map((column) => column.header)).toEqual(["Value", "Cases with it", "Their median duration (hours)", "Other cases", "Their median duration (hours)", "Longer or shorter", "Compared with", "Where"]);
     const [first] = [...sheet.rows];
     // Round LM-C21: Approve is on every case, so Risk is compared with all the other cases.
     expect(first[6]).toBe("the other cases");

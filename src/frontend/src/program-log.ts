@@ -478,6 +478,29 @@ function readerOf(lines: readonly string[], known: ReadonlyMap<string, string>, 
   return readable(lines, (line) => timeIn(line, dayFirst, year) ? "aside" : null) > 0.4 ? stamped : null;
 }
 
+/**
+ * Round LM-C120: lines somebody wrote down: "03.03.2025 08:15 O-12 received (Ann)", "3/3/25: …". A program's lines have
+ * the seconds, these hardly ever, and none was read. The day stands first on (nearly) every line.
+ */
+const NOTED = /^[\s[(*•–-]{0,4}(\d{4}-\d\d?-\d\d?|\d{1,2}([./-])\d{1,2}\2(?:\d{4}|\d\d))(?:(?:,?\s+|T)(\d{1,2})[:.]([0-5]\d)(?:\s?(?:uhr|h)\b|\s?([ap])\.?m\b\.?)?)?(?=[\s:,;\])–-])[\s:,;\])–-]*/i;
+function noteReader(lines: readonly string[], known: ReadonlyMap<string, string>): Reader | null {
+  const noted = lines.flatMap((line) => NOTED.exec(line) ?? []).length >= lines.length * 0.8;
+  if (!noted) return null;
+  const days = lines.flatMap((line) => { const day = NOTED.exec(line)?.[1]; return day ? [day] : []; }), dayFirst = dayFirstColumn(days);
+  return (line) => {
+    const found = NOTED.exec(line);
+    if (!found) return null;
+    const [all, day, , hour, minute, half] = found, clock = hour === undefined ? "00:00" : `${String(Number(hour) % (half ? 12 : 24) + (half?.toLowerCase() === "p" ? 12 : 0)).padStart(2, "0")}:${minute}`;
+    const at = new Date(parseStartTime(`${day.replace(/^(\d{1,2}[./-]\d{1,2}[./-])(\d\d)$/, (_, before: string, year: string) => `${before}20${year}`)} ${clock}:00`, dayFirst));
+    if (Number.isNaN(at.getTime())) return null;
+    // Who did it, in brackets or behind a dash at the end.
+    const rest = line.slice(all.length), by = /^(.*\S)\s*(?:[([](\p{Lu}[\p{L}.' -]{1,30})[)\]]|\s[–-]\s(\p{Lu}[\p{L}.']{1,20}(?: \p{Lu}[\p{L}.']+)?))\s*$/u.exec(rest), who = by?.[2] ?? by?.[3];
+    const entry = readText(by ? by[1] : rest, iso(at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate(), `${clock}:00`), known);
+    if (who && !entry.fields.has("user")) entry.fields.set("user", who);
+    return entry;
+  };
+}
+
 const NO_CASE = "its lines share no order, request or other id, so they cannot be put together into cases. Open a log whose lines name what they are about (“order=4711”, “for order 4711”), or a CSV with a column for it.";
 
 /**
@@ -489,7 +512,7 @@ export async function programLogFile(file: File, sure: boolean, signal?: AbortSi
   if (file.size > SAMPLE_BYTES) lines.pop();
   if (head.includes("\0")) { if (sure) throw new Error("this file is not a text log. Open a CSV, XES or OCEL file, or a program's log as text."); return null; }
   const filled = lines.filter((line) => line.trim() !== "");
-  const read = filled.length > 1 ? readerOf(filled.slice(0, 2000), known, file.lastModified || Date.now()) : null;
+  const read = filled.length > 1 ? readerOf(filled.slice(0, 2000), known, file.lastModified || Date.now()) ?? noteReader(filled.slice(0, 2000), known) : null;
   if (read === "json") {
     if (!sure) return null;
     // Records that are a program's lines are put together as those are; any others are a table of their own.

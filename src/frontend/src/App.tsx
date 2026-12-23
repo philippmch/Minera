@@ -3,6 +3,7 @@ import { readiedTable, readyTableAhead } from "./readied-table";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
 import {fileWithSignedDates, signedDatesText} from "./csv-signed-dates";
+import {fileWithHandTimes, handTimesText, markHeading} from "./csv-hand-times";
 import {fileOfSheetTable, sheetLayoutText} from "./sheet-layout";
 import {hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
@@ -95,7 +96,9 @@ import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-dr
 import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
 import { filtersWithRenames, followedName, formFiltersFollowing } from "./rename-carry";
 import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory } from "./filter-parts";
-import { withNumberedColumns } from "./csv-headerless";
+import { fileWithPlainNames, withNumberedColumns } from "./csv-headerless";
+import { fileWithStepClocks, stepClocksText } from "./csv-step-clocks";
+import { fileOfTablesApart } from "./csv-tables-apart";
 import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-log";
 import { fileCaseColumn } from "./csv-file-cases";
 import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, eventsOnlyFile, standInFiles, type CombinedLog } from "./combined-log";
@@ -828,7 +831,7 @@ export default function App() {
       const textSample = /\.txt$/i.test(file.name) ? await file.slice(0, 1 << 16).text() : null;
       let sample = textSample !== null ? /^\s*</.test(textSample) ? null : textSample : isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : null;
       // Round LM-C119: a sheet laid out for people and saved as text: remarks beside its table, a block for each case.
-      const laidOut = sample === null || written || miningOptions?.miningInputFormat === "table" ? null : await fileOfSheetTable(file, sample, file.size > 1 << 16);
+      const laidOut = sample === null || written || miningOptions?.miningInputFormat === "table" ? null : await fileOfTablesApart(file, sample) ?? await fileOfSheetTable(file, sample, file.size > 1 << 16);
       if (!accepts()) return;
       if (laidOut) {
         file = opened = keepLeftOutColumns(file, laidOut);
@@ -840,6 +843,7 @@ export default function App() {
       const preamble = sample === null ? null : withoutPreamble(file, sample, file.size > 1 << 16);
       if (preamble) {
         file = opened = keepLeftOutColumns(file, preamble.file);
+        markHeading(file, preamble.skipped);
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
@@ -883,7 +887,7 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers];
-      for (const readApart of [fileWithoutUnknownMarks, ...(downloaded ? [] : [fileWithSignedDates]), fileWithOldDates, ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
+      for (const readApart of [fileWithPlainNames, fileWithoutUnknownMarks, ...(downloaded ? [] : [fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart(file, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -2183,7 +2187,7 @@ export default function App() {
         {readAmounts(source.file).length > 0 && (
           <div className="lifecycle-steps-notice" role="status"><p>{amountsText(readAmounts(source.file))}</p></div>
         )}
-        {[sheetLayoutText(source.file), signedDatesText(source.file)].filter(Boolean).map(text => (
+        {[sheetLayoutText(source.file), signedDatesText(source.file), handTimesText(source.file), stepClocksText(source.file)].filter(Boolean).map(text => (
           <div key={text} className="lifecycle-steps-notice" role="status"><p>{text}</p></div>
         ))}
         {filledDownColumns(source.file).length > 0 && (

@@ -18,7 +18,8 @@ import { gunzipFile, openableLogFile } from "./opened-log-file";
 import { isHl7Name } from "./hl7-log";
 import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
 import { nameJsonSource } from "./json-table";
-import { fileCasesText, markFileCases, tablesByFile } from "./csv-file-cases";
+import { fileCasesText, markFileCases, ownParts, tablesByFile } from "./csv-file-cases";
+import { markSheetLayout, stepTab } from "./sheet-layout";
 import { rowHash } from "./row-hash";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
@@ -183,9 +184,13 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
     signal?.throwIfAborted();
     // Gathered from a folder or archive under different names: what opens is as before (asked, or the largest).
     if (mode && !cases) return fallbackLog(mode, signal);
-    const log = await combinedTables(ordered, cases?.files ?? opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
+    // Round LM-C120: a file for each step ("received.csv", "packed.csv"), as a workbook has a sheet for each.
+    const steps = cases ? null : ownParts(ordered.map(file => file.name)), byStep = steps && await tablesByFile(opened, steps, (names, files) => stepTab(names, files));
+    signal?.throwIfAborted();
+    const log = await combinedTables(ordered, (cases ?? byStep)?.files ?? opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
     if (filled) keepFilledDown(filled, log);
     for (const file of opened) { keepNumberedSteps(file, log); keepStepsAcross(file, log); }
+    if (byStep) markSheetLayout(log, {beside: [], tabs: {column: byStep.column, names: steps!, files: true}});
     if (cases) { markFileCases(log, cases.column); combined.get(log)!.fileCases = fileCasesText(log)!; }
     return noted(log);
   }

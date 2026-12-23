@@ -18349,6 +18349,36 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C120, the import/filter/statistics/export line after LM-C119: more of what people keep by hand opens right, and long waits say where they lie. 37 files
+as people keep them (60 cases each, the truth printed by the generator) were opened: 22 of them wrongly or not at all, all 37 with the right cases and events now. A
+German insurer's motor claims (6,500 cases, 42,026 events, a cp1252 CSV; planted: surveys twice as long for liability claims in the south, more refusals online since
+September 2025) and a British laboratory's samples (5,000, 33,000 events; planted: dermatology waits for its review at one site, more repeat samples by courier since June
+2025) were looked at as their managers would. Frontend only.
+
+- **Where long waits and long cases lie** (`where-longer.ts`; in Cases by attribute, its Excel and the report): "Site “Eastfield”: typically 3.0d from “Processed” to “Reviewed”, the other
+  cases 2.0d. Above all with Specialty “Dermatology”: 5.0d, the others there 2.0d; elsewhere 2.0d and 2.0d". Told where at least 1.25 times the difference is there and at most 30 % of
+  it elsewhere, beyond chance among all places tried; the line of the other column that would say the same is left out. None told in 349 lines on 60 logs without any.
+- **Days and times written by hand** (`csv-hand-times.ts`, `csv-step-clocks.ts`): "22.05.", "12-Mar", "3/14" (the year from the title, the file's name, else when it was last saved, and
+  the next one after New Year), "17.00" as a clock, "Mo 09.06.25" beside a clock, "Ann, 12.03." (signed), and "Received date, Received time, Packed date, Packed time" as a time for each step.
+- **A history in one cell** (`csv-notes.ts`): "16/04/2025: Called" a line a day, "12.03.2025 MK: angerufen; …", "Received (03.03.2025) → Checked (05.03.2025)". Its texts are the steps
+  where they come again; a remark with a date is none.
+- **A logbook with the day on its first line only** (`dayOnceColumn`), **the day as a line over its rows**, **a plan with the orders in its cells** ("J-712" under a day, beside a machine;
+  the same on days in a row counts once) and **a sheet a week of one plan** (`weeksAsOne`).
+- **The names of sheets and files** (`tabColumn`, `stepTab`): a sheet or a CSV for each step ("received.csv", "packed.csv") names the step, a sheet for each person who did it.
+  Each such file was read as one case. Months, "Sheet1" and parts of an export name nothing.
+- **Forms** (`formTable`): "Order no.: O-12", "Customer: Berg" over a table of steps, a sheet for each order, are columns; a report's own lines ("Period: …") are not.
+- **Two tables on one sheet or in one CSV** (`tablesOfSheet`, `csv-tables-apart.ts`), below each other or side by side, are read as two sheets are.
+- **Notes in a text file** (`noteReader`): "03.03.2025 08:15 O-12 Received (Ann)" on each line; and **mails** by the number in their subject, without "RE:" and "FW:".
+- **"Reviewed" was never a step**: the word "viewed" in it (as "edited" in "Credited", "changed" in "Exchanged") made it a "last viewed" date, quietly unticked. "End time" beside one "Start
+  date" is a time of that day. A column name over two lines ("Order⏎no.") could not be opened at all; it is one line now, without "(dd/mm/yyyy)".
+
+Tests: `usability-lmc120.test.ts` (21); full vitest 12,739 of 12,739. No C++ change, so no native tests and no fixture replay. What opens of 1,046 older samples (columns, steps, notes) is
+the same but for one whose names are on one line now. The forms and the samples fit a phone; the text file's CSV, Excel and XES downloads open again with the same cases and events.
+
+LM-C121 ideas: what comes of the cases on Compare, beside its shares of steps; offering a step as an end on the process map; colours and strike-through that mean something in a workbook;
+a sheet of totals over blocks; steps told by how long each took ("Start, Picking (h), Packing (h)"); lists of a chat or a mailbox where only some lines name an order; PDFs printed to
+text; Cerner's event table, Mambu's transactions and checkmk's states (rare).
+
 Round LM-C119, the import/filter/statistics/export line after LM-C118: sheets laid out for people open right, and what comes of the cases says more. A Dutch
 housing association's repairs (7,000 cases, 57,031 events, a workbook; planted: one plumbing firm must come back far more often, materials slow since April
 2025, tenants report by app since February) and an American software company's customer onboardings (4,500, 38,181 events) were looked at as their

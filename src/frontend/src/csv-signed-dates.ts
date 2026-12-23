@@ -12,7 +12,7 @@
 import { csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForHeader } from "./app-logic";
 import { fileRewrittenInPieces } from "./csv-date-time";
 
-const DAY = String.raw`(?:\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{4}-\d{1,2}-\d{1,2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?`;
+const DAY = String.raw`(?:\d{1,2}\.\d{1,2}\.(?!\d)|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{4}-\d{1,2}-\d{1,2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?`;
 /** "AB", "A.B.", "J. Smith", "Anna Bakker". */
 const WHO = String.raw`\p{Lu}[\p{L}'’-]*\.?(?:\s?\p{Lu}[\p{L}'’-]*\.?){0,2}`;
 const BEFORE = new RegExp(`^\\(?(${WHO})\\)?[\\s,;:/-]+(${DAY})$`, "u"), AFTER = new RegExp(`^(${DAY})[\\s,;:/-]+\\(?(${WHO})\\)?$`, "u");

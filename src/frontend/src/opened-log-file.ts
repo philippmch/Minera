@@ -39,6 +39,8 @@ import { keepStepTexts } from "./csv-step-texts";
 import { keepMended } from "./csv-mended";
 import { keepFilledDown } from "./csv-filled-down";
 import { keepSignedDates } from "./csv-signed-dates";
+import { keepHandTimes } from "./csv-hand-times";
+import { keepStepClocks } from "./csv-step-clocks";
 import { keepSheetLayout, markSheetLayout } from "./sheet-layout";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
@@ -641,6 +643,8 @@ export function keepSourceNotes(from: File, to: File): File {
   // Round LM-C90: a table whose date and time were joined in the picker lost what was said of its amounts and rows.
   keepFilledDown(from, to);
   keepSignedDates(from, to);
+  keepHandTimes(from, to);
+  keepStepClocks(from, to);
   keepSheetLayout(from, to);
   keepReadAmounts(from, to);
   keepMended(from, to);
@@ -663,6 +667,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   // Round LM-C63: and the columns filled down.
   keepFilledDown(from, to);
   keepSignedDates(from, to);
+  keepHandTimes(from, to);
+  keepStepClocks(from, to);
   keepSheetLayout(from, to);
   // Round LM-C82: and that it has no times.
   keepRowOrder(from, to);

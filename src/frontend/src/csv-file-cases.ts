@@ -42,6 +42,8 @@ export function eachFileACase(names: readonly string[], files: readonly FileRows
     if (personNamed(name) || machineNamed(name) || NOT_CASES.test(name.replace(/([a-z\d])([A-Z])/g, "$1 $2"))) continue;
     const back = held.filter((cells) => { const own = new Set(cells).size; return own > 1 && own <= cells.length * 0.8; });
     const all = held.flat().map((cell) => [cell]);
+    // Round LM-C120: patients that stand once in each file, and in most of them: a file for each step ("Intake", "Treatment").
+    if ((caseNamed(name) || subjectNamed(name)) && idsAcross(held)) return false;
     if (mostOf(back.length, held.length, 0.5) && (caseNamed(name) || subjectNamed(name) || numberedValues(all, 0) || servedIds(all, 0))) return false;
   }
   const rows = filled.flatMap((file) => file.rows.map((row) => [fileCaseName(file.name), ...row]));
@@ -64,6 +66,15 @@ export function eachFileACase(names: readonly string[], files: readonly FileRows
   return mostOf(shared, told.length, 0.8) && (periods ? alike(first, 0.9) && alike(last, 0.9) : alike(first, 0.6) || alike(last, 0.6));
 }
 
+/** Round LM-C120: whether each of these lists (a sheet's or a file's cells of one column) holds many ids once, most of which come back in others. */
+export function idsAcross(lists: readonly (readonly string[])[]): boolean {
+  const count = new Map<string, number>();
+  let cells = 0, own = 0;
+  for (const list of lists) { const ids = new Set(list); cells += list.length; own += ids.size; for (const id of ids) count.set(id, (count.get(id) ?? 0) + 1); }
+  const back = [...count.values()].filter((times) => times > 1).length;
+  return lists.length > 1 && own >= cells * 0.95 && count.size >= Math.max(5, lists.length * 2) && back >= count.size * 0.6;
+}
+
 /** The column's name: "File", or another where the table has one. */
 export const fileColumnName = (names: readonly string[], what = "File"): string => [what, `${what} name`, `Case ${what.toLowerCase()}`].find((name) => !names.some((other) => other.trim().toLowerCase() === name.toLowerCase())) ?? `${what} (case)`;
 
@@ -74,6 +85,15 @@ export function keepFileCases(from: File, to: File): void { const column = read.
 /** The column with each row's file, where each file is a case. */
 export const fileCaseColumn = (file: File | null | undefined): string | undefined => file ? read.get(file) : undefined;
 
+/** Round LM-C120: names without what all of them begin and end with: "2025 received export", "2025 packed export" are "received" and "packed". */
+export function ownParts(names: readonly string[]): string[] {
+  const words = names.map((name) => fileCaseName(name).split(/[\s_.-]+/).filter(Boolean)), fewest = Math.min(...words.map((own) => own.length));
+  let from = 0, to = 0;
+  while (from < fewest - 1 && words.every((own) => own[from] === words[0][from])) from++;
+  while (to < fewest - 1 - from && words.every((own) => own[own.length - 1 - to] === words[0][words[0].length - 1 - to])) to++;
+  return words.map((own) => { const said = own.slice(from, own.length - to).join(" "); return said.charAt(0).toUpperCase() + said.slice(1); });
+}
+
 const quoted = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
 /** The largest tables read for this: a file a case is a small one. */
@@ -81,10 +101,11 @@ const LARGEST = 16 << 20;
 
 /**
  * The tables, all with the same header, each with its file's name before every row, where each file is a case; null
- * where it is not. `named` are the names to give them.
+ * where it is not. `named` are the names to give them. `columnFor` names the column otherwise (null: none).
  */
-export async function tablesByFile(tables: readonly File[], named: readonly string[]): Promise<{ files: File[]; column: string } | null> {
-  if (tables.length < FEWEST || tables.some((table) => table.size > LARGEST)) return null;
+export async function tablesByFile(tables: readonly File[], named: readonly string[],
+  columnFor: (names: readonly string[], files: { name: string; rows: string[][] }[]) => string | null = (names, files) => files.length >= FEWEST && eachFileACase(names, files) ? fileColumnName(names) : null): Promise<{ files: File[]; column: string } | null> {
+  if (tables.length < 2 || tables.some((table) => table.size > LARGEST)) return null;
   const read: Array<{ records: string[]; delimiter: string; names: string[] }> = [];
   for (const table of tables) {
     const text = await (await headedTable(table)).text(), header = csvHeaderLine(text), delimiter = header ? delimiterForHeader(table.name, header, csvDataRows(text, false, 20)) ?? "," : ",";
@@ -94,8 +115,8 @@ export async function tablesByFile(tables: readonly File[], named: readonly stri
   }
   const names = read[0].names;
   if (read.some((table) => table.names.join("\u0001") !== names.join("\u0001"))) return null;
-  if (!eachFileACase(names, read.map((table, at) => ({ name: named[at], rows: table.records.slice(1, 500).map((record) => csvHeaderNames(record, table.delimiter)) })))) return null;
-  const column = fileColumnName(names);
+  const column = columnFor(names, read.map((table, at) => ({ name: named[at], rows: table.records.slice(1, 500).map((record) => [...csvHeaderNames(record, table.delimiter)]) })));
+  if (column === null) return null;
   return { column, files: read.map(({ records, delimiter }, at) => new File([records.map((record, row) => `${quoted(row ? fileCaseName(named[at]) : column, delimiter)}${delimiter}${record}`).join("\n"), "\n"], tables[at].name, { type: tables[at].type })) };
 }
 

@@ -15,6 +15,7 @@ import { shareText } from "./share-words";
 import { amountRows, comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
+import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { furtherStep, furtherValues, outcomeShares, outcomeSteps, whereWords, type OutcomeStandOut } from "./outcomes";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
@@ -275,7 +276,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   else if (work) items.push([{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
   const value = mainDifference(f.longer), [step] = f.byStep;
   if (value) items.push([
-    "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.`,
+    "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
   const [outcome] = f.outcomes ?? [];
@@ -380,11 +381,11 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   add("waits", waits);
   add("rules", ruleBlocks(f));
 
-  const compared = (label: string, median: number, cases: string, others: string, otherCount: number): ReportText[] =>
-    [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)}).`];
+  const compared = (label: string, median: number, cases: string, others: string, otherCount: number, within?: PlacedTimes): ReportText[] =>
+    [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)}).${within ? ` ${whereLongerWords(within, duration)}.` : ""}`];
   const differences: ReportBlock[] = [];
   const cases = [
-    ...f.longer.map((item) => compared(item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
+    ...f.longer.map((item) => compared(item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within)),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
   if (f.outcomes?.length) differences.push({ kind: "text", text: ["Cases go notably more or less often through some steps with (those still running are not counted):"] }, { kind: "list", items: f.outcomes.map((item) => {
@@ -394,7 +395,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
   if (f.waitingLonger.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: f.waitingLonger.map((item) => [
-    { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)}).${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}`,
+    { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)}).${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]) });
   if (f.stepsLonger?.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: f.stepsLonger.map(({ step, reason, too }) => [
     { b: reason.short }, `: “${name(step)}” typically takes ${duration(reason.median)} (${counted(reason.times, "time")}), its other times ${duration(reason.othersMedian)} (${count(reason.others)})`,

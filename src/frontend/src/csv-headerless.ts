@@ -3,7 +3,7 @@
 // header: the picker offered columns called "10023" and "2025-02-03 08:05", and the event was missing from the log.
 // Such a file is told by its first record holding a time where the records below hold times too; its columns are then
 // numbered ("Column 1", as JSON rows of values are), and the picker lets them be named.
-import { csvHeaderNames, csvRecords, delimiterForHeader, suggestCsvColumns } from "./app-logic";
+import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, suggestCsvColumns } from "./app-logic";
 import { looksLikeDate } from "./csv-column-guess";
 import { unixTimeUnit } from "./csv-date-time";
 import { dashedDate } from "./csv-milestones";
@@ -57,4 +57,22 @@ export async function fileWithColumnNames(file: File, delimiter: string, typed: 
   const mark = new Uint8Array(await file.slice(0, 3).arrayBuffer());
   const skipped = mark[0] === 0xef && mark[1] === 0xbb && mark[2] === 0xbf ? 3 : 0;
   return new File([names.join(delimiter), file.slice(skipped + new TextEncoder().encode(line).length)], file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
+}
+
+/** "Received (dd/mm/yyyy)": how the date is to be typed, said to whoever fills the sheet in. */
+const HOW_TYPED = /\s*[([]\s*(?:dd?|mm?m?|yy(?:yy)?|jj(?:jj)?|tt?)(?:[-./ ]+(?:dd?|mm?m?|yy(?:yy)?|jj(?:jj)?|tt?)){1,2}(?:[ ,T]+hh?:mm(?::ss)?)?\s*[)\]]$/i;
+/** Round LM-C120: names as one line each, without how their dates are to be typed; the same names where nothing is to be done. */
+export function plainNames(names: readonly string[]): string[] {
+  const plain = names.map((name) => /[\r\n]/.test(name) || HOW_TYPED.test(name) ? name.replace(/\s+/g, " ").trim().replace(HOW_TYPED, "").trim() || name.replace(/\s+/g, " ").trim() : name);
+  return plain.map((name, at) => name === names[at] || plain.filter((other) => other === name).length === 1 ? name : names[at].replace(/\s+/g, " ").trim());
+}
+/**
+ * Round LM-C120: the file with every name of its header on one line. Excel breaks "Order no." over two lines in a narrow
+ * column; a form sent with such a name arrives with another kind of line break, and the column was not found.
+ */
+export async function fileWithPlainNames(file: File, sample: string): Promise<File | null> {
+  const line = csvHeaderLine(sample);
+  if (!line || !/[\r\n]|[)\]]/.test(line)) return null;
+  const delimiter = delimiterForHeader(file.name, line, []) ?? ",", names = csvHeaderNames(line, delimiter), plain = plainNames(names);
+  return plain.every((name, at) => name === names[at]) ? null : fileWithColumnNames(file, delimiter, Object.fromEntries(names.map((name, at) => [name, plain[at]])));
 }

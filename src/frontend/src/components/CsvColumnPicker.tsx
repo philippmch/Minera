@@ -12,6 +12,8 @@ import {TextEncodingNotice} from "./TextEncodingNotice";
 import {filledDownColumns, filledDownText} from "../csv-filled-down";
 import {signedDatesText} from "../csv-signed-dates";
 import {sheetLayoutText} from "../sheet-layout";
+import {handTimesText} from "../csv-hand-times";
+import {stepClocksText} from "../csv-step-clocks";
 import {fileInRowOrder, positionColumn, ROW_ORDER} from "../csv-row-order";
 import {numberedStepsText} from "../csv-numbered-steps";
 import {stepsAcrossText} from "../csv-across";
@@ -537,7 +539,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {onReadAs && <TextEncodingNotice picker file={file} onOpen={onReadAs} />}
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {fileCaseColumn(file) !== undefined && <p className="filters-hint">{fileCasesText(file)}</p>}
-    {[sheetLayoutText(file), signedDatesText(file)].filter(Boolean).map(text => <p key={text} className="filters-hint">{text}</p>)}
+    {[sheetLayoutText(file), signedDatesText(file), handTimesText(file), stepClocksText(file)].filter(Boolean).map(text => <p key={text} className="filters-hint">{text}</p>)}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
     {parted && visiting && <p className="filters-hint">No column of this file names a case. {pause === EACH_DAY ? `So each day${owner ? ` of one “${owner}”` : ""} is read as a case.` : `Its events come in bursts with longer pauses between them, so a new case starts when ${owner ? `one “${owner}” has no event` : "there are no events"} for ${newCaseText(pause).replace(/^after | without an event$/g, "")}.`} Another pause, or a column for the case, can be chosen below.</p>}
     {picked.timestampColumn === ROW_ORDER && <p className="filters-hint">No column of this file holds times. The log can open all the same: the steps of each case are read in the order of {position ? `“${position}”` : "the rows"}. The map, the variants and the models work; durations and waits are not known.</p>}

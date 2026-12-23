@@ -19,7 +19,11 @@
 // hold, and what was left out or put into a column is told.
 
 import { csvHeaderNames, csvRecords } from "./app-logic";
-import { looksLikeDate } from "./csv-column-guess";
+import { caseNamed, guessCsvRoles, looksLikeDate, numberedValues, personNamed, subjectNamed, surelyStep } from "./csv-column-guess";
+import { acrossPlan, namesPeriods } from "./csv-across";
+import { looksLikeDateOnly } from "./csv-date-time";
+import { idsAcross } from "./csv-file-cases";
+import { looseTimeText, monthOf } from "./loose-times";
 
 type Rows = readonly string[][];
 
@@ -28,6 +32,12 @@ export interface SheetLayoutNote {
   beside: string[];
   /** The columns made of the titles over the blocks, and how many blocks there are. */
   blocks?: { columns: string[]; count: number };
+  /** Round LM-C120: how many tables stood on the one sheet. */
+  tables?: number;
+  /** Round LM-C120: the columns made of what a form says over its table ("Order no.: O-12"). */
+  form?: string[];
+  /** Round LM-C120: the column made of the sheets' names, and those names. */
+  tabs?: { column: string; names: string[]; /** They are files, not sheets. */ files?: boolean };
 }
 
 const NUMBER = /^[+-]?[\d.,\s]+%?$/;
@@ -68,10 +78,17 @@ function tableColumns(rows: Rows): { columns: number[]; beside: string[] } | nul
   return named.length < 3 || named.length === width ? null : { columns: named, beside };
 }
 
+/** Round LM-C120: "Monday 03.03.2025", "3. März 2025" or a workbook's "2025-03-03 00:00:00" over the rows of a day, as that day; null for any other title. */
+function dayOf(title: string): string | null {
+  const day = title.replace(/[ T]00:00(:00(\.0+)?)?$/, "").trim(), plain = day.replace(/^\p{L}{2,12}\.?,?\s+(?=\d)/u, "");
+  return looksLikeDateOnly(plain) ? plain : /\d:\d/.test(day) || !/\d/.test(day) ? null : looseTimeText(day, true)?.slice(0, 10) ?? null;
+}
+
 /** What stands over a block: "Machine M-001", "Machine: M-001" or "Machine:", "M-001" beside each other. */
 type Title = { label: string; value: string };
 function titlesOf(row: readonly string[]): Title[] | null {
   const cells = filledAt(row).map((at) => text(row, at));
+  if (cells.length === 1 && dayOf(cells[0])) return [{ label: "", value: cells[0] }];
   if (cells.length === 1) {
     const pair = /^([^:]{2,40}):\s*(\S.*)$/.exec(cells[0]);
     return pair && !/^\d+$/.test(pair[1]) ? [{ label: pair[1].trim(), value: pair[2] }] : [{ label: "", value: cells[0] }];
@@ -129,6 +146,9 @@ function titleColumns(blocks: readonly Block[]): { names: string[]; values: stri
   const plain = blocks.map((block) => block.titles.filter((title) => !title.label).pop()?.value ?? "");
   const named = plain.filter(Boolean).length >= blocks.length * 0.9;
   if (!named && !told.length) return null;
+  // Round LM-C120: the days of a logbook.
+  const days = plain.map(dayOf);
+  if (named && days.every((day, index) => day !== null || !plain[index])) return { names: ["Date", ...told], values: blocks.map((block, index) => [days[index] ?? "", ...told.map((label) => block.titles.find((title) => title.label === label)?.value ?? "")]) };
   const words = plain.filter(Boolean).map((title) => title.split(/\s+/));
   let common = 0;
   while (named && words.every((title) => title.length > common + 1 && title[common] === words[0][common])) common++;
@@ -154,10 +174,34 @@ function blockTable(rows: Rows): { rows: string[][]; blocks: NonNullable<SheetLa
   return { rows: [...above, [...names, ...header], ...made], blocks: { columns: names, count: full.length } };
 }
 
+/**
+ * Round LM-C120: a form for each order, its table under what it is about: "Order no.: O-12", "Customer: Berg". No row of the
+ * table says which order it is of. Null for a sheet that is none, or that only has a report's lines over its table.
+ */
+function formTable(rows: Rows): { rows: string[][]; form: string[] } | null {
+  const kept = rows.slice(0, 40).flatMap((row, at) => row.some((cell) => cell.trim()) ? [at] : []), said: Title[] = [];
+  const about = (label: string) => { const name = label.replace(/\s*:$/, "").trim(); return caseNamed(name) || caseNamed(name.replace(/[\s.]*(?:no|nr|number|nummer|id|#)\.?$/i, "")) || subjectNamed(name); };
+  let head = -1;
+  for (const at of kept) {
+    const row = rows[at], cells = filledAt(row).map((column) => text(row, column)), pairs = titlesOf(row) ?? (cells.length === 2 && about(cells[0]) && /\d/.test(cells[1]) ? [{ label: cells[0], value: cells[1] }] : null);
+    if (pairs) { said.push(...pairs.filter((pair) => pair.label)); continue; }
+    if (cells.length >= 2 && cells.every((cell) => isName(cell) && !/:$/.test(cell))) { head = at; break; }
+    // "Signature:" with nothing beside it yet.
+    if (!cells.some((cell) => /:$/.test(cell))) return null;
+  }
+  if (head < 0 || !said.some((pair) => about(pair.label))) return null;
+  const header = rows[head].map((cell) => cell.trim()), body = rows.slice(head + 1).filter((row) => filledAt(row).length > 1 && titlesOf(row) === null);
+  if (header.some((name) => name && (caseNamed(name) || subjectNamed(name))) || !body.some((row) => row.some((cell) => looksLikeDate(cell.trim())))) return null;
+  const own = [...new Map(said.map((pair) => [pair.label.replace(/\s*:$/, "").trim(), pair.value]))].filter(([name]) => !header.some((other) => other.toLowerCase() === name.toLowerCase()));
+  return own.length ? { rows: [[...own.map(([name]) => name), ...header], ...body.map((row) => [...own.map(([, value]) => value), ...row])], form: own.map(([name]) => name) } : null;
+}
+
 function laidOut(rows: Rows): { rows: string[][]; note: SheetLayoutNote } | null {
   const found = tableColumns(rows);
   const inner = found ? rows.map((row) => found.columns.map((column) => row[column] ?? "")) : rows;
   const made = blockTable(inner);
+  const form = made ? null : formTable(inner);
+  if (form) return { rows: form.rows, note: { beside: found?.beside ?? [], form: form.form } };
   if (!found && !made) return null;
   // A title above the table that stood in a column left out is no remark of a row.
   return { rows: made?.rows ?? inner as string[][], note: { beside: found?.beside ?? [], ...(made ? { blocks: made.blocks } : {}) } };
@@ -167,6 +211,116 @@ function laidOut(rows: Rows): { rows: string[][]; note: SheetLayoutNote } | null
 export function tableOfSheet(rows: Rows): { rows: string[][]; note: SheetLayoutNote } | null {
   if (rows.length > FIRST && !laidOut(rows.slice(0, FIRST))) return null;
   return laidOut(rows);
+}
+
+/** A row that names the columns of a table: three words or more side by side, each once. */
+const headsTable = (row: readonly string[]) => { const at = filledAt(row), cells = at.map((column) => text(row, column).toLowerCase()); return at.length >= 3 && at[at.length - 1] - at[0] < at.length && cells.every((cell) => isName(cell) && !/\d/.test(cell)) && new Set(cells).size === cells.length; };
+/** Whether the rows under a header are its data: a column of dates, numbers or codes, which the header has none of. */
+function holdsData(header: readonly string[], rows: Rows): boolean {
+  return rows.length >= 3 && filledAt(header).some((column) => { const cells = rows.map((row) => text(row, column)).filter(Boolean); return cells.length >= rows.length * 0.5 && cells.filter((cell) => NUMBER.test(cell) || looksLikeDate(cell) || /\d/.test(cell) && !/\s/.test(cell)).length >= cells.length * 0.8; });
+}
+
+/**
+ * Round LM-C120: the tables of a sheet that holds more than one: the orders, and further down, after an empty line, their
+ * steps under a header of their own; or the two side by side. Null for a sheet of one table.
+ */
+export function tablesOfSheet(rows: Rows): string[][][] | null {
+  if (rows.length < 8 || rows.length > 200_000) return null;
+  const width = rows.reduce((most, row) => Math.max(most, row.length), 0), full = rows.map((row) => row.some((cell) => cell.trim()));
+  // Below each other.
+  const starts = rows.flatMap((row, at) => {
+    if (!headsTable(row)) return [];
+    let end = at + 1;
+    while (end < rows.length && full[end]) end++;
+    return holdsData(row, rows.slice(at + 1, Math.min(end, at + 201))) ? [at] : [];
+  });
+  const key = (at: number) => rows[at].map((cell) => cell.trim().toLowerCase()).join("\0").replace(/\0+$/, "");
+  if (starts.length > 1 && starts.length <= 6 && new Set(starts.map(key)).size === starts.length && starts.every((start, index) => (starts[index + 1] ?? rows.length) - start > 3)) {
+    return starts.map((start, index) => {
+      let end = starts[index + 1] ?? rows.length;
+      // The line above the next header is that table's title.
+      if (starts[index + 1] !== undefined && full[end - 1] && filledAt(rows[end - 1]).length === 1) end--;
+      return [...(index ? [] : rows.slice(0, start)), ...rows.slice(start, end)].map((row) => [...row]);
+    });
+  }
+  // Side by side, an empty column between them and a name both have.
+  const used = Array.from({ length: width }, () => false);
+  for (const row of rows) for (const at of filledAt(row)) used[at] = true;
+  const groups: [number, number][] = [];
+  used.forEach((filled, at) => { if (!filled) return; if (at && used[at - 1]) groups[groups.length - 1][1] = at + 1; else groups.push([at, at + 1]); });
+  if (groups.length < 2 || groups.length > 4) return null;
+  const parts = groups.map(([from, to]) => rows.map((row) => Array.from({ length: to - from }, (_, at) => row[from + at] ?? "")).filter((row) => row.some((cell) => cell.trim())));
+  const heads = parts.map((part) => part.slice(0, 5).find((row, at) => headsTable(row) && holdsData(row, part.slice(at + 1, at + 201))));
+  if (heads.some((head) => !head)) return null;
+  const names = heads.map((head) => new Set(head!.map((cell) => cell.trim().toLowerCase()).filter(Boolean)));
+  return names.slice(1).every((own, index) => names.slice(0, index + 1).some((other) => [...own].some((name) => other.has(name)))) ? parts : null;
+}
+
+/** A sheet of nothing but a number, as programs call it ("Sheet1", "Tabelle 2"). */
+const NO_NAME = /^(sheet|tabelle|tabellenblatt|blatt|blad|feuil|feuille|hoja|foglio|planilha|table|ark|arkusz|list|лист)?[\s_(-]*\d*\)?$/i;
+/** A sheet a month, a week, a quarter or a year: its rows say when themselves. */
+const periodName = (name: string) => /(?<!\d)(19|20)\d\d(?!\d)|^(kw|cw|w|wk|week|woche|semaine|q|quarter|quartal)[\s._-]*\d{1,2}\b|^\d{1,2}[-./]\d{1,2}/i.test(name.trim()) || name.trim().split(/[\s._-]+/).some((word) => monthOf(word) > 0);
+
+const STEP_TABS = ["Step", "Stage"];
+/** The column of the names of tables that each hold a step of the cases, or null for any others. */
+export const stepTab = (header: readonly string[], parts: readonly { name: string; rows: Rows }[]): string | null => { const column = tabColumn(header, parts); return column !== null && STEP_TABS.includes(column) ? column : null; };
+
+/**
+ * Round LM-C120: what the names of sheets with the same columns say of their rows, where nothing in the rows does: a sheet
+ * for each step ("Intake", "Treatment"), each with the cases that came to it; a sheet for each person or team, over which
+ * the cases go; else whatever the cases of one sheet have in common. Null for months and for "Sheet1", "Sheet2".
+ */
+export function tabColumn(header: readonly string[], parts: readonly { name: string; rows: Rows }[]): string | null {
+  const named = parts.map((part) => part.name.trim());
+  if (parts.length < 2 || named.some((name) => NO_NAME.test(name)) || named.filter(periodName).length > named.length / 2) return null;
+  const cells = (rows: Rows, at: number) => rows.map((row) => (row[at] ?? "").trim()).filter(Boolean);
+  // A column says it already ("Status" on the sheet "Closed").
+  if (header.some((_, at) => parts.every((part) => { const own = cells(part.rows, at); return own.length > 0 && own.filter((cell) => cell.toLowerCase() === part.name.trim().toLowerCase()).length >= own.length * 0.8; }))) return null;
+  const free = (...wanted: string[]) => wanted.find((name) => !header.some((other) => other.trim().toLowerCase() === name.toLowerCase())) ?? `${wanted[0]} (sheet)`;
+  const rows = parts.flatMap((part) => part.rows.slice(0, 300)), ids = header.findIndex((name, at) => (caseNamed(name) || subjectNamed(name) || numberedValues(rows, at)) && !looksLikeDate(cells(rows, at)[0] ?? "") && idsAcross(parts.map((part) => cells(part.rows, at))));
+  if (ids >= 0 && !header.some((name) => surelyStep(name))) return free(...STEP_TABS);
+  const caseColumn = guessCsvRoles(header, rows).caseColumn, at = header.indexOf(caseColumn ?? "");
+  if (at >= 0 && !header.some((name) => personNamed(name))) {
+    const on = new Map<string, Set<number>>(), times = new Map<string, number>();
+    parts.forEach((part, index) => { for (const id of cells(part.rows, at)) { on.set(id, (on.get(id) ?? new Set()).add(index)); times.set(id, (times.get(id) ?? 0) + 1); } });
+    const longer = [...on].filter(([id]) => times.get(id)! > 1);
+    if (longer.length >= 3 && longer.filter(([, sheets]) => sheets.size > 1).length >= longer.length * 0.4) return free("Person or team", "Done by");
+  }
+  return free("Sheet", "Sheet name");
+}
+
+/**
+ * Round LM-C120: a plan with a sheet a week, the days across the top of each, as one table of all the days; null for any
+ * other workbook. Only the first week opened.
+ */
+export function weeksAsOne<Sheet extends { name: string; hidden: boolean; rows: string[][] }>(sheets: readonly Sheet[]): { sheets: Sheet[]; name: string; names: string[] } | null {
+  const weeks = sheets.flatMap((sheet) => {
+    if (sheet.hidden) return [];
+    const rows = sheet.rows.filter((row) => row.some((cell) => cell.trim())), at = rows.slice(0, 6).findIndex((row) => namesPeriods(row.filter((cell) => cell.trim())));
+    if (at < 0 || rows.length < at + 2) return [];
+    const header = rows[at].map((cell) => cell.trim()), days = header.flatMap((name, column) => namesPeriods([name, name, name, name]) ? [column] : []);
+    return [{ sheet, header, days, kept: header.map((_, column) => column).filter((column) => !days.includes(column) && header[column]), rows: rows.slice(at + 1) }];
+  });
+  if (weeks.length < 2 || new Set(weeks.map((week) => week.kept.map((column) => week.header[column].toLowerCase()).join("\0"))).size > 1) return null;
+  const days = weeks.flatMap((week) => week.days.map((column) => week.header[column]));
+  if (new Set(days).size < days.length) return null;
+  const kept = weeks[0].kept.map((column) => weeks[0].header[column]), made = new Map<string, string[]>(), rows: string[][] = [];
+  let from = kept.length;
+  for (const week of weeks) {
+    const seen = new Set<string>();
+    for (const row of week.rows) {
+      const own = week.kept.map((column) => (row[column] ?? "").trim()), key = own.join("\0"), once = own.some(Boolean) && !seen.has(key);
+      let line = once ? made.get(key) : undefined;
+      if (!line) { rows.push(line = [...own, ...days.map(() => "")]); if (once) made.set(key, line); }
+      seen.add(key);
+      week.days.forEach((column, index) => { line[from + index] = row[column] ?? ""; });
+    }
+    from += week.days.length;
+  }
+  const names = weeks.map((week) => week.sheet.name), name = `${names[0]} to ${names[names.length - 1]}`;
+  if (!acrossPlan([...kept, ...days], rows)) return null;
+  const first = weeks[0].sheet, parts = new Set<Sheet>(weeks.map((week) => week.sheet));
+  return { sheets: sheets.flatMap((sheet) => sheet === first ? [{ ...first, name, rows: [[...kept, ...days], ...rows] }] : parts.has(sheet) ? [] : [sheet]), name, names };
 }
 
 const notes = new WeakMap<File, SheetLayoutNote>();
@@ -203,6 +357,9 @@ export function sheetLayoutText(file: File | null | undefined): string {
     const names = note.blocks.columns.map((name) => `“${name}”`), list = names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
     told.push(`This sheet holds ${note.blocks.count.toLocaleString("en-US")} blocks, each with a title of its own. They are read as one table, with the titles in ${names.length > 1 ? "the columns" : "the column"} ${list}.`);
   }
+  if (note.tables) told.push(`There are ${note.tables} tables here, each with columns of its own. They are read as if each stood on a sheet of its own.`);
+  if (note.form) told.push(`What is written over the table (${note.form.slice(0, 4).map((name) => `“${name}”`).join(", ")}${note.form.length > 4 ? ", …" : ""}) is in columns of its own, on each of its rows.`);
+  if (note.tabs) told.push(`The ${note.tabs.files ? "files" : "sheets"} have the same columns and are read as one table; which ${note.tabs.files ? "file" : "sheet"} each row is from (${note.tabs.names.slice(0, 3).map((name) => `“${name}”`).join(", ")}${note.tabs.names.length > 3 ? ", …" : ""}) is in the column “${note.tabs.column}”.`);
   if (note.beside.length) {
     const shown = note.beside.slice(0, 2).map((remark) => `“${remark.length > 60 ? `${remark.slice(0, 57)}…` : remark}”`).join(", ");
     told.push(`${note.beside.length === 1 ? "One cell" : `${note.beside.length.toLocaleString("en-US")} cells`} beside the table ${note.beside.length === 1 ? "was" : "were"} left out: ${shown}${note.beside.length > 2 ? " and others" : ""}.`);

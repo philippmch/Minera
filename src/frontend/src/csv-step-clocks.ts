@@ -1,0 +1,63 @@
+// Round LM-C120: a day and a time of day for each step.
+//
+//   Order  Received date  Received time  Packed date  Packed time
+//   O-1    2025-03-03     08:15          2025-03-04   10:40
+//
+// One such pair of a table is joined where the columns are chosen (csv-date-time.ts). With a pair for each step the table is
+// one row a case, and what was offered was the first pair as the time of a step nobody could name. Each pair is one column
+// here, under the step's name, which is then read as a milestone like any other.
+import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
+import { fileRewrittenInPieces, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
+
+const DAY_WORD = /(?:^|[\s_-])(?:date|datum|day|tag|fecha|data)(?=$|[\s_-])/iu, CLOCK_WORD = /(?:^|[\s_-])(?:time|zeit|uhrzeit|clock|hora|heure|tijd|ora)(?=$|[\s_-])/iu;
+/** The start and the end of one step, or two views of it, are read together elsewhere. */
+const NO_STEP = /^(?:start(?:ed)?|end(?:ed)?|begin|began|finish(?:ed)?|stop|from|to|von|bis|beginn?|ende|in|out|planned|plan|actual|due|soll|ist|scheduled|target|event|entry)$/i;
+const stemOf = (name: string, word: RegExp) => word.test(name) ? name.replace(word, " ").replace(/[\s_-]+/g, " ").trim() : null;
+const midnight = (value: string) => value.replace(/[ T]00:00(?::00(?:\.0+)?)?$/, "");
+
+export interface StepClock { name: string; day: number; clock: number }
+
+/** The steps with a day and a time of day in a column each; empty where fewer than two have them. */
+export function stepClocks(names: readonly string[], rows: readonly (readonly string[])[]): StepClock[] {
+  const cells = (at: number) => rows.map((row) => (row[at] ?? "").trim()).filter(Boolean);
+  const all = (at: number, is: (value: string) => boolean) => { const values = cells(at); return values.length > 0 && values.filter(is).length >= values.length * 0.95; };
+  const found: StepClock[] = [];
+  names.forEach((name, clock) => {
+    const stem = stemOf(name, CLOCK_WORD);
+    if (!stem || stem.split(" ").every((word) => NO_STEP.test(word))) return;
+    const same = (other: string | null) => other !== null && other.toLowerCase() === stem.toLowerCase();
+    const day = names.findIndex((other, at) => at !== clock && (same(stemOf(other, DAY_WORD)) || same(other.trim())));
+    if (day < 0 || found.some((pair) => pair.day === day) || !all(clock, looksLikeTimeOfDay) || !all(day, (value) => looksLikeDateOnly(midnight(value)))) return;
+    found.push({ name: stem, day, clock });
+  });
+  return found.length > 1 && found.every(({ name }, at) => !names.some((other, own) => own !== found[at].day && other.trim().toLowerCase() === name.toLowerCase())) ? found : [];
+}
+
+const read = new WeakMap<File, string[]>();
+export function keepStepClocks(from: File, to: File): void { const names = read.get(from); if (names) read.set(to, names); }
+
+/** The table with each step's day and time in one column, or null for one that needs none. */
+export async function fileWithStepClocks(file: File, sample: string, truncated: boolean): Promise<File | null> {
+  const header = csvHeaderLine(sample);
+  if (!header) return null;
+  const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
+  const names = csvHeaderNames(header, delimiter), pairs = stepClocks(names, lines.map((row) => csvHeaderNames(row, delimiter)));
+  if (!pairs.length) return null;
+  const cell = (value: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const clocks = new Set(pairs.map(({ clock }) => clock));
+  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
+    const values = [...csvHeaderNames(record, delimiter)];
+    for (const { name, day, clock } of pairs) values[day] = row ? [midnight((values[day] ?? "").trim()), (values[day] ?? "").trim() && (values[clock] ?? "").trim()].filter(Boolean).join(" ") : name;
+    return values.flatMap((value, at) => clocks.has(at) ? [] : [cell(value ?? "")]).join(delimiter);
+  }).join("\n") + "\n");
+  read.set(written, pairs.map(({ name }) => name));
+  return written;
+}
+
+/** What is said of a table read so, "" for any other. */
+export function stepClocksText(file: File | null | undefined): string {
+  const names = file && read.get(file);
+  if (!names) return "";
+  const shown = names.slice(0, 4).map((name) => `“${name}”`), rest = names.length - shown.length, list = [...shown, ...(rest ? [`${rest} more`] : [])];
+  return `The day and the time of day of ${list.slice(0, -1).join(", ")} and ${list[list.length - 1]} stand in two columns each; they are read as one.`;
+}

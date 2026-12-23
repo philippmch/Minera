@@ -13,8 +13,10 @@
 // above them, in the columns written together with the first one.
 
 import { CSV_ROLE_NAMES, csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, suggestCsvColumns } from "./app-logic";
+import { changeTime } from "./csv-activity-join";
 import { looksLikeDate } from "./csv-column-guess";
-import { fileRewrittenInPieces } from "./csv-date-time";
+import { dayFirstDates, fileRewrittenInPieces } from "./csv-date-time";
+import { looseTimeText } from "./loose-times";
 
 /**
  * How many of the first columns are written on the first row of each group only; 0 for any other table. The first
@@ -25,6 +27,8 @@ import { fileRewrittenInPieces } from "./csv-date-time";
 export function groupedColumns(names: readonly string[], rows: readonly string[][]): number {
   const at = (row: readonly string[], index: number) => (row[index] ?? "").trim();
   if (names.length < 3 || rows.length < 4 || !at(rows[0], 0) || looksLikeDate(at(rows[0], 0))) return 0;
+  // Round LM-C120: the first day of a plan's days, each with as many cells as there was work.
+  if (looksLikeDate(names[0].trim())) return 0;
   const blank = rows.filter((row) => !at(row, 0)), heads = rows.filter((row) => at(row, 0));
   if (blank.length < rows.length * 0.2 || heads.length < 2) return 0;
   // A value again right after itself was written on each row, so an empty cell means something else there.
@@ -39,6 +43,45 @@ export function groupedColumns(names: readonly string[], rows: readonly string[]
   if (names.length - count < 2) return 0;
   const told = blank.filter((row) => row.slice(count).filter((value) => value.trim()).length >= 2).length;
   return told >= blank.length * 0.8 ? count : 0;
+}
+
+/**
+ * Round LM-C120: the column of a logbook's days, written on the first line of each day only; -1 where there is none.
+ *
+ *   Date        Time   Order  What
+ *   03.03.2025  08:10  4711   Received
+ *               08:25  4712   Received
+ *   04.03.2025  07:55  4711   Shipped
+ *
+ * The times below stood on no day, and their steps were left out. The days go one way down the table and none is
+ * written twice in a row; where another column has dates of its own, an empty one says that something has not happened.
+ */
+export function dayOnceColumn(names: readonly string[], rows: readonly string[][]): number {
+  if (names.length < 3 || rows.length < 4) return -1;
+  const at = (row: readonly string[], index: number) => (row[index] ?? "").trim();
+  const days = names.map((_, index) => index).filter((index) => rows.some((row) => looksLikeDate(at(row, index))));
+  if (days.length !== 1) return -1;
+  const day = days[0], values = rows.map((row) => at(row, day)), written = values.filter(Boolean), blank = rows.filter((row) => !at(row, day));
+  if (!values[0] || written.length < 2 || blank.length < rows.length * 0.2 || !written.every((value) => looksLikeDate(value) && !/\d:\d\d/.test(value.replace(MIDNIGHT, "")))) return -1;
+  const dayFirst = dayFirstDates(written.map((value) => value.replace(MIDNIGHT, ""))), times = written.map((value) => { const text = value.replace(MIDNIGHT, ""), time = changeTime(text, dayFirst); return Number.isNaN(time) ? Date.parse(looseTimeText(text, dayFirst) ?? "") : time; });
+  if (times.some(Number.isNaN)) return -1;
+  const on = times.slice(1).filter((time, index) => time > times[index]).length, back = times.slice(1).filter((time, index) => time < times[index]).length;
+  if (Math.max(on, back) < (times.length - 1) * 0.9) return -1;
+  // The rows below a day hold what the first of them holds.
+  return blank.filter((row) => row.filter((value) => value.trim()).length >= 2).length >= blank.length * 0.8 ? day : -1;
+}
+const MIDNIGHT = /[ T]00:00(:00(\.0+)?)?$/;
+
+/** The CSV text with the empty cells of one column read as the last value above; `above` carries on to the next piece. */
+export function withColumnFilledDown(text: string, delimiter: string, column: number, above: string[] = []): string {
+  return csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, index) => {
+    if (index === 0) return record;
+    const values = Array.from(csvHeaderNames(record, delimiter));
+    if ((values[column] ?? "").trim()) { above[0] = values[column]; return record; }
+    if (above[0] === undefined || values.every((value) => !value.trim())) return record;
+    values[column] = above[0];
+    return values.map((value) => cell(value, delimiter)).join(delimiter);
+  }).join("\n") + "\n";
 }
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -68,9 +111,15 @@ export async function fileWithFilledDown(file: File, sample: string, truncated: 
   const rowsText = csvDataRows(sample, truncated, 400);
   const delimiter = delimiterForHeader(file.name, header, rowsText.slice(0, 200)) ?? ",";
   const names = csvHeaderNames(header, delimiter);
-  const count = groupedColumns(names, rowsText.map((row) => csvHeaderNames(row, delimiter)).filter((row) => row.some((value) => value.trim())));
-  if (!count) return null;
-  const above: string[] = [];
+  const rows = rowsText.map((row) => csvHeaderNames(row, delimiter)).filter((row) => row.some((value) => value.trim()));
+  const count = groupedColumns(names, rows), above: string[] = [];
+  if (!count) {
+    const day = dayOnceColumn(names, rows);
+    if (day < 0) return null;
+    const dated = await fileRewrittenInPieces(file, (text) => withColumnFilledDown(text, delimiter, day, above));
+    filledNames.set(dated, [names[day].trim() || `column ${day + 1}`]);
+    return dated;
+  }
   const filled = await fileRewrittenInPieces(file, (text) => withFilledDown(text, delimiter, count, above));
   filledNames.set(filled, names.slice(0, count).map((name, index) => name.trim() || `column ${index + 1}`));
   return filled;

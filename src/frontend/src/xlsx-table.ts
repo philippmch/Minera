@@ -4,7 +4,7 @@
 // zip of XML parts; the cells (xlsx-cells.ts), shared strings and date formats are all this
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
-import { tableOfSheet, type SheetLayoutNote } from "./sheet-layout";
+import { tabColumn, tableOfSheet, tablesOfSheet, weeksAsOne, type SheetLayoutNote } from "./sheet-layout";
 import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { rowsUnderHeader } from "./csv-preamble";
@@ -286,15 +286,24 @@ export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?
 export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string, kind: "sheet" | "table" = "sheet"): Slices<WorkbookTable> {
   // Round LM-C119: a table that starts further in, with remarks beside it, or a block for each case.
   const layouts = new Map<string, SheetLayoutNote>();
-  const read = yield* sheetTableSlices(all.map((candidate) => {
+  // Round LM-C120: a sheet a week of one plan; and two tables on one sheet, read as two sheets.
+  const weeks = sheet === undefined && kind === "sheet" ? weeksAsOne(all) : null, apart = (weeks?.sheets ?? all).flatMap((candidate) => {
+    const tables = kind === "sheet" ? tablesOfSheet(candidate.rows) : null;
+    if (!tables) return [candidate];
+    return tables.map((rows, index) => { const name = index ? `${candidate.name}, table ${index + 1}` : candidate.name; layouts.set(name, { beside: [], tables: tables.length }); return { ...candidate, name, rows }; });
+  });
+  const read = yield* sheetTableSlices(apart.map((candidate) => {
+    if (layouts.has(candidate.name)) return candidate;
     const table = tableOfSheet(candidate.rows);
     if (table) layouts.set(candidate.name, table.note);
     return table ? { ...candidate, rows: table.rows } : candidate;
   }), sheet, kind);
-  const found = read.opened.flatMap((name) => layouts.get(name) ?? []);
+  const found = [...read.opened.flatMap((name) => layouts.get(name) ?? []), ...(read.layout ? [read.layout] : [])];
+  if (weeks && read.opened.includes(weeks.name)) read.opened = weeks.names;
   if (!found.length) return read;
-  const blocks = found.flatMap((note) => note.blocks ?? []);
-  return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
+  const tables = found.find((note) => note.tables)?.tables, tabs = found.find((note) => note.tabs)?.tabs;
+  const blocks = found.flatMap((note) => note.blocks ?? []), form = [...new Set(found.flatMap((note) => note.form ?? []))];
+  return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(tables ? { tables } : {}), ...(tabs ? { tabs } : {}), ...(form.length ? { form } : {}), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
 }
 function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefined, kind: "sheet" | "table"): Slices<WorkbookTable> {
   const full = all.filter((candidate) => filled(candidate.rows).length >= 2);
@@ -327,7 +336,14 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
     header = [byFile, ...header];
     body = body.map((row, at) => [of[at], ...row]);
   }
-  const opened = new Set(chosen.map((part) => part.name)), told = union && opened.size > 1 ? { union } : {};
+  // Round LM-C120: a sheet for each step, person or product: its name is on no row.
+  const tab = byFile === undefined && parts.length ? tabColumn(header, parts) : null;
+  if (tab !== null) {
+    const width = Math.max(header.length, ...parts.map((part) => part.rows.reduce((most, row) => Math.max(most, row.length), 0))), of = parts.flatMap((part) => part.rows.map(() => part.name.trim()));
+    header = [...Array.from({ length: width }, (_, at) => header[at] ?? ""), tab];
+    body = body.map((row, at) => [...Array.from({ length: width }, (_, index) => row[index] ?? ""), of[at]]);
+  }
+  const opened = new Set(chosen.map((part) => part.name)), told = { ...(union && opened.size > 1 ? { union } : {}), ...(tab !== null ? { layout: { beside: [], tabs: { column: tab, names: parts.map((part) => part.name.trim()) } } } : {}) };
   let others = withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name));
   // Round LM-C29: a sheet with a row per case (or customer, product) beside the events adds its columns to them,
   // unless one sheet was asked for.

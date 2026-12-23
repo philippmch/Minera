@@ -87,8 +87,8 @@ describe("values that wait notably longer or shorter (round LM-C20)", () => {
   });
   it("downloads as a sheet in hours", () => {
     const sheet = waitStandOutTable(found, activities);
-    expect(sheet.columns.map((column) => column.header)).toEqual(["Value", "Wait", "Cases with it", "Their median wait (hours)", "Other cases", "Their median wait (hours)", "Longer or shorter"]);
-    expect([...sheet.rows][0]).toEqual(["Team “Risk” on “Approve”", "from “Approve” to “Ship”", 300, found[0].median / 3600, 600, found[0].othersMedian / 3600, "longer"]);
+    expect(sheet.columns.map((column) => column.header)).toEqual(["Value", "Wait", "Cases with it", "Their median wait (hours)", "Other cases", "Their median wait (hours)", "Longer or shorter", "Where"]);
+    expect([...sheet.rows][0]).toEqual(["Team “Risk” on “Approve”", "from “Approve” to “Ship”", 300, found[0].median / 3600, 600, found[0].othersMedian / 3600, "longer", ""]);
   });
 });
 

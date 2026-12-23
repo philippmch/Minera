@@ -82,7 +82,9 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
       const of = stem(names[date], DATE_WORD);
       // The same words ("Start Date", "Start Time") above all; a date of other words ("Start Date" for "End Time")
       // only where it is the one date and says nothing of its own beyond them.
-      const score = (own && of === own ? 1000 : !own || !of ? 100 : of.split(" ")[0] === own.split(" ")[0] ? 400 : -1000) - (plan(date) ? 500 : 0)
+      const score = (own && of === own ? 1000 : !own || !of ? 100 : of.split(" ")[0] === own.split(" ")[0] ? 400
+        // Round LM-C120: "Start date, Start time, End time": the day it started is the only one there is.
+        : dates.length === 1 && PAIR_START.test(fold(names[date])) && PAIR_END.test(fold(names[time])) ? 100 : -1000) - (plan(date) ? 500 : 0)
         + (date < time ? 50 - (time - date) : -(date - time) * 2);
       if (!best || score > best.score) best = {date, score};
     }

@@ -6,6 +6,7 @@
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
 import { amountCell, amountShare } from "./amount-text";
+import { saysOutcome } from "./case-columns";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
 import { casesOfLogSlices } from "./flat-cases";
@@ -19,6 +20,7 @@ import { looksLikeLooseTime, looseTimeText } from "./loose-times";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ranks, standIns, STANDING_TIMES, type Standing } from "./stand-ins";
+import { inHours, whereLongerSlices, whereLongerWords, type PlaceColumn, type PlacedTimes, type TimedFinding } from "./where-longer";
 import { findStartSource, HOLD_COLUMN, parseStartTime, SEEN_UNTIL, type StartSource } from "./step-durations";
 
 export interface AttributeValueRow {
@@ -1723,6 +1725,8 @@ export interface DurationStandOut {
   among?: string;
   /** Round LM-C21: other columns with the same cases and durations, named once in this line. */
   also?: string[];
+  /** Round LM-C120: the value of another column with which nearly all of the difference lies. */
+  within?: PlacedTimes;
 }
 
 /** The q-quantile of a sorted array (the median as `median` reads it). */
@@ -1911,9 +1915,15 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).filter(numberEnds(kept)).sort(byGap).slice(0, STANDING_MOST);
   // A value read on a step is beside those of the whole case: both are about how long the case took.
   const own = yield* withoutStandIns(traces, told.filter((item) => item.step === null), breakdowns, () => ({ id: "", step: null, onStep: false }), (_, index) => durationsOf[index] ?? NaN);
-  return toldOnce([...periodsInARow(own, breakdowns, (item) => bases.get(item) ?? all), ...told.filter((item) => item.step !== null)]
+  const lines = toldOnce([...periodsInARow(own, breakdowns, (item) => bases.get(item) ?? all), ...told.filter((item) => item.step !== null)]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+  return yield* placed(traces, lines, breakdowns, (item) => {
+    const entry = breakdowns.find((other) => other.key === item.key && other.level === item.level);
+    if (item.step !== null || !entry || entry.list || entry.level === "event" && !entry.perCase) return null;
+    const holds = rowTest(item.row);
+    return { times: Float64Array.from(durationsOf, (took) => took ?? NaN), own: Int8Array.from(traces, (trace) => { const value = valueInCase(trace, entry); return value && !saysNothing(value) ? Number(holds(value)) : -1; }) };
+  });
 }
 
 /**
@@ -2192,10 +2202,10 @@ export function durationStandOutTable(items: readonly DurationStandOut[]): Sheet
       { header: "Value" }, { header: "Cases with it", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" },
       { header: "Other cases", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" }, { header: "Longer or shorter" },
       // Round LM-C21: which cases the value was compared with.
-      { header: "Compared with" },
+      { header: "Compared with" }, { header: "Where" },
     ],
     rows: items.map((item) => [withAlso(item), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter",
-      item.among ? `the other cases ${item.among}` : "the other cases"]),
+      item.among ? `the other cases ${item.among}` : "the other cases", whereLongerWords(item.within, inHours)]),
   };
 }
 
@@ -2230,6 +2240,30 @@ export interface WaitStandOut {
   also?: string[];
   /** Round LM-C116: where else its cases wait longer (or shorter, as here), the widest gap first. */
   further?: readonly WaitStandOut[];
+  /** Round LM-C120: the value of another column with which nearly all of the difference lies. */
+  within?: PlacedTimes;
+}
+
+/**
+ * Round LM-C120: each of `items` with the value of another column its difference lies with, where there is one
+ * (where-longer.ts). `finding` gives a case's time and whether it has the value; null for one that is not looked at.
+ */
+function* placed<T extends { key: string; level: "case" | "event"; label: string; within?: PlacedTimes }>(traces: readonly Trace[], items: readonly T[], breakdowns: readonly AttributeBreakdown[], finding: (item: T) => Omit<TimedFinding, "column"> | null): Slices<T[]> {
+  const entries = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked && !saysOutcome(entry.key));
+  if (!items.length || !entries.length) return [...items];
+  const asked: { item: T; finding: TimedFinding }[] = [];
+  for (const item of items) { const found = finding(item); if (found) asked.push({ item, finding: { ...found, column: `${item.level}:${item.key}` } }); yield; }
+  if (!asked.length) return [...items];
+  const columns: PlaceColumn[] = [];
+  for (const entry of entries) {
+    const lookup = rowLookup(entry), of = new Int16Array(traces.length);
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) of[index] = lookup(valueInCase(traces[index], entry)); });
+    columns.push({ id: `${entry.level}:${entry.key}`, of, labels: entry.values.map((row) => saysNothing(row.value) ? null : `${entry.key} ${row.band ? `in ${row.label}` : `“${row.label}”`}`) });
+  }
+  const places = yield* whereLongerSlices(asked.map((one) => one.finding), columns);
+  const told = items.map((item) => { const place = places[asked.findIndex((one) => one.item === item)]; return place ? { ...item, within: place } : item; });
+  // "Region “South”, above all with Kind “Liability”" and "Kind “Liability”, above all with Region “South”" are one finding.
+  return told.filter((item, at) => !told.slice(0, at).some((other) => other.within && item.within && other.within.label === item.label && item.within.label === other.label && other.within.there.cases === item.within.there.cases));
 }
 
 /** Which row of a column a value is in (-1: none of those listed), remembering the last one looked up. */
@@ -2502,7 +2536,19 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const picked = oneLineAValue(toldOnce((yield* alongTheSameWay(traces, own, perCase, lookups, waits))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
-  return picked;
+  return yield* placed(traces, picked, breakdowns, (item) => {
+    const times = new Float64Array(traces.length).fill(NaN), own = new Int8Array(traces.length).fill(-1), holds = item.onStep ? null : rowTest(item.row);
+    traces.forEach((trace, index) => {
+      const position = trace.events.findIndex((event) => event.activity === item.step);
+      if (position < 0) return;
+      // The others are those that came the same way, as the line's figures are (alongTheSameWay).
+      if (item.neighbour !== null && trace.events[waits.other(trace, position, item.direction === "after")]?.activity !== item.neighbour) return;
+      const value = item.onStep ? trace.events[position].attributes?.[item.key] : valueInCase(trace, item);
+      times[index] = waits.of(trace, position, item.direction === "after");
+      if (value && !saysNothing(value)) own[index] = Number(holds ? holds(value) : value === item.value);
+    });
+    return { times, own };
+  });
 }
 
 /** Other waits of a value named in its line. */
@@ -2604,9 +2650,9 @@ export function waitStandOutTable(items: readonly WaitStandOut[], activities: re
     name: "Longer or shorter waits",
     columns: [
       { header: "Value" }, { header: "Wait" }, { header: "Cases with it", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" },
-      { header: "Other cases", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" }, { header: "Longer or shorter" },
+      { header: "Other cases", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" }, { header: "Longer or shorter" }, { header: "Where" },
     ],
-    rows: items.flatMap((item) => [item, ...item.further ?? []]).map((item) => [withAlso(item), waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
+    rows: items.flatMap((item) => [item, ...item.further ?? []]).map((item) => [withAlso(item), waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter", whereLongerWords(item.within, inHours)]),
   };
 }
 

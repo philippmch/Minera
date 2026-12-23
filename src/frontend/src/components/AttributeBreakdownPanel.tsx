@@ -7,6 +7,7 @@ import {
 } from "../attribute-breakdown";
 import { stepDurationStandOutSlices, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
+import { whereLongerWords } from "../where-longer";
 import { furtherStep, furtherValues, moreOften, outcomeShares, outcomeStandOutSlices, outcomeSteps, outcomeStandOutTable, whereWords } from "../outcomes";
 import { logCasesSlices } from "../over-time";
 import { useSliced } from "./useSliced";
@@ -405,6 +406,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
                 {": typically "}<strong>{duration(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {duration(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
+                {item.within && <span className="attribute-breakdown-also">{`. ${whereLongerWords(item.within, duration)}`}</span>}
                 {standOutKeep(item, item.step)}
               </li>
             ))}
@@ -424,6 +426,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 {": typically "}<strong>{duration(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {duration(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {item.further && <>, also {furtherWaitWords(item, activities, duration)}</>}
+                {item.within && <span className="attribute-breakdown-also">{`. ${whereLongerWords(item.within, duration)}`}</span>}
                 {standOutKeep(item, item.onStep ? item.step : null)}
               </li>
             ))}
