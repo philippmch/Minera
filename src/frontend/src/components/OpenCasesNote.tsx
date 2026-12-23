@@ -183,6 +183,19 @@ function EndMarksNote({ marked }: { marked: readonly string[] }) {
   );
 }
 
+/** Cases that say little: under this share of a log of so many. */
+const FEW = 0.02, FEW_OF = 100;
+
+/** "27 cases were probably still running when the log ends and 2 stop early: too few to change the figures." */
+function fewWords(open: OpenCases | null, stopped: StoppedCases | null): string | null {
+  const count = (cases: number) => `${numberFormat.format(cases)} case${cases === 1 ? "" : "s"}`, were = (cases: number) => `${count(cases)} ${cases === 1 ? "was" : "were"} probably`;
+  const parts = [
+    ...(open?.end ? [`${were(open.end.ids.length)} still running when the log ends`] : []), ...(open?.start ? [`${were(open.start.ids.length)} already running when it begins`] : []),
+    ...(stopped ? [`${count(stopped.ids.length)} stop${stopped.ids.length === 1 ? "s" : ""} early`] : []),
+  ];
+  return parts.length ? `${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`}: too few to change the figures.` : null;
+}
+
 /** Round LM-C24: both notes on how cases end, for the Event log and Timing. */
 export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stoppedFiltered = false }: {
   endings: { open: OpenCases | null; stopped: StoppedCases | null };
@@ -194,10 +207,19 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
   busy?: boolean;
 }) {
   const marked = useShownEndMarks();
+  // A visit still going on cannot be told from one that left off, as most do.
+  const open = endings.open && !mostStop(endings.stopped) ? endings.open : null, stopped = stoppedFiltered ? null : endings.stopped;
+  const openNote = open && <OpenCasesNote open={open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />;
+  const stoppedNote = stopped && <StoppedCasesNote stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} />;
+  // Round LM-C126: 29 of 4,200 cases, with or without which half the cases take 5.9 days, stood in two boxes with seven
+  // buttons before anything else. So few are a line, with all that was said of them behind it.
+  const shown = duration ?? formatDuration, few = (cases: OpenCases | StoppedCases | null) => cases !== null && cases.total >= FEW_OF && cases.ids.length < FEW * cases.total
+    && (cases.allMedian === null || cases.othersMedian === null || shown(cases.allMedian) === shown(cases.othersMedian));
+  const fewOpen = few(open), fewStopped = few(stopped), said = fewWords(fewOpen ? open : null, fewStopped ? stopped : null);
   return <>
-    {/* A visit still going on cannot be told from one that left off, as most do. */}
-    {endings.open && !mostStop(endings.stopped) && <OpenCasesNote open={endings.open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />}
-    {endings.stopped && !stoppedFiltered && <StoppedCasesNote stopped={endings.stopped} duration={duration} onFilter={onFilter} busy={busy} />}
+    {!fewOpen && openNote}
+    {!fewStopped && stoppedNote}
+    {said && <details className="few-case-ends"><summary>{said}</summary>{fewOpen && openNote}{fewStopped && stoppedNote}</details>}
     {marked.length > 0 && <EndMarksNote marked={marked} />}
   </>;
 }

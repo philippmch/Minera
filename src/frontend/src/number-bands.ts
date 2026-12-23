@@ -14,7 +14,7 @@ export interface NumberBand { min: number; max: number; from?: number; below?: n
 const NEAR = 0.25;
 
 /** The roundest number above `low` and up to `high`, of those as round the one nearest to `target`. */
-function roundest(low: number, high: number, target: number): number | null {
+export function roundest(low: number, high: number, target: number): number | null {
   for (let power = Math.ceil(Math.log10(Math.max(Math.abs(low), Math.abs(high)))), last = power - 6; power >= last; power--) for (const part of [1, 0.5]) {
     const step = part * 10 ** power, near = [Math.floor(target / step), Math.ceil(target / step)].map((times) => Number((times * step).toPrecision(12))).filter((cut) => cut > low && cut <= high);
     if (near.length) return near.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0] + 0;
@@ -22,20 +22,36 @@ function roundest(low: number, high: number, target: number): number | null {
   return null;
 }
 
-/** Five ranges of about as many cases each, of values in order with their cases; a value held by most cases is one by itself. */
-export function numberBandsOf(values: readonly (readonly [value: number, cases: number])[]): NumberBand[] {
+/** Ranges, five in all. */
+const BANDS = 5;
+
+/**
+ * Five ranges of about as many cases each, of values in order with their cases; a value held by most cases is one by itself.
+ * Round LM-C126: `limits` are numbers a range has to begin at (step-limits.ts), lowest first.
+ */
+export function numberBandsOf(values: readonly (readonly [value: number, cases: number])[], limits: readonly number[] = []): NumberBand[] {
+  const total = values.reduce((sum, [, cases]) => sum + cases, 0), edges = limits.map((limit) => ({ limit, at: values.findIndex(([value]) => value >= limit) })).filter(({ at }, place, all) => at > 0 && at !== all[place - 1]?.at);
+  return [0, ...edges.map(({ at }) => at)].flatMap((from, part, all) => {
+    const own = values.slice(from, all[part + 1]), bands = bandsWithin(own, Math.max(1, Math.min(BANDS - edges.length, Math.round(BANDS * own.reduce((sum, [, cases]) => sum + cases, 0) / total))));
+    if (part > 0) bands[0].from = edges[part - 1].limit;
+    if (part < edges.length) bands[bands.length - 1].below = edges[part].limit;
+    return bands;
+  });
+}
+
+function bandsWithin(values: readonly (readonly [value: number, cases: number])[], bands: number): NumberBand[] {
   const total = values.reduce((sum, [, cases]) => sum + cases, 0), starts: number[] = [];
   let start = 0, taken = 0;
-  for (let band = 1; band <= 5 && start < values.length; band++) {
+  for (let band = 1; band <= bands && start < values.length; band++) {
     // What is left, shared evenly by the bands left.
-    const share = (total - taken) / (6 - band);
+    const share = (total - taken) / (bands + 1 - band);
     let end = start, inBand = 0;
     while (end < values.length && (inBand < share || end === start)) inBand += values[end++][1];
     taken += inBand;
     starts.push(start);
-    start = band === 5 ? values.length : end;
+    start = band === bands ? values.length : end;
   }
-  const cuts = new Array<number | undefined>(starts.length + 1).fill(undefined), size = NEAR * total / 5;
+  const cuts = new Array<number | undefined>(starts.length + 1).fill(undefined), size = NEAR * total / bands;
   for (let band = 1; band < starts.length; band++) {
     const at = starts[band], first = starts[band - 1] + 1, last = (starts[band + 1] ?? values.length) - 1;
     // A range of one value stays one.

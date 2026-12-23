@@ -70,6 +70,9 @@ export function standingTotal(rows: readonly StepStanding[]): { cases: number; l
   return rows.reduce((sum, row) => ({ cases: sum.cases + row.cases.length, long: sum.long + row.long, worth: sum.worth + (row.worth?.total ?? 0), carrying: sum.carrying + (row.worth?.cases ?? 0) }), { cases: 0, long: 0, worth: 0, carrying: 0 });
 }
 
+/** Round LM-C126: the case whose step is the last of the log has "just arrived" there, not been there for "0 seconds". */
+export const stoodFor = (seconds: number, duration: (seconds: number) => string): string => seconds < 1 ? "just arrived" : duration(seconds);
+
 export function standingTable(rows: readonly StepStanding[], amount: string | null, working: boolean): SheetTable {
   const unit = working ? "working hours" : "hours";
   return {

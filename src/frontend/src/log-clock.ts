@@ -211,8 +211,17 @@ export function clockWall(clock: LogClock, time: number): Date {
 export function clockText(clock: LogClock, time: number, unit: "second" | "minute" = "second"): string {
   const wall = clockWall(clock, time);
   if (!Number.isFinite(wall.getTime())) return String(time);
-  return wall.toISOString().slice(0, unit === "minute" ? 16 : 19).replace("T", " ");
+  const at = wall.getTime(), day = Math.floor(at / 86_400_000), rest = Math.floor((at - day * 86_400_000) / 1000);
+  // Round LM-C126: every case's start is written so: its day looked up is quicker than each written anew.
+  let text = DAYS.get(day);
+  if (text === undefined) {
+    if (DAYS.size >= 10_000) DAYS.clear();
+    text = wall.toISOString();
+    DAYS.set(day, text = text.slice(0, text.indexOf("T")));
+  }
+  return `${text} ${two(Math.floor(rest / 3600))}:${two(Math.floor(rest / 60) % 60)}${unit === "minute" ? "" : `:${two(rest % 60)}`}`;
 }
+const DAYS = new Map<number, string>(), two = (value: number) => value < 10 ? `0${value}` : String(value);
 
 /**
  * Round LM-C37: a moment for a sentence, on the log's clock to the minute with its zone ("2013-12-25 14:05 UTC"),

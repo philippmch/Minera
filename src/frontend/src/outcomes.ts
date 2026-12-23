@@ -13,8 +13,9 @@
 // Round LM-C119: of a column's values the odd one out is named ("App: 56% are assessed first, 100% of the others", where the
 // line named "Telephone", as did e-mail and the desk), a further step a value's cases part at goes on its line, where
 // the difference lies is said ("above all with Trade “Plumbing”"), and one that is of the months only is left out.
-import { bandWords } from "./number-bands";
-import { saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
+import { bandLabel, bandWords, type NumberBand } from "./number-bands";
+import { forOneSide, type StepLimit } from "./step-limits";
+import { requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
@@ -50,6 +51,8 @@ export interface OutcomeStandOut {
   also?: string[];
   /** Round LM-C119: another step its cases go through more, or less, often. */
   further?: { step: number; twin?: number; held: number; othersHeld: number };
+  /** Round LM-C126: the step is for these cases only: from an amount on, or below it (step-limits.ts). */
+  limit?: true;
   /** Round LM-C119: the value of another column with which nearly all of the difference lies, and what is left without it. */
   within?: { label: string; there: OutcomeShares; elsewhere: OutcomeShares };
 }
@@ -107,12 +110,13 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   } });
 
   interface Column { entry: AttributeBreakdown; /** Each finished case's row, -1 without one. */ of: Int16Array; cases: Float64Array; held: Float64Array; all: number; allHeld: Float64Array; }
-  const read: Column[] = [];
+  const read: Column[] = [], limited: OutcomeStandOut[] = [];
   const months = startPeriods(Float64Array.from({ length: size }, (_, index) => offsets[index] < offsets[index + 1] ? started[offsets[index]] : NaN));
   let looked = 0;
   for (const entry of columns) {
     const grouping = columnGrouping(traces, entry), rows = entry.values.filter((row) => row.cases < size);
     if (!grouping?.placesOf || !rows.length) { yield; continue; }
+    if (entry.limits) limited.push(...yield* limitsOf(entry, entry.limits));
     const of = new Int16Array(size).fill(-1), cases = new Float64Array(rows.length), open = new Float64Array(rows.length), held = new Float64Array(rows.length * asked.length), allHeld = new Float64Array(asked.length), told = rows.map((row) => !saysNothing(row.value));
     let all = 0, allOpen = 0;
     yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
@@ -134,13 +138,15 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
 
   const pairs = new Map<number, "same" | "either" | null>();
   interface Found { column: Column; row: number; step: number; held: number; cases: number; weight: number; }
+  // A step taken from an amount on is taken more often where the amounts are higher: that follows from it.
+  const byNumber = new Set(limited.length ? read.flatMap(({ entry }) => entry.limits?.map(({ step }) => step) ?? []) : []);
   const found: Found[] = [], errors = errorsAmong(Math.max(1, looked));
   for (const column of read) {
     yield;
     const own: Found[] = [], decided = new Set<number>();
     for (let row = 0; row < column.cases.length; row++) for (let step = 0; step < asked.length; step++) {
       const cases = column.cases[row], others = column.all - cases, held = column.held[row * asked.length + step], rest = column.allHeld[step] - held;
-      if (cases < FEWEST || others < FEWEST) continue;
+      if (cases < FEWEST || others < FEWEST || byNumber.has(asked[step])) continue;
       const share = held / cases, beside = rest / others;
       if (Math.max(share, beside) >= ALWAYS && Math.min(share, beside) <= NEVER) decided.add(step);
       if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errors)) continue;
@@ -181,11 +187,30 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   const within = yield* whereItLies();
   const twins = new Map<number, number | undefined>();
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }
-  return told.map((item): OutcomeStandOut => ({
+  return [...limited.filter((item, at) => limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.map((item): OutcomeStandOut => ({
     key: item.column.entry.key, level: item.column.entry.level, row: item.column.entry.values[item.row], label: labelOf(item), step: asked[item.step], cases: item.cases, held: item.held,
     others: item.column.all - item.cases, othersHeld: item.column.allHeld[item.step] - item.held, ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
     ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) ? { within: within.get(item) } : {}),
-  }));
+  }))];
+
+  /** The limits of a column, with the cases that are over on each side. */
+  function* limitsOf(entry: AttributeBreakdown, limits: readonly StepLimit[]): Slices<OutcomeStandOut[]> {
+    const { key, level } = entry, out: OutcomeStandOut[] = [];
+    for (const { step, from, above } of limits) {
+      const row = limitRow(entry, from, above), test = row && requestTest({ key, level, row }), any = requestTest({ key, level, row: limitRow(entry, -Infinity, true)! });
+      const cases = [0, 0], held = [0, 0];
+      if (!test) continue;
+      yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
+        if (running[index] === OPEN || !any(traces[index])) continue;
+        const side = Number(test(traces[index]));
+        cases[side]++;
+        for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) { held[side]++; break; }
+      } });
+      const twin = firstTwin(table, step);
+      if (forOneSide(held[1], cases[1], held[0], cases[0])) out.push({ key, level, row, label: `${key} ${bandWords(row.label)}`, step, cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], ...(twin === undefined ? {} : { twin }), limit: true });
+    }
+    return out;
+  }
 
   /** How far its share is from the others'. */
   function apart({ column, step, held, cases }: Found): number { return Math.abs(held / cases - (column.allHeld[step] - held) / (column.all - cases)); }
@@ -280,6 +305,15 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
 }
 
+/** All of a column's ranges from a number on (or below it) as one, as a Keep sends it. */
+function limitRow({ values }: AttributeBreakdown, from: number, above: boolean): AttributeValueRow | null {
+  const rows = values.filter(({ band }) => band && (above ? band.min >= from : band.max < from)), whole = rows.every(({ band }) => Number.isInteger(band!.min) && Number.isInteger(band!.max));
+  if (!rows.length) return null;
+  if (rows.length === 1) return rows[0];
+  const min = Math.min(...rows.map(({ band }) => band!.min)), max = Math.max(...rows.map(({ band }) => band!.max)), band: NumberBand = { min, max, ...(above ? { from } : { below: from }) };
+  return { label: bandLabel(band, whole, !above, above), value: `${min}..${max}`, band, cases: rows.reduce((sum, { cases }) => sum + cases, 0), events: rows.reduce((sum, { events }) => sum + events, 0), median: null, mean: null };
+}
+
 const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: number }) => { const value = column.entry.values[row]; return value.band ? bandWords(value.label) : value.period ? `in ${value.label}` : `“${value.label}”`; };
 const labelOf = (item: { column: { entry: AttributeBreakdown }; row: number }) => `${item.column.entry.key} ${valueOf(item)}`;
 
@@ -297,7 +331,7 @@ export const whereWords = ({ within }: OutcomeStandOut): string => within ? `Abo
 /** "“Hired”", with the step that decided it where there is one. */
 export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[]) => twinWords(activities, item.step, item.twin);
 /** "24% go through “Hired”", and "6%" of the others. */
-export const outcomeShares = (item: OutcomeStandOut): readonly [string, string] => [shareText(item.held, item.cases), shareText(item.othersHeld, item.others)];
+export const outcomeShares = (item: OutcomeStandOut): readonly [string, string] => [shareText(item.held, item.cases), item.limit && !item.othersHeld ? "none" : shareText(item.othersHeld, item.others)];
 export const moreOften = (item: OutcomeStandOut) => item.held * item.others > item.othersHeld * item.cases;
 
 export function outcomeStandOutTable(items: readonly OutcomeStandOut[], activities: readonly string[]): SheetTable {

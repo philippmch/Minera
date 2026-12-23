@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { amountText, type CaseAmounts, type ChosenAmount } from "../case-amounts";
-import { standingTable, standingTotal, type StepStanding } from "../case-worth";
+import { standingTable, standingTotal, stoodFor, type StepStanding } from "../case-worth";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
 import { AmountSelect } from "./AmountSelect";
@@ -39,7 +39,7 @@ export function StandingCases({ rows, cases, amounts, amount, inProgress, durati
     <AmountSelect amounts={amounts} amount={amount} />
     <div className="query-table-wrap"><table className="activity-table timing-standing"><thead><tr><th>Step they are at</th><th>Cases</th><th title="There longer than 95% of the cases that went on from the step needed">Longer than usual</th><th>There for</th><th>Longest</th>{amount && <th>{amount.label}</th>}<th><span className="visually-hidden">Its cases</span></th></tr></thead>
       <tbody>{(all ? rows : rows.slice(0, SHOWN)).map((row) => <Fragment key={row.activity}>
-        <tr><td>{row.activity}</td><td>{count(row.cases.length)}</td><td>{row.long ? count(row.long) : "–"}</td><td title="Half of them have been there longer">{duration(row.median)}</td><td>{duration(row.max)}</td>
+        <tr><td>{row.activity}</td><td>{count(row.cases.length)}</td><td>{row.long ? count(row.long) : "–"}</td><td title="Half of them have been there longer">{stoodFor(row.median, duration)}</td><td>{stoodFor(row.max, duration)}</td>
           {amount && <td>{row.worth?.cases ? amountText(row.worth.total) : "–"}</td>}
           <td><button type="button" className="btn-ghost" aria-expanded={open === row.activity} aria-label={`${open === row.activity ? "Hide" : "Show"} the cases at “${row.activity}”`} onClick={() => setOpen(open === row.activity ? null : row.activity)}>{open === row.activity ? "Hide" : "Cases"}</button>
             {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Keep only the ${count(row.cases.length)} unfinished cases at “${row.activity}”`} aria-label={`Keep the unfinished cases at “${row.activity}”`}

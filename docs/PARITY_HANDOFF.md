@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MY (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–MZ (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -18476,6 +18476,29 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C126, the import/filter/statistics/export line after LM-C125: the amount from which on a step is taken, subtotals between the rows, notes on a few cases in one line, and a faster report.
+Looked at as their owners would: a company's expense claims (planted: a director approves from 1,000 on, Travel slow since August 2025), an accountant's workbook of invoices grouped by region with a
+subtotal under each, a workshop's maintenance orders, six ways of writing subtotals, and 58,800 cases with 244,650 events for the report. Frontend only.
+
+- **The limit a step is for** (`step-limits.ts`): "Amount of 500 or more: 23% of the 681 cases go through “Director approval”" named a limit nobody has. Where nearly all cases from a number on go through a
+  step and hardly any below it (or the other way round), the ranges of that column end at it everywhere they are used, and the finding is told first: "Amount (GBP) of 1,000 or more: 96% of the 165
+  cases go through “Director approval”, none of the 4,008 others". It is not told again of what only goes with it ("Category “Training”: 21% go through Director approval"). The report gives it
+  a list of its own. It needs 30 cases and 5 different numbers on each side.
+- **Subtotals between the groups of a table** (`csv-closing.ts`): "Subtotal North", Excel's own "North Total" and "North Count", "Summe Nord", "Nord Ergebnis" were read as events and then as faults. They
+  are left out and said, in CSV (up to 32 MB) and in sheets. A row that has a case or a step beside its name stays what it is.
+- **A few unfinished cases take one line** (`OpenCasesNote.tsx`): 29 of 4,200 cases stood in two boxes with seven buttons above everything else on Event log and Timing. Under 2% of 100 cases or more, and where the
+  median reads the same without them: "27 cases were probably still running when the log ends and 2 cases stop early: too few to change the figures." with the boxes behind it.
+- **Smaller**: columns of remarks ("Comment", "Notes") come after the others; "at least 4,000" in the filter chips, a year still "2019"; a case whose step is the last of the log has "just arrived"
+  there, not been there for "0 seconds".
+- **The report of a big log** (`where-longer.ts`, `log-clock.ts`): 5.3 s before, 3.7 s now for 244,650 events (unminified, under the profiler; the same answers on 60 random logs). What is left is spread out.
+
+Tests: `usability-lmc126.test.ts` (16); full vitest 12,851 of 12,851 (four shards). No C++ change, so no native tests and no fixture replay. On six older logs the lines of Event log, Timing and
+Compare are the same as before.
+
+LM-C127 ideas: the same value told on two steps ("Receipt “No” on “Director approval”" beside "... on “Claim submitted”"), once would do; the ends of a target on the board (how many of those that end so kept
+it); a finding on a small log that repeats a notice shown above it; a chat's replies that name no order but answer one that does; Slack and Teams exports as JSON; days and months mixed in one table of
+times; a limit that changed during the log (approval from 1,000, since June from 2,500) is found as neither.
 
 Round LM-C125, the import/filter/statistics/export line after LM-C124: what leads to an end only together, the wait after which it hardly comes any more, ranges at round numbers, and the lines under a table.
 Looked at as their owners would: a supplier's quotes (planted: hardly any order after 20 days without an answer, a discount wins new customers only), the same without any effect, an insurer's claims

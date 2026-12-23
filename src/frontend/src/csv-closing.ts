@@ -18,6 +18,28 @@ const LABEL = new RegExp(String.raw`^(?:${SUM}|(?:number|count) of|(?:row|record
 const COUNTED = /^\(?\d[\d.,]*\s+(?:rows?|records?|entries|events?|cases?|lines?|zeilen?|datensätze|einträge)\b/i;
 const NUMBER = /^[+-]?[\d.,\s]+(?:%|€|\$|EUR|USD)?$/;
 
+/** Round LM-C126: "Subtotal North", "Total for O-12", and as Excel's own Subtotal writes it "North Total", "Nord Ergebnis", "O-12 Count". */
+const NAMED_SUM = new RegExp(String.raw`^(?:${SUM}(?![\p{L}\p{N}_-]).{1,60}|.{1,60}[\s:-](?:sub-?)?(?:totals?|sum|count|average|summe|ergebnis|gesamt|anzahl|mittelwert|totaal|aantal|totale|somme|suma|cuenta|nombre|moyenne|promedio))\s*:?$`, "iu");
+/** The share of a table its subtotals can be: one under each order of two rows. */
+const MOST_SUMS = 0.4;
+
+/**
+ * Round LM-C126: the rows between a table's others that add up those above them, by their place. A name alone in front and
+ * nothing but numbers beside it; the sum of everything at the end closes the table and is left to `closingRows`.
+ */
+export function subtotalRows(rows: readonly (readonly string[])[], width: number): number[] {
+  if (width < 3) return [];
+  const cells = rows.map((row) => row.flatMap((cell) => cell.trim() || [])), counts = cells.map((own) => own.length).filter(Boolean).sort((a, b) => a - b), typical = counts[counts.length >> 1] ?? 0;
+  if (typical < 3) return [];
+  const sums = cells.flatMap(([name, ...others], at) => name !== undefined && others.length + 1 < typical && (TOTAL.test(name) || NAMED_SUM.test(name)) && others.every((cell) => NUMBER.test(cell)) ? [at] : []), places = new Set(sums);
+  if (!sums.length || sums.length > MOST_SUMS * counts.length) return [];
+  let last = cells.length - 1;
+  while (last >= 0 && (places.has(last) || cells[last].length * 2 < typical)) last--;
+  const found = sums.filter((at) => at < last || NAMED_SUM.test(cells[at][0]) && !TOTAL.test(cells[at][0]));
+  // One at the very end is the sum of all, whatever it is called.
+  return found.length === 1 && found[0] > last ? [] : found;
+}
+
 /**
  * The last of a table's rows that close the report instead of telling of an event, first to last. `rows` are the table's
  * last records (its header may be among them) and `width` is the number of its columns.
@@ -64,7 +86,39 @@ export const closingOf = (file: File | null | undefined): readonly string[] => f
 export async function withoutClosing(file: File, sample: string): Promise<{ file: File; lines: string[] } | null> {
   const header = csvHeaderLine(sample);
   if (!header) return null;
-  const delimiter = delimiterForHeader(file.name, header, csvDataRows(sample, file.size > 1 << 16)) ?? ",", width = csvHeaderNames(header, delimiter).length, whole = file.size <= TAIL_BYTES;
+  const delimiter = delimiterForHeader(file.name, header, csvDataRows(sample, file.size > 1 << 16)) ?? ",", width = csvHeaderNames(header, delimiter).length;
+  const between = await withoutSubtotals(file, sample, delimiter, width);
+  if (!between) return closedBelow(file, delimiter, width);
+  const below = await closedBelow(between.file, delimiter, width);
+  return below ? { file: below.file, lines: [...between.lines, ...below.lines] } : between;
+}
+
+/** Reports with subtotals are made for people: a larger file is not read for them. */
+const REPORT_BYTES = 1 << 25;
+
+async function withoutSubtotals(file: File, sample: string, delimiter: string, width: number): Promise<{ file: File; lines: string[] } | null> {
+  if (file.size > REPORT_BYTES) return null;
+  const rowsOf = (text: string) => { const records = csvRecords(text, false, Number.POSITIVE_INFINITY); return { records, rows: records.map((record) => csvHeaderNames(record, delimiter)) }; };
+  // Those of the first groups are among the first rows, or that of the last one among the last.
+  const end = file.size > sample.length ? await file.slice(-TAIL_BYTES).text() : "";
+  if (![sample, end.slice(end.indexOf("\n") + 1)].some((part) => subtotalRows(rowsOf(part).rows, width).length)) return null;
+  const text = await file.text(), { records, rows } = rowsOf(text), sums = subtotalRows(rows, width), left = new Set(sums);
+  if (!sums.length) return null;
+  const kept: string[] = [];
+  let from = 0, at = 0;
+  records.forEach((record, place) => {
+    const start = text.indexOf(record, at);
+    at = start + record.length;
+    if (!left.has(place)) return;
+    kept.push(text.slice(from, start));
+    from = at;
+    while (text[from] === "\r" || text[from] === "\n") from++;
+  });
+  return { file: new File([...kept, text.slice(from)], file.name, { type: file.type || "text/csv", lastModified: file.lastModified }), lines: spoken(sums.map((place) => rows[place])) };
+}
+
+async function closedBelow(file: File, delimiter: string, width: number): Promise<{ file: File; lines: string[] } | null> {
+  const whole = file.size <= TAIL_BYTES;
   let tail = await (whole ? file : file.slice(file.size - TAIL_BYTES)).text();
   if (!whole) tail = tail.slice(tail.indexOf("\n") + 1);
   // An odd quote: the tail starts within a text of several lines, so its rows can't be told apart.
@@ -81,10 +135,11 @@ export async function withoutClosing(file: File, sample: string): Promise<{ file
 }
 
 /** A sheet without the lines that close its report, and those lines; null where its last row is an event. */
-export function sheetWithoutClosing(rows: readonly string[][]): { rows: string[][]; lines: string[] } | null {
+export function sheetWithoutClosing(all: readonly string[][]): { rows: string[][]; lines: string[] } | null {
+  const sums = subtotalRows(all, all.slice(0, 200).reduce((most, row) => Math.max(most, row.length), 0)), left = new Set(sums), rows = sums.length ? all.filter((_, at) => !left.has(at)) : all, said = spoken(sums.map((at) => all[at]));
   const width = rows.slice(-200).reduce((most, row) => Math.max(most, row.length), 0);
   const last = rows.slice(-200).map((row) => row.length < width ? [...row, ...Array<string>(width - row.length).fill("")] : row), count = closingRows(last, width);
-  return count ? { rows: rows.slice(0, rows.length - count), lines: spoken(last.slice(-count)) } : null;
+  return count ? { rows: rows.slice(0, rows.length - count), lines: [...said, ...spoken(last.slice(-count))] } : sums.length ? { rows: [...rows], lines: said } : null;
 }
 
 /** "The line under the table is no event and was left out: “Total 86396”."; `several` for files or sheets put together. */
@@ -92,5 +147,8 @@ export function closingText(lines: readonly string[], several = false): string |
   if (!lines.length) return null;
   const quoted = lines.slice(0, 3).map((line) => `“${line.length > 60 ? `${line.slice(0, 59)}…` : line}”`), more = lines.length - quoted.length;
   const said = more ? `${quoted.join(", ")} and ${more} more` : quoted.length > 1 ? `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}` : quoted[0];
+  // Round LM-C126: sums under each group of the rows, not only under all of them.
+  const sum = (line: string) => line.replace(/(?:\s+[+-]?[\d.,]+(?:%|€|\$)?)+$/, "");
+  if (lines.some((line) => NAMED_SUM.test(sum(line)) && !TOTAL.test(sum(line))) || !several && lines.filter((line) => TOTAL.test(sum(line))).length > 1) return lines.length === 1 ? `A subtotal between the rows is no event and was left out: ${said}.` : `${lines.length} subtotals and other lines between and under the rows are no events and were left out: ${said}.`;
   return lines.length === 1 ? `The line under the table is no event and was left out: ${said}.` : `The ${lines.length} lines under the table${several ? "s" : ""} are no events and were left out: ${said}.`;
 }

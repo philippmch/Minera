@@ -179,9 +179,11 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.keepCaseIds?.length) phrases.push(f.keepCaseIdsText ? `only ${f.keepCaseIdsText} (${count(f.keepCaseIds.length)})` : `only ${count(f.keepCaseIds.length)} picked case${f.keepCaseIds.length === 1 ? "" : "s"}`);
   if (f.removeCaseIds?.length) phrases.push(f.removeCaseIdsText ? `${f.removeCaseIdsText} left out (${count(f.removeCaseIds.length)})` : `${count(f.removeCaseIds.length)} picked case${f.removeCaseIds.length === 1 ? "" : "s"} left out`);
   if (f.numericAttributeKey && (f.numericAttributeMin !== undefined || f.numericAttributeMax !== undefined)) {
+    // Round LM-C126: as the ranges they are kept from write them ("at least 4,000"), but a year as a year.
+    const number = (value: number) => /year|jahr|ann[ée]e|a[ñn]o|jaar/i.test(f.numericAttributeKey!) ? String(value) : value.toLocaleString("en-US", { maximumFractionDigits: 6 });
     const range = f.numericAttributeMin !== undefined && f.numericAttributeMax !== undefined
-      ? `between ${f.numericAttributeMin} and ${f.numericAttributeMax}`
-      : f.numericAttributeMin !== undefined ? `at least ${f.numericAttributeMin}` : `at most ${f.numericAttributeMax}`;
+      ? `between ${number(f.numericAttributeMin)} and ${number(f.numericAttributeMax)}`
+      : f.numericAttributeMin !== undefined ? `at least ${number(f.numericAttributeMin)}` : `at most ${number(f.numericAttributeMax!)}`;
     phrases.push(`${f.numericAttributeKey} ${f.numericAttributePositive === false ? "not " : ""}${range}`);
   }
   // Round LM-C11: cases by the wait on one path ("waiting at least 1 working day from A to B").

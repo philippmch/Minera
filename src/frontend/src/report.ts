@@ -35,7 +35,7 @@ import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
-import { standingTotal, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
+import { standingTotal, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
 import { furtherTimes, shareChanges, wholeChangeSentence, type LogChanges } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
 import { shareChangeSentence } from "./share-changes";
@@ -282,7 +282,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
-  const [outcome] = f.outcomes ?? [];
+  const outcome = f.outcomes?.find(({ limit }) => !limit);
   if (outcome && !(board && toldOfEnds(board, outcome.label)) && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
     const [share, others] = outcomeShares(outcome);
     items.push([`${share} of the cases with `, { b: outcome.label }, ` go through ${outcomeSteps(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
@@ -391,7 +391,12 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...f.longer.map((item) => compared(item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within)),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
-  if (f.outcomes?.length) differences.push({ kind: "text", text: ["Cases go notably more or less often through some steps with (those still running are not counted):"] }, { kind: "list", items: f.outcomes.map((item) => {
+  const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = f.outcomes?.filter(({ limit }) => !limit) ?? [];
+  if (limits.length) differences.push({ kind: "text", text: [`${limits.length === 1 ? "One step is" : "Some steps are"} for some cases only, by a number they carry:`] }, { kind: "list", items: limits.map((item) => {
+    const [share, others] = outcomeShares(item);
+    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others.`];
+  }) });
+  if (outcomes.length) differences.push({ kind: "text", text: ["Cases go notably more or less often through some steps with (those still running are not counted):"] }, { kind: "list", items: outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
     return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
@@ -556,7 +561,7 @@ function standingBlocks({ standing, amount, duration, data }: ReportFindings): R
       ...(amount && total.carrying ? [` Their ${amount.label} comes to `, { b: amountText(total.worth) }, "."] : []),
       ...(total.long ? [` ${total.long === total.cases ? one ? "It has" : "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on.`] : [])] },
     { kind: "table", columns: [{ header: "Step they are at" }, { header: "Cases", right: true }, { header: "Longer than usual", right: true }, { header: "There for", right: true }, ...(amount ? [{ header: amount.label, right: true }] : [])],
-      rows: rows.map((row) => [row.activity, count(row.cases.length), row.long ? count(row.long) : "–", duration(row.median), ...(amount ? [row.worth?.cases ? amountText(row.worth.total) : "–"] : [])]) },
+      rows: rows.map((row) => [row.activity, count(row.cases.length), row.long ? count(row.long) : "–", stoodFor(row.median, duration), ...(amount ? [row.worth?.cases ? amountText(row.worth.total) : "–"] : [])]) },
     ...(standing.length > rows.length ? [{ kind: "text" as const, small: true, text: [`The first ${rows.length} of ${count(standing.length)} steps.`] }] : []),
   ];
 }

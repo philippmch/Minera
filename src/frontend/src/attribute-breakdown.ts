@@ -18,6 +18,7 @@ import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
 import { bandLabel, bandLimits, bandWords, numberBandsOf, type NumberBand } from "./number-bands";
+import { stepLimitSlices, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ranks, standIns, STANDING_TIMES, type Standing } from "./stand-ins";
@@ -97,6 +98,8 @@ export interface AttributeBreakdown {
    * goes up and down with the case's own duration is that duration ("duration"). Nothing is told of either.
    */
   restates?: "step" | "duration";
+  /** Round LM-C126: the numbers from which on, or below which, the cases go through a step (step-limits.ts). */
+  limits?: readonly StepLimit[];
 }
 
 /** The columns that say more than which step it is, or how long the case took. */
@@ -184,6 +187,9 @@ const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 
 const median = (sorted: ArrayLike<number>) => sorted.length === 0 ? null
   : sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+
+/** Round LM-C126: what people write beside a case tells it apart last, however few different remarks there are. */
+const REMARKS = /^(?:(?:internal|further|additional|other|general|user|agent|closing|resolution|short|kurz)[ _-]?)?(?:comments?|remarks?|notes?|description|memo|free ?text|annotations?|kommentare?|bemerkung(?:en)?|notiz(?:en)?|hinweise?|anmerkung(?:en)?|beschreibung|freitext|commentaires?|remarques?|comentarios?|observacion(?:es)?|notas?|descripcion|commenti|opmerking(?:en)?|toelichting|omschrijving)(?:[ _-]?(?:text|field))?$/;
 
 interface Tally { cases: number; events: number; lastCase: number }
 
@@ -466,11 +472,16 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     const everyRow = !perCase && tallies.length > 12 && tallies.length >= 0.9 * entry.events;
     const idLike = numeric && (perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
+    let limits: readonly StepLimit[] = [];
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
-    else if (numeric && !idLike && tallies.length > 12) { const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer); build = () => ({ values: bands(), more: null }); }
-    else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
+    else if (numeric && !idLike && tallies.length > 12) {
+      // On one step only, or for a filter's own column, the ranges stay those of all.
+      if (perCase && activity === undefined) limits = yield* stepLimitSlices(traces, entry);
+      const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set(limits.map(({ from }) => from))].sort((a, b) => a - b));
+      build = () => ({ values: bands(), more: null });
+    } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
       tallies.sort((a, b) => b[1].cases - a[1].cases || b[1].events - a[1].events || (a[0] < b[0] ? -1 : 1));
       const listed = tallies.slice(0, BREAKDOWN_VALUES);
@@ -485,7 +496,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
       .flatMap((group) => group.names.map((name) => ({ name, count: entry.values.get(name)!.cases })));
     built.push(() => {
       const { values, more, period: datePeriod } = build();
-      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}),
+      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}),
         ...(list !== null && values.length ? { list: { separator: list, items: values.length + (more?.values ?? 0) } } : {}) };
     });
   }
@@ -503,7 +514,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
-  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || (entry.distinct === 1 && entry.values[0].cases >= traces.length) ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
+  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || (entry.distinct === 1 && entry.values[0].cases >= traces.length) ? 3 : entry.values[0].band || entry.datePeriod ? 1 : REMARKS.test(plainWords(entry.key).trim()) ? 2.5 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 
@@ -612,9 +623,9 @@ function listItems(values: ReadonlyArray<readonly [string, number]>, separator: 
  * A case with values in two bands (a column that changes within cases)
  * counts in each.
  */
-function numberBands(values: Array<[number, Tally]>, defer: DeferGroups): () => AttributeValueRow[] {
+function numberBands(values: Array<[number, Tally]>, defer: DeferGroups, limits: readonly number[] = []): () => AttributeValueRow[] {
   values.sort((a, b) => a[0] - b[0]);
-  const bands = numberBandsOf(values.map(([value, tally]) => [value, tally.cases])), whole = values.every(([value]) => Number.isInteger(value));
+  const bands = numberBandsOf(values.map(([value, tally]) => [value, tally.cases]), limits), whole = values.every(([value]) => Number.isInteger(value));
   const bandOf = (value: number) => {
     for (let index = 0; index < bands.length; index++) if (value <= bands[index].max) return index;
     return bands.length - 1;
