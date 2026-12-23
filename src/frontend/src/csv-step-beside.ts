@@ -5,7 +5,7 @@
 // work in "Description". The column with the usual name was taken for the step all the same: a process of two steps,
 // or of none.
 
-import { looksLikeDate, personNamed } from "./csv-column-guess";
+import { looksLikeDate, personNamed, tellsResults } from "./csv-column-guess";
 
 const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 /** What was done or decided at a step, where another column says which step it was. */
@@ -46,6 +46,9 @@ function decidedAt(names: readonly string[], rows: readonly string[][], at: numb
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   if (at >= 0 && caseIndex >= 0 && rows.length >= 10 && !DECIDED.test(folded(activity!)) && rows.every((row) => VERDICT.test((row[at] ?? "").trim()))) return decidedAt(names, rows, at, caseIndex);
+  // Round LM-C106: nor is "PASS" of a product's tests or "success" of a job's models a step, beside the station or the model.
+  const tested = at >= 0 && caseIndex >= 0 && tellsResults(rows, at) ? decidedAt(names, rows, at, caseIndex) : undefined;
+  if (tested) return tested;
   if (at < 0 || caseIndex < 0 || rows.length < 10 || !DECIDED.test(folded(activity!))) return undefined;
   const told = (index: number) => new Set(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean));
   const decisions = told(at).size, own = changes(rows, at, caseIndex);

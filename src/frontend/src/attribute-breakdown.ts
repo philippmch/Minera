@@ -1887,9 +1887,44 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).filter(numberEnds(kept)).sort(byGap).slice(0, STANDING_MOST);
   // A value read on a step is beside those of the whole case: both are about how long the case took.
   const own = yield* withoutStandIns(traces, told.filter((item) => item.step === null), breakdowns, () => ({ id: "", step: null, onStep: false }), (_, index) => durationsOf[index] ?? NaN);
-  return toldOnce([...own, ...told.filter((item) => item.step !== null)]
+  return toldOnce([...periodsInARow(own, breakdowns, (item) => bases.get(item) ?? all), ...told.filter((item) => item.step !== null)]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+}
+
+/**
+ * Round LM-C106: months of a date column that follow each other are one finding: "Requested Delivery in November 2025 to
+ * January 2026", whose Keep keeps them all. Said one by one they took three of the five lines.
+ */
+function periodsInARow(found: readonly DurationStandOut[], breakdowns: readonly AttributeBreakdown[], allOf: (item: DurationStandOut) => Float64Array): DurationStandOut[] {
+  const longer = (item: DurationStandOut) => item.median > item.othersMedian, out = [...found];
+  for (const entry of breakdowns) {
+    if (!entry.datePeriod || !(entry.perCase || entry.level === "case")) continue;
+    let run: DurationStandOut[] = [];
+    const close = () => {
+      if (run.length > 1) {
+        const rows = run.map(({ row }) => row), lists = rows.map((row) => rowDurations.get(row) ?? new Float64Array()), part = Float64Array.from(lists.flatMap((list) => Array.from(list))).sort();
+        const compared = compareMedians(allOf(run[0]), part), last = rows[rows.length - 1], cases = rows.reduce((sum, row) => sum + row.cases, 0);
+        if (compared) {
+          const row: AttributeValueRow = {
+            label: `${rows[0].label} to ${last.label}`, value: `${rows[0].value}..${last.value}`, period: { members: rows.flatMap((own) => own.period!.members) }, cases, events: rows.reduce((sum, own) => sum + own.events, 0),
+            median: compared.median, mean: part.reduce((sum, took) => sum + took, 0) / part.length,
+          };
+          rowDurations.set(row, part);
+          out[out.indexOf(run[0])] = { ...run[0], ...compared, row, value: row.label, label: `${entry.key} in ${row.label}`, also: undefined };
+          for (const item of run.slice(1)) out.splice(out.indexOf(item), 1);
+        }
+      }
+      run = [];
+    };
+    for (const row of entry.values) {
+      const item = found.find((one) => one.row === row);
+      if (!item || row.value === "none" || run.length && longer(run[0]) !== longer(item)) close();
+      if (item && row.value !== "none") run.push(item);
+    }
+    close();
+  }
+  return out;
 }
 
 /** A value of which this share of the cases still runs, and twice that of the others, reads short. */
@@ -2632,8 +2667,11 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       for (const index of lead.members) marks[index] = 1;
       let shared = 0;
       for (const index of item.members) shared += marks[index];
-      if (item.kind === lead.kind && Math.sign(gap(item)) === Math.sign(gap(lead)) && shared >= SAME_STEP_CASES * Math.max(item.members.length, lead.members.length)) {
-        (lead.also ??= []).push(item.label); echo = true; break;
+      if (Math.sign(gap(item)) === Math.sign(gap(lead)) && shared >= SAME_STEP_CASES * Math.max(item.members.length, lead.members.length)) {
+        // Round LM-C106: "through “Reopened”" and "“Closed” more than once" are the same cases, too; the step that is only theirs names them.
+        if (item.kind === "through" && lead.kind === "again") kept[kept.indexOf(lead)] = { ...item, also: [lead.label, ...lead.also ?? []] };
+        else (lead.also ??= []).push(item.label);
+        echo = true; break;
       }
       if (lead.kind !== "through" || shared === 0 && item.kind === "again") continue;
       // Still apart once the lead's cases are set aside, and the same way?

@@ -351,8 +351,10 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   for (const step of told) out.push([
     { b: share(step.cases[0], a.cases) }, ` of them go through `, { b: `“${names[step.step]}”` }, `, ${share(step.cases[1], b.cases)} of ${others}.`,
   ]);
-  const again = compared.steps.filter((step) => step.notableAgain && step.step !== options.given)
-    .sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases)).slice(0, 2);
+  // Round LM-C106: what (nearly) as many of both do is one thing: whoever goes through "Reopened" does "Closed" more than once.
+  const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1), again: StepShare[] = [];
+  for (const step of compared.steps.filter((step) => step.notableAgain && step.step !== options.given).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases)))
+    if (again.length < 2 && !told.some(({ cases }) => alike(cases, step.again)) && !again.some((other) => alike(other.again, step.again))) again.push(step);
   for (const step of again) out.push([
     { b: share(step.again[0], a.cases) }, ` of them do `, { b: `“${names[step.step]}”` }, ` more than once, ${share(step.again[1], b.cases)} of ${others}.`,
   ]);

@@ -305,6 +305,10 @@ export function originTimes(origins: readonly ChangeOrigin[] | undefined, gap: n
   return ` ${origins.map((origin, place) => `${duration(Math.abs(gap * origin.of))} ${place ? "" : "of that come "}from ${originWords(origin, names)}`).join(", ")}.`;
 }
 
+/** " Most of that comes from more cases with Channel “Broker”.", of a change that is no average. */
+export const originShares = (origins: readonly ChangeOrigin[], names: readonly string[]): string =>
+  ` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => originWords(origin, names)).join(" and ")}.`;
+
 /** "Since Sep 2025 30% of the cases with Plant “Lyon” go through “Correct price”, 7% before. Of the other cases 7% do, as before." */
 export function shareChangeSentence({ deed, group, since, cases, held, others, instead, takes, origins }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
@@ -320,7 +324,7 @@ export function shareChangeSentence({ deed, group, since, cases, held, others, i
   if (instead) line.push(`; ${said(share(1, { cases, held: instead.held }), "none")} ${held[1] / cases[1] > held[0] / cases[0] ? "still " : ""}go through ${quoted(instead.step, names)}, ${said(share(0, { cases, held: instead.held }), "none")} before`);
   line.push(".");
   if (takes && duration) line.push(" Those that do take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
-  if (origins?.length) line.push(` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => originWords(origin, names)).join(" and ")}.`);
+  if (origins?.length) line.push(originShares(origins, names));
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); line.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
   return line;
 }

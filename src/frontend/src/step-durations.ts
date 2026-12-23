@@ -135,7 +135,8 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
   if (!best) return null;
   // The starts must come before the ends, or the column is something else (a "created" date of the case).
   const source: StartSource = { kind: "column", key: best.key, dayFirst: best.dayFirst };
-  let checked = 0, before = 0;
+  // Round LM-C106: a column that repeats the event's own time is no start either: every step would have taken nothing.
+  let checked = 0, before = 0, took = false;
   outer2: for (const trace of traces) for (const event of trace.events) {
     const raw = event.attributes?.[best.key];
     if (raw === undefined || raw === null) continue;
@@ -143,9 +144,10 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
     checked++;
     if (start <= end && end - start < 366 * 86400_000) before++;
+    if (start < end) took = true;
     if (checked >= 2000) break outer2;
   }
-  return checked > 0 && before >= checked * 0.9 ? source : null;
+  return took && before >= checked * 0.9 ? source : null;
 }
 
 /**

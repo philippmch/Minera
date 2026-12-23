@@ -14,12 +14,20 @@ import type { LogCases } from "./over-time";
 import type { PartChange } from "./part-changes";
 import { deedSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
+import { changeRankSlices, type ValueChange } from "./value-changes";
+import type { SpanMeasure } from "./attribute-breakdown";
+import type { CaseGroup } from "./case-groups";
+import type { ChosenAmount } from "./case-amounts";
 
 /** Changes named as the origin of one, at most, and the part of it each accounts for at least; of a share, most of it. */
 const NAMED = 2, FIRST = 0.25, NEXT = 0.15, MOST = 0.5;
 /** Which cases come is told before what they do, unless that accounts for so much more. */
 const KIND_FIRST = 0.7;
 
+const explained = (origins: readonly ChangeOrigin[]) => origins.reduce((total, origin) => total + origin.of, 0) >= MOST;
+
+/** What a change of the times and amounts is read from, and the parts that are ranges of an amount. */
+interface ChangeSources { amounts: readonly ChosenAmount[]; measure: SpanMeasure; ranges: ReadonlySet<CaseGroup>; }
 interface Cause { deed: CaseDeed; does: Uint8Array; }
 
 /** `sides`: 0 for the cases before the change, 1 for those since, -1 for those that do not count; `values`: what changed, of each case. */
@@ -56,10 +64,10 @@ function* originsOf(values: Float64Array, sides: Int8Array, causes: readonly Cau
 }
 
 /** The findings with where each comes from: which cases come (`kinds`), or what more of them do (`steps`); and the origins of the whole log's longer or shorter cases. */
-export function* withOriginsSlices<Changes extends { kinds: readonly ShareChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; parts: readonly PartChange[] }>(changes: Changes, { table }: Pick<LogCases, "table">, when: CasePeriods, periods: GroupOverview | null, results: readonly TargetResult[]): Slices<Changes & { whole: readonly ChangeOrigin[] }> {
+export function* withOriginsSlices<Changes extends { kinds: readonly ShareChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; parts: readonly PartChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[] }>(changes: Changes, { table }: Pick<LogCases, "table">, when: CasePeriods, periods: GroupOverview | null, results: readonly TargetResult[], { amounts, measure, ranges }: ChangeSources): Slices<Changes & { whole: readonly ChangeOrigin[] }> {
   const { of, seconds } = when, size = of.length, kinds: Cause[] = [], steps: Cause[] = [], whole = periods?.change;
   for (const { deed } of changes.kinds) kinds.push({ deed, does: yield* deedSlices(deed, table) });
-  if (whole || changes.targets.length || changes.parts.length) for (const { deed } of changes.steps) steps.push({ deed, does: yield* deedSlices(deed, table) });
+  if (whole || changes.targets.length || changes.parts.length || changes.times.length) for (const { deed } of changes.steps) steps.push({ deed, does: yield* deedSlices(deed, table) });
   const causes = [...kinds, ...steps];
   if (!causes.length) return { ...changes, whole: [] };
   const sidesOf = (usable: (period: number) => boolean, since: number, counts: (index: number) => boolean) =>
@@ -73,7 +81,7 @@ export function* withOriginsSlices<Changes extends { kinds: readonly ShareChange
   }
   const share = function* (change: ShareChange, values: Float64Array, counts: (index: number) => boolean, among: readonly Cause[]): Slices<ShareChange> {
     const { group } = change, own = yield* originsOf(values, sidesOf((at) => change.periods[at].usable, change.at, (index) => counts(index) && (!group || group.holds(index))), among, NAMED);
-    return own.reduce((total, origin) => total + origin.of, 0) >= MOST ? { ...change, origins: own } : change;
+    return explained(own) ? { ...change, origins: own } : change;
   };
   const told: ShareChange[] = [], kept: ShareChange[] = [], slower: PartChange[] = [];
   for (const change of changes.steps) told.push(kinds.length ? yield* share(change, Float64Array.from(yield* deedSlices(change.deed, table)), () => true, kinds) : change);
@@ -85,5 +93,17 @@ export function* withOriginsSlices<Changes extends { kinds: readonly ShareChange
     const own = yield* originsOf(seconds, sidesOf((at) => change.periods[at].usable, change.at, (index) => timed(index) && change.group.holds(index)), causes.filter(({ deed }) => deed.kind !== "of" || deed.group !== change.group), NAMED);
     slower.push(own.length ? { ...change, origins: own } : change);
   }
-  return { ...changes, whole: origins, steps: told, targets: kept, parts: slower };
+  // Round LM-C106: a longer wait, by what each case is among all of them (value-changes.ts); an amount only by which cases come, as what they do follows from it.
+  const value = function* (change: ValueChange, among: readonly Cause[]): Slices<ValueChange> {
+    if (!among.length) return change;
+    const ranks = yield* changeRankSlices(change, { table }, amounts, measure), { group } = change;
+    const own = yield* originsOf(ranks, sidesOf((at) => change.periods[at].usable, change.at, (index) => !Number.isNaN(ranks[index]) && (!group || group.holds(index))), among.filter(({ deed }) => deed.kind !== "of" || deed.group !== group), NAMED);
+    return explained(own) ? { ...change, origins: own } : change;
+  };
+  const times: ValueChange[] = [], worth: ValueChange[] = [];
+  for (const change of changes.times) times.push(yield* value(change, causes));
+  for (const change of changes.amounts) worth.push(yield* value(change, kinds));
+  // Dearer freight is what goes further: that orders of one range of it are others than they were is no finding beside that.
+  const own = ({ group, origins: from }: { group: CaseGroup | null; origins?: readonly ChangeOrigin[] }) => !(group && ranges.has(group) && explained(from ?? []));
+  return { ...changes, whole: origins, steps: told.filter(own), targets: kept.filter(own), parts: slower.filter(own), times: times.filter(own), amounts: worth };
 }

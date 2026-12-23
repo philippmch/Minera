@@ -18046,6 +18046,36 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C106, the import/filter/statistics/export line after LM-C105: where longer waits and higher amounts come from, and
+teams as who did a step. A purchasing log of 2,800 orders with one planted change (more suppliers from Asia, whose goods take
+longer and cost more freight) and a German service desk of 3,000 tickets were walked through as their managers would.
+Frontend only.
+
+- **Where waits and amounts come from** (`change-origins.ts`): "Since Oct 2025 the Freight Cost of a case is typically 78%
+  higher: 164.34, up from 92.30. That comes from more cases with Supplier Region “Asia”." Waits between steps say the same,
+  also where a step is taken more often. It is said where the cases that come explain half of the change. A finding about a
+  range of an amount ("cases with Freight Cost over 150") that only repeats which cases come is left out.
+- **Every amount is looked at** (`furtherAmounts`, `amountChangeSlices`), not only the one that is added up. Two that go
+  together (rank correlation from 0.7) are told once: "The Order Value is higher too."
+- **How sure**: bars unchanged. 380 logs with the start times dealt out anew at random (five logs): one false alarm, a wait.
+- **A team as who did the step** (`csv-column-guess.ts`): with no person named, a team, crew or department that changes
+  within the cases is taken. This changes round KU's rule on purpose, which never took a department; a person still comes
+  first, and a team that stays through each case still belongs to the case. The KU test says so now.
+- **Columns read right by themselves**: Dutch and Nordic step names and start/end words ("Processtap", "Afgerond",
+  "Avslutad"), and the station a product was tested at rather than "Pass" or "Fail". Of 577 sample tables only those meant
+  are read differently than before.
+- **Excel downloads of logs with offsets** (`findStartSource`): a second column that repeats the steps' own times is no longer
+  taken for their start (AfterShip). 16 exports saved as CSV, Excel and XES and opened in a fresh browser are the same log.
+- **Fewer lines that say the same**: "Requested Delivery in November 2025 to January 2026" instead of three months, and Keep
+  keeps all of them; steps that nearly the same cases take are one line ("Through “Wiedereröffnet” (also “Gelöst” more than
+  once, …)"); Compare no longer repeats a step taken again that another sentence already tells.
+
+Tests: `usability-lmc106.test.ts`. No C++ change, so no native tests and no fixture replay.
+
+LM-C107 ideas: Resources speaks of handovers "between people" when the resources are teams; a CSV download opened in another
+browser still goes by the guesses (it has no place to say its columns); and from before: a browser's performance trace, views
+in SQL dumps, gathered lines (LM-C91) as steps or cases.
+
 Round LM-C105, the import/filter/statistics/export line after LM-C104: which cases there are more of, and which change the
 others come from. A log of 2,600 loans with two planted changes (more loans from brokers, a second review of large ones) was
 walked through as its manager would. Frontend only.

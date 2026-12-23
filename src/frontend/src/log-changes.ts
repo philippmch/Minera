@@ -3,7 +3,7 @@
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { withOriginsSlices } from "./change-origins";
-import { amountCell, type ChosenAmount } from "./case-amounts";
+import { amountCell, furtherAmounts, type ChosenAmount } from "./case-amounts";
 import { partGroupingSlices } from "./case-groups";
 import type { TargetResult } from "./case-target";
 import type { ComparisonText } from "./compare";
@@ -30,18 +30,21 @@ export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, brea
   const parts = yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length);
   // Of what a case does its columns are asked: a step or a person stands for what is done there itself.
   const columns = parts.filter((part) => part.column);
+  // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.
+  const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(cases.table.amounts, amount)] : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
   const slower: PartChange[] = [], steps: ShareChange[] = [];
   for (const change of yield* partChangeSlices(cases, parts, when)) slower.push(yield* partReasonSlices(cases, parts.find((part) => part.group === change.group)!, change, when, measure));
   for (const change of yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart))) steps.push(yield* shareTakesSlices(change, cases, when));
   const kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step.
-  for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !amount?.id.includes(part.by)), when)) if (!steps.some((step) => !step.group && sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, when));
+  for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => !step.group && sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, when));
   return yield* withOriginsSlices({
     parts: slower, steps, kinds, targets: yield* targetChangeSlices(results, columns, when),
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
     times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure),
-    amounts: amount && !amount.difference ? yield* amountChangeSlices(cases, amount, columns, when) : [],
-  }, cases, when, periods, results);
+    // Larger orders are no news of the cases with a large order, nor of those with much freight.
+    amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
+  }, cases, when, periods, results, { amounts, measure, ranges: new Set(columns.filter(ofAmount).map(({ group }) => group)) });
 }
 
 /** Whether two lists of cases, in order, are nearly the same. */
@@ -88,7 +91,7 @@ export function changeTables(periods: GroupOverview | null | undefined, changes:
   for (const item of shareChanges(changes)) found.push({ text: plainText(shareChangeSentence(item, names, duration)), from: item.from, cases: item.cases, figure: "share", values: [item.held[0] / item.cases[0], item.held[1] / item.cases[1]], periods: item.periods.map((row) => ({ name: row.name, cases: row.cases, value: row.cases ? row.held / row.cases : NaN, counted: row.usable })) });
   for (const item of changes.amounts) found.push(valueRow(item, "amount"));
   // Columns nothing is told in are left out, but for those every log's workbook has.
-  const label = changes.amounts[0]?.value.kind === "amount" ? changes.amounts[0].value.label : "Amount";
+  const label = changes.amounts.length === 1 && changes.amounts[0].value.kind === "amount" ? changes.amounts[0].value.label : "Amount";
   const figures = [
     { figure: "average", before: `Average before (${unit})`, since: `Average since (${unit})`, period: `Average duration (${unit})`, kind: "hours" }, { figure: "typical", before: `Typical before (${unit})`, since: `Typical since (${unit})`, period: `Typical time (${unit})`, kind: "hours" },
     { figure: "share", before: "Share before", since: "Share since", period: "Share", kind: "percent" }, { figure: "amount", before: `${label} before`, since: `${label} since`, period: `${label}, typical case`, kind: "number" },

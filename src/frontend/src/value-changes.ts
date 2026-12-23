@@ -18,6 +18,7 @@ import { changePoint } from "./group-overview";
 import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
+import { originShares, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
 
 /** A number a case has: what it is worth, or the time it spends between two steps (`from` null: on step `to` itself). */
@@ -37,6 +38,10 @@ export interface ValueChange {
   others: readonly [number, number] | null;
   /** Other times of the same cases that changed the same way at the same time, next to this one. */
   also: readonly CaseTime[];
+  /** Round LM-C106: other amounts of the cases that go with this one, and changed as it did. */
+  beside?: readonly string[];
+  /** Round LM-C106: which other changes of the log it comes from. */
+  origins?: readonly ChangeOrigin[];
   periods: readonly { name: string; cases: number; median: number; usable: boolean }[];
   at: number;
 }
@@ -117,10 +122,11 @@ const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof 
 
 interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; }
 
-function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of }: CasePeriods, most: number): Slices<ValueChange[]> {
+/** `among`: how many such lists of numbers are looked at in all. */
+function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of }: CasePeriods, most: number, among = 1): Slices<ValueChange[]> {
   const { values, until, which, numbers, ranks } = own, count = periods.length, size = of.length, found: ValueChange[] = [];
   if (!values.length) return found;
-  const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(3 * values.length * parts.length));
+  const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * among * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(3 * among * values.length * parts.length));
   /** `told`: the cases already spoken of for each number. */
   const tally = function* (members: Int32Array | null, told: ReadonlyMap<number, Uint8Array> | null): Slices<Tally> {
     const out: Tally = { all: new Float64Array(count), open: new Float64Array(count), cases: new Float64Array(count * values.length), sums: new Float64Array(count * values.length), squares: new Float64Array(count * values.length) };
@@ -227,12 +233,48 @@ export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running">, pa
   return yield* valueChangesOf(yield* timeNumbers(cases, measure), cases.running, parts, when, TIMES);
 }
 
-/** Whether a case is typically worth more or less since some period. */
-export function* amountChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, amount: ChosenAmount, parts: readonly LogPart[], when: CasePeriods): Slices<ValueChange[]> {
-  // An amount that is put right or added up along the way is not all there while the case runs.
-  const grows = Boolean(table.amounts?.columns.find((column) => column.id === amount.id)?.added);
-  // Larger orders are no news of the cases with a large order.
-  return yield* valueChangesOf(yield* amountNumbers(amount, grows), running, parts.filter((part) => !amount.id.includes(part.by)), when, AMOUNTS);
+/** From this rank correlation on two amounts of a case are one finding ("Order value" and "Invoiced amount"). */
+const TOGETHER = 0.7;
+
+/** Whether cases are typically worth more or less since some period, by each of the amounts, the first one first. Round LM-C106: several of them. */
+export function* amountChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, amounts: readonly ChosenAmount[], parts: readonly LogPart[], when: CasePeriods): Slices<ValueChange[]> {
+  const found: { change: ValueChange; values: Float64Array }[] = [];
+  for (const amount of amounts) {
+    // An amount that is put right or added up along the way is not all there while the case runs.
+    const grows = Boolean(table.amounts?.columns.find((column) => column.id === amount.id)?.added);
+    for (const change of yield* valueChangesOf(yield* amountNumbers(amount, grows), running, parts, when, AMOUNTS, amounts.length)) {
+      const values = ranksOf(amount.values), same = found.find((other) => correlation(other.values, values) >= TOGETHER);
+      if (!same) found.push({ change, values });
+      else if (same.change.group === change.group && Math.abs(same.change.at - change.at) <= 1 && rises(same.change) === rises(change)) same.change = { ...same.change, beside: [...same.change.beside ?? [], amount.label] };
+    }
+  }
+  return found.map(({ change }) => change);
+}
+
+const rises = ({ median: [before, since] }: ValueChange) => since > before;
+
+/** Each case's rank (0 to 1) by a number, NaN without one. */
+function ranksOf(values: Float64Array): Float64Array {
+  const order = Array.from(values.keys()).filter((index) => !Number.isNaN(values[index])).sort((a, b) => values[a] - values[b]), ranks = new Float64Array(values.length).fill(NaN);
+  for (let from = 0, to = 0; from < order.length; from = to) {
+    while (to < order.length && values[order[to]] === values[order[from]]) to++;
+    for (let at = from; at < to; at++) ranks[order[at]] = (from + to) / 2 / order.length;
+  }
+  return ranks;
+}
+
+function correlation(a: Float64Array, b: Float64Array): number {
+  let cases = 0, ofA = 0, ofB = 0, aa = 0, bb = 0, ab = 0;
+  for (let index = 0; index < a.length; index++) { const x = a[index], y = b[index]; if (Number.isNaN(x) || Number.isNaN(y)) continue; cases++; ofA += x; ofB += y; aa += x * x; bb += y * y; ab += x * y; }
+  return (ab - ofA * ofB / cases) / Math.sqrt((aa - ofA * ofA / cases) * (bb - ofB * ofB / cases)) || 0;
+}
+
+/** Round LM-C106: each case's rank by the number a change is told of, NaN for those without it: what the change is measured by. */
+export function* changeRankSlices({ value }: Pick<ValueChange, "value">, { table }: Pick<LogCases, "table">, amounts: readonly ChosenAmount[], measure: SpanMeasure): Slices<Float64Array> {
+  if (value.kind === "amount") return ranksOf(amounts.find(({ label }) => label === value.label)?.values ?? new Float64Array(table.ids.length).fill(NaN));
+  const spent = new Float64Array(table.ids.length).fill(NaN);
+  yield* inChunks(spent.length, (lower, upper) => { for (let index = lower; index < upper; index++) walkCaseTimes(table, index, measure, (from, to, _shown, own) => { if (from === value.from && to === value.to) spent[index] = (spent[index] || 0) + own; }); });
+  return ranksOf(spent);
 }
 
 /** The number as a text: a time or an amount. */
@@ -240,16 +282,17 @@ export const valueText = ({ value }: Pick<ValueChange, "value">, number: number,
 
 /** "Since Oct 2025 cases with Plant “Lyon” typically spend 3 days between “Send order” and “Goods receipt”, 1.6 days before. The other cases spend 1.5 days, as before." */
 export function valueChangeSentence(change: ValueChange, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
-  const { value, group, since, median: [before, now], others, also } = change, said = (number: number) => valueText(change, number, duration), rest = others?.map(said), gap = now - before;
+  const { value, group, since, median: [before, now], others, also, beside: along, origins } = change, said = (number: number) => valueText(change, number, duration), rest = others?.map(said), gap = now - before;
   const beside = rest && (rest[0] === rest[1] ? `${rest[1]}, as before` : `${rest[1]}, ${rest[0]} before`);
   if (value.kind === "time") {
     const line: ComparisonText[] = [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${said(now)} ${timeWords(value, names)}` }, `, ${said(before)} before.`];
     if (also.length) line.push(` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`);
+    if (origins?.length) line.push(originShares(origins, names));
     if (beside) line.push(` The other cases spend ${beside}.`);
     return line;
   }
   // "Twice as much" of nothing, or of a loss, says nothing.
   const more = before > 0 && now > 0 ? now >= 3 * before ? `${amountText(Number((now / before).toPrecision(2)))} times what it was` : `${Math.round(100 * Math.abs(gap) / before)}% ${gap > 0 ? "higher" : "lower"}` : gap > 0 ? "higher" : "lower";
   // No comma between two amounts: "3,236, 1,453 before" reads as three.
-  return [`${sinceWords(since)} the ${value.label} of ${group ? group.name.words : "a case"} is typically `, { b: more }, `: ${said(now)}, ${gap > 0 ? "up" : "down"} from ${said(before)}.`, ...(rest ? [` Of the other cases it is ${rest[1]}${rest[0] === rest[1] ? ", as before" : `, ${others![1] > others![0] ? "up" : "down"} from ${rest[0]}`}.`] : [])];
+  return [`${sinceWords(since)} the ${value.label} of ${group ? group.name.words : "a case"} is typically `, { b: more }, `: ${said(now)}, ${gap > 0 ? "up" : "down"} from ${said(before)}.`, ...(along?.length ? [` The ${along.join(" and the ")} ${along.length > 1 ? "are" : "is"} ${gap > 0 ? "higher" : "lower"} too.`] : []), ...(origins?.length ? [originShares(origins, names)] : []), ...(rest ? [` Of the other cases it is ${rest[1]}${rest[0] === rest[1] ? ", as before" : `, ${others![1] > others![0] ? "up" : "down"} from ${rest[0]}`}.`] : [])];
 }

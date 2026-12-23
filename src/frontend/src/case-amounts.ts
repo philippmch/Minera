@@ -427,7 +427,6 @@ export const useAmountPicks = (): readonly AmountPick[] => useSyncExternalStore(
 /** The amount to add up: the one picked last of those the log has, else the one its name says; null for none. */
 export function chosenAmount(amounts: CaseAmounts | null | undefined, picked: readonly AmountPick[] = storedPicks()): ChosenAmount | null {
   if (!amounts?.columns.length) return null;
-  const take = (column: AmountColumn, how: AmountHow, step?: string): ChosenAmount => ({ id: column.id, how, label: `${readingName(column, how)}${step === undefined ? "" : ` at “${step}”`}`, values: amountValues(column, { how, step }), ...(step === undefined ? {} : { step }), ...(column.against ? { difference: true } : {}) });
   for (const { ids, how, step } of picked) {
     if (how === null) { if (amounts.columns.every((column) => ids.includes(column.id))) return null; continue; }
     const column = amounts.columns.find((item) => item.id === ids[0]);
@@ -437,6 +436,12 @@ export function chosenAmount(amounts: CaseAmounts | null | undefined, picked: re
   const likely = amounts.columns.find((column) => column.likely);
   return likely && amounts.currencies.length < 2 ? take(likely, likely.likely!) : null;
 }
+
+const take = (column: AmountColumn, how: AmountHow, step?: string): ChosenAmount => ({ id: column.id, how, label: `${readingName(column, how)}${step === undefined ? "" : ` at “${step}”`}`, values: amountValues(column, { how, step }), ...(step === undefined ? {} : { step }), ...(column.against ? { difference: true } : {}) });
+
+/** Round LM-C106: the other columns of a log whose name says they are an amount ("Freight cost" beside "Order value"), each as its name says, in the order the log's columns are offered. */
+export const furtherAmounts = (amounts: CaseAmounts | null | undefined, { id }: Pick<ChosenAmount, "id">): ChosenAmount[] =>
+  amounts?.columns.flatMap((column) => column.likely && !column.running && column.id !== id ? [take(column, column.likely)] : []) ?? [];
 
 /** What a reading of a column is called: a side by its own name. */
 const readingName = ({ label, sides }: AmountColumn, how: AmountHow) => !sides || how === "last" ? label : sides.names[how === "added" ? "net" : how];

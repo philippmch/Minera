@@ -67,12 +67,14 @@ describe("how long each step takes", () => {
 });
 
 describe("guessed resource column", () => {
-  it("takes a column named like a person, never a department", () => {
+  it("takes a column named like a person before a department", () => {
     const names = ["ref", "what", "when", "who", "dept"];
     const rows = Array.from({ length: 40 }, (_, i) => [`c${Math.floor(i / 4)}`, ["Check claim", "Approve claim", "Pay claim", "Close claim"][i % 4], `2024-01-0${1 + (i % 9)} 10:00:00`, `Clerk ${i % 6}`, `Dept ${i % 3}`]);
     expect(guessCsvRoles(names, rows).resourceColumn).toBe("who");
     expect(guessedCsvRoles(names, rows).resourceColumn).toBe("who");
-    expect(guessCsvRoles(["ref", "what", "when", "dept"], rows.map(r => [r[0], r[1], r[2], r[4]])).resourceColumn).toBeUndefined();
+    // Round LM-C106: with no person named, the department that did each step; one that stays through each case did not.
+    expect(guessCsvRoles(["ref", "what", "when", "dept"], rows.map(r => [r[0], r[1], r[2], r[4]])).resourceColumn).toBe("dept");
+    expect(guessCsvRoles(["ref", "what", "when", "dept"], rows.map((r, i) => [r[0], r[1], r[2], `Dept ${Math.floor(i / 4) % 3}`])).resourceColumn).toBeUndefined();
   });
 });
 
