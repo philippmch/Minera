@@ -64,10 +64,12 @@ export interface FieldCarry {
  * Round LM-C68: "Changes - Field name" beside "Changes - New value" (Zendesk's reports).
  */
 const FIELD_NAME = /^(?:changes?[ _-]+|changed[ _-]?)?(?:field|feld)(?:[ _-]?(?:name|caption|label|description)|\s*\/\s*event)?$|^fname$|^(?:changed[ _-]?)?(?:attribute|property)$/i;
+/** Round LM-C109: whether a column of field names is named so that it is read as one. */
+export const fieldNamed = (name: string): boolean => FIELD_NAME.test(name.trim());
 /** The name of a column of new values ("To", "New value", "newvalue", "VALUE_NEW", "Neuer Wert", "to_string", Odoo's "New Value Char"). */
 const NEW_VALUE = /^(?:changes?[ _-]+)?(?:to|to[ _-]?(?:string|value)|new|new[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?(?:new|to)|neuer[ _-]?wert|wert[ _-]?neu|nach|after)$/i;
 /** The name of a column of old values: never the activity of a change history. */
-const OLD_VALUE = /^(?:changes?[ _-]+)?(?:removed|from|from[ _-]?(?:string|value)|old|(?:old|previous)[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?(?:old|from)|alter[ _-]?wert|wert[ _-]?alt|von|before|(?:list|status|state|stage)[ _-]?(?:before|from|old|alt)|(?:previous|old|alter|from)[ _-]?(?:list|status|state|stage))$/i;
+const OLD_VALUE = /^(?:changes?[ _-]+)?(?:removed|from|from[ _-]?(?:string|value)|old|(?:old|previous)[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?(?:old|from)|alter[ _-]?wert|wert[ _-]?alt|von|before|(?:list|status|state|stage)[ _-]?(?:before|from|old|alt)|(?:previous|old|alter|from)[ _-]?(?:list|status|state|stage)|(?:transitioned|moved|changed)[ _-]?from)$/i;
 /** A field that holds a state: read alone first ("status", "Status", "state", "STAT", "stage", "phase"). */
 const STATE_FIELD = /^(?:status|state|stat|stage|phase|zustand|statut|estado)$/i;
 

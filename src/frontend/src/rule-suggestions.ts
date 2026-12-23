@@ -1,0 +1,309 @@
+// Round LM-C109: rules a log's cases nearly all keep, offered on the Rules view with how many break them: a step that
+// comes before another in 98 of 100 cases, a second approval from an amount on, two steps the same person hardly ever
+// does both of, an invoice number that is there twice. The few exceptions are what a review looks for, and nobody
+// has to know them beforehand.
+
+import { amountValues } from "./case-amounts";
+import { NO_VALUE } from "./case-columns";
+import { caseText, personOfBoth, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } from "./case-rules";
+import { columnLabel } from "./case-target";
+import { amountNamed } from "./csv-column-guess";
+import type { FlatCases } from "./flat-cases";
+import { inChunks, type Slices } from "./slices";
+import type { Trace } from "./types";
+
+/** Steps looked at, the most common; cases a step, or the cases a rule is for, must have. */
+const STEPS = 40, FEWEST_CASES = 30;
+/** A rule is kept by all but this share; one that holds for some cases only by all but the second. */
+const EXCEPTIONS = 0.05, PART_EXCEPTIONS = 0.15;
+/** Of the cases a rule is not for, at most this share does the step all the same. */
+const ELSEWHERE = 0.01;
+/** Suggestions in all, and of the order of steps. */
+const MOST = 8, MOST_ORDER = 4;
+
+/** Steps that check what someone else did, and those after which it is too late: who, and in what order, matters there most. */
+const APPROVAL = /approv|authori[sz]|releas|sign(?:ed|ing|ature)?(?:[ _-]?off)?(?![\p{L}])|countersign|review|check|verif|validat|audit|genehmig|freigab|freigegeb|freigeb|bewillig|geprüft|prüfung|aprob|autoriz|aprov|approuv|valid[ée]|approvat|autorizz|goedkeur|goedgekeur|gecontroleer|godkän|godkend|godkjen|attest|zatwierdz|schvál|onay|承認|批准|审批|審批/iu;
+const PAYMENT = /(?<!\p{L})(?:pay|paid|payment|payout|disburs|refund)|zahl(?:t|ung|en)(?!\p{L})|überw[ie]+s|erstatt|paiement|pay[ée](?!\p{L})|rembours|pagad|(?<!\p{L})pago|pagament|betaal|betaling|betald|utbetal|zaplac|płatno|ödeme|支払|付款|支付/iu;
+const FINAL = /ship|dispatch|deliver|send|sent|clos|issue|publish|deploy|post(?:ed|ing)?(?!\p{L})|versand|versend|geliefert|gebucht|abgeschl|ausgestellt|livr|envoy|envi|verzond|verstuur|geboekt/iu;
+const SYSTEM = /^(?:system|sys|auto|automatic|automated|batch|bot|robot|rpa|job|scheduler|workflow|api|service|nobody|none|unknown|n\/?a|-)(?![\p{L}])/iu;
+
+interface Found { rule: CaseRule; broken: readonly number[]; weight: number; }
+
+/** `cut`: the cases already under way when the log starts, whose first steps are not in it. */
+export function* suggestedRuleSlices(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = []): Slices<RuleResult[]> {
+  if (traces.length < FEWEST_CASES) return [];
+  const cutIds = new Set(cut), whole = new Uint8Array(traces.length);
+  table.ids.forEach((id, index) => { whole[index] = Number(!cutIds.has(id)); });
+  const steps = yield* firstTimesSlices(table, whole);
+  const found = [
+    ...yield* peopleSlices(traces, table, steps),
+    ...yield* partSlices(table, steps),
+    ...yield* repeatedIdSlices(traces, table),
+    ...yield* onceSlices(table, steps),
+    ...yield* orderSlices(table, steps),
+  ];
+  const results = yield* ruleResultSlices(traces, table, running, found.slice(0, MOST).map(({ rule }) => rule), cut);
+  // Counted as the rule counts them, where a case under way at the start may break it as well.
+  return results.filter(({ kept: { met, missed }, rule }) => missed > 0 && missed <= (rule.when ? PART_EXCEPTIONS : 2 * EXCEPTIONS) * (met + missed));
+}
+
+interface Steps {
+  /** The steps looked at, as the table numbers them. */
+  ids: readonly number[];
+  /** For each case, when it first did each of them (its place in the case where no time is), NaN where it did not. */
+  first: Float64Array;
+  /** Cases with each, and how far along in the case it comes on average (0 to 1). */
+  cases: Int32Array;
+  place: Float64Array;
+  whole: Uint8Array;
+}
+
+function* firstTimesSlices({ names, offsets, steps, ends, ids }: FlatCases, whole: Uint8Array): Slices<Steps> {
+  const events = new Int32Array(names.length);
+  for (const step of steps) events[step]++;
+  const common = names.map((_, step) => step).filter((step) => events[step] >= FEWEST_CASES).sort((x, y) => events[y] - events[x]).slice(0, STEPS);
+  const width = common.length, of = new Int32Array(names.length).fill(-1), first = new Float64Array(ids.length * width).fill(NaN), cases = new Int32Array(width), place = new Float64Array(width);
+  common.forEach((step, at) => { of[step] = at; });
+  yield* inChunks(ids.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const length = offsets[index + 1] - offsets[index];
+      // Times and places are not mixed within a case.
+      let timed = true;
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) if (Number.isNaN(ends[at])) timed = false;
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+        const step = of[steps[at]], own = timed ? ends[at] : at;
+        if (step < 0) continue;
+        const slot = index * width + step;
+        if (Number.isNaN(first[slot])) { cases[step]++; place[step] += length > 1 ? (at - offsets[index]) / (length - 1) : 0; first[slot] = own; } else if (own < first[slot]) first[slot] = own;
+      }
+    }
+  });
+  for (let step = 0; step < width; step++) place[step] /= Math.max(1, cases[step]);
+  return { ids: common, first, cases, place, whole };
+}
+
+/** The lists share four in five of their cases. */
+function nearlySame(x: readonly number[], y: readonly number[]): boolean {
+  if (Math.min(x.length, y.length) < 0.8 * Math.max(x.length, y.length)) return false;
+  const known = new Set(x);
+  let shared = 0;
+  for (const index of y) if (known.has(index)) shared++;
+  return shared >= 0.8 * (x.length + y.length - shared);
+}
+
+/** The ones that say the most first; one whose exceptions are those of another is not said twice. */
+function apart(found: Found[], most: number, taken: readonly Found[] = []): Found[] {
+  const out: Found[] = [];
+  for (const item of found.sort((x, y) => y.weight - x.weight || y.broken.length - x.broken.length)) {
+    if (out.length === most) break;
+    if (![...taken, ...out].some((other) => nearlySame(other.broken, item.broken))) out.push(item);
+  }
+  return out;
+}
+
+/** A step that nearly always comes before another. */
+function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, whole }: Steps): Slices<Found[]> {
+  const width = ids.length, both = new Int32Array(width * width), withB = new Int32Array(width);
+  yield* inChunks(cases.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      if (!whole[index]) continue;
+      const row = index * width;
+      for (let b = 0; b < width; b++) {
+        const at = first[row + b];
+        if (Number.isNaN(at)) continue;
+        withB[b]++;
+        for (let a = 0; a < width; a++) if (first[row + a] <= at) both[a * width + b]++;
+      }
+    }
+  });
+  const pairs: { a: number; b: number; weight: number }[] = [];
+  for (let a = 0; a < width; a++) for (let b = 0; b < width; b++) {
+    const broken = withB[b] - both[a * width + b];
+    if (a === b || withB[b] < FEWEST_CASES || broken < 1 || broken > EXCEPTIONS * withB[b]) continue;
+    const [first, second] = [names[ids[a]], names[ids[b]]], checked = APPROVAL.test(first), paid = PAYMENT.test(second);
+    pairs.push({ a, b, weight: (checked ? 4 : 0) + (paid ? 3 : FINAL.test(second) ? 2 : 0) + place[b] + place[a] / 2 });
+  }
+  const found: Found[] = [];
+  for (const { a, b, weight } of pairs.sort((x, y) => y.weight - x.weight).slice(0, 60)) {
+    const broken: number[] = [];
+    yield* inChunks(cases.length, (from, to) => { for (let index = from; index < to; index++) if (whole[index] && !Number.isNaN(first[index * width + b]) && !(first[index * width + a] <= first[index * width + b])) broken.push(index); });
+    found.push({ rule: { kind: "before", a: names[ids[a]], b: names[ids[b]] }, broken, weight });
+  }
+  return apart(found, MOST_ORDER);
+}
+
+/** A step taken by the cases from an amount on, or with one value of a column, before most of them go on. */
+function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Steps): Slices<Found[]> {
+  const { names } = table, width = ids.length, size = table.ids.length, found: Found[] = [];
+  for (let step = 0; step < width; step++) {
+    if (cases[step] < FEWEST_CASES || cases[step] > 0.8 * size) continue;
+    // The step it has to be done before: the last of those nearly every case with it goes on to.
+    const after = new Int32Array(width);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const row = index * width, own = first[row + step]; if (!Number.isNaN(own)) for (let b = 0; b < width; b++) if (first[row + b] >= own) after[b]++; } });
+    const next = ids.map((_, b) => b).filter((b) => b !== step && after[b] >= 0.8 * cases[step] && cases[b] > 1.2 * cases[step]).sort((x, y) => place[y] - place[x])[0];
+    if (next === undefined) continue;
+    const reached: number[] = [], did = new Uint8Array(size);
+    for (let index = 0; index < size; index++) if (whole[index] && !Number.isNaN(first[index * width + next])) { reached.push(index); did[index] = Number(first[index * width + step] <= first[index * width + next]); }
+    const rule = { kind: "before" as const, a: names[ids[step]], b: names[ids[next]] }, own: Found[] = [];
+    const add = (when: CaseRule["when"], holds: (index: number) => boolean) => { const broken = reached.filter((index) => holds(index) && !did[index]); if (broken.length) own.push({ rule: { ...rule, when }, broken, weight: -broken.length }); };
+    for (const column of table.amounts?.columns ?? []) {
+      if (column.against) continue;
+      const values = amountValues(column, { how: "last" }), from = boundOf(reached.filter((index) => !Number.isNaN(values[index])), values, did);
+      if (from !== null) add({ column: column.id, test: "from", value: String(from) }, (index) => values[index] >= from);
+    }
+    for (const [id, column] of table.columns ?? []) {
+      if (!column.tells) continue;
+      const counts = column.values.map(() => [0, 0]);
+      for (const index of reached) if (column.of[index] !== NO_VALUE) counts[column.of[index]][did[index]]++;
+      const all = counts.reduce((sum, [no, yes]) => [sum[0] + no, sum[1] + yes], [0, 0]);
+      counts.forEach(([no, yes], value) => { if (isPart(yes, yes + no, all[1] - yes, all[0] + all[1] - yes - no)) add({ column: id, test: "is", value: column.values[value] }, (index) => column.of[index] === value); });
+    }
+    found.push(...apart(own, 1));
+    yield;
+  }
+  return apart(found, 2);
+}
+
+/** Nearly all of the cases it is for do the step, and hardly any of the others. */
+const isPart = (did: number, of: number, didElse: number, elsewhere: number) =>
+  of >= FEWEST_CASES && elsewhere >= FEWEST_CASES && did < of && of - did <= PART_EXCEPTIONS * of && didElse <= ELSEWHERE * elsewhere;
+
+/** The amount from which on the cases do the step, as round as the log allows; null where none tells them apart. */
+function boundOf(cases: number[], values: Float64Array, did: Uint8Array): number | null {
+  cases.sort((x, y) => values[x] - values[y]);
+  const doing = cases.reduce((sum, index) => sum + did[index], 0);
+  let best = -1, fewest = Infinity, below = 0;
+  for (let at = 0; at < cases.length; at++) {
+    if (at > 0 && values[cases[at]] > values[cases[at - 1]]) {
+      // Doing it below the bound, and leaving it out above.
+      const wrong = below + (cases.length - at) - (doing - below);
+      if (wrong < fewest) { fewest = wrong; best = at; }
+    }
+    below += did[cases[at]];
+  }
+  if (best < 0) return null;
+  let under = 0;
+  for (let at = 0; at < best; at++) under += did[cases[at]];
+  return isPart(doing - under, cases.length - best, under, best) ? roundest(values[cases[best - 1]], values[cases[best]]) : null;
+}
+
+/** The number with the fewest digits above `low` and up to `high`. */
+export function roundest(low: number, high: number): number {
+  for (let size = 10 ** Math.ceil(Math.log10(Math.max(Math.abs(high), 1e-6))); size > 1e-9; size /= 10) for (const step of [size, size / 2]) {
+    const round = Math.floor(high / step + 1e-9) * step;
+    if (round > low) return Number(round.toPrecision(12));
+  }
+  return high;
+}
+
+/** Two steps that are hardly ever done by one person: whoever enters it does not approve it. */
+function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, place, cases }: Steps): Slices<Found[]> {
+  const width = ids.length, of = new Map(ids.map((step, at) => [step, at])), people = new Map<string, number>();
+  const both = new Int32Array(width * width), same = new Int32Array(width * width), byWhom: Map<number, number>[] = ids.map(() => new Map()), withWhom = new Int32Array(width);
+  yield* inChunks(traces.length, (from, to) => {
+    const who: Set<number>[] = [];
+    for (let index = from; index < to; index++) {
+      who.length = 0;
+      for (const { activity, resource } of traces[index].events) {
+        const at = of.get(activity);
+        if (at === undefined || !resource || SYSTEM.test(resource)) continue;
+        const name = resource.trim().toLowerCase();
+        let person = people.get(name);
+        if (person === undefined) people.set(name, person = people.size);
+        (who[at] ??= new Set()).add(person);
+      }
+      for (let a = 0; a < who.length; a++) if (who[a]) {
+        withWhom[a]++;
+        for (const person of who[a]) byWhom[a].set(person, (byWhom[a].get(person) ?? 0) + 1);
+        for (let b = a + 1; b < who.length; b++) if (who[b]) { both[a * width + b]++; for (const person of who[a]) if (who[b].has(person)) { same[a * width + b]++; break; } }
+      }
+    }
+  });
+  if (people.size < 3) return [];
+  const pairs: { a: number; b: number; weight: number }[] = [];
+  for (let a = 0; a < width; a++) for (let b = a + 1; b < width; b++) {
+    const cases = both[a * width + b], one = same[a * width + b], [first, second] = place[a] <= place[b] ? [a, b] : [b, a];
+    if (cases < FEWEST_CASES || !one || one > 2 * EXCEPTIONS * cases) continue;
+    // By chance as many as the people who do both steps would do, were the cases dealt out at random.
+    let chance = 0;
+    for (const [person, did] of byWhom[a]) chance += did / withWhom[a] * (byWhom[b].get(person) ?? 0) / withWhom[b] * cases;
+    const checks = APPROVAL.test(names[ids[second]]);
+    if (checks || (chance >= 15 && one <= chance / 3)) pairs.push({ a: first, b: second, weight: (checks ? 2 : 0) + (APPROVAL.test(names[ids[first]]) ? 0 : 1) - place[first] });
+  }
+  const found: Found[] = [];
+  for (const { a, b, weight } of pairs.sort((x, y) => y.weight - x.weight).slice(0, 20)) {
+    const broken: number[] = [];
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (personOfBoth(traces[index], ids[a], ids[b])) broken.push(index); });
+    found.push({ rule: { kind: "people", a: names[ids[a]], b: names[ids[b]] }, broken, weight: weight + cases[b] / traces.length });
+  }
+  return apart(found, 2);
+}
+
+/** A payment made more than once in a few cases. */
+function* onceSlices({ names, offsets, steps, ids: cases }: FlatCases, { ids }: Steps): Slices<Found[]> {
+  const found: Found[] = [];
+  for (const step of ids) {
+    if (!PAYMENT.test(names[step]) || APPROVAL.test(names[step])) continue;
+    const broken: number[] = [];
+    let having = 0;
+    yield* inChunks(cases.length, (from, to) => { for (let index = from; index < to; index++) { let times = 0; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) times++; if (times) having++; if (times > 1) broken.push(index); } });
+    if (broken.length && broken.length <= EXCEPTIONS * having) found.push({ rule: { kind: "once", a: names[step], b: "" }, broken, weight: 0 });
+  }
+  return apart(found, 1);
+}
+
+const NUMBERED = /\d/, DATE = /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}|^\d{1,2}:\d{2}|^\d+[.,]\d{1,3}$/;
+/** Cases read to find the columns that number something. */
+const SAMPLED = 300;
+
+/** A document's number that a few cases share: the same invoice entered twice. */
+function* repeatedIdSlices(traces: readonly Trace[], table: FlatCases): Slices<Found[]> {
+  const every = Math.max(1, Math.floor(traces.length / SAMPLED)), seen = new Map<string, { value: string; cases: number; changes: number; numbered: number }>();
+  for (let index = 0; index < traces.length; index += every) {
+    const trace = traces[index], own = new Map<string, string>(), changed = new Set<string>();
+    for (const [key, value] of Object.entries(trace.attributes ?? {})) if (value && key !== "concept:name") own.set(`case:${key}`, value);
+    for (const event of trace.events) for (const [key, value] of Object.entries(event.attributes ?? {})) if (value) { const id = `event:${key}`, before = own.get(id); if (before === undefined) own.set(id, value); else if (before !== value) changed.add(id); }
+    for (const [id, value] of own) {
+      const column = seen.get(id) ?? { value, cases: 0, changes: 0, numbered: 0 };
+      column.cases++; if (changed.has(id)) column.changes++; if (NUMBERED.test(value) && value.length >= 4 && !DATE.test(value) && value !== trace.case_id) column.numbered++;
+      seen.set(id, column);
+    }
+  }
+  const steady = [...seen].filter(([, { cases, changes }]) => cases >= 20 && changes <= 0.02 * cases);
+  const amounts = new Set((table.amounts?.columns ?? []).filter((column) => column.likely).map((column) => column.id)), found: Found[] = [];
+  for (const [id] of steady.filter(([id, { cases, numbered }]) => !amounts.has(id) && !amountNamed(columnLabel(id)) && numbered >= 0.95 * cases).slice(0, 8)) {
+    const groups = new Map<string, number[]>();
+    let having = 0;
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { const value = caseText(traces[index], id).toLowerCase(); if (!value) continue; having++; const group = groups.get(value); if (group) group.push(index); else groups.set(value, [index]); } });
+    const twice = [...groups.values()].filter((group) => group.length > 1);
+    if (having < FEWEST_CASES || !twice.length || twice.reduce((sum, group) => sum + group.length, 0) > EXCEPTIONS * having) continue;
+    // Another column most of them share, but not all, tells the same document from the same number by chance (each supplier numbers its own).
+    let beside: { id: string; share: number } | null = null;
+    for (const [other] of steady) {
+      if (other === id) continue;
+      const share = twice.filter((group) => { const [first, ...rest] = group.map((index) => caseText(traces[index], other)); return first !== "" && rest.includes(first); }).length / twice.length;
+      const alike = steadyChance(traces, other, every);
+      if (share >= 0.5 && share < 1 && share >= 3 * alike && (!beside || share - alike > beside.share)) beside = { id: other, share: share - alike };
+    }
+    const columns = beside ? [id, beside.id] : [id], broken = twice.flat().sort((x, y) => x - y);
+    found.push({ rule: { kind: "unlike", a: "", b: "", columns }, broken, weight: /invoice|rechnung|factur|faktur|reference|referenz|beleg|document/iu.test(columnLabel(id)) ? 1 : 0 });
+  }
+  return apart(found, 1);
+}
+
+/** How often two cases have the same value in a column by chance. */
+function steadyChance(traces: readonly Trace[], id: string, every: number): number {
+  const counts = new Map<string, number>();
+  let all = 0;
+  for (let index = 0; index < traces.length; index += every) { const value = caseText(traces[index], id); if (value) { counts.set(value, (counts.get(value) ?? 0) + 1); all++; } }
+  let chance = 0;
+  for (const count of counts.values()) chance += count * (count - 1);
+  return all > 1 ? chance / (all * (all - 1)) : 1;
+}
+
+/** Those of `suggested` not set already, nor breaking the same cases as one that is. */
+export function newSuggestions(suggested: readonly RuleResult[], set: readonly RuleResult[]): RuleResult[] {
+  const keys = new Set(set.map(({ rule }) => ruleKey(rule)));
+  return suggested.filter((item) => !keys.has(ruleKey(item.rule)) && !set.some((other) => other.kept.missed > 0 && nearlySame(other.broken, item.broken)));
+}
+

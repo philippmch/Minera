@@ -4,12 +4,15 @@
 import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
 import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountValues, chosenAmount, otherSide, type CaseAmounts } from "./case-amounts";
+import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
+import { ruleResultSlices, type CaseRule } from "./case-rules";
+import { casesOfLogSlices } from "./flat-cases";
 import { caseTargets, countTarget, MISSED, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
 import { computeLayout, edgeKey, type GraphLayout } from "./layout";
-import { dataClock, logSpan } from "./log-clock";
+import { dataClock, logSpan, sentenceTime } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { caseEndingSlices, caseEndWords, runningIds, unfinishedIds } from "./open-cases";
 import { stepDurationStandOutSlices, stepDurationStandOutTable } from "./path-reasons";
@@ -22,7 +25,7 @@ import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "./over-time";
 import { changeTables, logChangeSlices } from "./log-changes";
-import type { Slices } from "./slices";
+import { wholly, type Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
 import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
 import { caseDurationsWithStarts, caseSteps, findStartSource, stepTiming } from "./step-durations";
@@ -48,12 +51,18 @@ export interface ReportRequest {
   mapNote: string | null;
   /** Round LM-C68: the times cases should keep, as typed on Timing or Compare. */
   targets?: readonly TargetSetting[];
+  /** Round LM-C109: the rules cases should keep. */
+  rules?: readonly CaseRule[];
   /** Round LM-C94: the amounts of the log as opened, when the cases are a filtered part of it. */
   allAmounts?: CaseAmounts | null;
 }
 
 /** Rows a table of the report shows. */
 const ROWS = 10;
+/** The latest cases that break a rule. */
+const LATEST = 5;
+/** The cases as arrays, read already for the findings. */
+const casesOf = (traces: readonly Trace[], activities: readonly string[]) => wholly(casesOfLogSlices(traces, activities));
 
 export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindings> {
   const { data, traces } = request;
@@ -110,8 +119,13 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     const bands = lateBands(result, cases.table);
     late.push({ why: yield* lateWhySlices(cases.table, result, measure), bands: bands.length > 1 ? bucketsPicture(bands.map((band) => ({ label: band.label, count: band.cases.length, late: band.late })), `Cases by how early or late they are for their ${result.target.due!.label}`) : null });
   }
+  const rules: NonNullable<ReportFindings["rules"]>[number][] = [];
+  for (const result of yield* ruleResultSlices(traces, cases.table, cases.running, request.rules ?? [], endings.open?.start?.ids)) {
+    const latest = result.broken.length ? breaches(result, traces, cases.table, dateOnly ? dayDuration : longDuration).slice(0, LATEST) : [];
+    rules.push({ result, often: brokenMostOften(result, traces, cases.table), over: yield* brokenOverTimeSlices(result, cases.table, clock), latest: latest.map(({ index, what, at }) => ({ id: traces[index].case_id, what, when: Number.isNaN(at) ? "" : sentenceTime(clock, at, dateOnly) })) });
+  }
   return {
-    data, clock, dateOnly, duration, fromStarts, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    data, clock, dateOnly, duration, fromStarts, rules, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workingHours: schedule ? request.working.text.trim() : null,
@@ -171,6 +185,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
     if (waits.length) tables.push(waitTable(waits, working, undefined, tied));
     if (findings.spans?.length) tables.push(stepSpansTable(findings.spans, activities, Boolean(working)));
   }
+  if (sections.has("rules") && findings.rules?.length) tables.push(...ruleTables(findings.rules.map(({ result }) => result), traces, casesOf(traces, activities), findings.clock, findings.dateOnly ? dayDuration : longDuration, findings.amount ? chosenAmount(casesOf(traces, activities).amounts) : null));
   if (sections.has("differences")) {
     if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));
     if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));

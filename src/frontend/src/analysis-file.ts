@@ -5,6 +5,7 @@
 // zip tool gets it out again.
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
 import { LOGS, type CompareChoice } from "./case-groups";
+import { readRules, type CaseRule } from "./case-rules";
 import { readTargets, type TargetSetting } from "./case-target";
 import { readChosen, type ChosenColumns } from "./log-setups";
 import { restorableRoute, storableOptions, type LastLog } from "./last-log";
@@ -31,6 +32,8 @@ export interface AnalysisSetup {
   /** The log's name in the app, which targets and the report's words are kept by. */
   dataset: string;
   targets: readonly TargetSetting[];
+  /** Round LM-C109: the rules cases should keep. */
+  rules?: readonly CaseRule[];
   workingHours: WorkingSetting | null;
   compare: CompareChoice | null;
   report: ReportWords | null;
@@ -106,7 +109,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
-    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), workingHours: hours, compare: readCompare(value.compare), report: words,
+    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), workingHours: hours, compare: readCompare(value.compare), report: words,
   };
 }
 

@@ -126,6 +126,13 @@ export function carryCaseTargets(from: string, to: string): void {
   if (targets.some((target) => target.span || caseTarget(target, null))) setCaseTargets(to, targets);
 }
 
+/** Round LM-C109: the targets with their steps by the names they have now (`follow`: a step's names after a rename; one that has several keeps its old one). */
+export function followTargets(targets: readonly TargetSetting[], follow: (name: string) => readonly string[]): readonly TargetSetting[] {
+  const one = (name: string) => { const found = name ? follow(name) : []; return found.length === 1 ? found[0] : name; };
+  const next = targets.map((target): TargetSetting => target.span ? { ...target, span: [one(target.span[0]), one(target.span[1])] } : target.step ? { ...target, step: one(target.step) } : target);
+  return JSON.stringify(next) === JSON.stringify(targets) ? targets : next;
+}
+
 const targetsIn = (kept: StoredTargets | null, log: string) => {
   const targets = kept?.log === log ? kept.targets : kept?.others?.find((other) => other.log === log)?.targets;
   return targets?.length ? targets : undefined;

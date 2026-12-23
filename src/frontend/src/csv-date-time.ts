@@ -352,7 +352,9 @@ export function excelSerialText(value: string): string | null {
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const ORACLE_TIME = /^(\d{1,2})-([a-z]{3})-(\d{2}|\d{4})(?:\s+(\d{1,2})[.:](\d{2})(?:[.:](\d{2})(?:[.,](\d{1,9}))?)?(?:\s*([ap]\.?m\.?))?)?$/i;
 // Round LM-C68: with thousandths and GMT too ("20250203T081200.123 GMT", Pega's times).
-const COMPACT_TIME = /^(\d{4})(\d{2})(\d{2})(?:[T ]?(\d{2})(\d{2})(?:(\d{2})(?:\.(\d{1,9}))?)?(?:\s*(GMT|UTC|Z))?)?$/;
+const COMPACT_TIME = /^(\d{4})(\d{2})(\d{2})(?:[T ]?(\d{2})(\d{2})(?:(\d{2})(?:\.(\d{1,9}))?)?(?:\s*(GMT|UTC|Z|[+-]\d{2}:?\d{2}))?)?$/;
+// Round LM-C109: eBay's reports ("Sep-02-25").
+const MONTH_FIRST = /^([a-z]{3})-(\d{1,2})-(\d{2}|\d{4})$/i;
 
 /** An Oracle-style or compact-digit time as an ISO wall time ("18-APR-24 08.16.00.000000 PM": "2024-04-18T20:16:00"); null for other text. */
 export function writtenTimeText(value: string): string | null {
@@ -372,8 +374,11 @@ export function writtenTimeText(value: string): string | null {
   if (compact) {
     const [, year, month, day, hour, minute, second, fraction, zone] = compact;
     const time = wallTime(Number(year), Number(month), Number(day), Number(hour ?? 0), Number(minute ?? 0), Number(second ?? 0), fraction ?? "");
-    return time && Number(year) >= 1990 ? `${time}${zone ? "Z" : ""}` : null;
+    const offset = /^([+-]\d{2}):?(\d{2})$/.exec(zone ?? "");
+    return time && Number(year) >= 1990 ? `${time}${offset ? `${offset[1]}:${offset[2]}` : zone ? "Z" : ""}` : null;
   }
+  const named = MONTH_FIRST.exec(text), month = named ? MONTHS.indexOf(named[1].toLowerCase()) + 1 : 0;
+  if (named && month) return wallTime(named[3].length === 4 ? Number(named[3]) : Number(named[3]) + (Number(named[3]) < 50 ? 2000 : 1900), month, Number(named[2]));
   return null;
 }
 

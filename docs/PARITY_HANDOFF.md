@@ -18110,6 +18110,37 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C109, the import/filter/statistics/export line after LM-C108: rules in words, and exports no round had tried. Supplier
+invoices of 4,302 cases (planted: some entered and approved by one person, some paid before approval since June 2025, some of
+10,000 or more without the second approval, some entered twice) were looked at as an auditor would, and 25 exports of tools no round had
+tried were opened. Until now "who approved what they entered" needed the Filters panel's "LTL trace filter" under its technical
+name, one check at a time, and nothing of it was kept. Frontend only.
+
+- **Rules** (new view under Check; `RulesView.tsx`, `case-rules.ts`): a step only after another, two steps by different people,
+  nothing twice (one or more columns), a step in every case, a step after another, never both, at most once; each for all cases
+  or only those with a value ("where Amount is 10,000 or more"). Each rule says how many cases break it; its cases can be
+  listed with what happened, filtered by, left out, copied and taken to Excel. A case still running, or already under way when the
+  log starts, does not count where the missing step may be outside the log.
+- **What most cases keep already** (`rule-suggestions.ts`): the rules a log's cases nearly all keep, with the few that do not,
+  offered to be set. It found all four planted kinds. On 337 logs of earlier rounds 86 suggestions, most logs none.
+- **Why** (`broken-rules.ts`): who or which value breaks a rule most often, and since when more do, each only beyond chance
+  (120 shuffled logs: no false alarm).
+- Rules are in the report (Word, web page, Excel), the saved analysis and the setup offered to the next export, and follow a
+  step that is renamed. So do the time targets now (`followTargets`).
+- **Exports by the right columns**: eBay's "Sep-02-25" and TeamCity's "20250901T123007+0200" are dates (both tables had no
+  time at all); an invoicing program's list of documents goes by the order ("Auftragskennung") rather than by each document's own
+  "Belegnummer" (`wholeCase`); Twilio's steps by "TransitionedTo"; "from New to Assigned" beside "Status changed" is read as a
+  change of status (`csv-written-changes.ts`).
+
+Of 890 sample tables only the five meant to read differently. Tests: `usability-lmc109.test.ts`. No C++ change, so no
+native tests and no fixture replay.
+
+LM-C110 ideas: Compare could tell how the two sides keep the rules; rules of two steps within a time are still "targets" on
+Timing, the two could point at each other; a time clock's punches (Kronos) open with one case for each employee rather than
+each shift, though the picker offers it; Dagster's STEP_START/STEP_SUCCESS beside "step_key" is not read as start and end; and
+from before: Compare's times by neighbouring steps, Prefect's "extract_orders-0", Power Automate's start time, the date order of a
+64 MB file (2.3 s), a CSV download in another browser, a browser's performance trace, views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C108, the import/filter/statistics/export line after LM-C107: reviews that run side by side, the report's map, and
 exports that opened by the wrong columns. Building permits of 5,177 cases (three reviews assigned together, done in any order;
 planted: the structural review slower in the north since January) and a German telecom's 6,500 orders were walked through as

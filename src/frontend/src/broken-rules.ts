@@ -1,0 +1,233 @@
+// Round LM-C109: of the cases that break a rule (case-rules.ts): what happened in each and when, who did it, which
+// cases do so most often and since when. A rule is broken by one case in a hundred: the shares are compared by how
+// likely as many would be by chance, not by the five points two groups must differ by elsewhere.
+
+import { saysNothing } from "./attribute-breakdown";
+import type { ChosenAmount } from "./case-amounts";
+import { NO_VALUE } from "./case-columns";
+import { caseSpanSlices, everyGroup, startGrouping } from "./case-groups";
+import { LATER, personOfBoth, ruleWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
+import { MET, MISSED } from "./case-target";
+import type { FlatCases } from "./flat-cases";
+import { clockWall, type LogClock } from "./log-clock";
+import type { SheetCell, SheetTable } from "./sheet-export";
+import type { Slices } from "./slices";
+import type { ComparisonText } from "./compare";
+import type { Trace } from "./types";
+
+/** What a case did against a rule. */
+export interface Breach {
+  /** The case, by index. */
+  index: number;
+  /** "no “Approved”", "“Approved” 4 days later", "J. Moreau", "3 times". */
+  what: string;
+  /** When it was broken (ms), NaN where no time tells. */
+  at: number;
+  /** Who did the step it was broken with; "" where nobody is named, or it is no step. */
+  who: string;
+}
+
+const count = (value: number) => value.toLocaleString("en-US");
+/** Other cases named in full beside one with the same values. */
+const NAMED = 3;
+
+/** What each case that breaks `result`'s rule did, the latest first; those with the same values stand together. */
+export function breaches({ rule, broken, how, groups }: RuleResult, traces: readonly Trace[], table: FlatCases, duration: (seconds: number) => string): Breach[] {
+  const { names, offsets, steps, ends, starts, ids } = table, a = names.indexOf(rule.a), b = names.indexOf(rule.b);
+  const doer = (index: number, step: number, which: "first" | "last") => {
+    let found = "";
+    for (const event of traces[index].events) if (event.activity === step && event.resource) { found = event.resource; if (which === "first") break; }
+    return found;
+  };
+  const found = broken.map((index): Breach => {
+    let firstA = -1, lastA = -1, secondA = -1, timesA = 0, firstB = -1, last = -1;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      if (steps[at] === a) { timesA++; if (firstA < 0) firstA = at; else if (secondA < 0) secondA = at; lastA = at; }
+      if (steps[at] === b && firstB < 0) firstB = at;
+      if (last < 0 || !(ends[at] < ends[last])) last = at;
+    }
+    const time = (at: number) => at < 0 ? NaN : ends[at];
+    switch (rule.kind) {
+      case "before": {
+        const begun = starts && !Number.isNaN(starts[firstB]) ? starts[firstB] : time(firstB), late = (time(firstA) - begun) / 1000;
+        return { index, at: begun, who: doer(index, b, "first"), what: how![index] === WITHOUT ? `no “${rule.a}”` : late > 0 ? `“${rule.a}” ${duration(late)} later` : `“${rule.a}” later` };
+      }
+      case "has": return { index, at: time(last), who: "", what: last < 0 ? "no steps" : `ended with “${names[steps[last]]}”` };
+      case "after": return { index, at: time(lastA), who: doer(index, a, "last"), what: last === lastA || last < 0 ? "ended there" : `ended with “${names[steps[last]]}”` };
+      case "people": { const who = personOfBoth(traces[index], a, b); return { index, at: Math.max(...[firstA, firstB].map(time)), who, what: `both by ${who}` }; }
+      case "never": return { index, at: Math.max(...[firstA, firstB].map(time)), who: doer(index, time(firstA) > time(firstB) ? a : b, "first"), what: `“${time(firstA) > time(firstB) ? rule.b : rule.a}”, then “${time(firstA) > time(firstB) ? rule.a : rule.b}”` };
+      case "once": return { index, at: time(secondA), who: doer(index, a, "last"), what: `${count(timesA)} times` };
+      case "unlike": {
+        const others = groups!.get(index)!.filter((other) => other !== index), values = rule.columns!.map((id) => caseText(traces[index], id)).join(", ");
+        return { index, at: time(offsets[index]), who: "", what: `${values}: as ${others.slice(0, NAMED).map((other) => ids[other]).join(", ")}${others.length > NAMED ? ` and ${count(others.length - NAMED)} more` : ""}` };
+      }
+    }
+  });
+  const latest = (x: Breach, y: Breach) => (Number.isNaN(y.at) ? -Infinity : y.at) - (Number.isNaN(x.at) ? -Infinity : x.at) || x.index - y.index;
+  if (!groups) return found.sort(latest);
+  // By the latest of those that belong together, and within them in the order they came in.
+  const newest = new Map<readonly number[], number>();
+  for (const { index, at } of found) { const group = groups.get(index)!; newest.set(group, Math.max(newest.get(group) ?? -Infinity, Number.isNaN(at) ? -Infinity : at)); }
+  return found.sort((x, y) => { const [one, other] = [groups.get(x.index)!, groups.get(y.index)!]; return one === other ? x.at - y.at || x.index - y.index : newest.get(other)! - newest.get(one)! || one[0] - other[0]; });
+}
+
+/** Of a rule of order: how many cases never do the step and how many do it later; null for other rules or one that has only the first. */
+export function orderSentence({ rule, how, broken }: RuleResult): ComparisonText[] | null {
+  if (!how) return null;
+  const later = broken.reduce((sum, index) => sum + (how[index] === LATER ? 1 : 0), 0), without = broken.length - later, step = `“${rule.a}”`;
+  if (!broken.length) return null;
+  if (!later) return [{ b: broken.length === 1 ? "It" : "They" }, ` never ${broken.length === 1 ? "has" : "have"} ${step} at all.`];
+  if (!without) return [{ b: broken.length === 1 ? "It" : "They" }, ` ${broken.length === 1 ? "has" : "have"} ${step} only afterwards.`];
+  return [{ b: count(without) }, ` never ${without === 1 ? "has" : "have"} ${step}, `, { b: count(later) }, ` ${later === 1 ? "has" : "have"} it only afterwards.`];
+}
+
+/** The natural logarithm of n! for the chances below. */
+const factorials: number[] = [0];
+function logFactorial(n: number): number {
+  for (let at = factorials.length; at <= n && at < 20_000; at++) factorials.push(factorials[at - 1] + Math.log(at));
+  return n < factorials.length ? factorials[n] : n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n) + 1 / (12 * n);
+}
+
+/** How likely at least `hits` of `drawn` fall on a part that is `share` of everything. */
+export function atLeastByChance(hits: number, drawn: number, share: number): number {
+  if (hits <= 0 || share >= 1) return 1;
+  if (share <= 0) return 0;
+  let sum = 0;
+  for (let at = hits; at <= drawn; at++) {
+    const one = Math.exp(logFactorial(drawn) - logFactorial(at) - logFactorial(drawn - at) + at * Math.log(share) + (drawn - at) * Math.log(1 - share));
+    sum += one;
+    if (at > drawn * share && one < 1e-12) break;
+  }
+  return Math.min(1, sum);
+}
+
+/** Cases behind a finding at least, how many times as often it must be, and the chance that any finding of a rule is none. */
+const FEWEST = 5, TIMES = 2, CHANCE = 0.01;
+
+export interface OftenBroken { label: string; value: string; broken: number; of: number; others: { broken: number; of: number }; }
+
+/** The value of a column, or the person at the step, whose cases break the rule most often; null where none does beyond chance. */
+export function brokenMostOften({ rule, met, broken }: RuleResult, traces: readonly Trace[], table: FlatCases): OftenBroken | null {
+  if (broken.length < FEWEST) return null;
+  const found: { often: OftenBroken; chance: number }[] = [];
+  let looked = 0;
+  const look = (label: string, values: readonly string[], of: (index: number) => number) => {
+    const own = new Int32Array(values.length), all = new Int32Array(values.length);
+    let missed = 0, held = 0;
+    for (let index = 0; index < met.length; index++) {
+      if (met[index] !== MET && met[index] !== MISSED) continue;
+      const value = of(index);
+      if (value < 0) continue;
+      all[value]++; held++;
+      if (met[index] === MISSED) { own[value]++; missed++; }
+    }
+    values.forEach((value, place) => {
+      if (saysNothing(value) || !all[place] || all[place] === held) return;
+      looked++;
+      const others = { broken: missed - own[place], of: held - all[place] };
+      if (own[place] < FEWEST || own[place] / all[place] < TIMES * others.broken / others.of) return;
+      found.push({ often: { label, value, broken: own[place], of: all[place], others }, chance: atLeastByChance(own[place], missed, all[place] / held) });
+    });
+  };
+  for (const [id, column] of table.columns ?? []) {
+    if (!column.tells || id === rule.when?.column || rule.columns?.includes(id)) continue;
+    look(column.label, column.values, (index) => column.of[index] === NO_VALUE ? -1 : column.of[index]);
+  }
+  // Who did the step: the one that must not come yet, the one that checks what another did.
+  const step = table.names.indexOf(rule.kind === "once" || rule.kind === "after" ? rule.a : rule.b);
+  if (step >= 0 && rule.kind !== "never" && rule.kind !== "unlike" && rule.kind !== "has") {
+    const names = new Map<string, number>(), who = new Int32Array(traces.length).fill(-1);
+    traces.forEach((trace, index) => { for (const event of trace.events) if (event.activity === step && event.resource) { let place = names.get(event.resource); if (place === undefined) names.set(event.resource, place = names.size); who[index] = place; break; } });
+    if (names.size > 1) look(`“${table.names[step]}” by`, [...names.keys()], (index) => who[index]);
+  }
+  const [first] = found.filter(({ chance }) => chance <= CHANCE / looked).sort((x, y) => x.chance - y.chance);
+  return first?.often ?? null;
+}
+
+/** A period's cases the rule is for, and those that break it. */
+export interface BrokenPeriod { name: string; from: string; cases: number; broken: number; }
+
+/** By when the cases started; and since when (its place) more or fewer of them break it, null where nothing changed. */
+export interface BrokenOverTime { periods: readonly BrokenPeriod[]; since: number | null; }
+
+export function* brokenOverTimeSlices({ met }: RuleResult, table: FlatCases, clock: LogClock): Slices<BrokenOverTime | null> {
+  const spans = yield* caseSpanSlices(table, () => 0), grouping = startGrouping(spans, clock, null), groups = grouping ? everyGroup(grouping) : [];
+  if (groups.length < 2 || groups.length > 60) return null;
+  yield;
+  const periods: BrokenPeriod[] = [];
+  for (const group of groups) {
+    let cases = 0, broken = 0;
+    for (let index = 0; index < met.length; index++) if ((met[index] === MET || met[index] === MISSED) && group.holds(index)) { cases++; if (met[index] === MISSED) broken++; }
+    if (cases) periods.push({ name: group.name.short, from: group.from ?? "", cases, broken });
+    yield;
+  }
+  return periods.length < 2 ? null : { periods, since: brokenSince(periods) };
+}
+
+/** The split of the periods that chance explains least, where it hardly explains it at all. */
+export function brokenSince(periods: readonly Pick<BrokenPeriod, "cases" | "broken">[]): number | null {
+  const add = (from: number, to: number) => periods.slice(from, to).reduce((sum, { cases, broken }) => ({ cases: sum.cases + cases, broken: sum.broken + broken }), { cases: 0, broken: 0 });
+  const all = add(0, periods.length);
+  let best: number | null = null, least = CHANCE / 10 / Math.max(1, periods.length);
+  if (all.broken < 2 * FEWEST) return null;
+  for (let at = 2; at <= periods.length - 2; at++) {
+    const before = add(0, at), after = add(at, periods.length), rise = after.broken / after.cases >= before.broken / before.cases;
+    const [more, fewer] = rise ? [after, before] : [before, after];
+    if (more.broken < FEWEST || more.broken / more.cases < TIMES * fewer.broken / fewer.cases) continue;
+    const chance = atLeastByChance(more.broken, all.broken, more.cases / all.cases);
+    if (chance < least) { least = chance; best = at; }
+  }
+  return best;
+}
+
+/** A small share with its first decimal: "1.4%", "0.05%"; "12%" from ten on. */
+export function smallShare(part: number, whole: number): string {
+  if (!(whole > 0) || part <= 0) return "none";
+  const percent = 100 * part / whole;
+  return percent >= 99.95 && part < whole ? "over 99.9%" : percent < 0.01 ? "under 0.01%" : `${percent >= 10 ? Math.round(percent) : percent >= 0.1 ? Number(percent.toFixed(1)) : Number(percent.toFixed(2))}%`;
+}
+
+/** Who and since when, in sentences. */
+export function brokenSentences(result: RuleResult, often: OftenBroken | null, over: BrokenOverTime | null): ComparisonText[][] {
+  const lines: ComparisonText[][] = [], order = orderSentence(result);
+  if (order) lines.push(order);
+  // The value has the most of them, or it stands out though others have some too.
+  if (often) lines.push(["Most often ", { b: often.label.startsWith("“") ? `${often.label} ${often.value}` : `with ${often.label} “${often.value}”` }, `: ${count(often.broken)} of ${count(often.of)} cases (${smallShare(often.broken, often.of)}); of the others ${often.others.broken ? `${count(often.others.broken)} of ${count(often.others.of)} (${smallShare(often.others.broken, often.others.of)})` : "none"}.`]);
+  if (over && over.since !== null) {
+    const part = (from: number, to: number) => over.periods.slice(from, to).reduce((sum, period) => [sum[0] + period.broken, sum[1] + period.cases], [0, 0]), before = part(0, over.since), after = part(over.since, over.periods.length);
+    lines.push([{ b: `${after[0] / after[1] > before[0] / before[1] ? "More" : "Fewer"} since ${over.periods[over.since].name}` }, `: ${smallShare(after[0], after[1])} of the cases started since then, ${smallShare(before[0], before[1])} before.`]);
+  }
+  return lines;
+}
+
+/** How a rule is kept, in a sentence for the report and its row. */
+export function ruleSentence({ rule, kept, missing }: RuleResult): ComparisonText[] | null {
+  const all = kept.met + kept.missed;
+  if (missing !== null || !all) return null;
+  return kept.missed ? [{ b: `${count(kept.missed)} of ${count(all)} cases (${smallShare(kept.missed, all)})` }, ` ${kept.missed === 1 ? "breaks" : "break"} the rule ${ruleWords(rule)}.`] : [`All ${count(all)} cases keep the rule ${ruleWords(rule)}.`];
+}
+
+/** The rules with their counts, and every case that breaks one, for a workbook. */
+export function ruleTables(results: readonly RuleResult[], traces: readonly Trace[], table: FlatCases, clock: LogClock, duration: (seconds: number) => string, amount: ChosenAmount | null = null): SheetTable[] {
+  const wall = (time: number): SheetCell => Number.isNaN(time) ? null : clockWall(clock, time).getTime(), people = traces.some((trace) => trace.events.some((event) => event.resource));
+  const rows: SheetCell[][] = [];
+  for (const result of results) for (const { index, what, at, who } of breaches(result, traces, table, duration))
+    rows.push([ruleWords(result.rule), table.ids[index], what, wall(at), ...(people ? [who] : []), ...(amount ? [Number.isNaN(amount.values[index]) ? null : amount.values[index]] : [])]);
+  return [
+    { name: "Rules", columns: [{ header: "Rule" }, { header: "Cases it is for", kind: "count" }, { header: "Kept", kind: "count" }, { header: "Broken", kind: "count" }, { header: "Share broken", kind: "percent" }],
+      rows: results.map(({ rule, kept: { met, missed } }) => [ruleWords(rule), met + missed, met, missed, met + missed ? missed / (met + missed) : null]) },
+    ...(rows.length ? [{ name: "Cases that break a rule", columns: [{ header: "Rule" }, { header: "Case" }, { header: "What happened" }, { header: "When", kind: "date" as const }, ...(people ? [{ header: "Who" }] : []), ...(amount ? [{ header: amount.label, kind: "number" as const }] : [])], rows, size: rows.length }] : []),
+  ];
+}
+
+/** The columns a rule can name: those whose value stays through (nearly) every case, by id, in the log's order. */
+export function ruleColumns(traces: readonly Trace[]): { id: string; label: string }[] {
+  const every = Math.max(1, Math.floor(traces.length / 300)), found = new Map<string, { cases: number; changes: number }>();
+  for (let index = 0; index < traces.length; index += every) {
+    const trace = traces[index], own = new Map<string, string>(), changed = new Set<string>();
+    for (const [key, value] of Object.entries(trace.attributes ?? {})) if (value && key !== "concept:name") own.set(`case:${key}`, value);
+    for (const event of trace.events) for (const [key, value] of Object.entries(event.attributes ?? {})) if (value) { const id = `event:${key}`, before = own.get(id); if (before === undefined) own.set(id, value); else if (before !== value) changed.add(id); }
+    for (const id of own.keys()) { const column = found.get(id) ?? { cases: 0, changes: 0 }; column.cases++; if (changed.has(id)) column.changes++; found.set(id, column); }
+  }
+  return [...found].filter(([, { cases, changes }]) => changes <= 0.1 * cases).map(([id]) => ({ id, label: id.slice(id.indexOf(":") + 1) }));
+}

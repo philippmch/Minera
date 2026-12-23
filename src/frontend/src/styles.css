@@ -3317,3 +3317,23 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .timing-why-row .map-cases { margin: 0 0 8px; max-width: 460px; font-weight: 400; }
 .step-span-order { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .step-span-order .work-period-on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+/* Round LM-C109: rules the cases should keep, one a row, with the cases that break it below. */
+.rule-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.rule-list > li { border-top: 1px solid var(--line-soft); padding: 10px 0 10px 12px; border-left: 3px solid transparent; }
+.rule-list > .rule-broken { border-left-color: var(--copper, var(--accent)); }
+.rule-list > .rule-kept { border-left-color: var(--good); }
+.rule-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; }
+.rule-row p { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.5; }
+.rule-row p > span { display: block; font-size: 13px; color: var(--ink-70); }
+.rule-row em { font-style: normal; font-weight: 600; color: var(--ink); }
+.rule-actions { display: flex; flex: none; align-items: center; gap: 12px; }
+.rule-editor { border-top: 1px solid var(--line-soft); padding-top: 12px; }
+.rule-editor .timing-working-hours { margin: 0 0 .5rem; }
+.rule-sentence input[type="text"].target-amount { width: 8rem; }
+.rule-column { display: inline-flex; align-items: center; gap: .5rem; }
+.rule-cases { padding: 10px 0 2px; }
+.rule-why { display: flex; align-items: flex-end; gap: 18px; margin-bottom: 8px; }
+.rule-why .compare-sentences { margin: 0; font-size: 14px; }
+.rule-cases .query-actions { margin: 0 0 8px; }
+.rule-cases .rule-number { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 800px) { .rule-row, .rule-why { flex-direction: column; align-items: flex-start; } .rule-actions { flex-wrap: wrap; } }

@@ -7,6 +7,8 @@
 import type { FarDates } from "./far-dates";
 import { againstWords, amountText, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
 import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
+import { brokenSentences, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
+import { ruleWords, type RuleResult } from "./case-rules";
 import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { shareText } from "./share-words";
@@ -47,7 +49,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "work" | "differences" | "comparison" | "steps" | "resources";
+export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "rules" | "work" | "differences" | "comparison" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; }
 
@@ -65,6 +67,7 @@ export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] 
   { id: "variants", title: "Most common paths" },
   { id: "durations", title: "How long cases take" },
   { id: "waits", title: "Where the time goes" },
+  { id: "rules", title: "Rules cases should keep" },
   { id: "differences", title: "Longer and shorter cases" },
   { id: "comparison", title: "Groups of cases compared" },
   { id: "work", title: "Work over time" },
@@ -126,6 +129,8 @@ export interface ReportFindings {
   tied?: TiedUp | null;
   /** And what the cases of each period of `work` are worth. */
   worth?: WorthOverTime | null;
+  /** Round LM-C109: the rules set, how many cases keep them, who breaks them most often and since when, and the latest that do. */
+  rules?: readonly { result: RuleResult; often: OftenBroken | null; over: BrokenOverTime | null; latest: readonly { id: string; what: string; when: string }[] }[];
   /** Of the figures' list of cases: how each did against each target. */
   targetColumns?: readonly TargetColumn[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
@@ -228,6 +233,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   // The first two in short; "What changed" has them all.
   for (const change of f.changes ? furtherTimes(f.periods, f.changes).slice(0, 2) : []) items.push(valueChangeSentence(change, activityNames, duration));
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
+  for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) items.push(ruleSentence(result)!);
   for (const share of f.changes ? shareChanges(f.changes) : []) items.push(shareChangeSentence(share, activityNames, duration));
   for (const change of f.changes?.amounts ?? []) items.push(valueChangeSentence(change, activityNames, duration));
   const [top] = data.variants;
@@ -346,6 +352,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
       rows: f.spans.slice(0, ROWS).map((span) => [name(span.from), name(span.to), count(span.cases), duration(span.median), duration(span.p90)]) });
   if (waits.length && measured) waits.unshift({ kind: "text", small: true, text: [measured.trim()] });
   add("waits", waits);
+  add("rules", ruleBlocks(f));
 
   const compared = (label: string, median: number, cases: string, others: string, otherCount: number): ReportText[] =>
     [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)}).`];
@@ -454,6 +461,21 @@ function targetBlocks(f: ReportFindings): ReportBlock[] {
         ...(told.length ? [{ kind: "list" as const, items: told }] : []), ...(bands ? [{ kind: "picture" as const, ...bands }] : []),
       ] : [];
     })] : [];
+}
+
+/** Round LM-C109: each rule with its counts, and of those broken who does it, since when, and the latest cases. */
+function ruleBlocks({ rules = [] }: ReportFindings): ReportBlock[] {
+  const told = rules.filter(({ result: { kept, missing } }) => missing === null && kept.met + kept.missed > 0);
+  return told.length ? [
+    { kind: "table", columns: [{ header: "Rule" }, { header: "Cases", right: true }, { header: "Break it", right: true }, { header: "Share", right: true }],
+      rows: told.map(({ result: { rule, kept } }) => [ruleWords(rule), count(kept.met + kept.missed), count(kept.missed), smallShare(kept.missed, kept.met + kept.missed)]) },
+    ...told.filter(({ result }) => result.kept.missed).flatMap(({ result, often, over, latest }): ReportBlock[] => {
+      const lines = brokenSentences(result, often, over);
+      return [{ kind: "subheading", text: ruleWords(result.rule) }, ...(lines.length ? [{ kind: "list" as const, items: lines }] : []),
+        { kind: "table", columns: [{ header: "Case" }, { header: "What happened" }, { header: "When" }], rows: latest.map(({ id, what, when }) => [id, what, when]) },
+        ...(result.kept.missed > latest.length ? [{ kind: "text" as const, small: true, text: [`The latest ${latest.length} of ${count(result.kept.missed)}; the Excel figures hold them all.`] }] : [])];
+    }),
+  ] : [];
 }
 
 /** Round LM-C95: the unfinished cases by the step they are at. */

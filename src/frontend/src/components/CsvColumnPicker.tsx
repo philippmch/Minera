@@ -2,7 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, withoutHollow} from "../csv-column-guess";
+import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, wholeCase, withoutHollow} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
@@ -124,6 +124,8 @@ export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>,
 /** A date column and a time-of-day column (splitDateTimeColumns) are picked together as the timestamp. */
 export function guessedCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): Partial<Record<CsvPickerRole, string>> {
   const named = withoutHollow(initialCsvRoles(names), names, rows), guessed = guessCsvRoles(names, rows, sentences), picked: Partial<Record<CsvPickerRole, string>> = {...named};
+  const whole = wholeCase(names, rows, named.caseColumn);
+  if (whole && !Object.values(named).includes(whole)) picked.caseColumn = whole;
   const split = splitDateTimeColumns(names, rows);
   if (split && (!picked.timestampColumn || joinedColumns(split).includes(picked.timestampColumn))) picked.timestampColumn = COMBINED_TIMESTAMP;
   const used = new Set(Object.values(picked));

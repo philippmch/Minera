@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TimeFilterMode } from "../api";
+import { useCaseRules } from "../case-rules";
 import { useCaseTargets } from "../case-target";
 import { shownLogName } from "../opened-log-file";
 import { useCompareChoice } from "../compare-choice";
@@ -90,7 +91,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const load = useTraces(data);
   const traces = loadedTraces(load), ready = load.status === "ready";
   const [working] = useWorkingHours();
-  const [targets] = useCaseTargets(shownLogName(data.dataset));
+  const [targets] = useCaseTargets(shownLogName(data.dataset)), [rules] = useCaseRules(shownLogName(data.dataset));
   const name = exportBaseName(data.dataset, false);
   const kept = reportWords(name);
   const [title, setTitle] = useState<string | null>(kept?.title ?? null);
@@ -110,9 +111,9 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
   const allAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined, amountPicks = useAmountPicks();
-  const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote, targets, allAmounts };
+  const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote, targets, rules, allAmounts };
   const worked = useSliced(() => ready ? reportFindingSlices(request) : known(null),
-    [ready, data, traces, working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, allAmounts, amountPicks], small);
+    [ready, data, traces, working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, rules, allAmounts, amountPicks], small);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
   const { result, overview, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });

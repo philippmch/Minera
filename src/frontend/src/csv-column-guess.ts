@@ -20,6 +20,9 @@ const DATE_LIKE = [
   // "18 Feb 2025", "Feb 18, 2025 10:09 AM" (the importer reads them all; the picker left the timestamp unpicked).
   new RegExp(`^\\d{1,2}[-/ ]${MONTH_NAME}[-/ ]\\d{2,4}${CLOCK}$`, "i"),
   new RegExp(`^${MONTH_NAME} \\d{1,2},? \\d{4}${CLOCK}$`, "i"),
+  // Round LM-C109: eBay's "Sep-02-25", and digits run together with their zone (TeamCity's "20250901T123007+0200").
+  new RegExp(`^${MONTH_NAME}-\\d{1,2}-\\d{2,4}${CLOCK}$`, "i"),
+  /^(?:19|20)\d{6}T\d{4}(?:\d{2}(?:\.\d+)?)?\s*(?:Z|GMT|UTC|[+-]\d{2}:?\d{2})?$/,
 ];
 
 // Round LM-C68: and one written as people and browsers write it ("Mo, 03.02.2025 um 08:05 Uhr").
@@ -87,6 +90,8 @@ const SAID_WORD = /(^|[^a-z])(message|msg|display[ _-]?message|meldung|nachricht
 export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP);
 /** Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
 const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer/;
+/** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
+const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
 export const caseNamed = (name: string) => {
   // Round LM-C83: "case:name" is the record's own "name" beside its events' (see json-table.ts), not a case by that word.
@@ -97,6 +102,8 @@ export const caseNamed = (name: string) => {
 const SUBJECT_HINT = /(^|[^a-z])(patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|tail[ _-]?num)([^a-z]|$)/;
 /** An amount, a price or a count tells no case, however many different ones there are. */
 const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|weight|score|rating|duration|age|percent|betrag|preis|kosten|summe|menge|wert|gewicht|dauer|alter|montant|prix|importe|precio|eur|usd|gbp|chf)([^a-z]|$)/;
+/** Whether a column is named for an amount, a price or a count ("Total cost"). */
+export const amountNamed = (name: string) => hinted(name, AMOUNT_NAME);
 /** Round LM-C102: nor does a part of a time ("hour" of a table of flights, of which many follow each other), how far or how fast; the day alone is what a timeline goes by. */
 const PART_OF_TIME = /(^|[^a-z])(year|month|week|weekday|day|hour|minute|second|jahr|monat|woche|tag|stunde|distance|speed|temperature|delay)$/;
 /**
@@ -162,7 +169,7 @@ const EVENT_KIND = /(^|[^a-z])(history|event|action|activity|segment|part|tran|t
 /** A number that says of which kind a row is ("PostHistoryTypeId", "status_id"). */
 const KIND_CODE = /(^|[^a-z])(type|kind|status|state|stage|step|event|action|activity|operation)([ _-]?(id|code|no|nr))?$/;
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
-const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$/;
+const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$|^(transitioned|moved|changed)[ _-]to$/;
 /** Round LM-C106: who did a step where no person is named: a crew, a team, a department. "Material Group" is none. */
 const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service|departamento|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
 /** Teams at most, and rows of ten that must name one. */
@@ -188,6 +195,21 @@ export function withoutHollow<Roles extends Partial<Record<string, string>>>(rol
 }
 
 /**
+ * Round LM-C109: a number of its own on every row ("Belegnummer" of each quote, delivery note and invoice) is no case
+ * where the order they belong to ("Auftragskennung") stands beside it and comes back: that column, else nothing. A
+ * table of one row for each case has more than one date and stays as it is.
+ */
+export function wholeCase(names: readonly string[], rows: readonly string[][], named: string | undefined): string | undefined {
+  const at = named === undefined ? -1 : names.indexOf(named);
+  if (at < 0 || rows.length < 20) return undefined;
+  const values = (index: number) => rows.map(row => (row[index] ?? "").trim()).filter(Boolean), own = values(at);
+  if (own.length < 20 || new Set(own).size <= own.length * 0.9) return undefined;
+  const wholes = names.filter((name, index) => index !== at && hinted(name, WHOLE_CASE) && !personNamed(name) && !hinted(name, KIND_CODE));
+  if (!wholes.length || names.filter((_, index) => { const cells = values(index); return cells.length > 0 && cells.filter(looksLikeDate).length >= cells.length * 0.8; }).length !== 1) return undefined;
+  return wholes.find(name => { const cells = values(names.indexOf(name)), distinct = new Set(cells).size; return cells.length >= rows.length * 0.9 && distinct > 1 && distinct <= cells.length * 0.6; });
+}
+
+/**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
  * where it has one, else what the sampled values look like. The timestamp is the column whose values read as dates
  * (an end or completion column first, a planned or due one last); the case a column whose values repeat in runs, with the most different values;
@@ -204,6 +226,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.timestampColumn ??= native(["timestamp", "time:timestamp"]);
   guess.resourceColumn ??= native(["resource", "org:resource"]);
   const columns = profile(names, rows);
+  guess.caseColumn = wholeCase(names, rows, suggested.caseColumn) ?? guess.caseColumn;
   const taken = () => new Set(Object.values(guess).filter((value): value is string => !!value));
   const free = () => columns.filter(column => !taken().has(column.name) && column.filled > 0);
   let dated: ColumnProfile[] = [];
@@ -540,6 +563,7 @@ export function csvNeedsColumnChoice(names: readonly string[], rows: readonly st
   const native = (candidates: readonly string[]) => candidates.find(name => names.includes(name));
   // Round LM-C98: or a column with the right name and nothing in it, or decisions beside the steps they were taken at.
   if (unresolvedCsvRoles(names, withoutHollow(suggested, names, rows)).length > 0) return true;
+  if (wholeCase(names, rows, suggested.caseColumn)) return true;
   if (stepBeside(names, rows, suggested.activityColumn, suggested.caseColumn ?? native(["case_id"]))) return true;
   if (stepDurationColumns(names, rows, timestamp ?? native(["timestamp", "time:timestamp"]), suggested.caseColumn ?? native(["case_id"])).some(column => column.picked)) return true;
   // Round LM-C66: and one whose steps are codes with their names in another column.

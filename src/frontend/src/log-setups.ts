@@ -5,6 +5,7 @@
 import type { FilterOptions, MineOptions, MinerOptions } from "./api";
 import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
 import { EVERY, OTHERS, type CompareChoice } from "./case-groups";
+import { ruleWords, type CaseRule } from "./case-rules";
 import { caseTarget, targetInLine, type TargetSetting } from "./case-target";
 import { numberedColumns } from "./csv-headerless";
 import type { JoinedFileChoice } from "./csv-activity-join";
@@ -209,7 +210,7 @@ const sameProcess = (setup: LogSetup, log: { columns: readonly string[]; steps: 
   && Math.max(share(setup.steps, log.steps), share(log.steps, setup.steps)) >= SHARED_STEPS;
 
 /** What was set up on a log, to offer on another. */
-export interface CarriedSetup { targets: readonly TargetSetting[]; compare: CompareChoice | null; }
+export interface CarriedSetup { targets: readonly TargetSetting[]; /** Round LM-C109. */ rules?: readonly CaseRule[]; compare: CompareChoice | null; }
 
 /**
  * The setup of the latest log of the same process: about the same columns and steps. The log itself, opened again under
@@ -224,9 +225,10 @@ export const logsLike = (log: { columns: readonly string[]; steps: readonly stri
   logSetups().filter((setup) => setup.log !== name && sameProcess(setup, log)).map((setup) => setup.log);
 
 /** "a target of 5 days", "comparing Region “North” with “South”": what beside the filters was set up, in words. */
-export function setupPhrases({ targets, compare }: CarriedSetup): string[] {
+export function setupPhrases({ targets, rules = [], compare }: CarriedSetup): string[] {
   const set = targets.map((target) => caseTarget(target, null)).filter((target) => target !== null).map(targetInLine);
   const phrases = set.length ? [`${set.length === 1 ? "target" : "targets"}: ${set.join(", ")}`] : [];
+  if (rules.length) phrases.push(rules.length > 2 ? `${rules.length} rules` : `${rules.length === 1 ? "rule" : "rules"}: ${rules.map(ruleWords).join("; ")}`);
   if (compare?.by === "start") phrases.push("the months compared");
   else if (compare?.by) {
     const name = compare.by.slice(compare.by.indexOf(":") + 1), value = (text: string) => `“${text}”`;

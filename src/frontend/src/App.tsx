@@ -88,7 +88,7 @@ import { useMapAmount } from "./components/MapAmounts";
 import { useMapWorking } from "./components/MapWorkingHours";
 import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-drop";
 import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
-import { filtersWithRenames, formFiltersFollowing } from "./rename-carry";
+import { filtersWithRenames, followedName, formFiltersFollowing } from "./rename-carry";
 import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory } from "./filter-parts";
 import { withNumberedColumns } from "./csv-headerless";
 import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-log";
@@ -106,8 +106,10 @@ import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, keepOrigin, 
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
+import { RulesView } from "./components/RulesView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
-import { carryCaseTargets, caseTargetsOf, setCaseTargets } from "./case-target";
+import { carryCaseRules, caseRulesOf, followRules, setCaseRules } from "./case-rules";
+import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
 import { downloadBlob } from "./download";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
 import { keepEarlierLog, otherLogs } from "./flat-cases";
@@ -286,16 +288,16 @@ const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initia
 const keptTable = (file: File): Partial<Pick<LastLogFile, "table">> => { const joined = joinedFileChoice(file), chosen = joined && chosenColumns(undefined, joined); return chosen ? {table: {file: joined.file, chosen}} : {}; };
 const keptApart = (file: File): Partial<Pick<LastLogFile, "apart">> => { const read = stepsReadTogether(file); return read ? {apart: {file: read.apart, pick: filePick(read.apart), text: read.text, ...(read.back ? {back: read.back} : {}), ...(read.pause !== undefined ? {pause: read.pause} : {}), ...(read.roles ? {roles: read.roles} : {})}} : {}; };
 const openedWithPart = (file: File, part: FilePick, signal: AbortSignal): Promise<File | null> => openableLogFile(fileWithPick(file, part), signal).catch(() => null);
-const hasSomethingCarried = ({filters, setup}: CarriedFilters) => !setup || hasActiveFilters(filters) || hasActiveMinerOptions(filters) || setup.targets.length > 0 || setup.compare !== null;
+const hasSomethingCarried = ({filters, setup}: CarriedFilters) => !setup || hasActiveFilters(filters) || hasActiveMinerOptions(filters) || setup.targets.length > 0 || (setup.rules?.length ?? 0) > 0 || setup.compare !== null;
 /** An XES log's attributes, by which a later export of it is told (a table goes by its header). */
 const attributeNames = (analysis: MineraExport): string[] => [...new Set([...(analysis.case_attributes ?? []).map((item) => `case:${item.key}`), ...(analysis.event_attributes ?? []).map((item) => item.key)])].sort();
 /** Round LM-C76: what the latest log of the same process was set up with, for `log` (its own targets stay). */
 function carriedSetup(log: string, columns: readonly string[], steps: readonly string[]): CarriedFilters | null {
-  const own = caseTargetsOf(log).length > 0, targets = (from: string) => own ? [] : caseTargetsOf(from);
-  const like = {columns, steps}, found = setupLike(like, (setup) => setup.filters !== null || setup.compare !== null || targets(setup.log).length > 0);
+  const own = caseTargetsOf(log).length > 0, targets = (from: string) => own ? [] : caseTargetsOf(from), ruled = caseRulesOf(log).length > 0, rules = (from: string) => ruled ? [] : caseRulesOf(from);
+  const like = {columns, steps}, found = setupLike(like, (setup) => setup.filters !== null || setup.compare !== null || targets(setup.log).length > 0 || rules(setup.log).length > 0);
   // With nothing set up, the two can still be compared.
   if (!found) { const [other] = logsLike(like, log); return other === undefined ? null : {from: other, filters: {}, setup: {targets: [], compare: null}}; }
-  return found && {from: found.log, filters: found.filters ?? {}, setup: {targets: targets(found.log), compare: found.compare}};
+  return found && {from: found.log, filters: found.filters ?? {}, setup: {targets: targets(found.log), rules: rules(found.log), compare: found.compare}};
 }
 
 export default function App() {
@@ -1169,6 +1171,7 @@ export default function App() {
   };
   const openAnalysis = (analysis: Analysis, record: LastLog) => {
     if (analysis.targets.length) setCaseTargets(analysis.dataset, analysis.targets);
+    if (analysis.rules?.length) setCaseRules(analysis.dataset, analysis.rules);
     if (analysis.workingHours) setWorkingHours(analysis.workingHours);
     if (analysis.report) keepReportWords(exportBaseName(analysis.dataset, false), analysis.report);
     // Round LM-C76: the next export of the process is offered this one's setup, on this computer too.
@@ -1183,7 +1186,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1427,6 +1430,13 @@ export default function App() {
         liveSource.current = descriptor.source_id; setLiveSourceId(descriptor.source_id);
         setSource({...original, ...descriptor}); setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setFiltersActive(hasActiveFilters(filters) || hasActiveMinerOptions(filters)); setAppliedFilters(filters); setCarriedFilters(null);
+        // Round LM-C109: the rules and targets set on a step follow its new name, as the filters do.
+        if (JSON.stringify(before.renameActivities ?? []) !== JSON.stringify(filters.renameActivities ?? [])) {
+          const name = shownLogName(original.file.name), follow = (step: string) => followedName(step, before.renameActivities, filters.renameActivities, original.activities);
+          const rules = caseRulesOf(name), targets = caseTargetsOf(name), ruled = followRules(rules, follow), held = followTargets(targets, follow);
+          if (ruled !== rules) setCaseRules(name, ruled);
+          if (held !== targets) setCaseTargets(name, held);
+        }
         setFilterHistory(history => filtersApplied(history, log, before, filters, step));
         clearSourceCaches(); setData(analysis); if (!analysis) setTool("active-source");
         // The re-mine replaced the server session, so cached on-demand
@@ -1677,7 +1687,7 @@ export default function App() {
     restoredCompare.current = null;
     setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : saved ?? NO_CHOICE);
     // Round LM-C68: and its cases are held to the same target.
-    if (compare && comparedFrom.current) carryCaseTargets(comparedFrom.current, shownLogName(source.file.name));
+    if (compare && comparedFrom.current) { carryCaseTargets(comparedFrom.current, shownLogName(source.file.name)); carryCaseRules(comparedFrom.current, shownLogName(source.file.name)); }
     compareNext.current = false;
     if (compare) selectView("compare");
   }, [source?.file]);
@@ -1779,7 +1789,7 @@ export default function App() {
 
   const views = data
     ? VIEWS.filter((view) => {
-        if (view.id === "log" || view.id === "report" || view.id === "compare") return traceFacts(data).hasCases;
+        if (view.id === "log" || view.id === "report" || view.id === "compare" || view.id === "rules") return traceFacts(data).hasCases;
         if (view.id === "dotted") return hasDottedChart;
         if (view.id === "conformance") return Boolean(data.conformance);
         if (view.id === "resources") return Boolean(source || (data.resources && data.resources.resources.length > 0));
@@ -2115,7 +2125,7 @@ export default function App() {
   const view = viewById(shownTab);
   // Round LM-C13: the statistics tables' workbooks are named after the log ("orders - filtered - variants.xlsx").
   const tableFileBase = exportBaseName(data.dataset, filtersActive);
-  const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report"&&shownTab!=="compare";
+  const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report"&&shownTab!=="compare"&&shownTab!=="rules";
   return shell(
     <>
       <PageHeader
@@ -2124,7 +2134,7 @@ export default function App() {
         summary={view.summary}
         actions={<>
           {source?.kept && <button className="btn-ghost" disabled={mining || savingAnalysis} onClick={() => void saveAnalysis()}
-            title="One file with the log, its columns, filters, renames, targets and your report's notes. Opened in Minera, here or by a colleague, it shows the log as you left it. It holds the whole log, also the cases the filters leave out">{savingAnalysis ? "Saving…" : "Save analysis"}</button>}
+            title="One file with the log, its columns, filters, renames, targets, rules and your report's notes. Opened in Minera, here or by a colleague, it shows the log as you left it. It holds the whole log, also the cases the filters leave out">{savingAnalysis ? "Saving…" : "Save analysis"}</button>}
           {exportable && exportToggle}
         </>}
       />
@@ -2140,6 +2150,7 @@ export default function App() {
           onApply={(filters) => {
             const setup = carriedFilters.setup;
             if (setup?.targets.length) setCaseTargets(shownLogName(data.dataset), setup.targets);
+            if (setup?.rules?.length) setCaseRules(shownLogName(data.dataset), setup.rules);
             if (setup?.compare) setCompareChoice(setup.compare);
             if (!hasActiveFilters(filters) && !hasActiveMinerOptions(filters)) { setCarriedFilters(null); return; }
             setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }}
@@ -2422,6 +2433,11 @@ export default function App() {
           <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filtersActive && appliedFilters ? describeFilters(appliedFilters) : []} allCases={filtersActive ? source?.totalCases ?? null : null}
             logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={filtersActive} wholeId={wholeId} titleBefore={titleBefore} />
+        </main>
+      )}
+      {shownTab === "rules" && (
+        <main className="layout-log">
+          <RulesView key={cacheGeneration.current} data={data} logSpan={source?.nearSpan ?? source?.span} busy={mining} onFilterCases={source ? filterCases : undefined} fileBase={tableFileBase} />
         </main>
       )}
       {shownTab === "compare" && (

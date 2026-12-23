@@ -6,7 +6,7 @@
 // or all of them were one ("Status"). The two values are read into columns of their own, and the rest goes as before.
 // Mantis also numbers its notes ("Note Added: 0001234"), so each was a step no other case had, and OTRS (Znuny) packs what
 // changed between percent signs ("%%new%%open%%"), so its cases had a "StateUpdate" but not to what.
-import { changeLogColumns } from "./csv-activity-join";
+import { changeLogColumns, fieldNamed } from "./csv-activity-join";
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { inWords } from "./json-values";
@@ -14,6 +14,16 @@ import { inWords } from "./json-values";
 const ARROW = /^(.*?)\s*(?:=>|->|→|⇒|➔|➜)\s*(.*)$/;
 const NAMED_ARROW = /^\s*([^:=\n]{2,40}?)\s*:\s*(.*?)\s*(?:=>|->|→|⇒|➔|➜)\s*(.+?)\s*$/;
 const IN_WORDS = /^\s*(?:changed\s+)?(.{2,40}?)\s+(?:(?:was |has been )?(?:changed|updated|set|moved)\s+from|geändert von|wurde von)\s+["“'„]?(.*?)["”'“]?\s+(?:to|auf|zu|in)\s+["“'„]?(.+?)["”'“]?(?:\s+geändert)?\.?\s*$/i;
+/** Round LM-C109: "from New to Assigned", beside what was changed ("Status changed", Autotask's and many ticket histories). */
+const FROM_TO = /^\s*(?:from\s+["“'„]?(.*?)["”'“]?\s+to|von\s+["“'„]?(.*?)["”'“]?\s+(?:auf|zu|nach)|van\s+["“'„]?(.*?)["”'“]?\s+naar|de\s+["“'„]?(.*?)["”'“]?\s+(?:a|à))\s+["“'„]?(.+?)["”'“]?\s*$/i;
+const CHANGED = /chang|updat|modif|geändert|gewijzigd|status|state|stage/i;
+/** The old and the new value of a text that says no more than that, beside `name`: "from Berlin to Hamburg" beside "Transported" is no change. */
+const both = (text: string, name: string): [string, string] | null => {
+  const arrow = ARROW.exec(text), words = !arrow && CHANGED.test(name) ? FROM_TO.exec(text) : null;
+  return arrow ? [arrow[1], arrow[2]] : words && [words.slice(1, 5).find((old) => old !== undefined) ?? "", words[5]];
+};
+/** "Status changed" and "Changed status" are about the status. */
+const about = (name: string) => name.replace(/^(?:changed?|updated?|set)\s+(?:the\s+)?|\s+(?:(?:was |has been )?(?:changed?|updated?|modified)|geändert|gewijzigd)$/gi, "").trim() || name;
 const FIELD = /^(?:field|feld|what|item|property|attribute|change type|type of change|action|champ|campo)(?:[ _-]?name)?$/i;
 const OPENED = /^(?:(?:new|create|open)\s+(?:issue|ticket|case|bug|task|request|record)|(?:(?:issue|ticket|case|bug|task|request|record)\s+)?(?:created|opened|submitted|reported)|angelegt|erstellt|eröffnet)$/i;
 const TYPE = /(?:^|[^a-z])(?:history|event|action)[ _-]?type(?:$|[^a-z])/i;
@@ -37,10 +47,10 @@ export function writtenChanges(names: readonly string[], rows: readonly string[]
     if (texts.length < Math.max(8, rows.length * 0.25)) continue;
     const type = names.findIndex((name) => TYPE.test(name));
     if (type >= 0 && type !== change && texts.filter((text) => /^%%/.test(text)).length >= texts.length * 0.6) return { kind: "percent", field: type, change, column };
-    const arrows = texts.filter((text) => ARROW.test(text)).length, field = names.findIndex((name, at) => at !== change && FIELD.test(name.trim()));
+    const field = names.findIndex((name, at) => at !== change && FIELD.test(name.trim())), arrows = field < 0 ? 0 : rows.filter((row) => both((row[change] ?? "").trim(), row[field] ?? "")).length;
     if (field >= 0 && arrows >= texts.length * 0.8) {
       const fields = new Map<string, number>();
-      for (const row of rows) if (ARROW.test((row[change] ?? "").trim())) fields.set((row[field] ?? "").trim(), (fields.get((row[field] ?? "").trim()) ?? 0) + 1);
+      for (const row of rows) if (both((row[change] ?? "").trim(), row[field] ?? "")) fields.set((row[field] ?? "").trim(), (fields.get((row[field] ?? "").trim()) ?? 0) + 1);
       if (!fields.has("") && fields.size <= Math.max(2, texts.length * 0.3)) return { kind: "beside", field, change, column };
     }
     const told = texts.map(within).filter((found) => found !== null);
@@ -83,7 +93,7 @@ export async function fileWithWrittenChanges(file: File, sample: string, truncat
   const texts = new Set<string>(), at = found.kind === "beside" ? found.field : found.change;
   if (found.kind !== "percent") await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[at] ?? "").trim()); });
   // The entry that opened a case says so beside the states ("New Issue"): it is the first of them, or the time to the second is lost.
-  const state = found.kind === "beside" ? rows.map((row) => ARROW.test((row[found.change] ?? "").trim()) ? (row[found.field] ?? "").trim() : "").find((name) => /^(?:status|state|stage)$/i.test(name)) : undefined;
+  const state = found.kind === "beside" ? rows.map((row) => both((row[found.change] ?? "").trim(), row[found.field] ?? "") ? about((row[found.field] ?? "").trim()) : "").find((name) => /^(?:status|state|stage)$/i.test(name)) : undefined;
   const entry = entryNames(texts), old = free(names, "Old value", "From"), now = free(names, "New value", "To"), fieldName = free(names, "Field", "Changed field");
   let example: [string, string] | null = null;
   const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
@@ -99,13 +109,13 @@ export async function fileWithWrittenChanges(file: File, sample: string, truncat
         values[found.change] = change.split("%%").filter(Boolean).join(", ");
       }
     } else if (row === 0) {
-      if (found.kind === "within") values.push(fieldName, old, now); else { values[found.field] = names[found.field]; values.push(old, now); }
+      if (found.kind === "within") values.push(fieldName, old, now); else { values[found.field] = fieldNamed(names[found.field]) ? names[found.field] : fieldName; values.push(old, now); }
     } else if (found.kind === "beside") {
-      const match = ARROW.exec(change);
-      if (match && match[2]) example ??= [change, match[2]];
+      const match = both(change, values[found.field]);
+      if (match && match[1]) example ??= [change, match[1]];
       const name = values[found.field].trim(), opened = !match && state !== undefined && OPENED.test(name);
-      values[found.field] = opened ? state : match ? name : entry(name);
-      values.push(match?.[1] ?? "", opened ? name : match?.[2] ?? "");
+      values[found.field] = opened ? state : match ? about(name) : entry(name);
+      values.push(match?.[0] ?? "", opened ? name : match?.[1] ?? "");
     } else {
       const told = within(change);
       if (told) example ??= [change, told.now];

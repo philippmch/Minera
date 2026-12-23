@@ -12,7 +12,7 @@ const count = (value: number) => value.toLocaleString("en-US");
 const BAR = 9, GAP = 2, HEIGHT = 34;
 
 /** A finding's periods as small bars, those since the change in colour; what each stands for shows when pointed at. */
-function ChangeBars({ values, since }: { values: readonly { label: string; value: number; counted: boolean }[]; since: number }) {
+export function ChangeBars({ values, since }: { values: readonly { label: string; value: number; counted: boolean }[]; since: number }) {
   const most = Math.max(...values.map(({ value }) => value || 0)) || 1, width = values.length * (BAR + GAP) - GAP;
   return <svg className="change-bars" viewBox={`0 0 ${width} ${HEIGHT}`} width={width} height={HEIGHT} role="img" aria-label={values.map(({ label }) => label).join("; ")}>
     {values.map(({ label, value, counted }, at) => { const height = Math.max(1, (HEIGHT * (value || 0)) / most); return <g key={at} className={`${at < since ? "change-before" : "change-since"}${counted ? "" : " period-unfinished"}`}>
