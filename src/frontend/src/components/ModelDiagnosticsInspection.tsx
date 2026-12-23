@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { diagnosticCell, diagnosticComparison, diagnosticComparisonReport, diagnosticCsv,
-  diagnosticPage, diagnosticReport, diagnosticTables, type DiagnosticEntry, type DiagnosticTable } from "../model-diagnostics";
+  diagnosticPage, diagnosticReport, diagnosticRowCount, diagnosticTables, type DiagnosticEntry, type DiagnosticTable } from "../model-diagnostics";
 import { nativeJson } from "../native-json";
 import { nativeResponseJson, nativeResponseRequest } from "../native-response";
 import { downloadQueryBlob } from "../log-query";
@@ -40,7 +40,7 @@ function DiagnosticResult({ entry }: { entry: DiagnosticEntry }) {
       <button className="btn-ghost" onClick={() => download(diagnosticCsv(table), encodeURIComponent(table.id) + ".csv", "text/csv;charset=utf-8")}>Download complete diagnostics table CSV</button>
     </div>
     <label className="filters-field"><span>Diagnostic result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>
-      {tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}
+      {tables.map(item => <option key={item.id} value={item.id}>{item.title} · {diagnosticRowCount(item)} rows</option>)}
     </select></label>
     <DiagnosticTableView key={table.id} table={table} />
     <details><summary>Complete diagnostics native result JSON</summary><pre>{nativeResponseJson(entry.result)}</pre></details>

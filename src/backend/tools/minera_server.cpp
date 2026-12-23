@@ -298,6 +298,7 @@
 #include "minera/process_cube.hpp"
 #include "minera/resource_analysis.hpp"
 #include "minera/temporal_profile.hpp"
+#include "../analysis_json_sections.hpp"
 #include "../footprints_activity_log.hpp"
 #include "../timestamp_interleavings_lenient.hpp"
 #include "minera/temporal_profile_json.hpp"
@@ -4355,8 +4356,14 @@ minera::FootprintsAnalysis analyze_footprints_models(
       selected_log, discovery_options.case_id_attribute);
   // Only the projected activities and cases: footprints and the DFG read
   // nothing else (round KT; the whole copy was 0.6 GB on a 194k-event log).
-  const auto projected_log =
-      minera::prepare_footprints_activity_log(selected_log, discovery_options);
+  // Round NB: and where the answer lists nothing of a single trace, each path
+  // is looked at once.
+  const bool lists_traces = options.discovery_variants.contains("trace_by_trace") ||
+                            options.conformance_variants.contains("trace_extensive");
+  const auto distinct_log = lists_traces ? std::nullopt
+                                         : minera::prepare_distinct_footprints_log(selected_log, discovery_options);
+  const auto projected_log = distinct_log ? minera::EventLog{}
+                                          : minera::prepare_footprints_activity_log(selected_log, discovery_options);
   std::optional<minera::Footprint> log_footprint;
   std::optional<std::vector<minera::Footprint>> trace_footprints;
   std::optional<minera::Footprint> dfg_footprint;
@@ -4366,8 +4373,8 @@ minera::FootprintsAnalysis analyze_footprints_models(
   std::optional<minera::LazyEventTable> lazy_dataframe;
   const auto& log_fp = [&]() -> const minera::Footprint& {
     if (!log_footprint)
-      log_footprint =
-          minera::discover_footprints(projected_log, discovery_options);
+      log_footprint = distinct_log ? minera::discover_footprints(*distinct_log, discovery_options)
+                                   : minera::discover_footprints(projected_log, discovery_options);
     return *log_footprint;
   }();
   const auto traces = [&]() -> const std::vector<minera::Footprint>& {
@@ -4516,8 +4523,9 @@ minera::FootprintsAnalysis analyze_footprints_models(
   // mine's footprints list neither), the fitness takes the traces in parts
   // on threads of their own and keeps none of them.
   if (!trace_footprints && !options.conformance_variants.contains("trace_extensive")) {
-    const auto fitness = minera::detail::trace_footprints_fitness(projected_log, discovery_options,
-                                                                  analysis.model_footprint, trace_options);
+    const auto fitness = minera::detail::trace_footprints_fitness(
+        distinct_log ? distinct_log->log : projected_log, discovery_options, analysis.model_footprint, trace_options,
+        distinct_log ? &distinct_log->counts : nullptr);
     analysis.precision = minera::fp_precision(log_fp, analysis.model_footprint);
     analysis.log_fitness = fitness.log_fitness;
     analysis.perc_fit_traces = fitness.perc_fit_traces;
@@ -6754,6 +6762,16 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       });
     else
       footprints_ready.emplace(run_footprints());
+    // Round NB: so does the counting of every column's values for the answer
+    // (0.9 s of an 864,295-event log once every stage was done).
+    std::future<std::string> attribute_lists;
+    if (powl_beside && log.event_count() >= minera::detail::AnalysisJsonSectionsBeside::kDefaultMinEvents) {
+      try {
+        attribute_lists = std::async(std::launch::async, [&log] { return minera::detail::analysis_attribute_lists(log); });
+      } catch (const std::system_error&) {
+        // No thread to be had: the answer counts them as it is written.
+      }
+    }
     // The Alpha, Inductive and POWL nets' decorations read the logs and nets
     // above alone: side by side they start here, beside the stages up to
     // Declare, which leave cores idle (round LQ: 1 s of BPIC 2017's open).
@@ -7464,6 +7482,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const auto& declare_list_cases = declare_order ? declare_order : constraint_order;
     const minera::AnalysisDeclareCaseOrder declare_list_order(declare_list_cases ? &*declare_list_cases : nullptr);
     auto shown_graph = shown_graph_job.get();
+    const minera::detail::AnalysisAttributeListsAhead attributes_counted(log, attribute_lists);
     std::string body = minera::analysis_json(
         dataset, log, shown_graph ? *shown_graph : graph,
         &tree, &net, &heuristics, &conformance,
@@ -21364,11 +21383,17 @@ void record_allocation_failure() { throw MarkedOutOfMemory(); }
 
 // A 400 that carries the marked out-of-memory message, or exactly the
 // message of a std::bad_alloc thrown elsewhere ("std::bad_alloc", MSVC's
-// "bad allocation").
+// "bad allocation"), or of a thread that cannot start for want of memory for
+// its stack (round NB: a mine that ran out of it there said "Resource
+// temporarily unavailable"; libc++ puts "thread constructor failed" first).
 bool out_of_memory_response(const httplib::Response& response) {
   if (response.status != 400) return false;
   static const std::string what = std::bad_alloc().what();
-  return response.body == error_json(what) ||
+  static const auto no_thread = std::make_error_code(std::errc::resource_unavailable_try_again);
+  static const std::string started = std::system_error(no_thread).what();
+  static const std::string constructed = std::system_error(no_thread, "thread constructor failed").what();
+  return response.body == error_json(what) || response.body == error_json(started) ||
+         response.body == error_json(constructed) ||
          response.body.find(kOutOfMemoryMarker) != std::string::npos;
 }
 

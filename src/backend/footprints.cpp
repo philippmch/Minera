@@ -3,12 +3,14 @@
 #include "minera/activity_alias.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <exception>
 #include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "footprints/conformance_evaluation.hpp"
@@ -451,6 +453,83 @@ EventLog prepare_footprints_activity_log(const EventLog& log, const FootprintsDi
   return project_footprints_event_log(log, options, false);
 }
 
+std::optional<DistinctFootprintsLog> prepare_distinct_footprints_log(const EventLog& log,
+                                                                     const FootprintsDiscoveryOptions& options) {
+  validate_discovery_options(options);
+  if (options.activity_attribute != "concept:name" || !canonical_case_selector(options.case_id_attribute))
+    return std::nullopt;
+  const auto text = [](const Event& event) -> const std::string& {
+    return event.activity_attribute ? event.activity_attribute->value : event.activity;
+  };
+  // What tells one path from another, asked of each trace on its own.
+  std::vector<std::uint64_t> paths(log.traces.size());
+  std::atomic<bool> plain{true};
+  detail::in_parallel_parts(log.traces.size(), 10000, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t t = begin; t < end && plain.load(std::memory_order_relaxed); ++t) {
+      std::uint64_t path = log.traces[t].events.size();
+      for (const auto& event : log.traces[t].events) {
+        if (!event.has_activity() || event.activity_state == FirstClassAttributeState::kNull ||
+            (event.activity_attribute && event.activity_attribute->is_null)) {
+          plain = false;  // the whole log's pass names the error
+          return;
+        }
+        path = (path ^ std::hash<std::string_view>{}(text(event))) * 0x9E3779B97F4A7C15ULL;
+        path ^= path >> 29;
+      }
+      paths[t] = path;
+    }
+  });
+  if (!plain) return std::nullopt;
+  const auto same = [&](const Trace& left, const Trace& right) {
+    return std::equal(left.events.begin(), left.events.end(), right.events.begin(), right.events.end(),
+                      [&](const Event& a, const Event& b) { return text(a) == text(b); });
+  };
+  DistinctFootprintsLog distinct;
+  std::vector<std::size_t> first;
+  std::unordered_multimap<std::uint64_t, std::size_t> known;
+  for (std::size_t t = 0; t < log.traces.size(); ++t) {
+    const auto [begin, end] = known.equal_range(paths[t]);
+    const auto found = std::find_if(begin, end, [&](const auto& entry) {
+      return same(log.traces[first[entry.second]], log.traces[t]);
+    });
+    if (found != end) {
+      ++distinct.counts[found->second];
+      continue;
+    }
+    // Hardly a path is taken twice: nothing is gained.
+    if (first.size() >= 1000 && first.size() > log.traces.size() / 2) return std::nullopt;
+    known.emplace(paths[t], first.size());
+    first.push_back(t);
+    distinct.counts.push_back(1);
+  }
+  distinct.log.traces.resize(first.size());
+  for (std::size_t p = 0; p < first.size(); ++p) {
+    const auto& source = log.traces[first[p]];
+    auto& trace = distinct.log.traces[p];
+    trace.case_id = source.case_id;
+    trace.case_id_state = source.case_id_state;
+    trace.events.resize(source.events.size());
+    for (std::size_t e = 0; e < source.events.size(); ++e) {
+      trace.events[e].activity = text(source.events[e]);
+      trace.events[e].activity_state = FirstClassAttributeState::kPresent;
+      trace.events[e].activity_source_key = options.activity_attribute;
+    }
+  }
+  return distinct;
+}
+
+Footprint discover_footprints(const DistinctFootprintsLog& distinct, const FootprintsDiscoveryOptions& options) {
+  auto result = discover_footprints(distinct.log, options);
+  // Each path's steps count once a trace that takes it.
+  for (auto& [pair, count] : result.dfg) count = 0;
+  for (std::size_t p = 0; p < distinct.log.traces.size(); ++p) {
+    const auto& events = distinct.log.traces[p].events;
+    for (std::size_t e = 1; e < events.size(); ++e)
+      result.dfg[{events[e - 1].activity, events[e].activity}] += distinct.counts[p];
+  }
+  return result;
+}
+
 EventTable prepare_footprints_event_table(
     const EventLog& log, const FootprintsDiscoveryOptions& options) {
   validate_discovery_options(options);
@@ -593,7 +672,10 @@ namespace detail {
 
 FootprintsFitnessSummary trace_footprints_fitness(const EventLog& log, const FootprintsDiscoveryOptions& options,
                                                   const Footprint& model,
-                                                  const FootprintsTraceExtensiveOptions& trace_options) {
+                                                  const FootprintsTraceExtensiveOptions& trace_options,
+                                                  const std::vector<std::uint64_t>* counts) {
+  if (counts && counts->size() != log.traces.size())
+    throw std::logic_error("footprints fitness needs a count for each trace");
   const auto parameters = discovery_parameters(options);
   // Each part's traces: their footprints first, then their results, as the
   // whole log's are made (all footprints, then all results), so the error
@@ -619,14 +701,17 @@ FootprintsFitnessSummary trace_footprints_fitness(const EventLog& log, const Foo
       std::vector<Footprint> footprints;
       try {
         footprints = footprints_detail::TraceByTraceFootprintsDiscovery::apply(log, parameters, begin, end);
+        if (counts)
+          for (std::size_t t = begin; t < end; ++t)
+            for (auto& [pair, count] : footprints[t - begin].dfg) count *= (*counts)[t];
       } catch (...) {
         part.discovery_error = std::current_exception();
         continue;
       }
       try {
         const auto results = check_footprints_trace_extensive(footprints, model, trace_options);
-        for (const auto& item : results)
-          if (item.is_footprints_fit) ++part.fit;
+        for (std::size_t t = 0; t < results.size(); ++t)
+          if (results[t].is_footprints_fit) part.fit += counts ? (*counts)[begin + t] : 1;
         part.traces = results.size();
         part.flattened = footprints_conformance::EvaluationUtility::flatten(footprints);
         part.conformance = footprints_conformance::EvaluationUtility::flatten_conformance(results);
@@ -654,7 +739,8 @@ FootprintsFitnessSummary trace_footprints_fitness(const EventLog& log, const Foo
     conformance.push_back(std::move(part.conformance));
   }
   FootprintsFitnessSummary result;
-  result.perc_fit_traces = 100.0 * static_cast<double>(fit) / static_cast<double>(count);
+  const auto traces = counts ? std::accumulate(counts->begin(), counts->end(), std::uint64_t{0}) : count;
+  result.perc_fit_traces = 100.0 * static_cast<double>(fit) / static_cast<double>(traces);
   result.log_fitness = footprints_conformance::EvaluationUtility::fitness(
       footprints_conformance::EvaluationUtility::flatten(flattened), model,
       footprints_conformance::EvaluationUtility::flatten_conformance(conformance));

@@ -25,6 +25,7 @@
 #include <map>
 #include <limits>
 #include <locale>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <sstream>
@@ -41,6 +42,7 @@
 #include <vector>
 
 #include "json_record_list.hpp"
+#include "counted_texts.hpp"
 #include "key_places.hpp"
 #include "parallel_parts.hpp"
 #include "minera/version.hpp"
@@ -391,20 +393,47 @@ void write_log_skeleton_result(std::ostream& out, const LogSkeletonConformance& 
 template <class WriteResult>
 void write_case_results_by_reference(std::ostream& out, std::size_t count, bool declare,
                                      WriteResult&& result) {
-  std::unordered_map<std::string, std::size_t> positions;
-  std::vector<const std::string*> results;
+  // Round NB: the results are written in parts side by side (110,000 cases'
+  // Declare results took 0.35 s on one thread, the last section of the
+  // answer to be ready), each part listing its own distinct ones; the parts
+  // are then joined in case order, so the list is the one pass' list.
   std::vector<std::size_t> traces(count), of_case(count);
   bool in_order = true;
-  std::ostringstream text;
   for (std::size_t n = 0; n < count; ++n) {
-    const auto i = constraint_list_trace(n, count, declare);
-    traces[n] = i;
-    in_order = in_order && i == n;
-    text.str({});
-    result(text, i);
-    const auto [it, inserted] = positions.emplace(std::move(text).str(), results.size());
-    if (inserted) results.push_back(&it->first);
-    of_case[n] = it->second;
+    traces[n] = constraint_list_trace(n, count, declare);
+    in_order = in_order && traces[n] == n;
+  }
+  struct Part {
+    std::size_t begin = 0, end = 0;
+    std::vector<std::string> results;
+  };
+  std::vector<Part> parts;
+  std::mutex parts_mutex;
+  detail::in_parallel_parts(count, 10'000, [&](std::size_t begin, std::size_t end) {
+    Part part{begin, end, {}};
+    std::unordered_map<std::string, std::size_t> positions;
+    std::ostringstream text;
+    for (std::size_t n = begin; n < end; ++n) {
+      text.str({});
+      result(text, traces[n]);
+      const auto [it, inserted] = positions.emplace(std::move(text).str(), part.results.size());
+      if (inserted) part.results.push_back(it->first);
+      of_case[n] = it->second;
+    }
+    const std::lock_guard<std::mutex> lock(parts_mutex);
+    parts.push_back(std::move(part));
+  });
+  std::sort(parts.begin(), parts.end(), [](const Part& left, const Part& right) { return left.begin < right.begin; });
+  std::unordered_map<std::string_view, std::size_t> positions;
+  std::vector<const std::string*> results;
+  for (const auto& part : parts) {
+    std::vector<std::size_t> joined(part.results.size());
+    for (std::size_t k = 0; k < part.results.size(); ++k) {
+      const auto [it, inserted] = positions.emplace(part.results[k], results.size());
+      if (inserted) results.push_back(&part.results[k]);
+      joined[k] = it->second;
+    }
+    for (std::size_t n = part.begin; n < part.end; ++n) of_case[n] = joined[of_case[n]];
   }
   out << '{';
   if (!in_order) {
@@ -2473,7 +2502,7 @@ void write_attribute_object(std::ostream& out,
 // have it, and how often each value occurs.
 struct AttributeKeyStats {
   std::uint64_t carriers = 0;
-  std::unordered_map<std::string, std::uint64_t> value_counts;
+  detail::CountedTexts value_counts;
 };
 
 // Writes one aggregated attribute field (including its leading separator):
@@ -2496,24 +2525,23 @@ void write_attribute_stats(std::ostream& out,
 std::string attribute_stats_entry(const std::string& key, std::string_view carrier_name,
                                   const AttributeKeyStats& stats) {
   constexpr std::size_t kMaxListedValues = 25;
-  using Value = std::pair<const std::string, std::uint64_t>;
-  std::vector<const Value*> values;
-  values.reserve(stats.value_counts.size());
-  for (const auto& value : stats.value_counts) values.push_back(&value);
-  const auto listed = std::min(values.size(), kMaxListedValues);
-  std::partial_sort(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(listed), values.end(),
-                    [](const Value* a, const Value* b) {
-                      return a->second != b->second ? a->second > b->second : a->first < b->first;
-                    });
+  using Value = detail::CountedTexts::Entry;
+  const auto& counted = stats.value_counts.entries();
+  std::vector<Value> values(std::min(counted.size(), kMaxListedValues));
+  const auto listed = values.size();
+  std::partial_sort_copy(counted.begin(), counted.end(), values.begin(), values.end(),
+                         [](const Value& a, const Value& b) {
+                           return a.count != b.count ? a.count > b.count : a.text < b.text;
+                         });
   std::ostringstream out;
   out << "    {\"key\": ";
   write_json_string(out, key);
   out << ", \"" << carrier_name << "\": " << stats.carriers
-      << ", \"distinct_values\": " << values.size() << ", \"values\": [";
+      << ", \"distinct_values\": " << counted.size() << ", \"values\": [";
   for (std::size_t i = 0; i < listed; ++i) {
     out << "{\"value\": ";
-    write_json_string(out, values[i]->first);
-    out << ", \"count\": " << values[i]->second << '}'
+    write_json_string(out, values[i].text);
+    out << ", \"count\": " << values[i].count << '}'
         << (i + 1 < listed ? ", " : "");
   }
   out << "]}";
@@ -2545,9 +2573,10 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
       // Round MW: events mostly list the same keys in the same places, often
       // with the value of the event before: each place remembers both.
       using KeyEntry = std::pair<const std::string, AttributeKeyStats>;
+      constexpr auto kNone = static_cast<std::size_t>(-1);
       struct Place {
         KeyEntry* key = nullptr;
-        std::pair<const std::string, std::uint64_t>* value = nullptr;
+        std::size_t value = kNone;
       };
       detail::KeyPlaces<KeyEntry*> known;
       const auto entry_of = [&](const std::string& key) -> KeyEntry* {
@@ -2571,12 +2600,12 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
             }
             auto* key = known.at(at++, attribute.key, entry_of);
             if (!key) continue;
-            if (key != place.key) place = {key, nullptr};
+            if (key != place.key) place = {key, kNone};
             auto& stats = key->second;
             ++stats.carriers;
-            if (!place.value || attribute.value != place.value->first)
-              place.value = &*stats.value_counts.try_emplace(attribute.value, 0).first;
-            ++place.value->second;
+            if (place.value == kNone || attribute.value != stats.value_counts.entries()[place.value].text)
+              place.value = stats.value_counts.at(attribute.value);
+            stats.value_counts.count(place.value);
           }
         }
       }
@@ -2597,7 +2626,7 @@ void write_case_attribute_stats(std::ostream& out, const EventLog& log) {
       if (attribute.is_null) continue;
       auto& stats = keys[attribute.key];
       ++stats.carriers;
-      ++stats.value_counts[attribute.value];
+      stats.value_counts.count(stats.value_counts.at(attribute.value));
     }
   }
   std::map<std::string, std::string> written;
@@ -5220,6 +5249,34 @@ AnalysisJsonSectionsBeside::AnalysisJsonSectionsBeside(std::size_t min_events)
 }
 
 AnalysisJsonSectionsBeside::~AnalysisJsonSectionsBeside() { t_sections_beside_min_events = previous_; }
+
+namespace {
+struct AttributeListsAheadOf {
+  const EventLog* log;
+  std::future<std::string>* text;
+};
+thread_local const AttributeListsAheadOf* t_attribute_lists_ahead = nullptr;
+}  // namespace
+
+std::string analysis_attribute_lists(const EventLog& log) {
+  std::ostringstream out;
+  write_event_attribute_stats(out, log);
+  write_case_attribute_stats(out, log);
+  if (!out) throw std::bad_alloc();
+  return std::move(out).str();
+}
+
+struct AnalysisAttributeListsAhead::Impl {
+  AttributeListsAheadOf ahead;
+  const AttributeListsAheadOf* previous;
+};
+
+AnalysisAttributeListsAhead::AnalysisAttributeListsAhead(const EventLog& log, std::future<std::string>& text)
+    : impl_(std::make_unique<Impl>(Impl{{&log, &text}, t_attribute_lists_ahead})) {
+  t_attribute_lists_ahead = text.valid() ? &impl_->ahead : nullptr;
+}
+
+AnalysisAttributeListsAhead::~AnalysisAttributeListsAhead() { t_attribute_lists_ahead = impl_->previous; }
 }  // namespace detail
 
 namespace {
@@ -5514,7 +5571,15 @@ void write_analysis_json(std::ostream& out,
       write_analysis_trace_summary(text, log, untimed);
       text << ",\n";
     });
-  attributes_section.emplace(out, beside, [&log](std::ostream& text) {
+  // Counted while the log was mined, or here.
+  auto* const attributes_ahead = detail::t_attribute_lists_ahead && detail::t_attribute_lists_ahead->log == &log &&
+                                             detail::t_attribute_lists_ahead->text->valid()
+                                     ? detail::t_attribute_lists_ahead->text : nullptr;
+  attributes_section.emplace(out, beside && !attributes_ahead, [&log, attributes_ahead](std::ostream& text) {
+    if (attributes_ahead) {
+      text << attributes_ahead->get();
+      return;
+    }
     write_event_attribute_stats(text, log);
     write_case_attribute_stats(text, log);
   });

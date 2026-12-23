@@ -15,6 +15,27 @@ export interface DiagnosticTable {
   id: string; title: string; columns: string[]; rows: unknown[][];
   records?: unknown[];
 }
+const rowCounts = new WeakMap<DiagnosticTable, number>();
+/** How many rows a table has, without building those of a lazy one. */
+export const diagnosticRowCount = (table: DiagnosticTable): number => rowCounts.get(table) ?? table.rows.length;
+/** A table whose rows and records are built when they are first read. An
+ * answer of a big log has tables of a million rows (every performance sample
+ * of a process map), of which one page of one table is looked at: building
+ * them all stopped the page for seconds. */
+export function lazyDiagnosticTable(id: string, title: string, columns: string[], count: number,
+  buildRows: () => unknown[][], buildRecords?: () => unknown[]): DiagnosticTable {
+  const table = { id, title, columns } as DiagnosticTable;
+  const lazily = <T>(name: "rows" | "records", build: () => T) => {
+    let built: { value: T } | undefined;
+    Object.defineProperty(table, name, { enumerable: true, configurable: true,
+      get: () => (built ??= { value: build() }).value,
+      set: (value: T) => { built = { value }; if (name === "rows") rowCounts.delete(table); } });
+  };
+  lazily("rows", buildRows);
+  lazily("records", buildRecords ?? (() => table.rows.map(row => Object.fromEntries(columns.map((column, i) => [column, row[i]])))));
+  rowCounts.set(table, count);
+  return table;
+}
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const pointer = (key: string) => key.replace(/~/g, "~0").replace(/\//g, "~1");
@@ -63,14 +84,20 @@ export function nativeObjectTables(result: object): DiagnosticTable[] {
   const visit = (value: unknown, path: string) => {
     if (record(value)) {
       const keys = Object.keys(value);
-      tables.push({ id: path || "summary", title: path || "Native summary", columns: ["field", "type", "value"],
-        rows: keys.map(key => [key, value[key] === null ? "null" : Array.isArray(value[key]) ? "array" : typeof value[key], nativeCell(value,key)]),
-        records: keys.map(key => nativeFieldRecord(key, value, key, canonical)) });
+      tables.push(lazyDiagnosticTable(path || "summary", path || "Native summary", ["field", "type", "value"], keys.length,
+        () => keys.map(key => [key, value[key] === null ? "null" : Array.isArray(value[key]) ? "array" : typeof value[key], nativeCell(value,key)]),
+        () => keys.map(key => nativeFieldRecord(key, value, key, canonical))));
       for (const key of keys) if (value[key] !== null && typeof value[key] === "object") visit(value[key], `${path}/${pointer(key)}`);
     } else if (Array.isArray(value)) {
-      const columns = [...new Set(value.flatMap(row => record(row) ? Object.keys(row) : ["value"]))];
-      tables.push({ id: path, title: path, columns: ["row_index", ...columns], records: value,
-        rows: value.map((row, i) => [i, ...columns.map(key => record(row) ? nativeCell(row,key) : key === "value" ? nativeCell(value,i) : undefined)]) });
+      const named = new Set<string>();
+      for (const row of value) {
+        if (!record(row)) named.add("value");
+        else for (const key of Object.keys(row)) named.add(key);
+      }
+      const columns = [...named];
+      tables.push(lazyDiagnosticTable(path, path, ["row_index", ...columns], value.length,
+        () => value.map((row, i) => [i, ...columns.map(key => record(row) ? nativeCell(row,key) : key === "value" ? nativeCell(value,i) : undefined)]),
+        () => value));
     }
   };
   visit(result, "");

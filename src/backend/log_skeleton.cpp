@@ -20,6 +20,7 @@
 #include "polars_missing_column.hpp"
 #include "log_skeleton_typed.hpp"
 #include "python_list_sort.hpp"
+#include "parallel_parts.hpp"
 #include "python_scalar.hpp"
 #include "pandas_diagnostics_frame.hpp"
 #include "xes_frame_columns.hpp"
@@ -84,15 +85,18 @@ const std::string* resolve_event_field(const Event& event,
     return nullptr;
   };
 
-  std::vector<const std::string*> candidates;
+  // The candidates of the best priority: how many, and the first (as
+  // declare.cpp's; a list of them was a heap block per event read).
+  std::size_t candidates = 0;
+  const std::string* first_candidate = nullptr;
   int best_priority = 0;
   const auto consider = [&](int priority, const std::string* value) {
     if (priority < best_priority) return;
     if (priority > best_priority) {
       best_priority = priority;
-      candidates.clear();
+      candidates = 0;
     }
-    candidates.push_back(value);
+    if (candidates++ == 0) first_candidate = value;
   };
   const auto consider_first_class =
       [&](std::string_view source_key, const std::string& value,
@@ -132,15 +136,15 @@ const std::string* resolve_event_field(const Event& event,
   // Case provenance belongs to the trace scope. XES commonly uses the same
   // source key for a trace id and an event activity; only use the case value
   // when no event field claimed this selector (including null event cells).
-  if ((case_source || case_alias) && candidates.empty())
+  if ((case_source || case_alias) && candidates == 0)
     consider(0,
              first_class_value(event.case_id, event.case_id_state));
 
-  if (candidates.size() > 1)
+  if (candidates > 1)
     throw std::invalid_argument(
         "log skeleton: event selector is ambiguous: '" +
         std::string(selector) + "'");
-  return candidates.empty() ? nullptr : candidates.front();
+  return candidates == 0 ? nullptr : first_candidate;
 }
 
 std::string selected_activity(const Event& event, std::string_view activity_key) {
@@ -1411,10 +1415,12 @@ std::vector<LogSkeletonConformance> check_log_skeleton_conformance_impl(
     const std::map<std::string, std::string>* trace_types, const std::map<std::string, std::string>* model_types,
     const std::vector<std::string>* model_order) {
   validate_activity_key(options.activity_key);
-  std::vector<LogSkeletonConformance> result;
-  result.reserve(log.traces.size());
   // A trace's result depends only on its activity sequence, so each distinct
-  // sequence (variant) is checked once.
+  // sequence (variant) is checked once; the traces' copies, strings and
+  // all, are then made in parts side by side (round NB).
+  std::vector<LogSkeletonConformance> distinct;
+  std::vector<std::size_t> of_trace;
+  of_trace.reserve(log.traces.size());
   SkeletonChecker checker(model, options);
   if (trace_types || model_types) checker.python_types(trace_types, model_types, model_order);
   std::unordered_map<std::vector<std::uint32_t>, std::size_t, IdSequenceHash> checked;
@@ -1423,14 +1429,14 @@ std::vector<LogSkeletonConformance> check_log_skeleton_conformance_impl(
   for (const auto& trace : log.traces) {
     selected_activities(trace, options.activity_key, labels);
     checker.intern(labels, ids);
-    const auto found = checked.find(ids);
-    if (found != checked.end()) {
-      result.push_back(result[found->second]);
-      continue;
-    }
-    result.push_back(checker.check(ids));
-    checked.emplace(ids, result.size() - 1);
+    const auto [found, added] = checked.try_emplace(ids, distinct.size());
+    if (added) distinct.push_back(checker.check(ids));
+    of_trace.push_back(found->second);
   }
+  std::vector<LogSkeletonConformance> result(of_trace.size());
+  minera::detail::in_parallel_parts(of_trace.size(), 10'000, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t t = begin; t < end; ++t) result[t] = distinct[of_trace[t]];
+  });
   return result;
 }
 

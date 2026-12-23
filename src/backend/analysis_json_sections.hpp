@@ -1,6 +1,13 @@
 #pragma once
 
 #include <cstddef>
+#include <future>
+#include <memory>
+#include <string>
+
+namespace minera {
+struct EventLog;
+}
 
 namespace minera::detail {
 
@@ -22,6 +29,25 @@ class AnalysisJsonSectionsBeside {
 
  private:
   std::size_t previous_;
+};
+
+// Round NB: the answer's "event_attributes" and "case_attributes" fields
+// (every value of every column is counted: a second of an 864,295-event
+// answer), which need the log alone. The server counts them on a thread of
+// its own while the log is mined; analysis_json of that log on this thread
+// then takes the text from `text`, once, instead of counting.
+std::string analysis_attribute_lists(const EventLog& log);
+
+class AnalysisAttributeListsAhead {
+ public:
+  AnalysisAttributeListsAhead(const EventLog& log, std::future<std::string>& text);
+  ~AnalysisAttributeListsAhead();
+  AnalysisAttributeListsAhead(const AnalysisAttributeListsAhead&) = delete;
+  AnalysisAttributeListsAhead& operator=(const AnalysisAttributeListsAhead&) = delete;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace minera::detail

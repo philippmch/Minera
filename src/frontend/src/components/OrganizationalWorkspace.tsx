@@ -98,7 +98,7 @@ export function OrganizationalWorkspace({data, available, mining}: {data: Minera
         const message = cause instanceof Error ? cause.message : String(cause);
         if (cause instanceof OrganizationalSourceChangedError || /source log changed|source changed/i.test(message)) {
           cancelAll(); setRuns(familyMap(() => null)); setSource(null); setSourceError(message);
-        } else setErrors(current => ({...current, [family]: message}));
+        } else setErrors(current => ({...current, [family]: organizationalErrorText(message)}));
       }
     } finally {
       if (controllers.current[family] === controller) {controllers.current[family] = null; setPending(current => ({...current, [family]: false}));}
@@ -142,6 +142,12 @@ function OrganizationalField({control, value, onChange}: {control: Organizationa
       <option value="">Native default</option>{(control.kind === "boolean" ? ["true", "false"] : control.choices ?? []).map(option => <option key={option} value={option}>{control.kind === "boolean" ? option === "true" ? "On" : "Off" : option}</option>)}
     </select> : control.kind === "json" ? <textarea rows={5} value={value} placeholder={'Native group attribute, or {"Team": ["resource"]}'} onChange={event => onChange(event.target.value)} /> : <input value={value} placeholder="Native default" onChange={event => onChange(event.target.value)} />}
   </label>;
+}
+/** What to do about a refusal that names a server parameter. */
+export function organizationalErrorText(message: string): string {
+  if (/resource_profiles_activity: required for selected metric/.test(message))
+    return 'This metric is about one activity: enter its name under "Profile activity" and run again.';
+  return message;
 }
 function FamilyGuide({family, form}: {family: OrganizationalFamily; form: OrganizationalWorkbenchForm}) {
   if (family === "roles") return <p>LOG and PANDAS use the native selected attributes and merge roles when similarity is strictly greater than the threshold. Resource counts describe native role membership; merged counts can differ from event frequency. Blank settings use native defaults.</p>;

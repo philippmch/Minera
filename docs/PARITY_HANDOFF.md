@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NA (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–NB (2026-11-05 to 2026-12-23, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,69 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NB, the seventy-fourth usability round: a big log opens and filters quicker,
+and its rarer tools answer instead of standing still or refusing (big logs/speed/
+memory line, beside LM-C128). Backend and frontend.
+
+Every control of every view pressed once on the insurance claims of round NA
+(110,000 cases, 864,295 events), then the slow ones looked at. Four cores:
+
+| | before | now |
+|---|---|---|
+| open the claims, the server's part (middle of three) | 8.4 s | 7.1 s |
+| "Leave them out", the server's part (middle of three) | 5.3 s | 4.3 s |
+| memory the server peaks at for both | 2.5 GB | 2.3 GB |
+| hospital stays, open and filter (one run each) | 13.8 s, 11.7 s | 13.2 s, 10.9 s |
+| tickets, open and filter (one run each) | 3.9 s, 2.5 s | 3.6 s, 2.2 s |
+| clicks, open and filter (one run each) | 13.1 s, 9.8 s | the same |
+| process map discovery with every variant: the page stands still | 10 s | 0.4 s |
+| search by text in 110,000 cases, or 864,295 events | refused | 0.3 s, 1 s |
+
+- `counted_texts.hpp`: the values of a column are counted without a copy and a node
+  for each. The answer's lists of attributes are counted beside the mining
+  (`analysis_attribute_lists`, `AnalysisAttributeListsAhead`); `analysis_json` of
+  that log on that thread takes the text once.
+- `prepare_distinct_footprints_log`: the footprints of a log and its fitness against
+  the model come from its distinct paths, each standing for its cases. Where an
+  answer lists the footprints or results of single traces, where another activity
+  or case key is asked for, where an event has no activity, or where hardly a path
+  is taken twice, the whole log is gone through as before.
+- `write_case_results_by_reference` writes the per-case results in parts and joins
+  the parts' distinct ones in case order. The log skeleton's results are copied to
+  the cases in parts, and its reading of an event makes no list any more.
+- `lazyDiagnosticTable` (`model-diagnostics.ts`): a table of a tool's answer is built
+  when it is looked at or downloaded. `diagnosticRowCount` says how many rows it has
+  without building them: use it for a list of tables, `table.rows.length` builds.
+- The search by text looks through up to 1,000,000 cases or events where "Item limit"
+  is left empty (token hashing only; vectors of every case and a local encoder stay
+  at 10,000). Refusals in Clustering ("group bound exceeded"), Embeddings and
+  Resources ("required for selected metric") say what to change.
+- A mine that runs out of memory as one of its threads starts gets the 503 in words;
+  it said "Resource temporarily unavailable" (`out_of_memory_response`; `oom.py`
+  tries twelve limits on the address space).
+
+Same answers: the opened and the filtered answer of the four logs, old against new,
+apart from their run id; replay 2,673 unchanged. Backend tests 893 of 893 on the
+code joined with LM-C128 (the server built once more on the way, for the 503 above;
+538 had passed before that), vitest 12,919 of 12,919 with LM-C129. After LM-C130
+(frontend only) tsc and the test files near the change.
+
+Tests: `minera_review_nb_tests` (distinct paths against the whole log on 60 random
+logs, results put back from the parts against the full lists on 50,000 cases, the
+attributes counted ahead), `usability-nb.test.ts`.
+Harness: `round-nb.tgz` (`mf.py` times the open and a filter and keeps the answers,
+`ab.sh` builds only what changed, `ctl.sh` presses every control, `incl_t.py` says
+what each thread does slice by slice, `dfg.js`, `api.py`).
+
+Next round (NC): what is left of the hospital's 13 s is the replay of its models on
+all four cores: the decorations replay each net again that `check_conformance` has
+replayed (with other options), and the walk for precision searches its silent steps
+from each marking. On the claims `collect_replay_variants` groups the same log once
+for each of the four models, the temporal profile's last part
+(`frame_arithmetic_profile`), `discover_minimum_self_distances` and the filter's
+rows (`active_event_source.cpp`) run on one thread. After a filter the page takes 1 s
+to fetch the cases and 2.5 s until the findings are back. NA's leads stand.
 
 Round NA, the seventy-third usability round: what a log's pages find out about it
 is worked out once, and big tables open quicker (big logs/speed/memory line, beside

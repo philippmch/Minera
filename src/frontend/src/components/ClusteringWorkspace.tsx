@@ -84,6 +84,7 @@ export function memoryLimitNotice(message:string):string{
 export function plainClusteringError(message:string,cases:number|null|undefined):string{
   if(/memory bound exceeded/.test(message))return memoryLimitNotice(message);
   if(/trace bound exceeded/.test(message))return cases!=null&&cases>PROFILE_CASE_LIMIT?caseLimitNotice(cases):`The log has more cases than the "Maximum traces" setting allows. Raise it under Clustering settings (up to ${PROFILE_CASE_LIMIT.toLocaleString("en-US")}) or narrow the log under Filters.`;
+  if(/clustering: group bound exceeded/.test(message))return 'The "Trace grouping attribute" has more different values in this log than "Maximum groups" allows, as each value makes a group. Enter an attribute with few values, such as a region or a product, or use the method "Case profiles", which finds the groups itself.';
   return message;
 }
 
