@@ -32,7 +32,7 @@ import { activityTable, caseDurationTable, pathTable, resourceTable, stepDuratio
 import { caseDurationsWithStarts, caseDurationWithStartSlices, caseSteps, findStartSource, stepTiming, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStays, stepStaySlices, stepStayTable } from "./step-stays";
-import { outsideAmong, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
+import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
 import { calendarSeconds, caseDurations, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaits, workingSchedule, type WorkingSetting } from "./working-hours";
@@ -106,15 +106,15 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
-  const changes = yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods);
+  const marks = request.systemMarks ?? {}, everyone = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), named = systemsAmong(everyone, marks), outsiders = outsideAmong(everyone, marks), nobodyIs = marks[""] === true;
+  const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
+  const changes = yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, yield* aloneChangeSlices(systemWork, cases, clock, measure));
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
   const standing = yield* standingSlices(cases.table, cases.running, cases.end, measure, amount), tied = yield* tiedUpSlices(cases.table, amount);
   const spans = yield* stepSpansSlices(cases.table, measure);
   const plan = amount && cases.table.amounts ? againstPlan(cases.table.amounts, amount) : null;
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
-  const marks = request.systemMarks ?? {}, everyone = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), named = systemsAmong(everyone, marks), outsiders = outsideAmong(everyone, marks), nobodyIs = marks[""] === true;
-  const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const waitedFor = data.resources?.resources.length ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map((name) => name.trim().toLowerCase())) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {

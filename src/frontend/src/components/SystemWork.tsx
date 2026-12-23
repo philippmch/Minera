@@ -6,11 +6,12 @@ import { shownLogName } from "../opened-log-file";
 import { logCasesSlices } from "../over-time";
 import { shareText } from "../share-words";
 import { SLICED_EVENTS } from "../slices";
-import { type Doer, handWords, NO_PERSON, onlyGroup, OUTSIDE, outsideAmong, plainName, systemsAmong, systemSentences, systemWorkSlices, systemWorkTable, useSystemMarks, withMark } from "../system-work";
+import { type Doer, handWords, NO_PERSON, onlyGroup, OUTSIDE, outsideAmong, perhapsOutside, plainName, systemsAmong, systemSentences, systemWorkSlices, systemWorkTable, useSystemMarks, withMark } from "../system-work";
 import { calendarSeconds, dayDuration, longDuration, workingDuration } from "../timing-overview";
 import type { MineraExport } from "../types";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
+import { useResourceWaits } from "./useResourceWaits";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
 
@@ -33,14 +34,20 @@ export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, 
   const work = useSliced(function* () { return traces.length && (systems.length || outsiders.length || nobodyIs) ? { value: yield* systemWorkSlices(yield* logCasesSlices(traces, names, logSpan?.[1] ?? null), systems, nobodyIs, clock, measure, outsiders) } : null; }, [traces, names, systems, outsiders, nobodyIs, clock, measure, logSpan?.[1]], small);
   const blank = useSliced(function* () { let steps = 0; for (const trace of traces) for (const event of trace.events) if (!event.resource?.trim()) steps++; return steps; }, [traces], small) ?? 0;
   const [all, setAll] = useState(false);
+  const { waits } = useResourceWaits(data, traces, names, logSpan?.[1] ?? null), maybe = useMemo(() => waits ? perhapsOutside(waits, resources, marks) : [], [waits, resources, marks]);
   if (!resources.length) return null;
   const told = new Set([...systems, ...outsiders]), others = resources.filter((name) => !told.has(name));
   const mark = (label: string, as: Doer = "system") => <label className="system-mark">{label}{" "}<select aria-label={as === "system" ? "A resource that is a system" : "A resource outside, such as the customer"} value="" onChange={(event) => { const name = event.target.value; if (name) setMarks(name === " " ? { ...marks, "": true } : withMark(marks, name, as)); }}>
     <option value="">pick one…</option>{as === "system" && blank > 0 && !nobodyIs && <option value=" ">steps that name nobody ({count(blank)})</option>}{others.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>;
   const chips = (all: readonly string[], as: string) => <>{all.slice(0, CHIPS).map((name) => <span key={name} className="system-chip">{name}<button type="button" aria-label={`“${name}” is ${as}`} title="This is a person or a team of yours" onClick={() => setMarks(withMark(marks, name, "person"))}>×</button></span>)}{all.length > CHIPS && ` and ${count(all.length - CHIPS)} more `}</>;
+  // Round LM-C115: a town hall or a grid operator is asked about where cases wait long for it.
+  const asked = maybe.length > 0 && <p className="filters-hint system-asked">Cases wait long for {maybe.map(({ name, typical }, at) => <span key={name}>{at ? at === maybe.length - 1 ? " and " : ", " : ""}“{name}” ({at ? "" : "typically "}{duration(typical)})</span>)}, and nobody else does what {maybe.length === 1 ? "is done there" : "they do"}. {maybe.length === 1 ? "Is that" : "Are they"} outside your company?{" "}
+    {maybe.map(({ name }) => <button key={name} type="button" className="btn-ghost" onClick={() => setMarks(withMark(marks, name, OUTSIDE))}>“{name}” is outside</button>)}
+    <button type="button" className="btn-ghost" onClick={() => setMarks({ ...marks, ...Object.fromEntries(maybe.map(({ name }) => [plainName(name), false])) })}>{maybe.length === 1 ? "No, it is ours" : "No, they are ours"}</button></p>;
   if (!told.size && !nobodyIs) return <section className="panel reveal resources-wide system-work" aria-label="People and systems">
     <div className="panel-head"><h2>People and systems</h2></div>
     <p className="filters-hint">None of the resources is named like a system. If one is (a bot, a batch job, an interface), mark it to see how much runs without a person. {mark("A system is")} Steps the customer or a supplier does are told apart too. {mark("Someone outside is", OUTSIDE)}</p>
+    {asked}
   </section>;
   const value = work?.value ?? null, groupIds = (holds: (index: number) => boolean) => traces.filter((_, index) => holds(index)).map((trace) => trace.case_id);
   const keep = (holds: (index: number) => boolean, text: string) => onFilterCases?.(groupIds(holds), true, text);
@@ -69,6 +76,7 @@ export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, 
       {value.steps.length > SHOWN && <button type="button" className="btn-ghost" onClick={() => setAll(!all)}>{all ? `Show the first ${SHOWN}` : `Show all ${value.steps.length} steps`}</button>}
       {(value.running > 0 || value.unclear > 0) && <p className="filters-hint">Not counted among the cases: {[value.running > 0 && `${count(value.running)} still running`, value.unclear > 0 && `${count(value.unclear)} with steps that name nobody`].filter(Boolean).join(" and ")}.</p>}
     </>}
+    {asked}
     <p className="filters-hint system-marks">{(systems.length > 0 || nobodyIs) && <>Counted as systems: </>}{chips(systems, "no system")}
       {nobodyIs && <span className="system-chip">steps that name nobody<button type="button" aria-label="Steps that name nobody are not a system's" onClick={() => { const { "": _, ...rest } = marks; setMarks(rest); }}>×</button></span>} {mark(systems.length || nobodyIs ? "Another is" : "A system is")}<br />
       {outsiders.length > 0 && <>Counted as outside, such as customers: </>}{chips(outsiders, "not outside")} {mark(outsiders.length ? "Another is" : "Outside, such as a customer or supplier, is", OUTSIDE)}

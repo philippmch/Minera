@@ -40,6 +40,8 @@ export interface ResourceWaits {
 
 /** Steps told of whose doers differ, people named for each. */
 const STEPS_TOLD = 3, PEOPLE_TOLD = 3;
+/** The part of all the cases' time that goes by for their being slower, at least. */
+const LEAST_LOST = 0.003;
 
 function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>): Slices<ResourceWaits | null> {
   const { people, steps, names } = table;
@@ -82,7 +84,10 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
     // Beside the ones who are quicker, all of the usual ones are slow: that is not told of them.
     const told = longer.filter(({ typical }) => typical > others);
     if (!told.length || !rest.length || told.length > rest.length + 1) continue;
-    slow.push({ step, others, weight: told.reduce((sum, { typical, sorted }) => sum + (typical - others) * sorted.length, 0), people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ name: people.names[who], typical, times: sorted.length })) });
+    const weight = told.reduce((sum, { typical, sorted }) => sum + (typical - others) * sorted.length, 0);
+    // Round LM-C115: two minutes more for a blood test, where visits take four hours, hold nothing up.
+    if (weight < LEAST_LOST * total) continue;
+    slow.push({ step, others, weight, people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ name: people.names[who], typical, times: sorted.length })) });
   }
   return { total, nobody, of, slow: slow.sort((a, b) => b.weight - a.weight).slice(0, STEPS_TOLD).map(({ step, people: told, others }) => ({ step, people: told, others })) };
 }

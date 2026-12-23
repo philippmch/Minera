@@ -18228,6 +18228,42 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C115, the import/filter/statistics/export line after LM-C114: "What changed" says since when steps change places, more goes without
+staff, or a system does part of a step; who may be outside is asked about. An emergency department's log (6,000 visits, 39,453 events; planted: blood
+tests ordered at triage since June, longer waits for a bed in Medicine since March) and a Spanish insurer's claims (4,000, 33,887 events;
+planted: a rule engine approves claims up to 700 euros since May, experts late in Valencia since September) were looked at as their managers
+would, and 24 exports of tools no round had tried were opened. Frontend only.
+
+- **A crash, on main since LM-C114**: Timing's "What changed" and the report could stop with an error where the changed wait was one of steps that
+  run side by side and somebody took over the step it ends with (`withHandsSlices`, `furtherTimes` read `periods.times` by an index beyond it). They go
+  through `timeOf` now.
+- **Steps that change places** (`share-changes.ts`, `orderChangeSlices`): "Since Jun 2025 “Blood tests ordered” comes before “Seen by physician” in all cases
+  with both steps, in none before." The waits that changed only because the step moved are no longer told beside it, but for that of the whole log.
+- **Cases without staff** (`aloneChangeSlices`): since when more of them go through without a person, and that as the cause of a shorter time.
+  A system that takes over part of a step (15 % of it or more) is named too, not only one that takes most of it.
+- **Neighbouring ranges** of an amount are joined in shares, waits and what follows from them (`joined-parts.ts`: `joinedShares`, `withRuns`), and a
+  wait that is under 2 % of a typical case is not told.
+- **Who may be outside is asked** (`perhapsOutside`, on Resources): "Cases wait long for “Mairie” (typically 27.7 days) and “Enedis” (23.2 days), and
+  nobody else does what they do. Are they outside your company?", with a button for each and "No, they are ours". Persons, teams and departments
+  ("Trésorerie", "Compliance") are not asked about. "Perito externo", "External adjuster", "Asegurado" are outside by name; "Motor de reglas" and
+  "Regelwerk" are systems.
+- **What waits depend on** (`withoutEchoes`): where a robot approves two ranges of an amount at once, the others are no longer told as slow. The values that
+  hold the lesser part of the cases lead, and all that stand out as the leader does are set aside before the rest is compared.
+- **Exports by the right columns**: Shopware's state history by the order, not the state before; an audit whose action is always "MODIFY" (BMC Remedy) by its
+  text; people under "Кем изменено", "Referent", "Whodid". The 758 older sample tables are guessed as before.
+
+Four logs whose cases were shuffled over time 30 times each: no false alarm in 120. 96 larger logs of earlier rounds: one change of order (an emergency
+department's), nobody asked about wrongly. Both logs were followed through log, timing, resources, compare and report, on a phone's width too; the claims
+saved as CSV, Excel and XES open again with the same figures. Tests: `usability-lmc115.test.ts`; full vitest 12,636 of 12,636 (12 new). No C++ change, so no
+native tests and no fixture replay.
+
+LM-C116 ideas: Nagios' log ("[1756725308] SERVICE ALERT: srv-23;HTTP;WARNING;…") opens as a table by wrong columns and without times (`isTabular` in
+`program-log.ts` takes it for one; the case would be a service's outage, from the first alert to OK); Octopus Deploy's events have the release's name in
+the step where "Category" says it better; Cerner's "ACTION_PERSONNEL_ID" is not found as the person; what the rules find and Timing's targets could point
+at each other; and from before: a carton table opens by the order, which has two cartons, Cherwell's journal loses its first "Incident created",
+Dagster's STEP_START/STEP_SUCCESS, Prefect's "extract_orders-0", Power Automate's start time, the date order of a 64 MB file (2.3 s), a CSV
+download in another browser, a browser's performance trace, views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C114, the import/filter/statistics/export line after LM-C113: whom cases wait for, who took over a step, and Compare where cases take
 as long all in all. A company's expense reports (7,000, 38,598 events; planted: two managers approve 2.5 times slower, a robot approves small
 reports since September, missing receipts since May) and a solar installer's jobs (2,400, a French Excel sheet; planted: the grid operator takes

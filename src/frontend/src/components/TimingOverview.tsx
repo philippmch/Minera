@@ -7,6 +7,7 @@ import { dataClock, sentenceTime } from "../log-clock";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { anyChange, changeTables, logChangeSlices } from "../log-changes";
 import { WhatChanged } from "./WhatChanged";
+import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
 import { caseEndingSlices, caseEndWordSlices } from "../open-cases";
 import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { SheetTable } from "../sheet-export";
@@ -15,7 +16,7 @@ import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget } from "../case-target";
-import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "../over-time";
+import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "../over-time";
 import { shownLogName } from "../opened-log-file";
 import { lateBands, lateWhySlices, type LateBand, type LateWhy } from "../target-late";
 import { TargetControl } from "./TargetControl";
@@ -114,7 +115,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const periods = useSliced(() => cases ? periodOverviewSlices(cases, clock, measure) : known(null), [cases, clock, measure], small);
   // Round LM-C102: and which part of them does so alone, where the log as a whole says nothing or blames everyone.
   // Round LM-C103: and what the cases do, or how many keep their target, that was not so before.
-  const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values], small);
+  // Round LM-C115: and since when more of them go through without staff, by the same names and marks as on Resources.
+  const [marks] = useSystemMarks(shownLogName(data.dataset)), { systems, outsiders } = useMemo(() => { const all = (data.resources?.resources ?? []).map((resource) => resource.name); return { systems: systemsAmong(all, marks), outsiders: outsideAmong(all, marks) }; }, [data.resources, marks]);
+  const alone = function* (cases: LogCases) { return systems.length || marks[""] ? yield* aloneChangeSlices(yield* systemWorkSlices(cases, systems, marks[""] === true, clock, measure, outsiders), cases, clock, measure) : null; };
+  const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases)) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   const spanTarget = (from: string, to: string) => { const next = withSpanTarget(targetSettings, from, to); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).

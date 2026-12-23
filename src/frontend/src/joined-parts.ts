@@ -6,6 +6,7 @@
 import type { CaseGroup } from "./case-groups";
 import type { LogPart } from "./log-parts";
 import type { PartChange } from "./part-changes";
+import type { ShareChange } from "./share-changes";
 
 const weighed = (a: number, ofA: number, b: number, ofB: number) => ofA && ofB ? (a * ofA + b * ofB) / (ofA + ofB) : ofA ? a : b;
 
@@ -23,6 +24,56 @@ export function joinedParts(found: readonly { change: PartChange; part: LogPart 
       change: { ...change, group, joined: [...a.joined ?? [a.group], change.group], cases: [a.cases[0] + change.cases[0], a.cases[1] + change.cases[1]], mean: [side(0), side(1)],
         periods: change.periods.map((period, at) => ({ ...period, cases: period.cases + a.periods[at].cases, mean: weighed(a.periods[at].mean, a.periods[at].cases, period.mean, period.cases), usable: period.usable && a.periods[at].usable })) },
     };
+  }
+  return out;
+}
+
+/**
+ * Round LM-C115: the same of what cases do more or less often: "31% of the cases with Amount in 500 – 900 go through “Sent
+ * back”" and the same of those in 900 – 2,400 are one finding. Told before what they take and come from is worked out.
+ */
+export function joinedShares(found: readonly ShareChange[], all: readonly LogPart[]): ShareChange[] {
+  const out: ShareChange[] = [], partOf = ({ group }: ShareChange) => all.find((part) => part.group === group), sum = (a: readonly [number, number], b: readonly [number, number], sign = 1) => [a[0] + sign * b[0], a[1] + sign * b[1]] as const;
+  const sameDeed = ({ deed: a }: ShareChange, { deed: b }: ShareChange) => a.kind === "target" ? b.kind === "target" && a.target === b.target : (a.kind === "through" || a.kind === "again") && a.kind === b.kind && a.step === (b as { step: number }).step;
+  const gap = ({ cases, held }: ShareChange) => held[1] / cases[1] - held[0] / cases[0];
+  // Joined ones are parts themselves: a third range beside two is one with them.
+  const parts = new Map<ShareChange, LogPart>();
+  for (let change of found) {
+    let part = partOf(change);
+    for (let at = 0; part && at < out.length; at++) {
+      const other: ShareChange = out[at], own = parts.get(other), both = own && sameDeed(other, change) && other.at === change.at && joinedPart(own, part, all);
+      if (!both || !other.others || !change.others || Math.sign(gap(other)) !== Math.sign(gap(change)) || Math.min(Math.abs(gap(other)), Math.abs(gap(change))) < 0.5 * Math.max(Math.abs(gap(other)), Math.abs(gap(change)))) continue;
+      const instead = other.instead && change.instead && other.instead.step === change.instead.step ? { step: change.instead.step, held: sum(other.instead.held, change.instead.held) } : null;
+      part = both;
+      change = { ...other, group: both.group, cases: sum(other.cases, change.cases), held: sum(other.held, change.held), instead, behind: Int32Array.from(new Set([...other.behind, ...change.behind])).sort(),
+        others: { cases: sum(other.others.cases, change.cases, -1), held: sum(other.others.held, change.held, -1) }, periods: other.periods.map((period, place) => { const own = change.periods[place]; return { ...period, cases: period.cases + own.cases, held: period.held + own.held, usable: period.usable && own.usable }; }) };
+      parts.delete(other); out.splice(at, 1); at = -1;
+    }
+    out.push(change);
+    if (part) parts.set(change, part);
+  }
+  return out;
+}
+
+/** Round LM-C115: the same for the cases themselves: the two parts as one, or null where they are not beside each other. */
+export function joinedPart(a: LogPart, b: LogPart, all: readonly LogPart[]): LogPart | null {
+  const group = beside(a, b, all);
+  return group && { ...a, group, cases: Int32Array.from(new Set([...a.cases, ...b.cases])).sort() };
+}
+
+/** Ranges of one column put together at most: what holds for more of them holds for the log. */
+const RUN = 3;
+/**
+ * Round LM-C115: the parts, and those that are ranges of one column with two or three beside each other as one. A robot that
+ * approves what is below 500 ends the wait of the lowest two of five ranges: told of each, the others' waits are shorter
+ * too, as the other range is among them.
+ */
+export function withRuns(parts: readonly LogPart[]): LogPart[] {
+  const columns = new Map<string, LogPart[]>(), out = [...parts];
+  for (const part of parts) if (part.group.band) columns.set(part.by, [...columns.get(part.by) ?? [], part]);
+  for (const ranges of columns.values()) {
+    ranges.sort((a, b) => a.group.band!.min - b.group.band!.min);
+    ranges.forEach((_, from) => { for (let to = from + 1, run: LogPart | null = ranges[from]; run && to < ranges.length && to - from < Math.min(RUN, ranges.length - 1); to++) { run = joinedPart(run, ranges[to], ranges); if (run) out.push(run); } });
   }
   return out;
 }

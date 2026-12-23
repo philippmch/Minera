@@ -14,13 +14,14 @@ import { useSyncExternalStore } from "react";
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
 import { HANDS, type CaseGroup, type Grouping } from "./case-groups";
 import { errorsAmong } from "./chance";
-import type { ComparisonText } from "./compare";
+import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, sinceWords, UNFINISHED } from "./log-parts";
 import type { LogCases } from "./over-time";
-import { caseWaitPieces } from "./resource-waits";
+import { caseWaitPieces, type ResourceWaits } from "./resource-waits";
+import type { ShareChange } from "./share-changes";
 import { shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
@@ -36,17 +37,22 @@ const PEOPLE_WORDS = new Set(["admin", "admins", "administrator", "administratio
 export function systemNamed(name: string): boolean {
   const words = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replace(/([\p{Lu}]+)(\p{Lu}\p{Ll})/gu, "$1 $2").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
   // Round LM-C114: a "Payroll run" too. "Auto-approval" and "AUTO", but not an insurer's "Auto Claims".
-  return (words.some((word) => SYSTEM_WORDS.has(word)) || /no-?reply|roboter|automat(?:ik|ion)|^auto(?:$|[-_])|^service[-_ ](?:account|user)|(?:^|[-_ ])(?:payroll|payment|dunning|batch|nightly|billing|invoice)[-_ ]?run$|zahllauf$|mahnlauf$/i.test(name.trim())) && !words.some((word) => PEOPLE_WORDS.has(word));
+  // Round LM-C115: and what decides by itself: "Motor de reglas", "Regelwerk", "Moteur de règles".
+  return (words.some((word) => SYSTEM_WORDS.has(word)) || /^(?:motor(?: de)? reglas|moteur(?: de)? regles|motore(?: di)? regole|business rules?|rules?|regel(?:werk|maschine|motor))$/.test(words.join(" ")) || /no-?reply|roboter|automat(?:ik|ion)|^auto(?:$|[-_])|^service[-_ ](?:account|user)|(?:^|[-_ ])(?:payroll|payment|dunning|batch|nightly|billing|invoice)[-_ ]?run$|zahllauf$|mahnlauf$/i.test(name.trim())) && !words.some((word) => PEOPLE_WORDS.has(word));
 }
 
 /** Round LM-C113: words for those a process is done for or with, and what their names say beside ("Customer portal", "Online-Kunde", "Applicant 1042"). */
-const OUTSIDE_WORDS = new Set(["customer", "customers", "client", "clients", "consumer", "applicant", "applicants", "claimant", "policyholder", "borrower", "patient", "citizen", "tenant", "shopper", "guest", "candidate", "supplier", "suppliers", "vendor", "vendors", "subscriber", "kunde", "kunden", "kundin", "kundinnen", "endkunde", "antragsteller", "antragstellerin", "bewerber", "bewerberin", "lieferant", "lieferanten", "mieter", "mieterin", "burger", "versicherter", "versicherungsnehmer", "klant", "klanten", "aanvrager", "leverancier", "huurder", "cliente", "clientes", "proveedor", "solicitante", "fournisseur", "demandeur", "locataire", "fornitore", "richiedente", "fornecedor", "requerente", "klient", "klientka", "wnioskodawca", "dostawca", "kund", "kunder", "leverantor", "leverandor", "asiakas", "zakaznik", "ugyfel", "musteri"]);
+const OUTSIDE_WORDS = new Set(["customer", "customers", "client", "clients", "consumer", "applicant", "applicants", "claimant", "policyholder", "insured", "asegurado", "asegurada", "tomador", "reclamante", "assure", "assuree", "assicurato", "assicurata", "segurado", "verzekerde", "forsikret", "paciente", "paziente", "ciudadano", "ciudadana", "cittadino", "citoyen", "burgerin", "contribuyente", "huesped", "borrower", "patient", "citizen", "tenant", "shopper", "guest", "candidate", "supplier", "suppliers", "vendor", "vendors", "subscriber", "kunde", "kunden", "kundin", "kundinnen", "endkunde", "antragsteller", "antragstellerin", "bewerber", "bewerberin", "lieferant", "lieferanten", "mieter", "mieterin", "burger", "versicherter", "versicherungsnehmer", "klant", "klanten", "aanvrager", "leverancier", "huurder", "cliente", "clientes", "proveedor", "solicitante", "fournisseur", "demandeur", "locataire", "fornitore", "richiedente", "fornecedor", "requerente", "klient", "klientka", "wnioskodawca", "dostawca", "kund", "kunder", "leverantor", "leverandor", "asiakas", "zakaznik", "ugyfel", "musteri"]);
 const BESIDE_OUTSIDE = new Set(["portal", "web", "website", "online", "app", "mobile", "email", "mail", "phone", "external", "extern", "externe", "externer", "user", "self", "the", "end", "new", "der", "die", "le", "la", "el", "via", "by", "in", "and", "und"]);
+
+const EXTERNAL = new Set(["external", "externe", "externer", "externes", "externo", "externa", "externos", "externas", "esterno", "esterna", "extern", "ekstern", "zewnetrzny"]), OF_THE_HOUSE = new Set(["relations", "affairs", "communications", "communication", "kommunikation", "reporting", "audit", "accounting", "user", "users", "system"]);
 
 /** Whether a name stands for a customer, an applicant, a supplier: nothing else is in it ("Customer Service" and "Client Manager" are staff). */
 export function outsideNamed(name: string): boolean {
   const words = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
   const outside = (word: string) => OUTSIDE_WORDS.has(word.replace(/(?<=.)portal$/, ""));
+  // Round LM-C115: whoever is called external is: "Perito externo", "External adjuster", "Externer Gutachter"; "External Relations" is a department.
+  if (words.length > 1 && words.some((word) => EXTERNAL.has(word)) && !words.some((word) => PEOPLE_WORDS.has(word) || OF_THE_HOUSE.has(word))) return true;
   return words.some(outside) && words.every((word) => outside(word) || BESIDE_OUTSIDE.has(word));
 }
 
@@ -103,6 +109,25 @@ export function doerOf(name: string, marks: SystemMarks): Doer {
   const mark = marks[plainName(name)];
   return mark === undefined ? doerNamed(name) : mark === OUTSIDE ? OUTSIDE : mark ? "system" : "person";
 }
+/** Of the cases' time what goes by waiting for them at least, how much longer than for the staff in the middle, their part of the steps they do, and steps at most. */
+const ASKED = { share: 0.08, longer: 2, own: 0.9, steps: 2, named: 3 };
+/** Departments every company has of its own: cases wait for the treasury's payment run too, and nobody asks where that is. */
+const DEPARTMENTS = new Set(["finance", "finances", "finanzen", "finanzas", "treasury", "tesoreria", "tresorerie", "accounting", "accounts", "buchhaltung", "comptabilite", "contabilidad", "contabilita", "contabilidade", "boekhouding", "ksiegowosc", "payroll", "purchasing", "procurement", "einkauf", "achats", "compras", "acquisti", "inkoop", "sales", "vertrieb", "ventas", "vendas", "verkoop", "hr", "personalabteilung", "legal", "recht", "rechtsabteilung", "compliance", "warehouse", "lager", "almacen", "entrepot", "magazzino", "magazijn", "reception", "office", "front", "back", "planning", "planung", "production", "produktion", "produccion", "produzione", "quality", "it", "equipe", "equipo", "squadra", "direction", "direccion", "direzione", "geschaftsfuhrung", "leitung", "board", "ward", "unit", "service", "mgmt", "dispatch", "claims", "billing", "qa", "bo", "ops", "operations"]);
+/** "Anna Schulz", "M. Navarre", "a.koch", "Mme Lacoste": a person, whoever they work for. */
+const ONE_PERSON = /^(?:\p{Lu}\.? ?)?\p{Lu}\p{Ll}*\.? \p{Lu}[\p{L}'-]+$|^\p{L}+[._]\p{L}+(?:@.*)?$|@|^\p{Lu}[\p{L}'-]+, \p{Lu}/u;
+
+/**
+ * Round LM-C115: who may be outside though no name says it ("Mairie", "Enedis" of a solar installer): cases wait for them
+ * much longer than for the others, and they do a step or two that nobody else does. It is asked, not taken for granted.
+ */
+export function perhapsOutside(waits: ResourceWaits, resources: readonly string[], marks: SystemMarks): { name: string; typical: number }[] {
+  const done = new Map<number, number>(), known = resources.flatMap((name) => { const wait = waits.of.get(plainName(name)); return wait && doerOf(name, marks) === "person" ? [{ name, wait }] : []; });
+  for (const { steps } of waits.of.values()) for (const { step, times } of steps) done.set(step, (done.get(step) ?? 0) + times);
+  if (known.length < 4) return [];
+  const usual = middleOf(Float64Array.from(known, ({ wait }) => wait.typical).sort());
+  return known.filter(({ name, wait }) => marks[plainName(name)] === undefined && wait.sum >= ASKED.share * waits.total && wait.typical >= ASKED.longer * usual && wait.steps.length <= ASKED.steps && wait.steps.every(({ step, times }) => times >= ASKED.own * done.get(step)!)
+    && !ONE_PERSON.test(name.trim()) && !name.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}]+/u).some((word) => PEOPLE_WORDS.has(word) || DEPARTMENTS.has(word))).sort((a, b) => b.wait.sum - a.wait.sum).slice(0, ASKED.named).map(({ name, wait }) => ({ name, typical: wait.typical }));
+}
 /** The resources that are systems. */
 export const systemsAmong = (names: readonly string[], marks: SystemMarks): string[] => names.filter((name) => doerOf(name, marks) === "system");
 /** Round LM-C113: and those outside. */
@@ -135,9 +160,9 @@ export interface SystemWork {
   times: readonly [number, number] | null;
   /** The cases without a person by when they started, and since when there are more or fewer (`at`, null: no change). */
   periods: readonly HandPeriod[] | null;
-  change: { at: number; since: string; from: string; shares: readonly [number, number] } | null;
+  change: { at: number; name: GroupName; since: string; from: string; shares: readonly [number, number] } | null;
   /** The steps systems do more or less often since some period: the share they do before and from then on, the clearest first. */
-  stepChanges: readonly { step: number; since: string; shares: readonly [number, number] }[];
+  stepChanges: readonly { step: number; at: number; since: string; shares: readonly [number, number] }[];
 }
 
 /** How `systemWorkSlices` marks the resources that are no staff. */
@@ -201,17 +226,38 @@ export function* systemWorkSlices({ table, running }: Pick<LogCases, "table" | "
   } });
   // The finished cases of a period most of which still run are its quick ones, which need nobody more often.
   const usable = periods.map((_, at) => at).filter((at) => told[at] > 0 && still[at] < UNFINISHED * all[at]);
-  const sinceOf = (at: number) => ({ since: sinceWords(periods[usable[at]].name), from: periods[usable[at]].from ?? "" });
+  const sinceOf = (at: number) => ({ name: periods[usable[at]].name, since: sinceWords(periods[usable[at]].name), from: periods[usable[at]].from ?? "" });
   const pick = (values: Float64Array, step = 0) => usable.map((at) => values[step * count + at]);
   const found = usable.length < 4 ? null : changePoint(pick(told), pick(held), pick(held), ERRORS, wide);
   const errors = Math.max(ERRORS, errorsAmong(3 * work.steps.length));
   const stepChanges = usable.length < 4 ? [] : work.steps.flatMap(({ step }) => {
     const change = changePoint(pick(done, step), pick(bySystem, step), pick(bySystem, step), errors, wide);
-    return change && Math.min(...change.cases) >= FEWEST ? [{ step, since: sinceOf(change.at).since, shares: change.mean, weight: Math.abs(change.mean[1] - change.mean[0]) * Math.sqrt(change.cases[0] + change.cases[1]) }] : [];
-  }).sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ step, since, shares }) => ({ step, since, shares }));
+    return change && Math.min(...change.cases) >= FEWEST ? [{ step, at: usable[change.at], since: sinceOf(change.at).since, shares: change.mean, weight: Math.abs(change.mean[1] - change.mean[0]) * Math.sqrt(change.cases[0] + change.cases[1]) }] : [];
+  }).sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ step, at, since, shares }) => ({ step, at, since, shares }));
   return { ...work, stepChanges,
     periods: periods.map((period, at) => ({ name: period.name.short, cases: told[at], held: held[at], usable: usable.includes(at) })),
     change: found && Math.min(...found.cases) >= FEWEST ? { at: usable[found.at], ...sinceOf(found.at), shares: found.mean } : null };
+}
+
+/** Periods apart at most for a step's change to be told as what the cases' comes with. */
+const SAME_TIME = 1;
+
+/**
+ * Round LM-C115: since when more or fewer cases go through without staff, as one of the findings of "What changed"
+ * (log-changes.ts), which said that a robot approves small reports, but not that every fourth report needs nobody since.
+ * Null without such a change.
+ */
+export function* aloneChangeSlices(work: SystemWork | null, { table }: Pick<LogCases, "table">, clock: LogClock, measure: SpanMeasure): Slices<ShareChange | null> {
+  if (!work?.change || !work.periods) return null;
+  const when = yield* casePeriodSlices(table, clock, measure), { change, periods, touched } = work, { at, name, from } = change;
+  if (!when) return null;
+  const count = (side: (place: number) => boolean, value: (period: HandPeriod) => number) => periods.reduce((sum, period, place) => sum + (period.usable && side(place) ? value(period) : 0), 0);
+  const sides = (value: (period: HandPeriod) => number) => [count((place) => place < at, value), count((place) => place >= at, value)] as const;
+  const more = change.shares[1] > change.shares[0], behind: number[] = [];
+  yield* inChunks(touched.length, (low, high) => { for (let index = low; index < high; index++) if (when.of[index] >= at && (more ? touched[index] === 0 : touched[index] > 0)) behind.push(index); });
+  const step = work.stepChanges.find((item) => Math.abs(item.at - at) <= SAME_TIME && item.shares[1] > item.shares[0] === more);
+  return { deed: { kind: "alone", words: handWords(work).without, holds: (index) => touched[index] === 0 }, group: null, since: name, from, cases: sides(({ cases }) => cases), held: sides(({ held }) => held), others: null, instead: null, at,
+    periods, behind: Int32Array.from(behind), ...(step ? { systems: { step: step.step, shares: step.shares } } : {}) };
 }
 
 /** The finished cases' time by who does the step each part of it ends with. */

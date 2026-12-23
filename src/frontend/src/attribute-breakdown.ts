@@ -1801,8 +1801,12 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
   // Round LM-C21: of two gaps within 5 % of each other, the one Mood's test puts further apart leads
   // (in working hours, Partner's 8.0 h against 4.0 h and Phone's 4.0 h against 8.0 h are one gap).
   const score = (item: T) => { const part = parts.get(item); return part ? moodScore(allOf(item), part) : 0; };
+  // Round LM-C115: values that hold over half the cases between them are the usual, not the exception: those on the other side lead.
+  const held = new Map<string, number>(), side = (item: T, sign = Math.sign(gap(item))) => `${group(item)}\u0000${sign}`;
+  for (const item of found) if (disjoint(item)) held.set(side(item), (held.get(side(item)) ?? 0) + (parts.get(item)?.length ?? 0));
+  const usual = (item: T) => (held.get(side(item)) ?? 0) > allOf(item).length / 2 && held.has(side(item, -Math.sign(gap(item))));
   for (const item of found) {
-    if (!disjoint(item)) continue;
+    if (!disjoint(item) || usual(item)) continue;
     const lead = leads.get(group(item));
     const size = Math.abs(gap(item)), leadSize = lead ? Math.abs(gap(lead)) : 0;
     if (!lead || (Math.abs(size - leadSize) <= 0.05 * Math.max(size, leadSize) ? score(item) > score(lead) : size > leadSize)) leads.set(group(item), item);
@@ -1812,7 +1816,9 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
     if (!lead || lead === item || Math.sign(gap(lead)) === Math.sign(gap(item))) return true;
     const part = parts.get(item), leadPart = parts.get(lead);
     if (!part || !leadPart) return true;
-    const rest = without(allOf(item), leadPart);
+    // Round LM-C115: and those that stand out as the leader does: claims of 700 – 1,000 waited no longer than any other once both ranges a robot approves were set aside.
+    let rest = without(allOf(item), leadPart);
+    for (const other of found) if (other !== lead && other !== item && disjoint(other) && side(other) === side(lead) && parts.has(other)) rest = without(rest, parts.get(other)!);
     // Still apart from the rest, and on the same side of it.
     const again = apart(rest, part) ? compareMedians(rest, part) : null;
     return again !== null && Math.sign(again.median - again.othersMedian) === Math.sign(gap(item));
