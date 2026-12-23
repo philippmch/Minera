@@ -108,7 +108,7 @@ import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { RulesView } from "./components/RulesView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
-import { carryCaseRules, caseRulesOf, followRules, setCaseRules } from "./case-rules";
+import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
 import { downloadBlob } from "./download";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
@@ -116,7 +116,7 @@ import { keepEarlierLog, otherLogs } from "./flat-cases";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords } from "./report-words";
 import { setWorkingHours, workingHours } from "./working-hours";
-import { EVERY, LOGS, NO_CHOICE, OTHERS, type CompareChoice } from "./case-groups";
+import { brokenGroup, EVERY, keptGroup, LOGS, NO_CHOICE, OTHERS, RULES, type CompareChoice } from "./case-groups";
 import { reportMapNote } from "./report";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -1701,6 +1701,8 @@ export default function App() {
   // Its two groups under "How long they take" (case-groups.ts).
   const compareLate = (target: string) => { const own = target === "0" ? "" : target; setCompareChoice({ ...NO_CHOICE, by: "duration", a: `over${own}`, b: `within${own}` }); selectView("compare"); };
   const comparesCarried = (carried: CarriedFilters) => source !== null && carried.from !== shownLogName(source.file.name) && otherLogs(wholeId).some((log) => log.name === carried.from);
+  /** Round LM-C110: the cases that break a rule beside those that keep it. */
+  const compareRule = (rule: CaseRule) => { setCompareChoice({ ...NO_CHOICE, by: RULES, a: brokenGroup(rule), b: keptGroup(rule) }); selectView("compare"); };
   const compareFiltered = () => { setCompareChoice({ ...NO_CHOICE, by: "filter" }); selectView("compare"); };
   // Round LM-C76: how this log is set up now, for the next export of the process.
   const comparedNow = useCompareChoice();
@@ -2437,7 +2439,7 @@ export default function App() {
       )}
       {shownTab === "rules" && (
         <main className="layout-log">
-          <RulesView key={cacheGeneration.current} data={data} logSpan={source?.nearSpan ?? source?.span} busy={mining} onFilterCases={source ? filterCases : undefined} fileBase={tableFileBase} />
+          <RulesView key={cacheGeneration.current} data={data} logSpan={source?.nearSpan ?? source?.span} busy={mining} onFilterCases={source ? filterCases : undefined} fileBase={tableFileBase} onCompare={compareRule} />
         </main>
       )}
       {shownTab === "compare" && (

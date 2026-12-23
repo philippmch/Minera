@@ -88,10 +88,10 @@ const PAGE_WORD = /(^|[^a-z])(page|screen|view|seite|pagina)([^a-z]|$)/;
 /** What a log's line says ("message" beside "service.name"). */
 const SAID_WORD = /(^|[^a-z])(message|msg|display[ _-]?message|meldung|nachricht|mensaje)([^a-z]|$)/;
 export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP);
-/** Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
-const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer/;
+/** Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
+const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|\w ?#\s*$/;
 /** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
-const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
+const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
 export const caseNamed = (name: string) => {
   // Round LM-C83: "case:name" is the record's own "name" beside its events' (see json-table.ts), not a case by that word.
@@ -99,7 +99,7 @@ export const caseNamed = (name: string) => {
   return hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own);
 };
 /** Round LM-C88: what a process is about, by its plain name ("patient", "Which request is this about?"): the case where no column is named as an id. */
-const SUBJECT_HINT = /(^|[^a-z])(patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|tail[ _-]?num)([^a-z]|$)/;
+const SUBJECT_HINT = /(^|[^a-z])(patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|lot|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|tail[ _-]?num)([^a-z]|$)/;
 /** An amount, a price or a count tells no case, however many different ones there are. */
 const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|weight|score|rating|duration|age|percent|betrag|preis|kosten|summe|menge|wert|gewicht|dauer|alter|montant|prix|importe|precio|eur|usd|gbp|chf)([^a-z]|$)/;
 /** Whether a column is named for an amount, a price or a count ("Total cost"). */
@@ -197,7 +197,8 @@ export function withoutHollow<Roles extends Partial<Record<string, string>>>(rol
 /**
  * Round LM-C109: a number of its own on every row ("Belegnummer" of each quote, delivery note and invoice) is no case
  * where the order they belong to ("Auftragskennung") stands beside it and comes back: that column, else nothing. A
- * table of one row for each case has more than one date and stays as it is.
+ * table of one row for each case has more than one date and stays as it is, unless a column says what each row did (Round
+ * LM-C110: Zuora's "Order Action Type" beside the day an order is effective and the day it was made).
  */
 export function wholeCase(names: readonly string[], rows: readonly string[][], named: string | undefined): string | undefined {
   const at = named === undefined ? -1 : names.indexOf(named);
@@ -205,7 +206,8 @@ export function wholeCase(names: readonly string[], rows: readonly string[][], n
   const values = (index: number) => rows.map(row => (row[index] ?? "").trim()).filter(Boolean), own = values(at);
   if (own.length < 20 || new Set(own).size <= own.length * 0.9) return undefined;
   const wholes = names.filter((name, index) => index !== at && hinted(name, WHOLE_CASE) && !personNamed(name) && !hinted(name, KIND_CODE));
-  if (!wholes.length || names.filter((_, index) => { const cells = values(index); return cells.length > 0 && cells.filter(looksLikeDate).length >= cells.length * 0.8; }).length !== 1) return undefined;
+  const acts = names.some((name, index) => hinted(name, EVENT_KIND) && new Set(values(index)).size > 1 && new Set(values(index)).size <= rows.length * 0.3);
+  if (!wholes.length || !acts && names.filter((_, index) => { const cells = values(index); return cells.length > 0 && cells.filter(looksLikeDate).length >= cells.length * 0.8; }).length !== 1) return undefined;
   return wholes.find(name => { const cells = values(names.indexOf(name)), distinct = new Set(cells).size; return cells.length >= rows.length * 0.9 && distinct > 1 && distinct <= cells.length * 0.6; });
 }
 
@@ -294,7 +296,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C88: under a subject's name or with numbered values, ahead of columns that say nothing, never of an id's.
     const numbered = (column: ColumnProfile) => rows.filter(row => NUMBERED.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
     const pieces = names.filter(name => hinted(name, PART_OF_TIME)).length > 1;
-    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) ? -1 : (hinted(column.name, SUBJECT_HINT) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
+    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) || hinted(column.name, THING_NAME) ? -1 : (hinted(column.name, SUBJECT_HINT) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
     // Two or three values over a table ("Web", "Branch") are kinds of cases, not cases.
     const few = (column: ColumnProfile) => column.distinct <= 3 && column.filled >= 40 && !caseNamed(column.name) ? 2 : 0;
     // Round LM-C101: a "state" that stays for a while in a machine's readings is what each machine goes through, not the case.
@@ -421,6 +423,8 @@ const CODE_TEXT_HINT = /name|text|txt|desc|label|title|bezeichnung|beschreibung|
  * Round LM-C66: the column that says in words what the activity column's codes stand for ("Step" 10, 20, 30 beside "Step
  * description"; "Activity" A04 beside "Activity Name"): one text a code and one code a text, named as a text or after
  * the codes' column. Undefined when the activities are words themselves or no column names them.
+ * Round LM-C110: "step" 1, 2, 3 beside "step_title" only counts the steps, and each automation has its own first one: there
+ * the texts named after the numbers' column are the steps although a number stands for several of them.
  */
 export function codeNameColumn(names: readonly string[], rows: readonly string[][], activity: string | undefined, skip: readonly (string | undefined)[] = []): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity);
@@ -429,6 +433,13 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
   const filled = codes.filter(code => code !== "");
   if (new Set(filled).size < 2 || !filled.every(code => STEP_CODE.test(code))) return undefined;
   const stem = activity!.trim().toLowerCase();
+  const counted = !filled.every(code => /^\d{1,3}$/.test(code)) ? undefined : names.find((name, index) => {
+    const lower = name.trim().toLowerCase();
+    if (index === at || skip.includes(name) || !lower.startsWith(stem) || !/^[ _.-]/.test(lower.slice(stem.length)) || !hinted(lower.slice(stem.length + 1), CODE_TEXT_HINT)) return false;
+    const texts = rows.map(row => (row[index] ?? "").trim()), said = texts.filter(Boolean), kinds = new Set(said).size;
+    return said.length === filled.length && texts.every((text, row) => (text === "") === (codes[row] === "")) && kinds > 1 && kinds <= Math.max(10, said.length / 2)
+      && !said.some(text => looksLikeDate(text) || NUMBER.test(text));
+  });
   return names.find((name, index) => {
     if (index === at || skip.includes(name) || !(hinted(name, CODE_TEXT_HINT) || name.trim().toLowerCase().startsWith(`${stem} `))) return false;
     if (personNamed(name) && !name.trim().toLowerCase().startsWith(stem)) return false;
@@ -441,7 +452,7 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
       textOf.set(code, text); codeOf.set(text, code);
     }
     return [...codeOf.keys()].some(text => !STEP_CODE.test(text));
-  });
+  }) ?? counted;
 }
 
 /** A person's name in two to four capitalised words, the last name first or last, an initial among them. */

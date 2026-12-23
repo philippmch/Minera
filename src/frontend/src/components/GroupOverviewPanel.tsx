@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { timeWords, type ComparisonText } from "../compare";
+import { smallShare } from "../broken-rules";
+import { ruleKey, ruleWords } from "../case-rules";
 import { amountShare, amountText } from "../case-amounts";
 import { targetHead } from "../case-target";
 import { overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
@@ -67,6 +69,18 @@ export function GroupOverviewPanel({ overview, label, byStart, changes, duration
           </tbody></table></div>
         {more}
       </section>
+      {overview.rules.length > 0 && <section className="panel compare-table reveal" aria-label="How they keep the rules">
+        <div className="panel-head"><h2>How they keep the rules</h2><span className="panel-meta">share of the cases that break each</span></div>
+        <p className="filters-hint">Of the cases each rule is for. Marked: more or less often than the other cases, beyond what chance would have.</p>
+        <div className="activity-table-scroll"><table className="activity-table compare-every">
+          <thead><tr><th>{byStart ? "Started" : label}</th>{overview.rules.map((rule) => <th key={ruleKey(rule)} className="num compare-time">{ruleWords(rule)}</th>)}</tr></thead>
+          <tbody>{shown.map((row) => <tr key={row.id}><td className="compare-label">{row.name.short}</td>{row.rules.map(({ met, missed, apart }, place) => {
+            const others = overview.all.rules[place], more = missed / (met + missed) > (others.missed - missed) / (others.met + others.missed - met - missed);
+            return <td key={place} className={apart ? more ? "num compare-more" : "num compare-less" : "num"} title={`${count(missed)} of ${count(met + missed)} cases`}>{met + missed ? smallShare(missed, met + missed) : "–"}</td>; })}</tr>)}
+            <tr className="compare-total"><td>All cases</td>{overview.all.rules.map(({ met, missed }, place) => <td key={place} className="num" title={`${count(missed)} of ${count(met + missed)} cases`}>{smallShare(missed, met + missed)}</td>)}</tr>
+          </tbody></table></div>
+        {more}
+      </section>}
       {told.length > 0 && <section className="panel compare-table reveal" aria-label="Where the time goes">
         <div className="panel-head"><h2>Where the time goes</h2><span className="panel-meta">time of an average case</span></div>
         <p className="filters-hint">The {told.length === 1 ? "time" : `${told.length} times`} the groups differ most at{working ? ", in working hours" : ""}. Marked: more or less than the other cases by more than chance would have it, and by how much.</p>

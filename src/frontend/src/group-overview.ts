@@ -8,7 +8,9 @@ import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountShare, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
-import { gapWords, meansDiffer, sharesApart, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
+import { brokenShare, gapWords, meansDiffer, sharesApart, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
+import { brokenApart, brokenSince, smallShare } from "./broken-rules";
+import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import type { FlatCases } from "./flat-cases";
 import { hours, type SheetTable } from "./sheet-export";
 import { shareText } from "./share-words";
@@ -48,6 +50,8 @@ export interface OverviewRow {
   unfinished: boolean;
   /** How many of its cases kept each target. */
   targets: readonly TargetCount[];
+  /** Round LM-C110: and each rule, and whether it breaks that more or less often than the other cases beyond chance. */
+  rules: readonly (TargetCount & { apart: boolean })[];
   /** Round LM-C94: what its cases are worth. */
   amount?: AmountFigures;
   /** The first day of a period ("2025-03-01"). */
@@ -71,7 +75,7 @@ export interface GroupOverview {
   /** In the order given (periods), else the groups with the longest average first. */
   rows: OverviewRow[];
   /** All the log's cases. */
-  all: { cases: number; median: number; mean: number; p90: number; running: number; targets: readonly TargetCount[]; amount?: AmountFigures };
+  all: { cases: number; median: number; mean: number; p90: number; running: number; targets: readonly TargetCount[]; rules: readonly TargetCount[]; amount?: AmountFigures };
   /** Where time goes, those the groups differ most at first. */
   times: OverviewTime[];
   /** Groups left out for having fewer cases than those shown. */
@@ -83,8 +87,12 @@ export interface GroupOverview {
   started: boolean;
   /** Round LM-C68: the targets the cases are held to (LM-C69: several). */
   targets: readonly CaseTarget[];
+  /** Round LM-C110: the rules some case shown breaks. */
+  rules: readonly CaseRule[];
   /** Round LM-C94: the amount added up for each group. */
   amount?: string;
+  /** The groups are periods or logs that follow each other. */
+  inOrder: boolean;
   /** Of periods: when cases began to take longer or shorter, if they did. */
   change: OverviewChange | null;
 }
@@ -97,13 +105,13 @@ const STAND_OUTS = 4;
 const UNFINISHED = 0.1;
 
 export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder: boolean,
-  held: { running?: Uint8Array | null; targets?: readonly TargetResult[]; amount?: ChosenAmount | null } = {}): Slices<GroupOverview | null> {
-  const still = held.running ?? null, targets = held.targets ?? [], amount = held.amount ?? null;
+  held: { running?: Uint8Array | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null } = {}): Slices<GroupOverview | null> {
+  const still = held.running ?? null, targets = held.targets ?? [], amount = held.amount ?? null, rules = (held.rules ?? []).filter(({ kept }) => kept.missed > 0);
   const size = table.ids.length, count = table.names.length;
   const shown = groups.length <= OVERVIEW_GROUPS ? [...groups]
     : [...groups].map((group, index) => ({ group, index })).sort((a, b) => (b.group.cases ?? 0) - (a.group.cases ?? 0) || a.index - b.index).slice(0, OVERVIEW_GROUPS).sort((a, b) => a.index - b.index).map(({ group }) => group);
   // The last place stands for every case, in a group or not.
-  const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), kept = Array.from({ length: every + 1 }, () => targets.map(() => ({ met: 0, missed: 0 }))); let overlap = false;
+  const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), kept = Array.from({ length: every + 1 }, () => targets.map(() => ({ met: 0, missed: 0 }))), ruled = Array.from({ length: every + 1 }, () => rules.map(() => ({ met: 0, missed: 0 }))); let overlap = false;
   const durations: number[][] = Array.from({ length: every + 1 }, () => []);
   interface Entry { from: number | null; to: number; sum: Float64Array; squares: Float64Array; inCase: number; lastCase: number; }
   const entries = new Map<number, Entry>(), touched: Entry[] = [], own: number[] = [];
@@ -124,6 +132,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
         cases[group]++;
         if (still?.[index] === RUNNING) running[group]++;
         for (let place = 0; place < targets.length; place++) { const did = targets[place].met[index]; if (did === MET) kept[group][place].met++; else if (did === MISSED) kept[group][place].missed++; }
+        for (let place = 0; place < rules.length; place++) { const did = rules[place].met[index]; if (did === MET) ruled[group][place].met++; else if (did === MISSED) ruled[group][place].missed++; }
         if (!Number.isNaN(seconds)) durations[group].push(seconds);
         for (const entry of touched) { entry.sum[group] += entry.inCase; entry.squares[group] += entry.inCase * entry.inCase; }
       }
@@ -164,7 +173,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
       perCase: Float64Array.from(ranked, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
-      running: running[index], unfinished: unfinished[index], targets: kept[index], ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
+      running: running[index], unfinished: unfinished[index], targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
   }).filter((row) => row.cases > 0);
   // One slow group makes all the others shorter "than the other cases": the one that explains most is told first, and
@@ -192,12 +201,12 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const { median, mean, p90 } = figures[every];
   if (!inOrder) rows.sort((a, b) => (Number.isNaN(b.mean) ? -1 : b.mean) - (Number.isNaN(a.mean) ? -1 : a.mean));
   return {
-    names: table.names, rows, all: { cases: size, median, mean, p90, running: running[every], targets: kept[every], ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), change, more: groups.length - shown.length, overlap, standOut, started: table.starts !== null,
+    names: table.names, rows, all: { cases: size, median, mean, p90, running: running[every], targets: kept[every], rules: ruled[every], ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), rules: rules.map((result) => result.rule), inOrder, change, more: groups.length - shown.length, overlap, standOut, started: table.starts !== null,
     times: ranked.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every] })),
   };
 }
 
-export const groupOverview = (table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder = false, held: { running?: Uint8Array | null; targets?: readonly TargetResult[]; amount?: ChosenAmount | null } = {}): GroupOverview | null =>
+export const groupOverview = (table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder = false, held: { running?: Uint8Array | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null } = {}): GroupOverview | null =>
   wholly(groupOverviewSlices(table, groups, measure, inOrder, held));
 
 /** Periods on each side of a change, at least; and the share of them that lie on their own side of the middle. */
@@ -292,7 +301,29 @@ export function overviewSentences(overview: GroupOverview, duration: (seconds: n
   }
   if (!out.length) out.push(["No group's cases take longer or shorter than the others on average, beyond what chance would have."]);
   targets.forEach((target, place) => out.push(...targetSentences(overview.all.targets[place], target, place, rows, change)));
+  out.push(...ruleSentences(overview));
   return out;
+}
+
+/** Rules told in sentences at most. */
+const RULES_TOLD = 3;
+
+/** Round LM-C110: of the rules, since when more or fewer cases break one, or the group that does so most beyond the others. */
+function ruleSentences({ rows, all, rules, inOrder }: GroupOverview): ComparisonText[][] {
+  const share = ({ met, missed }: TargetCount) => smallShare(missed, met + missed), add = (counts: readonly TargetCount[]) => counts.reduce((sum, own) => ({ met: sum.met + own.met, missed: sum.missed + own.missed }), { met: 0, missed: 0 });
+  return rules.flatMap((rule, place): { line: ComparisonText[]; gap: number }[] => {
+    const words = `the rule ${ruleWords(rule)}`;
+    if (inOrder) {
+      const held = rows.filter((row) => row.rules[place].met + row.rules[place].missed > 0), since = brokenSince(held.map(({ rules: own }) => ({ cases: own[place].met + own[place].missed, broken: own[place].missed })));
+      if (since !== null) {
+        const before = add(held.slice(0, since).map((row) => row.rules[place])), after = add(held.slice(since).map((row) => row.rules[place]));
+        return [{ line: [{ b: `Since ${sinceName(held[since])}` }, ` ${share(after)} of the cases break ${words}, ${share(before)} before.`], gap: Math.abs(brokenShare(after) - brokenShare(before)) }];
+      }
+    }
+    const [most] = rows.filter((row) => row.rules[place].apart).map((row) => ({ row, own: row.rules[place], others: { met: all.rules[place].met - row.rules[place].met, missed: all.rules[place].missed - row.rules[place].missed } }))
+      .map((item) => ({ ...item, gap: brokenShare(item.own) - brokenShare(item.others) })).sort((a, b) => b.gap - a.gap);
+    return most && most.gap > 0 ? [{ line: [{ b: most.row.name.short }, `: ${share(most.own)} of its cases break ${words}, ${share(most.others)} of the others.`], gap: most.gap }] : [];
+  }).sort((a, b) => b.gap - a.gap).slice(0, RULES_TOLD).map(({ line }) => line);
 }
 
 /** "82% of the cases finish within the target of 5 days; 412 take longer." and the two groups furthest from the others. */
@@ -320,6 +351,8 @@ export function targetSentence(all: TargetCount, target: CaseTarget, lateness?: 
     all.missed ? `; ${all.missed.toLocaleString("en-US")} ${target.due ? `${all.missed === 1 ? "is" : "are"} late${lateness ? `, ${all.missed === 1 ? "" : "typically "}by ${lateness}` : ""}` : `${all.missed === 1 ? "takes" : "take"} longer`}.` : "."] : null;
 }
 
+const orNull = (value: number) => Number.isNaN(value) ? null : value;
+
 /** Every group and every time, as sheets. */
 export function overviewTables(overview: GroupOverview, label: string, working = false): SheetTable[] {
   const unit = working ? "working hours" : "hours", { names, times, rows, targets } = overview;
@@ -336,5 +369,8 @@ export function overviewTables(overview: GroupOverview, label: string, working =
         ["All cases", overview.all.cases, hours(overview.all.median), hours(overview.all.mean), hours(overview.all.p90), null, "", overview.all.running, ...targetCells(overview.all.targets), ...worth(overview.all.amount)]] },
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" }, { header: `All cases (${unit})`, kind: "hours" }, ...distinct.map((head) => ({ header: `${head} (${unit})`, kind: "hours" as const }))],
       rows: times.map((time, index) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], hours(time.perCase), ...rows.map((row) => hours(row.perCase[index]))]) },
+    ...(overview.rules.length ? [{ name: "Rules by group", columns: [{ header: label }, { header: "Rule" }, { header: "Cases it is for", kind: "count" as const }, { header: "Broken", kind: "count" as const }, { header: "Share broken", kind: "percent" as const }, { header: "Beyond chance" }],
+      rows: overview.rules.flatMap((rule, place) => [...rows.map((row) => [row.name.short, ruleWords(rule), row.rules[place].met + row.rules[place].missed, row.rules[place].missed, orNull(brokenShare(row.rules[place])), row.rules[place].apart ? "yes" : "no"]),
+        ["All cases", ruleWords(rule), overview.all.rules[place].met + overview.all.rules[place].missed, overview.all.rules[place].missed, orNull(brokenShare(overview.all.rules[place])), ""]]) }] : []),
   ];
 }

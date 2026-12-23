@@ -161,6 +161,12 @@ export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null
 export const runningIds = (endings: CaseEndings): ReadonlySet<string> => new Set(endings.open?.end?.ids);
 export const unfinishedIds = (endings: CaseEndings): ReadonlySet<string> => new Set([...endings.open?.ids ?? [], ...endings.stopped?.ids ?? []]);
 
+/** Round LM-C110: the cases already under way when the log starts, 1 each in the order of `traces`. */
+export function* begunCaseSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null): Slices<Uint8Array> {
+  const ids = new Set((yield* caseEndingSlices(traces, activities, span)).open?.start?.ids);
+  return Uint8Array.from(traces, (trace) => Number(ids.has(trace.case_id)));
+}
+
 const YEAR = 365 * 86_400_000;
 
 /** Round LM-C33: `caseEndings` in slices (see slices.ts): the Event log no longer waits on it (0.7 s on a million events). */

@@ -41,11 +41,15 @@ function stepsOf(texts: Iterable<string>): (text: string) => string {
   return (text) => { const step = stepOf(text.trim()); return ((step && merged(step).step) || text.trim()).replace(/^…[\s:;,.\-–]*(?=\p{L}{2})/u, ""); };
 }
 
-/** Ids a text can name: "SHOP-224", "#4711", "order 4711". The words before a number that measure something name none. */
-const NAMED = /\b([A-Z][A-Z\d]{1,9})-(\d+)\b|(\p{L}{3,})\s*(?:(?:no|nr|number|id)\.?\s*)?[#:]?\s*(\d{3,})\b/gu;
+/**
+ * Ids a text can name: "SHOP-224", "#4711", "order 4711". The words before a number that measure something name none.
+ * Round LM-C110: "Update record 71 (week_12_arm_1)" names one of fewer digits, said by its word ("after 12 days" names none).
+ */
+const NAMED = /\b([A-Z][A-Z\d]{1,9})-(\d+)\b|(\p{L}{3,})\s*(?:(?:no|nr|number|id)\.?\s*)?[#:]?\s*(\d+)\b/gu;
+const COUNTED = /^(?:record|order|ticket|case|patient|participant|subject|request|claim|issue|incident)$/i;
 /** What the texts are about: the id most of them name, each of several texts; null where they name none. */
 export function aboutTexts(texts: readonly string[]): ((text: string) => string) | null {
-  const named = (text: string) => [...text.matchAll(NAMED)].map((match) => match[1] ? { kind: match[1], id: match[0] } : { kind: match[3].toLowerCase(), id: match[4] });
+  const named = (text: string) => [...text.matchAll(NAMED)].map((match) => match[1] ? { kind: match[1], id: match[0] } : { kind: match[3].toLowerCase(), id: match[4] }).filter(({ kind, id }) => id.length > 2 || COUNTED.test(kind));
   const kinds = new Map<string, string[]>();
   for (const text of texts) for (const [kind, id] of new Map(named(text).reverse().map(({ kind, id }) => [kind, id]))) kinds.set(kind, [...kinds.get(kind) ?? [], id]);
   const [best] = [...kinds].filter(([, ids]) => ids.length >= texts.length * 0.6 && new Set(ids).size > 2 && new Set(ids).size <= ids.length * 0.6).sort((a, b) => b[1].length - a[1].length);

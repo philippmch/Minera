@@ -18110,6 +18110,34 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C110, the import/filter/statistics/export line after LM-C109: Compare tells how both sides keep the rules, and exports no
+round had tried. Two years of a bank's account openings (3,100 and 2,600 cases; planted: brokers' accounts opened before the sanctions
+screening, one branch where the same person rates and approves, both more often in the later year) were looked at as a compliance
+officer would, and 25 exports of tools no round had tried were opened. Frontend only.
+
+- **Compare: "How they keep the rules"** (`compare.ts`, `group-overview.ts`, `useComparison.ts`): the rules set under Rules are held
+  against both sides of any comparison: two groups, every value side by side, the cases the filters keep and the rest, two logs and
+  several logs. "In short" says what stands out ("7.6% of them break the rule “Account opened” only after “Sanctions screening”, 0.4%
+  of the other cases"), only beyond chance (`brokenApart`; 2,000 made-up logs of groups alike in truth: 1.2% with a false alarm). In
+  the report, the Word file and Excel too. Logs whose cases are not kept in full are judged off the flat table, which now holds who
+  did each step and which cases were under way at its start; only "nothing twice" cannot be told there, and the page says so.
+- **The other way round**: "The rules they break" is a way to tell the cases apart, and a rule's cases under Rules have "Compare
+  with those that keep it".
+- **Time clocks** (`csv-visits.ts` `shiftPause`): punches (clock in, meal, clock out) open with a case for each shift rather than
+  one for each employee.
+- **Exports by the right columns**: Procore's "Submittal #", Opcenter's Lot rather than the product, Zuora's Subscription Number
+  rather than each order; Zapier's steps by "step_title" where "step" only counts them (`codeNameColumn`); REDCap's logging by the
+  record its texts name ("Update record 71 (week_12_arm_1)", `aboutTexts`).
+
+Of 706 sample tables six read differently: the four meant, a licence number for the case of food inspections, and one whose guess
+gives way to its dates as steps either way. Tests: `usability-lmc110.test.ts`; full vitest 12,512 of 12,512. No C++
+change, so no native tests and no fixture replay.
+
+LM-C111 ideas: rules and Timing's targets (two steps within a time) could point at each other; Dagster's STEP_START/STEP_SUCCESS
+beside "step_key" is not read as start and end; and from before: Compare's times by neighbouring steps, Prefect's
+"extract_orders-0", Power Automate's start time, the date order of a 64 MB file (2.3 s), a CSV download in another browser, a
+browser's performance trace, views in SQL dumps, gathered lines (LM-C91).
+
 Round LM-C109, the import/filter/statistics/export line after LM-C108: rules in words, and exports no round had tried. Supplier
 invoices of 4,302 cases (planted: some entered and approved by one person, some paid before approval since June 2025, some of
 10,000 or more without the second approval, some entered twice) were looked at as an auditor would, and 25 exports of tools no round had

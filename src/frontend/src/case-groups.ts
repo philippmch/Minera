@@ -5,6 +5,7 @@
 
 import { requestTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
+import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { countTarget, MET, MISSED, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import type { CaseSides, GroupName, Pair } from "./compare";
 import { clockDay, clockText, type LogClock } from "./log-clock";
@@ -42,7 +43,12 @@ export const OTHERS = "others";
 export const EVERY = "\u0000every";
 /** Round LM-C67: the cases of this log beside those of a log opened before it. */
 export const LOGS = "log";
-/** "filter", LOGS, "duration", "start", "step", "resource", or a column ("case:region", "event:Team"). */
+/** Round LM-C110: the cases that break a rule and those that keep it. */
+export const RULES = "rules";
+export const brokenGroup = (rule: CaseRule): string => `broken:${ruleKey(rule)}`, keptGroup = (rule: CaseRule): string => `kept:${ruleKey(rule)}`;
+/** What a group of cases is set beside at first: those that break a rule beside those that keep it, any other beside all the other cases. */
+export const besideAtFirst = (id: string): string => id.startsWith("broken:") ? `kept:${id.slice(7)}` : OTHERS;
+/** "filter", LOGS, RULES, "duration", "start", "step", "resource", or a column ("case:region", "event:Team"). */
 export type GroupingId = string;
 
 /** What is compared: a grouping and two of its groups (null: not picked yet, the first one; OTHERS for the rest). */
@@ -50,8 +56,8 @@ export interface CompareChoice { by: GroupingId | null; a: string | null; b: str
 
 export const NO_CHOICE: CompareChoice = { by: null, a: null, b: OTHERS, since: null };
 
-/** Whether a grouping's groups can be looked at side by side: more than two of them (of logs too, since LM-C71), and not picked by how long they take. */
-export const manyGroups = (grouping: Grouping): boolean => grouping.id !== "duration" && everyGroup(grouping).length > 2;
+/** Whether a grouping's groups can be looked at side by side: more than two of them (of logs too, since LM-C71), and not picked by how long they take or a rule. */
+export const manyGroups = (grouping: Grouping): boolean => grouping.id !== "duration" && grouping.id !== RULES && everyGroup(grouping).length > 2;
 
 /** The groups shown side by side: the periods of when cases started (not the two around a day), every value of a column. */
 export const everyGroup = (grouping: Grouping): readonly CaseGroup[] => grouping.id === "start" ? grouping.groups.filter((group) => group.id.startsWith("period:")) : grouping.groups;
@@ -244,9 +250,11 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
   measure: SpanMeasure; clock: LogClock; duration: (seconds: number) => string; since: string | null;
   /** Round LM-C68: how the cases do against their targets. */
   targets?: readonly TargetResult[];
+  /** Round LM-C110: and against the rules set. */
+  rules?: readonly RuleResult[];
 }): Slices<Grouping[]> {
   const spans = yield* caseSpanSlices(cases, options.measure);
-  const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.targets ?? [])];
+  const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.targets ?? []), ruleGrouping(options.rules ?? [], cases.names)];
   yield;
   found.push(startGrouping(spans, options.clock, options.since));
   yield;
@@ -256,6 +264,20 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
   yield;
   for (const entry of tellingColumns(breakdowns)) found.push(columnGrouping(traces, entry));
   return found.filter((grouping): grouping is Grouping => grouping !== null);
+}
+
+/** Round LM-C110: the cases that break each rule, and those that keep it. Null where every case keeps them all. */
+function ruleGrouping(rules: readonly RuleResult[], names: readonly string[]): Grouping | null {
+  const groups: CaseGroup[] = [];
+  for (const { rule, met, kept } of rules) {
+    if (!kept.missed) continue;
+    // The step it is about is no finding: they lack it, or do it once more, by the rule.
+    const about = rule.kind === "has" || rule.kind === "before" || rule.kind === "once" ? names.indexOf(rule.a) : rule.kind === "after" ? names.indexOf(rule.b) : -1, given = about < 0 ? {} : { given: about };
+    const words = brokenWords(rule), short = words.replace(/^cases with /, "");
+    groups.push({ id: brokenGroup(rule), cases: kept.missed, holds: (index) => met[index] === MISSED, name: { short: short.charAt(0).toUpperCase() + short.slice(1), words }, ...given });
+    if (kept.met) groups.push({ id: keptGroup(rule), cases: kept.met, holds: (index) => met[index] === MET, name: { short: ruleWords(rule), words: "the cases that keep the rule" }, ...given });
+  }
+  return groups.length ? { id: RULES, label: "The rules they break", column: false, groups } : null;
 }
 
 /** Round LM-C102: the parts of a log a change may be in: the cases with a column's value, through a step, or a person's. */

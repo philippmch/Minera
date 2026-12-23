@@ -38,13 +38,15 @@ type Runs = readonly (string | { b: string })[];
 const said = (line: Runs) => line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>);
 
 /** Round LM-C109: rules the cases should keep, those that break them, and rules this log's cases nearly all keep. */
-export function RulesView({ data, logSpan, busy, onFilterCases, fileBase }: {
+export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onCompare }: {
   data: MineraExport;
   /** The first and last time (ms) of the log as opened. */
   logSpan?: readonly [number, number] | null;
   busy?: boolean;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
   fileBase: string;
+  /** Round LM-C110: the cases that break a rule beside those that keep it, on Compare. */
+  onCompare?: (rule: CaseRule) => void;
 }) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready" && traces.length > 0, small = !(data.event_count >= SLICED_EVENTS);
   const names = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
@@ -64,7 +66,7 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase }: {
   const add = (...added: CaseRule[]) => setRules([...rules, ...added.filter((rule) => !rules.some((other) => sameRule(other, rule)))].slice(0, MOST_RULES));
   if (load.status !== "ready") return <section className="panel"><TraceLoadNote load={load} cases={data.trace_count} /></section>;
   if (!log || !cut || !results) return <section className="panel"><p className="empty-note" role="status">Reading the cases…</p></section>;
-  const details = (result: RuleResult) => <BrokenCases key={ruleKey(result.rule)} result={result} traces={traces} table={log.table} clock={clock} dateOnly={dateOnly} duration={duration} amount={amount} busy={busy} small={small} onFilterCases={onFilterCases} fileBase={fileBase} />;
+  const details = (result: RuleResult) => <BrokenCases onCompare={result.kept.met && rules.some((rule) => sameRule(rule, result.rule)) ? onCompare : undefined} key={ruleKey(result.rule)} result={result} traces={traces} table={log.table} clock={clock} dateOnly={dateOnly} duration={duration} amount={amount} busy={busy} small={small} onFilterCases={onFilterCases} fileBase={fileBase} />;
   const toggle = (rule: CaseRule) => { const key = ruleKey(rule); setOpen(open === key ? null : key); };
   return <>
     <section className="panel rules-panel reveal" aria-label="Rules of this log">
@@ -116,8 +118,8 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase }: {
 }
 
 /** The cases that break a rule: what they have in common, since when, and each of them. */
-function BrokenCases({ result, traces, table, clock, dateOnly, duration, amount, busy, small, onFilterCases, fileBase }: {
-  result: RuleResult; traces: readonly Trace[]; table: FlatCases; clock: LogClock; dateOnly: boolean; duration: (seconds: number) => string; amount: ChosenAmount | null; busy?: boolean; small: boolean;
+function BrokenCases({ onCompare, result, traces, table, clock, dateOnly, duration, amount, busy, small, onFilterCases, fileBase }: {
+  onCompare?: (rule: CaseRule) => void; result: RuleResult; traces: readonly Trace[]; table: FlatCases; clock: LogClock; dateOnly: boolean; duration: (seconds: number) => string; amount: ChosenAmount | null; busy?: boolean; small: boolean;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void; fileBase: string;
 }) {
   const { rule, broken } = result, words = ruleWords(rule);
@@ -138,6 +140,7 @@ function BrokenCases({ result, traces, table, clock, dateOnly, duration, amount,
     <div className="query-actions">
       {onFilterCases && broken.length < traces.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${brokenWords(rule)}, on every view`} onClick={() => onFilterCases(ids(), true, brokenWords(rule))}>Keep only {broken.length === 1 ? "this case" : `these ${count(broken.length)}`}</button>}
       {onFilterCases && broken.length < traces.length && <button type="button" className="btn-ghost" disabled={busy} title={`Leave out the ${brokenWords(rule)}, on every view`} onClick={() => onFilterCases(ids(), false, brokenWords(rule))}>Leave {broken.length === 1 ? "it" : "them"} out</button>}
+      {onCompare && <button type="button" className="btn-ghost" title="These cases beside those that keep the rule: what kind of cases they are, how long they take, what each does" onClick={() => onCompare(rule)}>Compare with those that keep it</button>}
       {carried && broken.length > 1 && <button type="button" className="btn-ghost" aria-pressed={largest} onClick={() => setLargest(!largest)}>{largest ? "Latest first" : `Largest ${amount.label} first`}</button>}
       <TableExport file={`${fileBase} - ${brokenWords(rule).replace(/[“”]/gu, "").replace(/[\\/:*?"<>|]/gu, "_").slice(0, 100)}`} label={`the ${brokenWords(rule)}`} tables={() => ruleTables([result], traces, table, clock, duration, amount).slice(1)} />
     </div>

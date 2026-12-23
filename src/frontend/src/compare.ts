@@ -12,6 +12,8 @@
 
 import { compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountFigures, amountText, type AmountFigures, type ChosenAmount } from "./case-amounts";
+import { brokenApart, smallShare } from "./broken-rules";
+import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { errorsAmong } from "./chance";
 import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
@@ -69,6 +71,8 @@ export interface TimeShare {
 /** Round LM-C105: the cases of each group with a column's value (`cases`), of those with any (`of`). */
 export interface KindShare { id: string; label: string; value: string; cases: Pair<number>; of: Pair<number>; notable: boolean; }
 
+export interface RuleShare { rule: CaseRule; kept: Pair<TargetCount>; notable: boolean; }
+
 export interface PathShare { steps: readonly number[]; cases: Pair<number>; }
 
 export interface Comparison {
@@ -90,6 +94,8 @@ export interface Comparison {
   paths: PathShare[];
   /** Round LM-C68: the targets the cases are held to and how many of each group keep them. */
   targets: readonly { target: CaseTarget; kept: Pair<TargetCount> }[];
+  /** Round LM-C110: the rules set, how many cases of each group keep and break them, and whether one breaks it more often beyond chance. */
+  rules: readonly RuleShare[];
   /** Round LM-C94: what the cases of each are worth, and whether a typical case of one is worth notably more. */
   amount?: { label: string; groups: Pair<AmountFigures>; apart: boolean };
 }
@@ -171,8 +177,9 @@ function* kindSlices({ columns, ids }: FlatCases, sides: CaseSides, by: string |
 /** Paths listed at most. */
 const PATHS = 50;
 
-export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null, by: string | null = null): Slices<Comparison | null> {
+export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null, by: string | null = null, rules: readonly RuleResult[] = []): Slices<Comparison | null> {
   const kept = targets.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
+  const held = rules.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const { names, offsets, steps, starts } = table, count = names.length;
   const cases = [0, 0], events = [0, 0], repeating = [0, 0];
   const durations: [number[], number[]] = [[], []];
@@ -207,6 +214,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
       const seconds = walkCaseTimes(table, index, measure, (from, to, shown, own) => add(index, side, from, to, shown, own));
       if (!Number.isNaN(seconds)) durations[side].push(seconds);
       targets.forEach(({ met }, place) => { if (met[index] === MET) kept[place][side].met++; else if (met[index] === MISSED) kept[place][side].missed++; });
+      rules.forEach(({ met }, place) => { if (met[index] === MET) held[place][side].met++; else if (met[index] === MISSED) held[place][side].missed++; });
       for (const entry of touched) { entry.sum[side] += entry.inCase; entry.squares[side] += entry.inCase * entry.inCase; }
       touched.length = 0;
       const path = steps.subarray(begin, end).join(",");
@@ -263,11 +271,12 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     .map(([path, share]): PathShare => ({ steps: path ? path.split(",").map(Number) : [], cases: share }))
     .sort((a, b) => gapOf(b.cases) - gapOf(a.cases));
   const kinds = yield* kindSlices(table, sides, by);
+  const ruled = rules.map(({ rule }, place) => ({ rule, kept: held[place] })).filter(({ kept: [a, b] }) => a.met + a.missed > 0 && b.met + b.missed > 0);
   return {
     names, groups: [figures[0], figures[1]], kinds,
     durationsApart: compareMedians(together, sorted[0]) !== null,
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
-    steps: shares, times, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })),
+    steps: shares, times, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })), rules: ruled.map((item) => ({ ...item, notable: brokenApart(...item.kept, ruled.length) })),
     ...(amount && worth && worth[0].cases && worth[1].cases ? { amount: { label: amount.label, groups: [worth[0], worth[1]] as const, apart: worthApart(amount.values, sides) } } : {}),
   };
 }
@@ -334,6 +343,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     const [of, ofOthers] = kept.map((count) => count.met + count.missed);
     if (of && ofOthers) out.push([{ b: share(kept[0].met, of) }, ` of them ${targetDoes(target)} ${targetGoal(target)}, ${share(kept[1].met, ofOthers)} of ${others}${sharesApart(kept[0].met, of, kept[1].met, ofOthers) ? "" : ", no notable difference"}.`]);
   }
+  out.push(...ruleLines(compared.rules, others));
   if (compared.amount?.apart) {
     const [own, other] = compared.amount.groups;
     out.push([`${compared.amount.label} of a typical case: `, { b: amountText(own.median) }, `, ${amountText(other.median)} for ${others}.`]);
@@ -365,6 +375,19 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   return out.map(([run, ...rest]) => [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest]);
 }
 
+/** Rules told in a sentence at most. */
+const RULES = 3;
+export const brokenShare = ({ met, missed }: TargetCount): number => met + missed ? missed / (met + missed) : NaN;
+
+/** Round LM-C110: the rules one of two groups breaks more often; else that they break them alike. All of the one and none of the other is what they were picked by. */
+function ruleLines(rules: readonly RuleShare[], others: string): ComparisonText[][] {
+  const gap = ({ kept: [a, b] }: RuleShare) => brokenShare(a) - brokenShare(b), broken = rules.filter(({ kept: [a, b] }) => a.missed + b.missed > 0);
+  const apart = broken.filter((item) => item.notable && Math.abs(gap(item)) < 1).sort((x, y) => Math.abs(gap(y)) - Math.abs(gap(x))).slice(0, RULES);
+  const of = ({ met, missed }: TargetCount) => smallShare(missed, met + missed);
+  if (apart.length) return apart.map(({ rule, kept: [a, b] }) => [{ b: a.missed ? of(a) : "None" }, ` of them ${a.missed && a.met + a.missed === 1 ? "breaks" : "break"} the rule ${ruleWords(rule)}, ${b.missed ? of(b) : "none"} of ${others}.`]);
+  return broken.length && !broken.some(({ notable }) => notable) ? [[`They break the ${rules.length === 1 ? "rule" : "rules"} about as often as ${others}.`]] : [];
+}
+
 /** What a group is worth, a row each: in all, a typical case, an average one. */
 export const amountRows = (label: string): [string, (figures: AmountFigures) => number][] => [[`${label}, total`, (f) => f.total], [`${label}, typical case`, (f) => f.median], [`${label}, average case`, (f) => f.mean]];
 
@@ -390,6 +413,8 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
         time.notable ? "yes" : "no", hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
     ...(compared.kinds.length ? [{ name: "Kinds of cases", columns: [{ header: "Column" }, { header: "Value" }, { header: `Cases, ${one}`, kind: "count" as const }, { header: `Cases, ${two}`, kind: "count" as const }, { header: `Share, ${one}`, kind: "percent" as const }, { header: `Share, ${two}`, kind: "percent" as const }, { header: "Beyond chance" }],
       rows: compared.kinds.map(({ label, value, cases, of, notable }) => [label, value, cases[0], cases[1], cases[0] / of[0], cases[1] / of[1], notable ? "yes" : "no"]) }] : []),
+    ...(compared.rules.length ? [{ name: "Rules compared", columns: [{ header: "Rule" }, ...[one, two].flatMap((name) => [{ header: `Cases it is for, ${name}`, kind: "count" as const }, { header: `Broken, ${name}`, kind: "count" as const }, { header: `Share broken, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],
+      rows: compared.rules.map(({ rule, kept, notable }) => [ruleWords(rule), ...kept.flatMap((own) => [own.met + own.missed, own.missed, brokenShare(own)]), notable ? "yes" : "no"]) }] : []),
     { name: "Steps taken", columns: [{ header: "Step" }, { header: `Cases, ${one}`, kind: "count" }, { header: `Cases, ${two}`, kind: "count" }, { header: `Share, ${one}`, kind: "percent" }, { header: `Share, ${two}`, kind: "percent" },
       { header: "Beyond chance" }, { header: `More than once, ${one}`, kind: "percent" }, { header: `More than once, ${two}`, kind: "percent" }],
       rows: compared.steps.map((step) => [names[step.step], step.cases[0], step.cases[1], step.cases[0] / a.cases, step.cases[1] / b.cases, step.notable || step.notableAgain ? "yes" : "no", step.again[0] / a.cases, step.again[1] / b.cases]) },

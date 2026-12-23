@@ -425,6 +425,11 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(keptCell)]),
       ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountText(of(own)))]) : []),
     ] },
+    ...(compared.rules.length ? [
+      { kind: "subheading" as const, text: "How they keep the rules" },
+      { kind: "text" as const, small: true, text: ["The share of the cases a rule is for that break it."] },
+      { kind: "table" as const, columns: [{ header: "Rule" }, ...heads], rows: compared.rules.slice(0, ROWS).map(({ rule, kept }) => [ruleWords(rule), ...kept.map(({ met, missed }) => smallShare(missed, met + missed))]) },
+    ] : []),
     ...(times.length ? [
       { kind: "subheading" as const, text: "Where the difference comes from" },
       { kind: "text" as const, small: true, text: ["The time an average case spends, the largest difference first; small ones, and those no larger than chance, are left out."] },
@@ -535,6 +540,12 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: "Against the others", right: true }],
       rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), row.unfinished ? "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
         ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
+    ...(value.rules.length ? [
+      { kind: "subheading" as const, text: "How they keep the rules" },
+      { kind: "text" as const, small: true, text: ["The share of the cases a rule is for that break it."] },
+      { kind: "table" as const, columns: [{ header: label }, ...value.rules.slice(0, OVERVIEW_TIMES).map((rule) => ({ header: ruleWords(rule), right: true }))],
+        rows: [...rows.map((row) => [row.name.short, ...row.rules.slice(0, OVERVIEW_TIMES).map(({ met, missed }) => met + missed ? smallShare(missed, met + missed) : "–")]), ["All cases", ...value.all.rules.slice(0, OVERVIEW_TIMES).map(({ met, missed }) => smallShare(missed, met + missed))]] },
+    ] : []),
     ...(times.length ? [
       { kind: "subheading" as const, text: "Where their time goes" },
       { kind: "text" as const, small: true, text: [`What an average case of each spends at the ${times.length === 1 ? "time" : `${times.length} times`} the groups differ most at.`] },

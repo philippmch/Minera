@@ -151,57 +151,66 @@ export function caseText(trace: Trace, id: string): string {
   return "";
 }
 
-/** For which cases a rule is; null for all of them. */
-function* whenSlices(when: RuleWhen | undefined, traces: readonly Trace[], table: FlatCases): Slices<Uint8Array | null> {
+/** For which cases a rule is; null for all of them. Without the traces (a log kept as a table), by the columns the table has. */
+function* whenSlices(when: RuleWhen | undefined, traces: readonly Trace[] | null, table: FlatCases): Slices<Uint8Array | null> {
   if (!when) return null;
-  const holds = new Uint8Array(traces.length), { column, test, value } = when;
+  const size = table.ids.length, text = (index: number) => traces ? caseText(traces[index], column) : "", holds = new Uint8Array(size), { column, test, value } = when;
+  const known = table.columns?.get(column), place = known?.values.indexOf(value);
   if (test === "from" || test === "below") {
     const bound = ruleNumber(value), amount = table.amounts?.columns.find((item) => item.id === column), numbers = amount && amountValues(amount, { how: "last" });
-    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { const own = numbers ? numbers[index] : ruleNumber(caseText(traces[index], column)); holds[index] = test === "from" ? Number(own >= bound) : Number(own < bound); } });
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const own = numbers ? numbers[index] : ruleNumber(known ? valueIn(known, index) : text(index)); holds[index] = test === "from" ? Number(own >= bound) : Number(own < bound); } });
     return holds;
   }
-  const known = table.columns?.get(column), place = known?.values.indexOf(value);
-  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
-    const own = known ? known.of[index] === place : caseText(traces[index], column) === value, any = known ? known.of[index] !== NO_VALUE : caseText(traces[index], column) !== "";
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    const own = known ? known.of[index] === place : text(index) === value, any = known ? known.of[index] !== NO_VALUE : text(index) !== "";
     holds[index] = Number(test === "is" ? own : any && !own);
   } });
   return holds;
 }
 
+/** A case's value in a column of the table; "" without one. */
+const valueIn = ({ values, of }: { values: readonly string[]; of: ArrayLike<number> }, index: number) => of[index] === NO_VALUE ? "" : values[of[index]];
+
 /** Whether a column the rule names is in the log: read from its first cases. */
 const hasColumn = (traces: readonly Trace[], id: string) => traces.some((trace) => caseText(trace, id) !== "");
 
 /** What a rule asks for that the log does not have. */
-function missingIn({ kind, a, b, columns, when }: CaseRule, traces: readonly Trace[], names: readonly string[]): string | null {
+function missingIn({ kind, a, b, columns, when }: CaseRule, traces: readonly Trace[] | null, { names, columns: held, amounts, people }: FlatCases): string | null {
   const steps = kind === "unlike" ? [] : TWO_STEPS.has(kind) ? [a, b] : [a];
   // A step no case has is broken by all of them where each should have it, and says so itself.
   const step = steps.find((name) => !names.includes(name));
   if (step !== undefined) return `“${step}”`;
-  const column = [...(kind === "unlike" ? columns ?? [] : []), ...(when ? [when.column] : [])].find((id) => !hasColumn(traces, id));
-  return column === undefined ? null : columnLabel(column);
+  const column = [...(kind === "unlike" ? columns ?? [] : []), ...(when ? [when.column] : [])].find((id) => traces ? !hasColumn(traces, id) : !held?.has(id) && !amounts?.columns.some((item) => item.id === id));
+  return column !== undefined ? columnLabel(column) : !traces && kind === "people" && !people ? "Who did the steps" : null;
 }
 
-/** How each case does against each rule. `running` as targetResultSlices has it. */
-/** `cut`: the cases already under way when the log starts: a step they lack may have been done before. */
-export function* ruleResultSlices(traces: readonly Trace[], table: FlatCases, running: Uint8Array, rules: readonly CaseRule[], cut: readonly string[] = []): Slices<RuleResult[]> {
-  const results: RuleResult[] = [], cutIds = new Set(cut), begun = Uint8Array.from(table.ids, (id) => Number(cutIds.has(id)));
-  for (const rule of rules) if (ruleReady(rule)) results.push(yield* ruleResult(rule, traces, table, running, begun));
+/**
+ * How each case does against each rule. `running` as targetResultSlices has it; `cut`: the cases already under way when
+ * the log starts: a step they lack may have been done before. Round LM-C110: without `traces`, for the cases of a log
+ * kept as a table (flat-cases.ts), all but the rules that no value may come twice (`inTables`).
+ */
+export function* ruleResultSlices(traces: readonly Trace[] | null, table: FlatCases, running: Uint8Array, rules: readonly CaseRule[], cut: readonly string[] | Uint8Array = traces ? [] : table.begun ?? []): Slices<RuleResult[]> {
+  const results: RuleResult[] = [], cutIds = cut instanceof Uint8Array ? null : new Set(cut), begun = cut instanceof Uint8Array ? cut : Uint8Array.from(table.ids, (id) => Number(cutIds!.has(id)));
+  for (const rule of rules) if (ruleReady(rule) && (traces || inTables(rule))) results.push(yield* ruleResult(rule, traces, table, running, begun));
   return results;
 }
 
-function* ruleResult(rule: CaseRule, traces: readonly Trace[], table: FlatCases, running: Uint8Array, begun: Uint8Array): Slices<RuleResult> {
-  const { kind } = rule, { names, offsets, steps, ends, starts } = table, size = traces.length, met = new Int8Array(size).fill(NOT_FOR);
-  const how = kind === "before" ? new Uint8Array(size) : null, missing = missingIn(rule, traces, names);
+/** Whether a rule can be read off a log kept as a table: its documents' numbers are not kept. */
+export const inTables = ({ kind }: CaseRule): boolean => kind !== "unlike";
+
+function* ruleResult(rule: CaseRule, traces: readonly Trace[] | null, table: FlatCases, running: Uint8Array, begun: Uint8Array): Slices<RuleResult> {
+  const { kind } = rule, { names, offsets, steps, ends, starts } = table, size = table.ids.length, met = new Int8Array(size).fill(NOT_FOR);
+  const how = kind === "before" ? new Uint8Array(size) : null, missing = missingIn(rule, traces, table);
   let cut = 0;
   const done = (groups: RuleResult["groups"] = null): RuleResult => { const broken: number[] = []; met.forEach((did, index) => { if (did === MISSED) broken.push(index); }); return { rule, met, kept: countTarget({ met }), broken, how, groups, missing, cut }; };
   if (missing !== null) return done();
   const holds = yield* whenSlices(rule.when, traces, table);
-  if (kind === "unlike") return done(yield* alikeSlices(rule.columns!, traces, holds, met));
+  if (kind === "unlike") return done(yield* alikeSlices(rule.columns!, traces!, holds, met));
   const a = names.indexOf(rule.a), b = names.indexOf(rule.b);
   yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
       if (holds && !holds[index]) continue;
-      if (kind === "people") { met[index] = samePerson(traces[index], a, b); continue; }
+      if (kind === "people") { met[index] = traces ? samePerson(traces[index], a, b) : samePersonIn(table, index, a, b); continue; }
       // The first and last time at each step, with its place where no time tells.
       let timesA = 0, timesB = 0, firstA = -1, lastA = -1, firstB = -1, lastB = -1;
       for (let at = offsets[index]; at < offsets[index + 1]; at++) {
@@ -246,6 +255,13 @@ function samePerson(trace: Trace, a: number, b: number): number {
   let one = false, other = false;
   for (const { activity, resource } of trace.events) if (resource) { if (activity === a) one = true; if (activity === b) other = true; }
   return !one || !other ? NOT_FOR : personOfBoth(trace, a, b) ? MISSED : MET;
+}
+
+/** The same of a log kept as a table. */
+function samePersonIn({ offsets, steps, people }: FlatCases, index: number, a: number, b: number): number {
+  const first = new Set<number>(), second = new Set<number>(), { of } = people!;
+  for (let at = offsets[index]; at < offsets[index + 1]; at++) if (of[at] >= 0) { if (steps[at] === a) first.add(of[at]); if (steps[at] === b) second.add(of[at]); }
+  return !first.size || !second.size ? NOT_FOR : [...first].some((who) => second.has(who)) ? MISSED : MET;
 }
 
 /** Marks the cases whose values in `columns` another case has too, and which those are. */

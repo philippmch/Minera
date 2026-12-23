@@ -43,6 +43,9 @@ const COMES_BACK = /(^|[^a-z])(user|username|login|visitor|besucher|customer|kun
 export const comesBack = (name: string): boolean => !/(^|[^a-z])(loan|darlehens?\p{L}*|kredit\p{L}*|mortgage|hypothek|lease|leasing|contract|vertrag|claim|ticket|order|case|session|door|gate|reader|room|zone|station|location)([^a-z]|$)/u.test(plain(name)) && (personNamed(name) || machineNamed(name) || COMES_BACK.test(plain(name)));
 /** Whose way over weeks and months is a case as well: a pause is offered, and not taken by itself. */
 const HAS_A_WAY = /(^|[^a-z])(customer|kunde|client|member|mitglied|employee|mitarbeiter|person|player|student|full ?name)([^a-z]|$)/;
+/** Round LM-C110: what a time clock writes ("Clock In", "Meal Start", "Kommen"): each shift from coming to going is a case, not all an employee ever worked. */
+const PUNCH = /^(?:(?:clock|punch|check|badge|sign|log|tap|shift|day|work|time)(?:ed)?[ _-]?(?:in|out|start|end)|in|out|(?:in|out)[ _-]?punch|(?:end |start |begin )?(?:of )?(?:unpaid |paid |rest )?(?:meal|break|lunch|rest|pause)(?:[ _-]?(?:start|end|in|out|begin|beginn|ende))?|(?:pausen?)[ -]?(?:beginn|ende|start)|kommen|gehen|kommt|geht|dienst(?:beginn|ende)|arbeits(?:beginn|ende)|entrada|salida|entrée|sortie|ingresso|uscita|inkomend|uitgaand)$/i;
+const punches = (rows: readonly string[][], step: number): boolean => { const said = step < 0 ? [] : rows.map((row) => cellOf(row, step)).filter(Boolean); return said.length >= 10 && new Set(said).size > 1 && said.filter((value) => PUNCH.test(value)).length >= said.length * 0.9; };
 export const hasAWay = (name: string): boolean => HAS_A_WAY.test(plain(name));
 /** What does the steps of its cases itself, where nobody else is named. */
 const DOES_STEPS = /(^|[^a-z])(device|gerat|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot)([^a-z]|$)/;
@@ -182,6 +185,12 @@ export function likelyPause({ groups, clock }: Comings): number | null {
   return found.filter(({ near }) => near <= least + 0.005).sort((a, b) => far(a.pause) - far(b.pause))[0]?.pause ?? null;
 }
 
+/** The rest between two shifts, which few of a time clock's pauses are about as long as: eight hours, twelve where shifts without a break are eight themselves, or four. */
+function shiftPause({ groups }: Comings): number {
+  const gaps = groups.flatMap((group) => group.from.slice(1).map((from, i) => (from - group.to[i]) / MINUTE)), near = (pause: number) => gaps.filter((gap) => gap > pause / 1.25 && gap <= pause * 1.25).length;
+  return [480, 720, 240].sort((a, b) => near(a) - near(b))[0];
+}
+
 const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 /** "30 minutes", "4 hours", "7 days". */
 export const pauseText = (pause: number): string => pause < 60 ? unit(pause, "minute") : pause < 1440 ? unit(pause / 60, "hour") : unit(pause / 1440, "day");
@@ -219,7 +228,7 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
   const of = columns ? comingsColumn(names, rows, roles) : undefined;
   if (of === undefined || !columns) return null;
   const computer = eventNumberColumns(names), comings = await readComings(file, delimiter, { ...columns, of }, computer?.source ?? roles.activityColumn);
-  const own = roles.caseColumn === of, found = own && of !== null && hasAWay(of) ? null : likelyPause(comings);
+  const own = roles.caseColumn === of, found = own && punches(rows, roles.activityColumn ? names.indexOf(roles.activityColumn) : -1) ? shiftPause(comings) : own && of !== null && hasAWay(of) ? null : likelyPause(comings);
   // Nothing better than the column guessed; an event's number is worse than the days, though.
   const code = !!computer || roles.caseColumn === undefined || !own && !!roles.activityColumn && namesStep(rows, names.indexOf(roles.caseColumn), names.indexOf(roles.activityColumn));
   const pause = found ?? (own || !code || casesByPause(comings, EACH_DAY) < 2 ? undefined : EACH_DAY);

@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { casesOfLogSlices, keepWholeCases, wholeFlatCases } from "../flat-cases";
+import { begunCaseSlices } from "../open-cases";
 import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { shownLogName } from "../opened-log-file";
@@ -16,7 +17,7 @@ export function KeepWholeCases({ data, wholeId, onKept }: { data: MineraExport; 
   useEffect(() => {
     if (!ready || wholeFlatCases(wholeId)) return;
     const stop = new AbortController();
-    const handle = window.setTimeout(() => inSlices(casesOfLogSlices(traces, names), stop.signal).then((table) => { keepWholeCases(wholeId, table, shownLogName(data.dataset), dataClock(data, traces)); onKept?.(); },
+    const handle = window.setTimeout(() => inSlices((function* () { return { ...yield* casesOfLogSlices(traces, names), begun: yield* begunCaseSlices(traces, names) }; })(), stop.signal).then((table) => { keepWholeCases(wholeId, table, shownLogName(data.dataset), dataClock(data, traces)); onKept?.(); },
       (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; }), 100);
     return () => { stop.abort(); window.clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `onKept` is told of what is kept, it does not change it

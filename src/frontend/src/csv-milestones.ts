@@ -64,7 +64,7 @@ export interface MilestoneColumns {
 }
 
 /** An id's name ("Issue key", "Order ID", "Ticket", "Auftragsnr", "Case"; round LM-C108: "trip_uuid"). */
-const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|uuid|guid|nr|no|key|ref|number|nummer)([^a-z]|$)/;
+const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|uuid|guid|nr|no|key|ref|number|nummer)([^a-z]|$)|#\s*$/;
 /** A kind of row, not an id ("Issue Type", "Order status", "Ticket category"). */
 const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie|(^|[^a-z])(count|total|anzahl|amount|qty)([^a-z]|$)/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */

@@ -7,12 +7,13 @@ import type { ChosenAmount } from "./case-amounts";
 import { NO_VALUE } from "./case-columns";
 import { caseSpanSlices, everyGroup, startGrouping } from "./case-groups";
 import { LATER, personOfBoth, ruleWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
-import { MET, MISSED } from "./case-target";
+import { MET, MISSED, type TargetCount } from "./case-target";
+import { errorsAmong } from "./chance";
 import type { FlatCases } from "./flat-cases";
 import { clockWall, type LogClock } from "./log-clock";
 import type { SheetCell, SheetTable } from "./sheet-export";
 import type { Slices } from "./slices";
-import type { ComparisonText } from "./compare";
+import { sharesApart, type ComparisonText } from "./compare";
 import type { Trace } from "./types";
 
 /** What a case did against a rule. */
@@ -103,6 +104,18 @@ export function atLeastByChance(hits: number, drawn: number, share: number): num
 
 /** Cases behind a finding at least, how many times as often it must be, and the chance that any finding of a rule is none. */
 const FEWEST = 5, TIMES = 2, CHANCE = 0.01;
+
+/**
+ * Round LM-C110: whether one of two groups breaks a rule more often than the other beyond chance, of `looked` such
+ * questions: twice as often or more where few cases do, else as the shares of any step.
+ */
+export function brokenApart(a: TargetCount, b: TargetCount, looked = 1): boolean {
+  const ofA = a.met + a.missed, ofB = b.met + b.missed;
+  if (!ofA || !ofB) return false;
+  if (sharesApart(a.missed, ofA, b.missed, ofB, errorsAmong(looked))) return true;
+  const [more, fewer] = a.missed / ofA >= b.missed / ofB ? [a, b] : [b, a], of = more.met + more.missed, others = fewer.met + fewer.missed;
+  return more.missed >= FEWEST && more.missed / of >= TIMES * fewer.missed / others && atLeastByChance(more.missed, more.missed + fewer.missed, of / (of + others)) <= CHANCE / looked;
+}
 
 export interface OftenBroken { label: string; value: string; broken: number; of: number; others: { broken: number; of: number }; }
 

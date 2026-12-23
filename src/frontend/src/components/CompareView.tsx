@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
-import { EVERY, everyGroup, LOGS, manyGroups, OTHERS, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
+import { besideAtFirst, EVERY, everyGroup, LOGS, manyGroups, OTHERS, RULES, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { combinedStandIn } from "../combined-log";
 import { amountRows, comparisonSentences, comparisonTables, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { smallShare } from "../broken-rules";
+import { ruleKey, ruleWords } from "../case-rules";
 import { amountText } from "../case-amounts";
 import { targetHead } from "../case-target";
 import { setCompareChoice, useCompareChoice } from "../compare-choice";
@@ -56,7 +58,8 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
   const choose = (next: Partial<CompareChoice>) => setCompareChoice({ ...choice, ...next });
   // Several values are first shown side by side; one of them is then compared with the others.
-  const pickBy = (by: string) => { const item = by === LOGS ? logs : groupings?.find((entry) => entry.id === by); setCompareChoice({ by, a: item && manyGroups(item) && (item.column || by === "resource" || by === LOGS) ? EVERY : null, b: OTHERS, since: choice.since }); };
+  const pickBy = (by: string) => { const item = by === LOGS ? logs : groupings?.find((entry) => entry.id === by); const first = by === RULES ? item?.groups[0]?.id : undefined;
+    setCompareChoice({ by, a: first ?? (item && manyGroups(item) && (item.column || by === "resource" || by === LOGS) ? EVERY : null), b: first ? besideAtFirst(first) : OTHERS, since: choice.since }); };
   const openOther = (files: File[]) => {
     if (!files.length || !onOpenOther) return;
     // The cases shown are what the other log is compared with; the whole of this one is kept by itself.
@@ -81,7 +84,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
             </select></label>
           {picked && <>
             <label className="filters-field"><span className="filters-label">Compare</span>
-              <select value={picked.every ? EVERY : picked.a.id} onChange={(event) => choose({ ...now, a: event.target.value, b: event.target.value === now.b ? byLog ? picked.a.id : OTHERS : now.b })}>
+              <select value={picked.every ? EVERY : picked.a.id} onChange={(event) => choose({ ...now, a: event.target.value, b: picked.grouping.id === RULES ? besideAtFirst(event.target.value) : event.target.value === now.b ? byLog ? picked.a.id : OTHERS : now.b })}>
                 {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : byLog ? "Every log" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length)})</option>}<Options groups={picked.grouping.groups} /></select></label>
             {!picked.every && <label className="filters-field"><span className="filters-label">With</span>
               <select value={picked.b?.id ?? OTHERS} onChange={(event) => choose({ ...now, b: event.target.value })}>
@@ -113,7 +116,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
       </section>}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} changes={state.stepChanges}
           duration={duration} working={state.schedule !== null} onPick={(id) => choose({ ...now, a: id, b: OTHERS })} onPart={(day) => choose({ ...now, a: "since", b: "before", since: day })} />
-        : result ? <Findings compared={result.compared} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
+        : result ? <Findings compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}
     </>
@@ -155,8 +158,8 @@ function JoinedNote({ names, joined, same, onSame }: {
   );
 }
 
-function Findings({ compared, names, both, given, byDuration, byStart, duration, working }: {
-  compared: Comparison; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
+function Findings({ compared, rulesLeft, names, both, given, byDuration, byStart, duration, working }: {
+  compared: Comparison; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
 }) {
   const [a, b] = compared.groups, steps = compared.names;
   const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration }), [compared, names, duration, given, byDuration]);
@@ -195,6 +198,13 @@ function Findings({ compared, names, both, given, byDuration, byStart, duration,
             <td className="compare-gap"><i className={gap > 0 ? "more" : "less"} style={{ width: `${50 * Math.abs(gap) / widest}%` }} /></td>
             <td className="num">{time(item.median[0])}</td><td className="num">{time(item.median[1])}</td></tr>;
         }} />}
+      {/* Round LM-C110: which of the two keeps to the rules set. */}
+      <More title="How they keep the rules" meta="share of the cases that break each" rows={compared.rules}
+        intro={`Of the cases each rule is for.${rulesLeft ? " Rules about the same values twice are left out here: they need the documents of every case, which are not kept beside the log shown." : ""}`}
+        head={<tr><th>Rule</th>{heads}<th aria-label="Shares as bars" /></tr>}
+        row={({ rule, kept, notable }) => { const widest = Math.max(...kept.map(({ met, missed }) => missed / (met + missed))) || 1; return <tr key={ruleKey(rule)} className={notable ? undefined : "compare-chance"} title={notable ? undefined : "No more apart than chance would have them"}>
+          <td className="compare-label">{ruleWords(rule)}</td>{kept.map(({ met, missed }, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(missed)} of ${counted(met + missed)}`}>{smallShare(missed, met + missed)}</td>)}
+          <td className="compare-shares">{kept.map(({ met, missed }, side) => <i key={side} style={{ width: `${100 * missed / (met + missed) / widest}%` }} />)}</td></tr>; }} />
       {/* Round LM-C105: two thirds of the slowest loans came from brokers, and only their steps and times were shown. */}
       <More title="What kind of cases they are" meta="share of the cases with the value" rows={compared.kinds}
         intro="By the columns that tell cases apart, the values the two differ most in first."
