@@ -208,7 +208,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "report", group: "overview", title: "Report", summary: "The main findings on one page, to print, save as PDF or open in Word." },
   { id: "dfg", group: "discover", title: "Process map", summary: "The directly-follows graph with variants and activity statistics." },
   { id: "model", group: "discover", title: "Process models", summary: "Mine Petri nets, trees, POWL, Declare and other models." },
-  { id: "timing", group: "discover", title: "Timing", summary: "Discover performance spectra, batches and temporal relations." },
+  { id: "timing", group: "discover", title: "Timing", summary: "How long cases take, where they wait, and what changed since when." },
   { id: "behavior", group: "discover", title: "Behavior", summary: "Temporal profiles, minimum self-distances and activity correlations." },
   { id: "conformance", group: "check", title: "Conformance", summary: "Replay and align the log against the mined or an imported model." },
   { id: "compare", group: "analyze", title: "Compare", summary: "Groups of cases, or two logs, side by side: how long they take, where the difference comes from, what each does." },

@@ -14,7 +14,7 @@ import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
 import { againstPlan, againstWords, caseAgainstPlan, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountValues, otherSide, pickAmount } from "../case-amounts";
 import { wholeFlatCases } from "../flat-cases";
-import { caseEndingSlices, unfinishedIds } from "../open-cases";
+import { caseEndingSlices, runningIds, unfinishedIds } from "../open-cases";
 import { dayDuration } from "../timing-overview";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
@@ -132,7 +132,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C33: each in slices, one after another (the longer and shorter cases first).
   const slower = useSliced(function* () {
     if (!counted) return null;
-    return { items: yield* durationStandOutSlices(traces, counted, activities, 5, measure), steps: yield* stepStandOutSlices(traces, activities, 5, measure, function* () { return unfinishedIds(yield* caseEndingSlices(traces, activities, logSpan)); }) };
+    const endings = () => caseEndingSlices(traces, activities, logSpan);
+    return { items: yield* durationStandOutSlices(traces, counted, activities, 5, measure, function* () { return runningIds(yield* endings()); }), steps: yield* stepStandOutSlices(traces, activities, 5, measure, function* () { return unfinishedIds(yield* endings()); }) };
   }, [traces, counted, activities, measure, logSpan], false);
   const longer = slower?.items ?? null;
   const byStep = slower?.steps ?? null;

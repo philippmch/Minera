@@ -2890,6 +2890,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .timing-buckets:has(.timing-bucket-keep) .timing-bucket { grid-template-columns: 9.5rem 1fr 4.5rem 3.5rem; }
 .timing-bucket-keep { padding: .05rem .4rem; font-size: .75rem; }
 .case-duration-working input { min-width: 14rem; }
+.timing-overview .query-intro, .work-over-time .query-intro { margin-inline: 0; }
 .timing-overview h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
 .timing-slowest { margin-top: .8rem; }
 .timing-slowest > summary { cursor: pointer; font-weight: 600; }
@@ -3260,6 +3261,14 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .target-own-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .target-own-name small { margin-left: .5rem; color: var(--ink-70); }
 .target-values { max-width: 46rem; }
+.what-changed { margin: 0 0 14px; }
+.what-changed ul { list-style: none; margin: 0; padding: 0; }
+.what-changed li { display: flex; align-items: flex-end; gap: 14px; padding: 6px 0; }
+.what-changed p { margin: 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
+.what-changed .btn-ghost { margin-left: 8px; font-size: 12px; padding: 5px 10px; }
+.change-bars { flex: none; width: auto; max-width: 30%; }
+.change-before rect { fill: var(--muted); opacity: .45; } .change-since rect { fill: var(--copper, var(--accent)); } .change-bars .change-hit { fill: transparent; }
+@media (max-width: 700px) { .what-changed li { flex-direction: column; align-items: flex-start; gap: 4px; } .change-bars { max-width: 100%; } }
 .timing-target-block { margin: 0 0 14px; }
 .timing-target-block .timing-target { margin-bottom: 6px; }
 /* Round LM-C71: how early or late cases are for their date, and what the late ones have in common. */

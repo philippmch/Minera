@@ -11,7 +11,7 @@ import { farDateSlices } from "./far-dates";
 import { computeLayout, type GraphLayout } from "./layout";
 import { dataClock, logSpan } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { caseEndingSlices, caseEndWords, unfinishedIds } from "./open-cases";
+import { caseEndingSlices, caseEndWords, runningIds, unfinishedIds } from "./open-cases";
 import { stepDurationStandOutSlices, stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { repeatedSteps, reportMapNote } from "./report";
@@ -21,7 +21,7 @@ import { resourceWork } from "./resource-work";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "./over-time";
-import { partChangesOfLogSlices } from "./part-changes";
+import { changeTables, logChangeSlices } from "./log-changes";
 import type { Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
 import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
@@ -80,7 +80,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   yield;
   const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure);
   const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
-  const longer = yield* durationStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
+  const longer = yield* durationStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure, function* () { return runningIds(endings); });
   const byStep = yield* stepStandOutSlices(traces, activities, 5, schedule?.measure, function* () { return unfinishedIds(endings); });
   const waitingLonger = yield* waitStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
   const stepsLonger = source ? yield* stepDurationStandOutSlices(traces, activities, source, measure, 5) : [];
@@ -96,7 +96,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
-  const partChanges = yield* partChangesOfLogSlices(traces, cases, breakdowns, clock, measure);
+  const changes = yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids);
   const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
@@ -110,7 +110,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   }
   return {
     data, clock, dateOnly, duration, fromStarts, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, partChanges, standing, tied, worth,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
@@ -159,6 +159,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
     const durations = (by: Measure) => column ? caseDurationsWithStarts(traces, column, by) : caseDurations(traces, by);
     tables.push(caseDurationTable(traces, durations(measure), working ? durations(calendarSeconds) : null, caseEndWords(traces, activities, findings.endings), source, findings.targetColumns));
     if (findings.standing?.length) tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working));
+    if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working));
   }
   if (sections.has("waits")) {
     const timing = source ? stepTiming(data, traces, source, Infinity, measure) : null;

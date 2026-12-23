@@ -7,6 +7,9 @@ import { compareSlices, type Comparison, type GroupName, type Pair } from "../co
 import { casesOfLogSlices, flatSpan, joinLogSlices, otherLogs, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
 import { groupOverviewSlices, type GroupOverview } from "../group-overview";
 import { clockDay, dataClock, type LogClock } from "../log-clock";
+import { casePeriodSlices } from "../log-parts";
+import { caseEndingSlices } from "../open-cases";
+import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { shownLogName } from "../opened-log-file";
 import { known, SLICED_EVENTS } from "../slices";
 import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
@@ -31,6 +34,8 @@ export interface ComparisonState {
   picked: { grouping: Grouping; a: CaseGroup; b: CaseGroup | null; every: boolean } | null;
   /** Round LM-C67: every group of the picked grouping side by side (then `result` is null). */
   overview: { value: GroupOverview; label: string } | null;
+  /** Round LM-C103: of the periods cases started in: the steps they go through more or less often since one of them. */
+  stepChanges: readonly ShareChange[] | null;
   /** Round LM-C67: this log and those opened before it, when there are any. */
   logs: Grouping | null;
   /** Two logs are what is compared: what is to be known about reading them as one. */
@@ -131,6 +136,12 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start", { running, targets: results, amount: chosenAmount(flat.amounts, amountPicks) });
     return { value: value && { value, label: picked.grouping.label } };
   }, [byLog, together, picked, flat, measure, running, results, amountPicks], small);
+  const byStart = !byLog && picked?.every === true && picked.grouping.id === "start";
+  const stepChanges = useSliced(function* () {
+    if (!byStart || !flat || !running || lazy) return null;
+    const when = yield* casePeriodSlices(flat, clock, measure);
+    return when && (yield* stepChangeSlices({ table: flat, running }, [], when, new Set((yield* caseEndingSlices(traces, activities, null)).open?.start?.ids)));
+  }, [byStart, flat, running, lazy, clock, measure, traces, activities], small);
   const compared = useSliced(function* () { 
     const held = byFilter || byLog ? resultsBeside : results;
     if (!table || !sides || !held) return null;
@@ -143,7 +154,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   } : null, [compared, table, sides, byFilter, picked]);
   return {
     clock, schedule, duration, targetSettings, setTargets, groupings, canFilter: rest !== null, byFilter, picked, result, logs, flat,
-    overview: overview?.value ?? null,
+    overview: overview?.value ?? null, stepChanges,
     together: byLog && picked?.every ? together?.logs ?? null : null,
     joined: byLog && joined && picked ? { ...joined, spans: [spanOf(logOf(picked.a)), spanOf(logOf(picked.b!))] } : null,
     pending: byFilter ? compared === null : needed && (picked ? picked.every ? overview === null : compared === null : byLog ? logs === null : groupings === null),

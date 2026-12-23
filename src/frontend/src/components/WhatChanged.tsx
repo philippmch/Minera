@@ -1,0 +1,50 @@
+import type { ReactNode } from "react";
+import type { ComparisonText } from "../compare";
+import { changeSentence, type GroupOverview } from "../group-overview";
+import type { LogChanges } from "../log-changes";
+import { anyChange } from "../log-changes";
+import { partChangeSentence } from "../part-changes";
+import { shareChangeCases, shareChangeSentence } from "../share-changes";
+import { shareText } from "../share-words";
+
+const count = (value: number) => value.toLocaleString("en-US");
+const BAR = 9, GAP = 2, HEIGHT = 34;
+
+/** A finding's periods as small bars, those since the change in colour; what each stands for shows when pointed at. */
+function ChangeBars({ values, since }: { values: readonly { label: string; value: number; counted: boolean }[]; since: number }) {
+  const most = Math.max(...values.map(({ value }) => value || 0)) || 1, width = values.length * (BAR + GAP) - GAP;
+  return <svg className="change-bars" viewBox={`0 0 ${width} ${HEIGHT}`} width={width} height={HEIGHT} role="img" aria-label={values.map(({ label }) => label).join("; ")}>
+    {values.map(({ label, value, counted }, at) => { const height = Math.max(1, (HEIGHT * (value || 0)) / most); return <g key={at} className={`${at < since ? "change-before" : "change-since"}${counted ? "" : " period-unfinished"}`}>
+      <rect x={at * (BAR + GAP)} width={BAR} y={HEIGHT - height} height={height} /><rect className="change-hit" x={at * (BAR + GAP)} width={BAR + GAP} y={0} height={HEIGHT}><title>{label}</title></rect></g>; })}
+  </svg>;
+}
+
+/** Round LM-C103: what is not as it was, and since when: how long the cases take, or a part of them, which steps they go through and how many keep their target. */
+export function WhatChanged({ periods, changes, names, ids, duration, busy, onFilterCases, onShowMonths, onCompareSince }: {
+  periods: GroupOverview | null; changes: LogChanges | null;
+  names: readonly string[]; ids: readonly string[];
+  duration: (seconds: number) => string;
+  busy?: boolean;
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+  onShowMonths?: () => void;
+  /** Compares the cases started from a day on with those before it. */
+  onCompareSince?: (day: string) => void;
+}) {
+  if (!anyChange(periods, changes)) return null;
+  const whole = periods && changeSentence(periods, duration), still = (counted: boolean) => counted ? "" : ", many still running and not counted";
+  const item = (key: string, line: readonly ComparisonText[], bars: ReactNode, buttons: ReactNode) => <li key={key}>{bars}<p>{line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}{buttons}</p></li>;
+  return <div className="what-changed">
+    <h3>What changed</h3>
+    <ul>
+      {periods?.change && whole && item("whole", whole, <ChangeBars since={periods.change.row} values={periods.rows.map((row) => ({ label: `${row.name.short}: ${row.timed ? `${duration(row.mean)} on average` : "no times"} (${count(row.cases)} cases${still(!row.unfinished)})`, value: row.mean, counted: !row.unfinished }))} />,
+        onShowMonths && <button type="button" className="btn-ghost" title="The cases by when they started, side by side on Compare: how long they take and where that time goes" onClick={onShowMonths}>Show how it changed</button>)}
+      {changes?.parts.map((part) => item(`part:${part.group.name.words}`, partChangeSentence(part, duration), <ChangeBars since={part.at} values={part.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `${duration(row.mean)} on average` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.mean, counted: row.usable }))} />,
+        onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to these cases, on every view, to see where their time goes" onClick={() => onFilterCases(ids.filter((_, index) => part.group.holds(index)), true, part.group.name.words)}>Keep only these</button>))}
+      {[...changes?.targets ?? [], ...changes?.steps ?? []].map((share, place) => item(`share:${place}`, shareChangeSentence(share, names), <ChangeBars since={share.at} values={share.periods.map((row) => ({ label: `${row.name}: ${shareText(row.held, row.cases)} (${count(row.held)} of ${count(row.cases)} cases${still(row.usable)})`, value: row.cases ? row.held / row.cases : 0, counted: row.usable }))} />,
+        <>
+          {!share.group && onCompareSince && share.from && <button type="button" className="btn-ghost" title="The cases started since then beside those before, on Compare: their times, steps and paths" onClick={() => onCompareSince(share.from)}>Compare with before</button>}
+          {onFilterCases && share.behind.length > 0 && share.behind.length < ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${shareChangeCases(share, names)}, on every view`} onClick={() => onFilterCases(Array.from(share.behind, (index) => ids[index]), true, shareChangeCases(share, names))}>{share.behind.length === 1 ? "Keep only that one" : `Keep only those ${count(share.behind.length)}`}</button>}
+        </>))}
+    </ul>
+  </div>;
+}

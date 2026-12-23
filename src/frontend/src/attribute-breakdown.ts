@@ -1092,6 +1092,9 @@ const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "targ
 /** Words that name the same step ("delivery" is when the order ships or is dispatched). */
 const SAME_STEP: readonly string[][] = [["deliver", "ship", "dispatch", "send", "sent"], ["pay", "paid", "settle"], ["respon", "repl", "answer"], ["approv", "accept", "sign"], ["close", "complet", "finish", "resolv"], ["invoic", "bill"]];
 
+/** "Goods receipt", "Record Goods Receipt", "Receive goods", "Material received": the ordered things arrive. */
+const GOODS_COME_IN = /\b(goods|materials?|items?|parts?|delivery|shipment)\s+(receipts?|received|receiving|arrived?)\b|\breceived?\s+(the\s+)?(goods|materials?|items?|parts?|delivery|shipment)\b/i;
+
 function stepWords(text: string): Set<string> {
   const words = new Set<string>();
   for (const word of text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^\p{L}]+/u)) {
@@ -1105,6 +1108,11 @@ function stepWords(text: string): Set<string> {
 /** Which steps' names share a word (or one for the same thing) with a date column's; null when none does. */
 export function stepsNamedLike(key: string, activities: readonly string[]): boolean[] | null {
   const wanted = stepWords(key), matching = wanted.size ? activities.map((name) => [...stepWords(name)].some((word) => wanted.has(word))) : [];
+  // Round LM-C103: who buys gets the delivery when the goods come in, not when the order is sent off.
+  if (wanted.has("#0")) {
+    const arrives = activities.map((name) => GOODS_COME_IN.test(name) || /deliver/i.test(name));
+    if (activities.some((name) => GOODS_COME_IN.test(name))) return arrives;
+  }
   return matching.some(Boolean) ? matching : null;
 }
 
@@ -1807,7 +1815,7 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 }
 
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
-export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<DurationStandOut[]> {
+export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>): Slices<DurationStandOut[]> {
   const breakdowns = tellingColumns(columns);
   const durationsOf = yield* caseDurations(traces, measure);
   const all = Float64Array.from(durationsOf.filter((value): value is number => value !== null)).sort();
@@ -1862,6 +1870,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     found.push(item); parts.set(item, part); bases.set(item, base);
   }
   yield* leaveOutChance(traces, found, breakdowns, varying, durationsOf);
+  if (running && found.some((item) => item.step === null && item.median < item.othersMedian)) yield* leaveOutRunning(traces, found, yield* running());
   // A value written on one step only is named once, with its step.
   const sameCases = (item: DurationStandOut) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.median}`;
   const onStep = new Set(found.filter((item) => item.step !== null).map(sameCases));
@@ -1881,6 +1890,26 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   return toldOnce([...own, ...told.filter((item) => item.step !== null)]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+}
+
+/** A value of which this share of the cases still runs, and twice that of the others, reads short. */
+const STILL_RUNNING = 0.1;
+
+/**
+ * Round LM-C103: leaves out the values that go with shorter cases because many of theirs still run when the log ends:
+ * "Requested delivery in January 2026: typically 7.0h" was said of orders placed the day before.
+ */
+function* leaveOutRunning(traces: readonly Trace[], found: DurationStandOut[], running: ReadonlySet<string>): Slices<void> {
+  if (!running.size) return;
+  const still = Uint8Array.from(traces, (trace) => running.has(trace.case_id) ? 1 : 0);
+  for (let at = found.length - 1; at >= 0; at--) {
+    const item = found[at];
+    if (item.step !== null || item.median >= item.othersMedian) continue;
+    const holds = requestTest({ key: item.key, level: item.level, row: item.row });
+    let cases = 0, open = 0;
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (holds(traces[index])) { cases++; open += still[index]; } });
+    if (open >= STILL_RUNNING * cases && open * (traces.length - cases) >= 2 * (running.size - open) * cases) found.splice(at, 1);
+  }
 }
 
 /**

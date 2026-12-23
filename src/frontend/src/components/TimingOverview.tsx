@@ -5,7 +5,8 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { type DurationBucket, dayDuration, longDuration, caseDurationSlices, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type CaseDuration, type Measure, type WaitingStep } from "../timing-overview";
 import { dataClock, sentenceTime } from "../log-clock";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
-import { partChangeSentence, partChangesOfLogSlices } from "../part-changes";
+import { anyChange, changeTables, logChangeSlices } from "../log-changes";
+import { WhatChanged } from "./WhatChanged";
 import { caseEndingSlices, caseEndWordSlices } from "../open-cases";
 import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { SheetTable } from "../sheet-export";
@@ -13,7 +14,6 @@ import { useSliced } from "./useSliced";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget } from "../case-target";
-import { changeSentence } from "../group-overview";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "../over-time";
 import { shownLogName } from "../opened-log-file";
 import { lateBands, lateWhySlices, type LateBand, type LateWhy } from "../target-late";
@@ -46,7 +46,7 @@ const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep
 /** Case durations and the steps where cases wait longest, shown on open. */
 const percentOf = (part: number, whole: number) => part / whole < 0.01 ? "<1%" : `${Math.round(part / whole * 100)}%`;
 
-export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareLate }: {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
   /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
@@ -59,6 +59,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   busy?: boolean; fileBase?: string;
   /** Round LM-C69: shows the months the cases started in beside each other. */
   onShowMonths?: () => void;
+  /** Round LM-C103: shows the cases started from a day on beside those before it. */
+  onCompareSince?: (day: string) => void;
   /** Round LM-C71: shows the cases late for a target (by its id) beside those in time. */
   onCompareLate?: (target: string) => void;
 }) {
@@ -109,9 +111,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const tiedHead = tied && amount && <th title={`On an average day of the log, cases worth this much (${amount.label}) wait here: each case's own for as long as it waits`}>Tied up</th>;
   const tiedColumn = tied && amount ? { label: amount.label, tied } : undefined;
   const periods = useSliced(() => cases ? periodOverviewSlices(cases, clock, measure) : known(null), [cases, clock, measure], small);
-  const changed = periods && changeSentence(periods, shown);
   // Round LM-C102: and which part of them does so alone, where the log as a whole says nothing or blames everyone.
-  const partChanges = useSliced(function* () { return cases ? yield* partChangesOfLogSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure) : null; }, [cases, traces, clock, schedule, measure], small);
+  // Round LM-C103: and what the cases do, or how many keep their target, that was not so before.
+  const changes = useSliced(function* () { return cases && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids) : null; }, [cases, results, endings, traces, clock, schedule, measure], small);
   const spanTarget = (from: string, to: string) => { const next = withSpanTarget(targetSettings, from, to); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).
   const keepLate = (target: CaseTarget, late: readonly number[]) => {
@@ -173,13 +175,14 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       ...(stays?.length ? [stepStayTable(stays, Boolean(schedule), tiedColumn)] : []),
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
       ...(standing?.length ? [standingTable(standing, amount?.label ?? null, Boolean(schedule))] : []),
+      ...(changes ? changeTables(periods, changes, activityNames, shown, Boolean(schedule)) : []),
     ];
   };
   const workingControl = <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />;
   if (data.performance && data.performance.timed_traces === 0)
     return <section className="panel timing-overview"><div className="panel-head"><h2>How long cases take</h2></div><p className="model-empty">This log has no readable timestamps, so there are no durations to show.</p></section>;
   return <section className="panel timing-overview" aria-label="How long cases take">
-    <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case (its duration, last step and how it ends)${steps ? ", every step" : ""} and every wait${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
+    <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case (its duration, last step and how it ends)${steps ? ", every step" : ""} and every wait${changes && anyChange(periods, changes) ? ", what changed" : ""}${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
     {workingControl}
     {summary && <TargetControl settings={targetSettings} onChange={setTargets} working={schedule !== null} steps={data.activities} columns={cases?.table.columns} table={cases?.table} />}
     {!summary && <TraceLoadNote load={load} />}
@@ -194,10 +197,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       <div className="timing-buckets" role="list" aria-label="Cases by duration">{buckets.map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar"><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }} /></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
       {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined}
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
-      {changed && <p className="timing-target">{changed.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
-        {onShowMonths && <button type="button" className="btn-ghost" title="The cases by when they started, side by side on Compare: how long they take and where that time goes" onClick={onShowMonths}>Show how it changed</button>}</p>}
-      {partChanges?.map((part) => <p className="timing-target" key={part.group.id}>{partChangeSentence(part, shown).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
-        {onFilterCases && cases && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to these cases, on every view, to see where their time goes" onClick={() => onFilterCases(cases.table.ids.filter((_, index) => part.group.holds(index)), true, part.group.name.words)}>Keep only these</button>}</p>)}
+      {cases && <WhatChanged periods={periods} changes={changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}, often cases with a single event.</p>}
       {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}

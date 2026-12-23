@@ -17991,6 +17991,33 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C103, the import/filter/statistics/export line after LM-C102: what the cases do differently, and since when. A
+purchasing log of 3,000 orders with two planted changes was walked through as its manager would. Frontend only.
+
+- **What changed** (`share-changes.ts`, `log-changes.ts`, `components/WhatChanged.tsx`): Timing says which steps are taken
+  more or less often, are done again or take another's place, and which targets are missed more, for the whole log or for one
+  part of it: "Since Jul 2025 70% of the cases go through “Approve automatically”, none before; 30% still go through “Approve
+  order”, all before.", "Since Sep 2025 29% of the cases with Plant “Lyon” go through “Correct price”, 8% before. Of the other
+  cases 7% do, as before." Each has its share per period as bars, and buttons that keep those cases or compare them with
+  before. The parts that became slower (LM-C102) are listed with them.
+- **How sure**: 30 cases on each side, 4 standard errors for the whole log and 4.5 for a part, 5 points and a quarter of the
+  share at least, and the shares of all cases before and since apart too. Later findings must hold in the cases the earlier
+  ones do not explain. Cases still running count against what is said, those cut off by the log's start are left out. In
+  300 logs with the start times dealt out anew at random it said nothing.
+- **Compare and the report**: Compare names the step changes between two periods; the report has "What changed" with pictures
+  and names it in "In short"; its Excel and Timing's have the sheets "What changed" and "Changes by period".
+- **Cases that still run are not short**: "Requested delivery in January 2026: typically 7.0h" was said of orders placed the
+  day before. A value is left out when a tenth of its cases still run and twice the share of the others' (`leaveOutRunning`).
+- **Dates**: a "requested delivery" is read against the goods receipt where the log has one, not against sending the order; a
+  row's own code (callsign, container) is its case beside three dates or more; "Loaded" is a step.
+
+Tests: `usability-lmc103.test.ts`. 120,000 cases with 726,617 events are read for changes in about 3 s, in slices. The guesses
+of 315 sample tables differ in two, both better (flights, containers). No C++ change, so no native tests and no fixture replay.
+
+LM-C104 ideas: how the amounts change (order value since October) and the time between two steps by part; which of the
+changes go together in time ("since then cases take 2 days less"); and from before: a browser's performance trace, views in
+SQL dumps, gathered lines (LM-C91) as steps or cases.
+
 Round LM-C102, the import/filter/statistics/export line after LM-C101: more public files opened, and a help desk of 2,500
 cases walked through the views as its manager would. Frontend only.
 

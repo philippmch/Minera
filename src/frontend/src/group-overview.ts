@@ -209,9 +209,10 @@ export interface ChangePoint { at: number; cases: readonly [number, number]; mea
 /**
  * The split of a row of periods (cases, sums and sums of squares of their durations) that explains most of how the
  * durations vary, when the two sides differ by `errors` standard errors and by a tenth or more, and the periods keep to
- * their side, so that one odd month is not a change; else null.
+ * their side, so that one odd month is not a change; else null. `wide` says which differences are worth telling.
  */
-export function changePoint(timed: readonly number[], sums: readonly number[], squares: readonly number[], errors = 4): ChangePoint | null {
+export function changePoint(timed: readonly number[], sums: readonly number[], squares: readonly number[], errors = 4,
+  wide = (before: number, after: number) => Math.abs(after - before) >= Math.max(60, 0.1 * before)): ChangePoint | null {
   const size = timed.length, total = (values: readonly number[], from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[at]; return sum; };
   let best = 0, most = 0;
   for (let at = CHANGE_PERIODS; at <= size - CHANGE_PERIODS; at++) {
@@ -223,7 +224,7 @@ export function changePoint(timed: readonly number[], sums: readonly number[], s
   if (!best) return null;
   const sides = (values: readonly number[]) => [total(values, 0, best), total(values, best, size)] as const;
   const cases = sides(timed), sum = sides(sums), square = sides(squares), mean = [sum[0] / cases[0], sum[1] / cases[1]] as const, gap = mean[1] - mean[0];
-  if (Math.abs(gap) < Math.max(60, 0.1 * mean[0]) || !meansDiffer(sum[0], square[0], cases[0], sum[1], square[1], cases[1], errors)) return null;
+  if (!wide(mean[0], mean[1]) || !meansDiffer(sum[0], square[0], cases[0], sum[1], square[1], cases[1], errors)) return null;
   // A period of few cases (the days of a month just begun) is no witness either way.
   const middle = (mean[0] + mean[1]) / 2, few = total(timed, 0, size) / size / 4;
   const holds = (from: number, to: number, side: number) => {

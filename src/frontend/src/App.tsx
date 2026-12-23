@@ -1665,6 +1665,8 @@ export default function App() {
   useEffect(() => { if (error) compareNext.current = false; }, [error]);
   // Round LM-C66: a value against the other cases, asked for from Cases by attribute; the filtered cases against the rest, from the filters' summary.
   const compareValue = (level: "case" | "event", key: string, value: string) => { setCompareChoice({ by: `${level}:${key}`, a: value, b: OTHERS, since: null }); selectView("compare"); };
+  /** Round LM-C103: the cases started from a day on beside those before it. */
+  const compareSince = (day: string) => { setCompareChoice({ ...NO_CHOICE, by: "start", a: "since", b: "before", since: day }); selectView("compare"); };
   // Round LM-C69: the months side by side, asked for where Timing says since when cases take longer.
   const compareMonths = () => { setCompareChoice({ ...NO_CHOICE, by: "start", a: EVERY }); selectView("compare"); };
   // Its two groups under "How long they take" (case-groups.ts).
@@ -2403,7 +2405,7 @@ export default function App() {
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
-        logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareLate={compareLate}/>}
+        logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
         <main className="layout-log">

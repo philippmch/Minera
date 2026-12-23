@@ -26,8 +26,10 @@ import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-over
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { standingTotal, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
-import { partChangeSentence, type PartChange } from "./part-changes";
-import { periodsPicture, type ReportPicture } from "./report-pictures";
+import type { LogChanges } from "./log-changes";
+import { partChangeSentence } from "./part-changes";
+import { shareChangeSentence } from "./share-changes";
+import { changePicture, periodsPicture, type ReportPicture } from "./report-pictures";
 
 export { shareText };
 
@@ -124,8 +126,8 @@ export interface ReportFindings {
   targetColumns?: readonly TargetColumn[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
   periods?: GroupOverview | null;
-  /** Round LM-C102: the parts of the log whose cases take longer or shorter from some period on, while the others do not. */
-  partChanges?: readonly PartChange[];
+  /** Round LM-C102: the parts of the log whose cases take longer or shorter from some period on, while the others do not; LM-C103: the steps and targets taken or kept more or less often. */
+  changes?: LogChanges;
   /** Round LM-C66: the filtered cases beside the rest, or the two groups picked on the Compare view. */
   comparison?: ReportComparison | null;
   /** Round LM-C67: or every group side by side, as the Compare view shows them. */
@@ -218,8 +220,9 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   }
   const changed = f.periods && changeSentence(f.periods, duration);
   if (changed) items.push(changed);
-  for (const part of f.partChanges ?? []) items.push(partChangeSentence(part, duration));
+  for (const part of f.changes?.parts ?? []) items.push(partChangeSentence(part, duration));
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
+  for (const share of [...f.changes?.targets ?? [], ...f.changes?.steps ?? []]) items.push(shareChangeSentence(share, data.activities.map((activity) => activity.name)));
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
@@ -306,6 +309,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...(f.bucketsPicture ? [{ kind: "picture" as const, ...f.bucketsPicture }] : []),
     ...targetBlocks(f),
     ...periodBlocks(f),
+    ...changeBlocks(f),
     ...standingBlocks(f),
   ]);
 
@@ -455,6 +459,16 @@ function periodBlocks(f: ReportFindings): ReportBlock[] {
   if (!f.periods?.change || f.overview?.label === "When they started") return [];
   const line = changeSentence(f.periods, f.duration), drawn = periodsPicture(f.periods, f.duration);
   return line && drawn ? [{ kind: "subheading", text: "By when cases started" }, { kind: "text", text: line }, { kind: "picture", ...drawn }] : [];
+}
+
+/** Round LM-C103: what a part of the cases, or all of them, do otherwise than before, each finding with its periods as a picture. */
+function changeBlocks({ changes, data, duration }: ReportFindings): ReportBlock[] {
+  if (!changes) return [];
+  const names = data.activities.map((activity) => activity.name), blocks: ReportBlock[] = [];
+  for (const part of changes.parts) blocks.push({ kind: "text", text: partChangeSentence(part, duration) }, { kind: "picture", ...changePicture(part.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable })), part.at, `Average duration of the ${part.group.name.words}, by when they started`) });
+  for (const share of [...changes.targets, ...changes.steps]) blocks.push({ kind: "text", text: shareChangeSentence(share, names) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by when they started`) });
+  const pale = [...changes.parts, ...changes.targets, ...changes.steps].some((item) => item.periods.some((row) => !row.usable));
+  return blocks.length ? [{ kind: "subheading", text: "What changed" }, ...blocks, ...(pale ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler are still running when the log ends; they are not counted in the sentences."] }] : [])] : [];
 }
 
 /** The share of the cases that keep a target; a dash while none has finished. */

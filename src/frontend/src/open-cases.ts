@@ -156,6 +156,8 @@ export function caseEndings(traces: readonly Trace[], activities: readonly strin
 export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null };
 
 /** Round LM-C85: the cases cut short by the log's time frame and those that stop early, as one set of ids. */
+/** Those still running when the log ends. */
+export const runningIds = (endings: CaseEndings): ReadonlySet<string> => new Set(endings.open?.end?.ids);
 export const unfinishedIds = (endings: CaseEndings): ReadonlySet<string> => new Set([...endings.open?.ids ?? [], ...endings.stopped?.ids ?? []]);
 
 const YEAR = 365 * 86_400_000;

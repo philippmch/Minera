@@ -6,6 +6,7 @@ import { overviewSentences, reasonWords, rowReasons, type GroupOverview, type Ov
 import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, timeColor } from "../period-chart";
 import { dayWords } from "../case-groups";
 import { shareCell } from "../report";
+import { shareChangeSentence, type ShareChange } from "../share-changes";
 import { PeriodChart } from "./PeriodChart";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -15,12 +16,14 @@ const ROWS = 15;
 const Runs = ({ text }: { text: readonly ComparisonText[] }) => <>{text.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</>;
 
 /** Round LM-C67: every group of a grouping side by side: how long its cases take and what that time is made up of. */
-export function GroupOverviewPanel({ overview, label, byStart, duration, working, onPick, onPart }: {
+export function GroupOverviewPanel({ overview, label, byStart, changes, duration, working, onPick, onPart }: {
   overview: GroupOverview;
   /** What the groups tell apart ("Region"). */
   label: string;
   /** The groups are the periods in which cases started, in order. */
   byStart: boolean;
+  /** Round LM-C103: of periods, the steps cases go through more or less often since one of them. */
+  changes?: readonly ShareChange[] | null;
   duration: (seconds: number) => string;
   working: boolean;
   /** Compare one group with the other cases. */
@@ -30,7 +33,7 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
 }) {
   const [all, setAll] = useState(false);
   const { rows, times, names } = overview, shown = all ? rows : rows.slice(0, ROWS), told = times.slice(0, TIMES);
-  const sentences = useMemo(() => overviewSentences(overview, duration), [overview, duration]);
+  const sentences = useMemo(() => [...overviewSentences(overview, duration), ...(changes ?? []).map((item) => shareChangeSentence(item, names))], [overview, duration, changes, names]);
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
   const longest = Math.max(1, ...rows.map((row) => row.mean || 0));
   const signed = (seconds: number) => `${seconds > 0 ? "+" : "−"}${duration(Math.abs(seconds))}`;

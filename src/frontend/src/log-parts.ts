@@ -1,0 +1,51 @@
+// Round LM-C103: what the searches for a change read a log by: the periods its cases started in, and its parts (the cases
+// with a column's value, through a step, or a person's) as lists of cases. Finding whose cases became slower
+// (part-changes.ts) and what cases do more often than they did (share-changes.ts) each ask every part, and asking each
+// case for its value again took most of the time.
+import type { SpanMeasure } from "./attribute-breakdown";
+import { caseSpanSlices, everyGroup, startGrouping, type CaseGroup, type Grouping } from "./case-groups";
+import type { ComparisonText, GroupName } from "./compare";
+import type { FlatCases } from "./flat-cases";
+import type { LogClock } from "./log-clock";
+import { inChunks, type Slices } from "./slices";
+
+/** Cases on each side of a change, at least; and parts looked at of each column, those with the most cases. */
+export const FEWEST = 30;
+const PARTS = 12;
+/** A period is left out while this share of its cases still runs. */
+export const UNFINISHED = 0.1;
+
+export interface CasePeriods {
+  periods: readonly CaseGroup[];
+  /** The period each case started in, -1 without a time; and how long it takes (seconds). */
+  of: Int16Array;
+  seconds: Float64Array;
+}
+
+/** The periods (months, weeks, hours...) the cases started in, null where there are too few to tell a change by. */
+export function* casePeriodSlices(table: FlatCases, clock: LogClock, measure: SpanMeasure): Slices<CasePeriods | null> {
+  const spans = yield* caseSpanSlices(table, measure), grouping = startGrouping(spans, clock, null), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
+  if (periods.length < 4 || size < 4 * FEWEST) return null;
+  const of = new Int16Array(size).fill(-1);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });
+  return { periods, of, seconds: spans.seconds };
+}
+
+/** Some of a log's cases, by their places in it. */
+export interface LogPart { group: CaseGroup; column: boolean; cases: Int32Array; }
+
+/** The parts large enough to have changed. */
+export function* logPartSlices(groupings: readonly Grouping[], size: number): Slices<LogPart[]> {
+  const found: LogPart[] = [];
+  for (const { groups, column } of groupings) for (const group of [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS)) {
+    const cases: number[] = [];
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (group.holds(index)) cases.push(index); });
+    found.push({ group, column, cases: Int32Array.from(cases) });
+  }
+  return found;
+}
+
+/** A period as a sentence names it. */
+export const sinceWords = (period: GroupName): string => `Since ${period.since ?? period.short}`;
+/** A finding as one text, without its bold parts. */
+export const plainText = (line: readonly ComparisonText[]): string => line.map((run) => typeof run === "string" ? run : run.b).join("");

@@ -170,11 +170,14 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   // an issue as a service's answer writes it) is another thing with dates of its own; "payment.paid_at" is this one's.
   const others = new Set(names.flatMap((name) => /^(?!case:)(\S+)\.id$/i.exec(name)?.[1] ?? []).filter((of) => names.some((name) => name.startsWith(`${of}.`) && /^(created?(_?at|_?on|_?date)?|title|name|url|web_url|html_url)$/i.test(name.slice(of.length + 1)))));
   const ofAnother = (name: string) => [...others].some((of) => name.startsWith(`${of}.`));
+  // Round LM-C103: a truck or a ship is loaded; a row is where nothing else is moved.
+  const moved = names.some((name) => /gate|discharg|unload|depart|arriv|dispatch|deliver|shipp|picked|packed|sail/.test(plain(name)));
+  const ofSystem = (name: string) => SYSTEM_NAME.test(name) && !(moved && /^loaded/.test(name));
   names.forEach((name, index) => {
     const values = valuesOf(index);
     // Round LM-C60: a record's system dates ("sys_created_on" beside ServiceNow's "opened_at") are no step either.
     const why = isStageDate(name) ? undefined
-      : plannedColumnName(name) || EXPIRY_NAME.test(plain(name)) ? "plan" as const : LAST_NAME.test(plain(name)) ? "last" as const : SYSTEM_NAME.test(plain(name)) ? "system" as const
+      : plannedColumnName(name) || EXPIRY_NAME.test(plain(name)) ? "plan" as const : LAST_NAME.test(plain(name)) ? "last" as const : ofSystem(plain(name)) ? "system" as const
         : BIRTH_NAME.test(plain(name)) ? "birth" as const : ofAnother(name) ? "other" as const : undefined;
     if (!values.length) {
       if (!why && rows.length && (isStageDate(name) || DATE_NAME.test(plain(name.trim())) || /[a-z]Date$/.test(name.trim()))) dates.push({ name, filled: 0, step: false, why: "empty" });
@@ -373,9 +376,19 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const named = suggested.caseColumn;
   if (named !== undefined && ids.some((id) => id.name === named && !id.unique)) return null;
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
-  const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) : undefined);
+  const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
+}
+
+/** Round LM-C103: a column of codes, another on each row, beside the dates of a way ("Callsign" of a flight, "Container" of a shipment). */
+function codeColumn(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): string | undefined {
+  if (dates.filter((date) => date.step && !date.notes && date.filled >= rows.length * 0.5).length < 3) return undefined;
+  return names.find((name, index) => {
+    if (dates.some((date) => date.name === name)) return false;
+    const codes = rows.map((row) => (row[index] ?? "").trim());
+    return codes.filter((code) => (/^(?=.*\d)(?=.*[A-Z])[A-Z\d][A-Z\d_/-]{2,20}$/i.test(code) || /^\d{8,20}$/.test(code)) && !looksLikeDate(code)).length >= rows.length * 0.95 && new Set(codes).size >= rows.length * 0.95;
+  });
 }
 
 /**
