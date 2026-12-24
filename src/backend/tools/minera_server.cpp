@@ -1790,6 +1790,8 @@ class LazyPreparedLog {
 
 struct MineSizeEstimate;  // mine_limits.hpp
 
+struct LaterModels;  // mine_models.hpp
+
 struct MinedSession {
   std::uint64_t query_source_id=++g_query_source_sequence;
   // Round KD: whether the mine request named the key `activity` (the
@@ -1826,6 +1828,10 @@ struct MinedSession {
   bool declare_ready = true;
   // Round HC: pm4py's playout error of the typed model the family shows.
   std::string declare_playout_error;
+  // Round NC: a log answered before its models (mine_models.hpp): what they
+  // are found with, and whether they are still to come.
+  std::shared_ptr<const LaterModels> later_models;
+  bool models_pending = false;
   std::string mining_request_id;
   std::string paired_csv_import_error;
   minera::EventLog log;
@@ -6133,264 +6139,211 @@ std::uint64_t distinct_case_events(const minera::EventLog& log) {
 
 void release_kept_ocel();
 
-void handle_mine(const httplib::Request& request, httplib::Response& response) {
-  if (!request.has_file("mine_ahead")) release_kept_ocel();
-  const XesFrameDtypeMemoScope xes_dtype_memo;
-  // A multipart mine reads its controls from form fields only, so a query
-  // string next to the upload would be silently ignored; reject it. (The
-  // exact-control route moves its query controls into fields itself.)
-  const bool audit_fields = request.is_multipart_form_data() &&
-                            !minera::exact_filter_discovery_recording();
-  if (audit_fields && !request.params.empty()) {
-    response.status = 400;
-    response.set_content(
-        error_json("query-string parameter " + request.params.begin()->first +
-                   " is not accepted with a multipart /api/mine upload; send it as a form field"),
-        "application/json");
-    return;
-  }
-  FormFieldAuditScope field_audit;
-  // The running mine's ticket, so a stage stopped by its cancel answers as a
-  // cancel between stages does.
-  std::shared_ptr<ActiveMiningTicket> running_ticket;
-  // However the request ends, a later cancel-mine for it can undo only a
-  // published session (handle_cancel_mine).
-  struct TicketEnd {
-    const std::shared_ptr<ActiveMiningTicket>& ticket;
-    ~TicketEnd() {
-      if (!ticket) return;
-      std::lock_guard<std::mutex> lock(g_session_mutex);
-      ticket->ended = true;
-    }
-  } ticket_end{running_ticket};
-  // The error of the footprints running beside the stages after them (see
-  // below): it is the one answered when a later stage fails as well, as when
-  // they ran in turn.
+// What a mine works on once its log is read (handle_mine), or takes from the
+// open log whose models are still to come (handle_mine_models).
+struct MineRun {
+  minera::MineParams params;
+  std::string dataset;
+  std::shared_ptr<const minera::ActiveEventSource> active_source;
+  std::shared_ptr<ActiveMiningTicket> ticket;
+  MineSizeEstimate size_estimate;
+  std::uint64_t held_bytes = 0;  // what the log this one replaces holds
+  std::function<bool()> disconnected, cancelled;
+  bool include_traces = false;
+  // How the session is mined again from the same upload.
+  ReusableImport imported;
+  std::string size_key, kept_id, paired_csv_import_error;
+  bool keep_upload = false;
+  // The error of the footprints running beside the stages after them: it is
+  // the one answered when a later stage fails as well, as when they ran in turn.
   std::exception_ptr footprints_error;
-  try {
-    try {
-    // include_traces=false leaves the "traces" array out of the analysis (a
-    // "trace_summary" takes its place) and GET /api/traces serves it on
-    // demand; absent or true keeps the complete response.
-    const bool include_traces = !active_source_supplied(request, "include_traces") || [&] {
-      const auto value = active_source_field(request, "include_traces");
-      if (value != "true" && value != "false")
-        throw std::invalid_argument("include_traces expects true or false");
-      return value == "true";
-    }();
-    const minera::OmitAnalysisTraces omit_traces(!include_traces);
-    // The app's answer also names its long lists by reference (round LK),
-    // and on its request its per-case conformance lists too (round LZ).
-    const minera::CompactAnalysisLists compact_lists(!include_traces);
-    const bool case_results_by_reference = active_source_supplied(request, "case_results_by_reference") && [&] {
-      const auto value = active_source_field(request, "case_results_by_reference");
-      if (value != "true" && value != "false")
-        throw std::invalid_argument("case_results_by_reference expects true or false");
-      return value == "true";
-    }();
-    const minera::CaseResultsByReference case_results(case_results_by_reference);
-    // Round LM-C5: the app's open leaves out a CSV row whose time cannot be
-    // read instead of refusing the file, and its answer names the rows left
-    // out for their time (a deliberate divergence like xes_keep_offsets; the
-    // default keeps pm4py's refusal and silent drops).
-    const bool drop_unreadable_times = active_source_supplied(request, "csv_drop_unreadable_times") && [&] {
-      const auto value = active_source_field(request, "csv_drop_unreadable_times");
-      if (value != "true" && value != "false")
-        throw std::invalid_argument("csv_drop_unreadable_times expects true or false");
-      return value == "true";
-    }();
-    std::optional<minera::CsvUntimedRowsScope> untimed_rows;
-    if (drop_unreadable_times) untimed_rows.emplace(true);
-    // Round MN: the log is one this server wrote and still has; the "log"
-    // part then carries its file name alone.
-    const auto kept_id = audit_fields && active_source_supplied(request, "kept_upload")
-        ? active_source_field(request, "kept_upload") : std::string();
-    const auto kept_bytes = kept_id.empty() ? nullptr : kept_upload_bytes(kept_id);
-    if (!kept_id.empty() && !kept_bytes) {
-      response.status = 410;
-      response.set_content(error_json("the server no longer has this file; send it in the form field log"),
-                           "application/json");
-      return;
-    }
-    // Round MW: the app asks for a name to mine this upload again by, so a
-    // filter sends its settings alone (96 MB went up again for each one).
-    const bool keep_upload = audit_fields && active_source_supplied(request, "keep_upload") && [&] {
-      const auto value = active_source_field(request, "keep_upload");
-      if (value != "true" && value != "false") throw std::invalid_argument("keep_upload expects true or false");
-      return value == "true";
-    }();
-    // Round MW: the app mines a log it will likely open while its columns are
-    // still being checked; the log already open stays as it is.
-    const bool mine_ahead = audit_fields && active_source_supplied(request, "mine_ahead") && [&] {
-      if (active_source_field(request, "mine_ahead") != "true") throw std::invalid_argument("mine_ahead expects true");
-      return true;
-    }();
-    const auto ticket = begin_active_mining(request, mine_ahead ? MiningStart::kAhead : MiningStart::kMine);
-    running_ticket = ticket;
-    // GET /api/mine-progress reports these stages (kMineStages in all; the
-    // native-source dispatch reports its own families instead).
-    constexpr std::size_t kMineStages = 26;
-    MineProgress progress(ticket->id, kMineStages, "Reading the event log");
-    // The upload is read in place: a copy would hold the file twice.
-    const std::string* csv = &request.body;
-    std::string dataset = "event log";
-    std::string inflated_upload;
-    minera::MineParams params;
+  // Round NC: the open log these models belong to; its overview was answered
+  // before (answer_overview). Unset where a mine answers everything at once.
+  std::shared_ptr<const MinedSession> models_of;
+  std::string models_stage;
+  std::chrono::steady_clock::time_point models_stage_started = std::chrono::steady_clock::now();
 
-    if (request.is_multipart_form_data()) {
-      if (!request.has_file("log")) {
-        response.status = 400;
-        response.set_content(error_json("missing form field: log"),
-                             "application/json");
-        return;
-      }
-      audit_form_field("log");
-      // get_file_value returns a copy; the entry itself outlives this block.
-      const auto& file = request.files.find("log")->second;
-      csv = kept_bytes ? kept_bytes.get() : &file.content;
-      if (!file.filename.empty()) dataset = file.filename;
-      // Round LM-C6: the app compresses a CSV log over the upload limit
-      // (128 MiB) and names it "<name>.csv.gz", so a log of a few hundred
-      // megabytes opens at all. It is inflated here, up to the XES ceiling
-      // (--max-xes-decompressed-bytes), and read under its own name.
-      if (const auto plain = gzip_table_upload_name(dataset); plain && minera::detail::is_gzip_data(*csv)) {
-        try {
-          inflated_upload = minera::detail::gzip_decompress(*csv, minera::xes_decompressed_ceiling());
-        } catch (const minera::detail::GzipOutputLimitError&) {
-          throw std::invalid_argument(
-              "the compressed CSV is larger than " + std::to_string(minera::xes_decompressed_ceiling() >> 20) +
-              " MiB once inflated; start minera_server with --max-xes-decompressed-bytes to allow more");
-        }
-        csv = &inflated_upload;
-        dataset = *plain;
-      }
-
-      params = minera::parse_mine_params(
-          [&](std::string_view name) {
-            return form_field(request, std::string(name));
-          },
-          [&](std::string_view name) {
-            audit_form_field(name);
-            return request.has_file(std::string(name));
-          });
-    } else {
-      params = minera::parse_mine_params(
-          [&](std::string_view name) {
-            const auto key = std::string(name);
-            return request.has_param(key) ? request.get_param_value(key)
-                                          : std::string{};
-          },
-          [&](std::string_view name) {
-            return request.has_param(std::string(name));
-          });
-    }
-
-    const auto exact_heuristic_options=params.heuristic;
-    std::string paired_csv_import_error;
-    // An unknown field is refused before the log is read: the controls the
-    // source preparation and the steps below consult are consulted here
-    // without effect first. (The audit after them stays.)
-    if (audit_fields) {
-      for (const char* name : {"mining_input_format", "mining_input_shape", "mining_selectors_json", "match_shown_values"}) audit_form_field(name);
-      auto probe = params;
-      overlay_active_source_selectors(probe, minera::ActiveSourceSelectors{},
-          [&](std::string_view key) {return active_source_supplied(request, key);});
-      (void)minera::exact_heuristic_options_requested([&](std::string_view key) {return active_source_supplied(request, key);});
-      if (const auto unknown = field_audit.unconsulted(request))
-        throw std::invalid_argument("unknown or inapplicable /api/mine form field: " + *unknown);
-    }
-    // Round LN: the log this one replaces stays held while it opens, so a
-    // cancel or a failed open can hand it back (opening BPIC 2017's
-    // applications a second time peaked at 12.4 GB with it). Its size counts
-    // against the budget below, and when the new log would not fit beside it
-    // even with its checks one after another, it is let go before the new
-    // log is read: a cancel then answers active_source_id null and the app
-    // returns to the start page, which offers the log again.
-    // Round LR: a re-mine of the upload the held log was read from (the app
-    // re-sends it with each filter) reuses that read. Taken before the held
-    // log may be let go; dropped at once when the bytes differ, so letting
-    // it go still frees its memory.
-    ReusableImport reuse;
-    std::shared_ptr<const MineSizeEstimate> counted;
-    const auto size_key = mine_size_key(dataset, params);
-    {
-      std::lock_guard<std::mutex> lock(g_session_mutex);
-      if (ticket->previous && ticket->previous->import_source) {
-        reuse = {ticket->previous->import_source, ticket->previous->import_key,
-                 ticket->previous->import_untimed};
-        if (ticket->previous->import_size_key == size_key) counted = ticket->previous->import_size;
-      }
-    }
-    if (reuse.source && (reuse.source->file().name != dataset ||
-                         (&reuse.source->file().bytes != csv && reuse.source->file().bytes != *csv))) reuse = {};
-    if (!reuse.source) counted.reset();
-    const auto size_estimate = check_mine_size_limit(request, *csv, dataset, params, counted.get());
-    const auto held_bytes = release_held_session_for(ticket, size_estimate);
-    const auto room = [&] {
-      const auto budget = mine_memory_budget();
-      return budget > held_bytes ? budget - held_bytes : std::uint64_t{0};
-    };
-    // Whether the model checks and POWL run side by side: when the log's
-    // planned size with them so fits the mine memory budget (its further
-    // columns counted as the admission counts them; round LC: BPIC 2012's
-    // seven columns peaked at 10.6 KB an event side by side).
-    // Round MN: a log over that is planned again by the events of its distinct
-    // cases, counted only then (purchase orders, 1.6 million events: 47 -> 28 s).
-    const auto fits_side_by_side = [&](const minera::EventLog& log, std::uint64_t events) {
-      if (!size_estimate.known) return events * kMineBytesPerEvent <= room();
-      if (size_estimate.side_by_side_bytes_for(events) <= room()) return true;
-      if (size_estimate.side_by_side_bytes_for(events, 0) > room()) return false;
-      return size_estimate.side_by_side_bytes_for(events, distinct_case_events(log)) <= room();
-    };
-    const auto fits_two_at_a_time = [&](std::uint64_t events) {
-      const auto planned = size_estimate.known ? size_estimate.two_at_a_time_bytes_for(events)
-                                               : events * kMineTwoAtATimeBytesPerEvent;
-      return planned <= room();
-    };
-    // A cancel-mine (or a newer source request, or a disconnect) stops the
-    // read of the upload part-way (source_read_cancel.hpp).
-    const auto read_cancelled = mining_cancel_hook(ticket, connection_cancel_hook(request));
-    const SourceReadCancelScope read_cancel(read_cancelled);
-    ReusableImport imported;
-    auto active_source = std::make_shared<const minera::ActiveEventSource>(
-        prepare_active_event_source(request, *csv, dataset, params, &paired_csv_import_error, true, false,
-                                    &reuse, &imported));
-    reuse = {};
-    // A canceled or superseded request stops between stages with the same
-    // answer publish_active_mining gives; the stages themselves are unchanged.
-    // A client that disconnected stops there too, and inside the decorations.
-    // The long stages poll `cancelled`: a disconnect, or a cancel-mine (or a
-    // newer source request) for this mine, stops them part-way.
-    const auto disconnected = connection_cancel_hook(request);
-    const auto cancelled = mining_cancel_hook(ticket, disconnected);
-    // Between stages; `next` is the stage that follows.
-    const auto checkpoint = [&](std::string_view next) {
-      abort_if_mining_canceled(ticket);
-      minera::throw_if_cancelled(disconnected, "mining request was cancelled: the client disconnected");
+  // The record of GET /api/mine-progress is the mine's that holds the slot;
+  // an open log's models are worked out beside it.
+  void stage(std::string_view next) {
+    if (!models_of) {
       mine_progress_stage(next);
-    };
-    checkpoint("Directly-follows graph");
-    if(minera::exact_heuristic_options_requested([&](std::string_view key){return active_source_supplied(request,key);}))params.heuristic=exact_heuristic_options;
-    minera::record_exact_effective_options(params);
-    const auto literal_source_selectors = active_source_supplied(request, "mining_selectors_json")
-        ? minera::parse_workflow_selector_strings_json(active_source_field(request, "mining_selectors_json"))
-        : std::map<std::string, std::string>{};
-    // Every control has been read by now; a field nothing consulted is
-    // unknown (or inapplicable) and would otherwise be dropped silently.
-    if (audit_fields) {
-      if (const auto unknown = field_audit.unconsulted(request))
-        throw std::invalid_argument("unknown or inapplicable /api/mine form field: " + *unknown);
-    }
-    // Round KC: the key `activity` on an XES upload (or a CSV upload with a
-    // column of that name) names its own attribute (no alias).
-    const minera::LiteralActivityKeyScope literal_activity(literal_activity_source(*active_source));
-    if (active_source->file().format == "table" ||
-        active_source->selected_kind() != minera::EventDataKind::kEventLog || !literal_source_selectors.empty() || minera::exact_filter_discovery_recording()) {
-      ticket->native_source_dispatch = true;
-      mine_progress_total(0);
-      handle_active_source_mining(request, response, dataset, params, active_source, ticket, paired_csv_import_error);
       return;
     }
+    if (!std::getenv("MINERA_STAGE_LOG")) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (!models_stage.empty())
+      std::fprintf(stderr, "[models] %-38s %8.2f s\n", models_stage.c_str(),
+                   std::chrono::duration<double>(now - models_stage_started).count());
+    models_stage = std::string(next);
+    models_stage_started = now;
+  }
+  // Between stages; `next` is the stage that follows.
+  void checkpoint(std::string_view next) {
+    abort_if_mining_canceled(ticket);
+    minera::throw_if_cancelled(disconnected, "mining request was cancelled: the client disconnected");
+    if (models_of) minera::throw_if_cancelled(cancelled, "another log was opened meanwhile");
+    stage(next);
+  }
+  std::uint64_t room() const {
+    const auto budget = mine_memory_budget();
+    return budget > held_bytes ? budget - held_bytes : std::uint64_t{0};
+  }
+  // Whether the model checks and POWL run side by side: when the log's
+  // planned size with them so fits the mine memory budget (its further
+  // columns counted as the admission counts them; round LC: BPIC 2012's
+  // seven columns peaked at 10.6 KB an event side by side).
+  // Round MN: a log over that is planned again by the events of its distinct
+  // cases, counted only then (purchase orders, 1.6 million events: 47 -> 28 s).
+  bool fits_side_by_side(const minera::EventLog& log, std::uint64_t events) const {
+    if (!size_estimate.known) return events * kMineBytesPerEvent <= room();
+    if (size_estimate.side_by_side_bytes_for(events) <= room()) return true;
+    if (size_estimate.side_by_side_bytes_for(events, 0) > room()) return false;
+    return size_estimate.side_by_side_bytes_for(events, distinct_case_events(log)) <= room();
+  }
+  bool fits_two_at_a_time(std::uint64_t events) const {
+    const auto planned = size_estimate.known ? size_estimate.two_at_a_time_bytes_for(events)
+                                             : events * kMineTwoAtATimeBytesPerEvent;
+    return planned <= room();
+  }
+};
+
+// The process map's timings, the variants' durations, who hands work to whom
+// and what follows what: what the pages of a log show beside its models.
+struct LogOverview {
+  std::optional<minera::FrameDfgStartOrder> frame_dfg_order;
+  std::optional<minera::DirectlyFollowsGraph> frame_graph;  // the map by that order
+  minera::PerformanceMetrics performance;
+  std::vector<minera::DurationStats> variant_durations;
+  minera::ResourceNetwork resources;
+  std::vector<minera::EventuallyFollowsEdge> eventually;
+  std::string eventually_error;
+};
+
+LogOverview work_out_overview(const minera::ActiveEventSource* source, const minera::EventLog& log,
+                              const minera::DirectlyFollowsGraph& graph, const minera::MineParams& params,
+                              bool side_by_side) {
+  LogOverview overview;
+  const auto beside = [&](auto work) {
+    return std::async(side_by_side ? std::launch::async : std::launch::deferred,
+                      [literal = minera::literal_activity_key_flag(), work = std::move(work)] {
+      const minera::LiteralActivityKeyScope scope(literal);
+      return work();
+    });
+  };
+  // Round ME: the variants' durations read the log and the map alone (the
+  // map takes no new activity before the log skeleton's stage), so side
+  // by side they are worked out beside the frame order and the
+  // performance below (0.35 s of BPIC 2017's open on this thread); an
+  // error is taken where it was raised, after theirs.
+  auto variant_durations_job = beside([&] { return minera::compute_variant_durations(log, graph); });
+  // Round MW: the resource network reads the log alone too (0.3 s of half a
+  // million events); an error is taken where it was raised.
+  auto resources_job = beside([&] { return minera::discover_resource_network(log); });
+  // And the steps that eventually follow one another, which read the map too.
+  auto eventually_job = beside([&] {
+    // pm4py's eventually-follows graph on an upload's pandas frame reads its
+    // start_timestamp column (round GW); its errors leave the graph empty.
+    if (auto frame = frame_eventually_follows(source, log, graph, params.eventually_follows))
+      return std::pair{std::move(frame->edges), std::move(frame->error)};
+    return std::pair{minera::discover_eventually_follows(log, graph, params.eventually_follows), std::string{}};
+  });
+  // pm4py's frame DFG reads an upload's start_timestamp column (round GU):
+  // the process map's edges and their timings take its order.
+  overview.frame_dfg_order = session_frame_dfg_order(source, log);
+  // Round MC: the map is read in place when it keeps its own edges (the
+  // conditional copied it, every variant with it).
+  if (overview.frame_dfg_order) overview.frame_graph = minera::frame_dfg_graph(graph, log, *overview.frame_dfg_order);
+  overview.performance = minera::compute_performance_metrics(
+      log, overview.frame_graph ? *overview.frame_graph : graph, dataframe_performance_source(source),
+      overview.frame_dfg_order ? &*overview.frame_dfg_order : nullptr);
+  overview.variant_durations = variant_durations_job.get();
+  overview.resources = resources_job.get();
+  std::tie(overview.eventually, overview.eventually_error) = eventually_job.get();
+  return overview;
+}
+
+// The session of a log mined from an upload, before its models are put in.
+std::shared_ptr<MinedSession> mined_session(const httplib::Request& request, MineRun& run, const minera::EventLog& log,
+                                            bool inductive_is_log, bool alpha_is_log) {
+    auto session = std::make_shared<MinedSession>();
+    session->active_source = run.active_source;
+    session->import_source = std::move(run.imported.source);
+    session->import_key = std::move(run.imported.key);
+    session->import_untimed = std::move(run.imported.untimed);
+    session->import_size = std::make_shared<const MineSizeEstimate>(run.size_estimate);
+    session->import_size_key = run.size_key;
+    session->kept_upload_id = !run.kept_id.empty() ? run.kept_id : run.keep_upload ? next_kept_upload_id() : std::string();
+    session->paired_csv_import_error = run.paired_csv_import_error;
+    session->mine_named_activity_key = request_names_activity_key(request);
+    session->dataset = run.dataset;
+    // The response body is complete. The checked log stays in active_source
+    // and the session points at it; a prepared log that differs from it
+    // moves into the session.
+    session->log_view = &log;
+    if (inductive_is_log) {
+      session->inductive_log_view = &log;
+    } else {
+      // Built again from the checked log, which the source keeps, on the
+      // first route that reads it (the same call and options as above).
+      auto options = run.params.inductive;
+      options.cancelled = nullptr;
+      session->inductive_log_lazy = std::make_shared<LazyPreparedLog>(
+          [source = run.active_source, options] { return minera::prepare_inductive_event_log(source->checked_log(), options); });
+    }
+    if (alpha_is_log) session->alpha_log_view = &log;
+    return session;
+}
+
+// Writes a mining answer's last members: the source it is bound to.
+void bind_answer_to_session(std::string& body, const MinedSession& session, const MineRun& run,
+                            const std::string& eventually_error, std::string_view last = {}) {
+    const auto body_end = body.find_last_not_of(" \t\r\n");
+    if (body_end == std::string::npos || body[body_end] != '}')
+      throw std::logic_error("mining response is not a JSON object");
+    const auto bound_tail = ",\"source_id\":" +
+        minera::embedding_runtime::detail::escape_json(std::to_string(session.query_source_id)) +
+        ",\"active_source\":" + active_source_snapshot_json(session, false, std::nullopt, run.include_traces) +
+        (run.params.filter.sampling
+             ? ",\"sampling\":" +
+                   minera::sampling_options_json(*run.params.filter.sampling)
+             : std::string{}) +
+        (eventually_error.empty()
+             ? std::string{}
+             : ",\"eventually_follows_error\":" + minera::embedding_runtime::detail::escape_json(eventually_error)) +
+        std::string(last) + '}';
+    // The tail replaces the closing brace in place when the buffer has room
+    // (the stream's spare capacity usually does), with no second body copy;
+    // otherwise one exact-size copy, never a doubled buffer.
+    if (body.capacity() >= body.size() - 1 + bound_tail.size()) {
+      body.replace(body_end, 1, bound_tail);
+    } else {
+      std::string bound_body;
+      bound_body.reserve(body.size() - 1 + bound_tail.size());
+      bound_body.append(body, 0, body_end);
+      bound_body += bound_tail;
+      bound_body.append(body, body_end + 1);
+      body = std::move(bound_body);
+    }
+}
+
+#include "mine_models.hpp"
+
+// The log's own part of a mine's work: models, their checks, and the answer.
+void mine_checked_log(const httplib::Request& request, httplib::Response& response, MineRun& run) {
+    auto& params = run.params;
+    const auto& dataset = run.dataset;
+    const auto& active_source = run.active_source;
+    const auto& ticket = run.ticket;
+    const auto& size_estimate = run.size_estimate;
+    const auto& disconnected = run.disconnected;
+    const auto& cancelled = run.cancelled;
+    auto& footprints_error = run.footprints_error;
+    const auto checkpoint = [&](std::string_view next) { run.checkpoint(next); };
+    const auto room = [&] { return run.room(); };
+    const auto fits_side_by_side = [&](const minera::EventLog& log, std::uint64_t events) {
+      return run.fits_side_by_side(log, events);
+    };
     const bool xes_input = active_source->file().format == "xes";
     // The checked log lives in active_source, which the session keeps; it is
     // read in place rather than copied.
@@ -6765,7 +6718,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // Round NB: so does the counting of every column's values for the answer
     // (0.9 s of an 864,295-event log once every stage was done).
     std::future<std::string> attribute_lists;
-    if (powl_beside && log.event_count() >= minera::detail::AnalysisJsonSectionsBeside::kDefaultMinEvents) {
+    if (powl_beside && !run.models_of && log.event_count() >= minera::detail::AnalysisJsonSectionsBeside::kDefaultMinEvents) {
       try {
         attribute_lists = std::async(std::launch::async, [&log] { return minera::detail::analysis_attribute_lists(log); });
       } catch (const std::system_error&) {
@@ -6885,7 +6838,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // enough to run two at a time does so (BPIC 2017's applications, 771k
     // events on a 16 GB machine: 58 s one after another, 41 s two at a
     // time, peak 5.7 -> 6.9 GB; all eight at once 36 s, 8.0 GB).
-    const bool two_at_a_time = !side_by_side && fits_two_at_a_time(mined_events);
+    const bool two_at_a_time = !side_by_side && run.fits_two_at_a_time(mined_events);
     const auto pair_slots = std::make_shared<JobSlots>(2);
     const auto run_async = [&](auto work) {
       return std::async(side_by_side || two_at_a_time ? std::launch::async : std::launch::deferred,
@@ -7100,7 +7053,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         });
       Explored explored;
       if (!side_by_side) explored.reachability = find_reachability();
-      if (!side_by_side) mine_progress_stage(net_name + ": token replay");
+      if (!side_by_side) run.stage(net_name + ": token replay");
       minera::ConformanceResult token_replay;
       try {
         // pm4py's POWL and heuristics nets' names break its routing ties, and
@@ -7139,7 +7092,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         explored = explored_beside.get();
         if (explored.footprints_error) std::rethrow_exception(explored.footprints_error);
       } else {
-        mine_progress_stage(net_name + ": footprints");
+        run.stage(net_name + ": footprints");
         explored.footprints = find_footprints();
       }
       minera::ModelConformance result{std::move(id), true, std::move(token_replay),
@@ -7319,49 +7272,12 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       return mined;
     });
     checkpoint("Performance and resources");
-    // Round ME: the variants' durations read the log and the map alone (the
-    // map takes no new activity before the log skeleton's stage), so side
-    // by side they are worked out beside the frame order and the
-    // performance below (0.35 s of BPIC 2017's open on this thread); an
-    // error is taken where it was raised, after theirs.
-    auto variant_durations_job = std::async(side_by_side ? std::launch::async : std::launch::deferred,
-                                            [&, literal = literal_activity_key] {
-      const minera::LiteralActivityKeyScope scope(literal);
-      return minera::compute_variant_durations(log, graph);
-    });
-    // Round MW: the resource network reads the log alone too (0.3 s of half a
-    // million events); an error is taken where it was raised.
-    auto resources_job = std::async(side_by_side ? std::launch::async : std::launch::deferred,
-                                    [&, literal = literal_activity_key] {
-      const minera::LiteralActivityKeyScope scope(literal);
-      return minera::discover_resource_network(log);
-    });
-    // And the steps that eventually follow one another, which read the map too.
-    auto eventually_job = std::async(side_by_side ? std::launch::async : std::launch::deferred,
-                                     [&, literal = literal_activity_key] {
-      const minera::LiteralActivityKeyScope scope(literal);
-      // pm4py's eventually-follows graph on an upload's pandas frame reads its
-      // start_timestamp column (round GW); its errors leave the graph empty.
-      if (auto frame = frame_eventually_follows(active_source.get(), log, graph, params.eventually_follows))
-        return std::pair{std::move(frame->edges), std::move(frame->error)};
-      return std::pair{minera::discover_eventually_follows(log, graph, params.eventually_follows), std::string{}};
-    });
-    // pm4py's frame DFG reads an upload's start_timestamp column (round GU):
-    // the process map's edges and their timings take its order.
-    const auto frame_dfg_order = session_frame_dfg_order(active_source.get(), log);
-    // Round MC: the map is read in place when it keeps its own edges (the
-    // conditional copied it, every variant with it).
-    std::optional<minera::DirectlyFollowsGraph> performance_graph;
-    if (frame_dfg_order) performance_graph = minera::frame_dfg_graph(graph, log, *frame_dfg_order);
+    // Round NC: an open log's overview was answered before its models.
+    std::optional<LogOverview> overview;
+    if (!run.models_of) overview.emplace(work_out_overview(active_source.get(), log, graph, params, side_by_side));
     // The map's activities when its frame edges were counted: the answer's
     // map is the same one unless a later stage names a new activity.
     const std::size_t performance_graph_activities = graph.activities().size();
-    const auto performance = minera::compute_performance_metrics(
-        log, performance_graph ? *performance_graph : graph,
-        dataframe_performance_source(active_source.get()), frame_dfg_order ? &*frame_dfg_order : nullptr);
-    const auto variant_durations = variant_durations_job.get();
-    const auto resources = resources_job.get();
-    const auto [eventually, eventually_error] = eventually_job.get();
     std::optional<minera::PerformanceSpectrum> spectrum;
     if (!params.spectrum_activities.empty()) {
       spectrum = discover_selected_performance_spectrum(
@@ -7422,13 +7338,13 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // raised before, after theirs.
     auto shown_graph_job = std::async(side_by_side ? std::launch::async : std::launch::deferred,
                                       [&]() -> std::optional<minera::DirectlyFollowsGraph> {
-      if (!frame_dfg_order) return std::nullopt;
+      if (!overview || !overview->frame_dfg_order) return std::nullopt;
       // Round ME: no stage named a new activity, so the performance stage's
       // map is this one (its edges counted the same way from the same map;
       // BPIC 2017's open counted them twice, 0.25 s apiece).
-      if (performance_graph && graph.activities().size() == performance_graph_activities)
-        return std::move(*performance_graph);
-      return minera::frame_dfg_graph(graph, log, *frame_dfg_order);
+      if (overview->frame_graph && graph.activities().size() == performance_graph_activities)
+        return std::move(overview->frame_graph);
+      return minera::frame_dfg_graph(graph, log, *overview->frame_dfg_order);
     });
 
     if (!footprints_ready) footprints_ready.emplace(footprints_pending.get());
@@ -7456,9 +7372,9 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const auto collect = [&](std::future<minera::ModelConformance>& check, const std::string& net_name) {
       if (side_by_side) {
         checkpoint(net_name + ": reachability");
-        mine_progress_stage(net_name + ": token replay");
+        run.stage(net_name + ": token replay");
         conformance.push_back(check.get());
-        mine_progress_stage(net_name + ": footprints");
+        run.stage(net_name + ": footprints");
       } else {
         conformance.push_back(check.get());
       }
@@ -7483,10 +7399,12 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const minera::AnalysisDeclareCaseOrder declare_list_order(declare_list_cases ? &*declare_list_cases : nullptr);
     auto shown_graph = shown_graph_job.get();
     const minera::detail::AnalysisAttributeListsAhead attributes_counted(log, attribute_lists);
+    const minera::OmitAnalysisOverview models_only(run.models_of != nullptr);
     std::string body = minera::analysis_json(
         dataset, log, shown_graph ? *shown_graph : graph,
         &tree, &net, &heuristics, &conformance,
-        &performance, &resources, &variant_durations, &eventually,
+        overview ? &overview->performance : nullptr, overview ? &overview->resources : nullptr,
+        overview ? &overview->variant_durations : nullptr, overview ? &overview->eventually : nullptr,
         /*decisions=*/nullptr, &petri_decoration,
         spectrum ? &*spectrum : nullptr,
         &inductive_net, &inductive_decoration, &heuristic_net,
@@ -7514,32 +7432,8 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
 
     // Cache this analysis so alignments can be served on demand for the model
     // the user actually opens, rather than computed for all models up front.
-    auto session = std::make_shared<MinedSession>();
-    session->active_source = active_source;
-    session->import_source = std::move(imported.source);
-    session->import_key = std::move(imported.key);
-    session->import_untimed = std::move(imported.untimed);
-    session->import_size = std::make_shared<const MineSizeEstimate>(size_estimate);
-    session->import_size_key = size_key;
-    session->kept_upload_id = !kept_id.empty() ? kept_id : keep_upload ? next_kept_upload_id() : std::string();
-    session->paired_csv_import_error = paired_csv_import_error;
-    session->mine_named_activity_key = request_names_activity_key(request);
-    // The response body is complete. The checked log stays in active_source
-    // and the session points at it; a prepared log that differs from it
-    // moves into the session.
-    session->log_view = &log;
-    if (inductive_is_log) {
-      session->inductive_log_view = &log;
-    } else {
-      // Built again from the checked log, which the source keeps, on the
-      // first route that reads it (the same call and options as above).
-      auto options = params.inductive;
-      options.cancelled = nullptr;
-      session->inductive_log_lazy = std::make_shared<LazyPreparedLog>(
-          [source = active_source, options] { return minera::prepare_inductive_event_log(source->checked_log(), options); });
-    }
-    if (alpha_is_log) session->alpha_log_view = &log;
-    else session->alpha_log = std::move(alpha_prepared);
+    auto session = mined_session(request, run, log, inductive_is_log, alpha_is_log);
+    if (!alpha_is_log) session->alpha_log = std::move(alpha_prepared);
     // Nothing reads the map after this (round MC: a copy of every variant).
     session->graph = std::move(graph);
     session->nets.emplace("inductive", inductive_net);
@@ -7552,71 +7446,297 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     session->powl = powl;
     session->declare = declare;
     session->declare_playout_error = declare_legacy && declare_legacy->typed ? declare_legacy->playout_error : std::string();
-    session->dataset = dataset;
-    if (!inductive_log_key.empty()) {
-      // Every activity was read from this one key, and no attribute is named
-      // concept:name: what the scan of the log below finds.
-      session->token_replay = params.token_replay;
-      session->token_replay.activity_attribute = inductive_log_key;
+    keep_model_settings(*session, params, log, xes_input, inductive_log_key);
+    if (run.models_of) {
+      publish_models(run, *session, std::move(body), response);
     } else {
-      session->token_replay = minera::tools::default_replay_input_options(
-          session_log(*session), params.token_replay, params.token_replay_activity_attribute_supplied);
+      bind_answer_to_session(body, *session, run, overview->eventually_error);
+      publish_active_mining(ticket, session);
+      if (run.keep_upload) response.set_header("X-Minera-Kept-Upload", session->kept_upload_id);
+      response.set_content(std::move(body), "application/json");
     }
-    session->inductive_options = params.inductive;
-    session->alpha_activity_attribute = params.alpha.activity_attribute;
-    session->alpha_short_loops = params.alpha.short_loops;
-    session->alpha_case_id_attribute = params.alpha.case_id_attribute;
-    session->heuristic_activity_attribute = params.heuristic.activity_attribute;
-    session->heuristic_case_id_attribute = params.heuristic.case_id_attribute;
-    session->powl_activity_key = params.powl.activity_key;
-    session->powl_falsy_labels = minera::powl_falsy_labels(log, params.powl);
-    session->powl_precision_error = [&] {
-      try {
-        if (!minera::powl_keyed_by_log_objects(log, params.powl)) return std::string();
-        const auto keyed = xes_input ? legacy_keyed_family(log, params.powl.activity_key, true)
-                                     : csv_keyed_family(log, params.powl.activity_key);
-        return keyed ? legacy_precision_error(*keyed) : std::string();
-      } catch (const std::exception&) {
-        return std::string();
-      }
-    }();
-    session->powl_timestamp_key = params.powl.timestamp_key;
-    session->powl_case_id_key = params.powl.case_id_key;
-    const auto body_end = body.find_last_not_of(" \t\r\n");
-    if (body_end == std::string::npos || body[body_end] != '}')
-      throw std::logic_error("mining response is not a JSON object");
-    const auto bound_tail = ",\"source_id\":" +
-        minera::embedding_runtime::detail::escape_json(std::to_string(session->query_source_id)) +
-        ",\"active_source\":" + active_source_snapshot_json(*session, false, std::nullopt, include_traces) +
-        (params.filter.sampling
-             ? ",\"sampling\":" +
-                   minera::sampling_options_json(*params.filter.sampling)
-             : std::string{}) +
-        (eventually_error.empty()
-             ? std::string{}
-             : ",\"eventually_follows_error\":" + minera::embedding_runtime::detail::escape_json(eventually_error)) +
-        '}';
-    // The tail replaces the closing brace in place when the buffer has room
-    // (the stream's spare capacity usually does), with no second body copy;
-    // otherwise one exact-size copy, never a doubled buffer.
-    if (body.capacity() >= body.size() - 1 + bound_tail.size()) {
-      body.replace(body_end, 1, bound_tail);
-    } else {
-      std::string bound_body;
-      bound_body.reserve(body.size() - 1 + bound_tail.size());
-      bound_body.append(body, 0, body_end);
-      bound_body += bound_tail;
-      bound_body.append(body, body_end + 1);
-      body = std::move(bound_body);
-    }
-    publish_active_mining(ticket, session);
-
-    if (keep_upload) response.set_header("X-Minera-Kept-Upload", session->kept_upload_id);
-    response.set_content(std::move(body), "application/json");
     let_go_after_answer(inductive_prepared);
     let_go_after_answer(conformance);
     let_go_after_answer(declare_mined);
     let_go_after_answer(shown_graph);
+}
+
+// Whether a mine's fields name no key of their own for a model: its models can
+// then be found from the settings the open log keeps, without the request.
+bool only_plain_mine_fields(const httplib::Request& request) {
+  for (const auto& [name, file] : request.files) {
+    (void)file;
+    if (name.starts_with("xes_") || name == "mining_request_id") continue;
+    if (name.starts_with("mining_") || name.starts_with("correlation_")) return false;
+    for (const char* miner : {"alpha_", "heuristic_", "inductive_", "powl_", "transition_", "temporal_", "token_replay_",
+                              "log_skeleton_", "declare_", "footprints_", "minimum_self_distance_", "dfg_"})
+      if (name.starts_with(miner) && (name.ends_with("_attribute") || name.ends_with("_key"))) return false;
+  }
+  return true;
+}
+
+void handle_mine(const httplib::Request& request, httplib::Response& response) {
+  if (!request.has_file("mine_ahead")) release_kept_ocel();
+  const XesFrameDtypeMemoScope xes_dtype_memo;
+  // A multipart mine reads its controls from form fields only, so a query
+  // string next to the upload would be silently ignored; reject it. (The
+  // exact-control route moves its query controls into fields itself.)
+  const bool audit_fields = request.is_multipart_form_data() &&
+                            !minera::exact_filter_discovery_recording();
+  if (audit_fields && !request.params.empty()) {
+    response.status = 400;
+    response.set_content(
+        error_json("query-string parameter " + request.params.begin()->first +
+                   " is not accepted with a multipart /api/mine upload; send it as a form field"),
+        "application/json");
+    return;
+  }
+  FormFieldAuditScope field_audit;
+  // The running mine's ticket, so a stage stopped by its cancel answers as a
+  // cancel between stages does.
+  std::shared_ptr<ActiveMiningTicket> running_ticket;
+  // However the request ends, a later cancel-mine for it can undo only a
+  // published session (handle_cancel_mine).
+  struct TicketEnd {
+    const std::shared_ptr<ActiveMiningTicket>& ticket;
+    ~TicketEnd() {
+      if (!ticket) return;
+      std::lock_guard<std::mutex> lock(g_session_mutex);
+      ticket->ended = true;
+    }
+  } ticket_end{running_ticket};
+  // The error of the footprints running beside the stages after them (see
+  // below): it is the one answered when a later stage fails as well, as when
+  // they ran in turn.
+  MineRun run;
+  std::exception_ptr& footprints_error = run.footprints_error;
+  try {
+    try {
+    // include_traces=false leaves the "traces" array out of the analysis (a
+    // "trace_summary" takes its place) and GET /api/traces serves it on
+    // demand; absent or true keeps the complete response.
+    const bool include_traces = !active_source_supplied(request, "include_traces") || [&] {
+      const auto value = active_source_field(request, "include_traces");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("include_traces expects true or false");
+      return value == "true";
+    }();
+    const minera::OmitAnalysisTraces omit_traces(!include_traces);
+    // The app's answer also names its long lists by reference (round LK),
+    // and on its request its per-case conformance lists too (round LZ).
+    const minera::CompactAnalysisLists compact_lists(!include_traces);
+    const bool case_results_by_reference = active_source_supplied(request, "case_results_by_reference") && [&] {
+      const auto value = active_source_field(request, "case_results_by_reference");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("case_results_by_reference expects true or false");
+      return value == "true";
+    }();
+    const minera::CaseResultsByReference case_results(case_results_by_reference);
+    // Round LM-C5: the app's open leaves out a CSV row whose time cannot be
+    // read instead of refusing the file, and its answer names the rows left
+    // out for their time (a deliberate divergence like xes_keep_offsets; the
+    // default keeps pm4py's refusal and silent drops).
+    const bool drop_unreadable_times = active_source_supplied(request, "csv_drop_unreadable_times") && [&] {
+      const auto value = active_source_field(request, "csv_drop_unreadable_times");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("csv_drop_unreadable_times expects true or false");
+      return value == "true";
+    }();
+    std::optional<minera::CsvUntimedRowsScope> untimed_rows;
+    if (drop_unreadable_times) untimed_rows.emplace(true);
+    // Round MN: the log is one this server wrote and still has; the "log"
+    // part then carries its file name alone.
+    const auto kept_id = audit_fields && active_source_supplied(request, "kept_upload")
+        ? active_source_field(request, "kept_upload") : std::string();
+    const auto kept_bytes = kept_id.empty() ? nullptr : kept_upload_bytes(kept_id);
+    if (!kept_id.empty() && !kept_bytes) {
+      response.status = 410;
+      response.set_content(error_json("the server no longer has this file; send it in the form field log"),
+                           "application/json");
+      return;
+    }
+    // Round MW: the app asks for a name to mine this upload again by, so a
+    // filter sends its settings alone (96 MB went up again for each one).
+    const bool keep_upload = audit_fields && active_source_supplied(request, "keep_upload") && [&] {
+      const auto value = active_source_field(request, "keep_upload");
+      if (value != "true" && value != "false") throw std::invalid_argument("keep_upload expects true or false");
+      return value == "true";
+    }();
+    // Round NC: the app takes a big log's overview first and asks for its
+    // models apart (POST /api/mine-models).
+    // The models' answer names the results of the cases by reference.
+    const bool models_later = audit_fields && case_results_by_reference && active_source_supplied(request, "models_later") && [&] {
+      const auto value = active_source_field(request, "models_later");
+      if (value != "true" && value != "false") throw std::invalid_argument("models_later expects true or false");
+      return value == "true" && !include_traces && only_plain_mine_fields(request);
+    }();
+    // Round MW: the app mines a log it will likely open while its columns are
+    // still being checked; the log already open stays as it is.
+    const bool mine_ahead = audit_fields && active_source_supplied(request, "mine_ahead") && [&] {
+      if (active_source_field(request, "mine_ahead") != "true") throw std::invalid_argument("mine_ahead expects true");
+      return true;
+    }();
+    const auto ticket = begin_active_mining(request, mine_ahead ? MiningStart::kAhead : MiningStart::kMine);
+    running_ticket = ticket;
+    // GET /api/mine-progress reports these stages (kMineStages in all; the
+    // native-source dispatch reports its own families instead).
+    constexpr std::size_t kMineStages = 26;
+    MineProgress progress(ticket->id, kMineStages, "Reading the event log");
+    // The upload is read in place: a copy would hold the file twice.
+    const std::string* csv = &request.body;
+    std::string dataset = "event log";
+    std::string inflated_upload;
+    minera::MineParams params;
+
+    if (request.is_multipart_form_data()) {
+      if (!request.has_file("log")) {
+        response.status = 400;
+        response.set_content(error_json("missing form field: log"),
+                             "application/json");
+        return;
+      }
+      audit_form_field("log");
+      // get_file_value returns a copy; the entry itself outlives this block.
+      const auto& file = request.files.find("log")->second;
+      csv = kept_bytes ? kept_bytes.get() : &file.content;
+      if (!file.filename.empty()) dataset = file.filename;
+      // Round LM-C6: the app compresses a CSV log over the upload limit
+      // (128 MiB) and names it "<name>.csv.gz", so a log of a few hundred
+      // megabytes opens at all. It is inflated here, up to the XES ceiling
+      // (--max-xes-decompressed-bytes), and read under its own name.
+      if (const auto plain = gzip_table_upload_name(dataset); plain && minera::detail::is_gzip_data(*csv)) {
+        try {
+          inflated_upload = minera::detail::gzip_decompress(*csv, minera::xes_decompressed_ceiling());
+        } catch (const minera::detail::GzipOutputLimitError&) {
+          throw std::invalid_argument(
+              "the compressed CSV is larger than " + std::to_string(minera::xes_decompressed_ceiling() >> 20) +
+              " MiB once inflated; start minera_server with --max-xes-decompressed-bytes to allow more");
+        }
+        csv = &inflated_upload;
+        dataset = *plain;
+      }
+
+      params = minera::parse_mine_params(
+          [&](std::string_view name) {
+            return form_field(request, std::string(name));
+          },
+          [&](std::string_view name) {
+            audit_form_field(name);
+            return request.has_file(std::string(name));
+          });
+    } else {
+      params = minera::parse_mine_params(
+          [&](std::string_view name) {
+            const auto key = std::string(name);
+            return request.has_param(key) ? request.get_param_value(key)
+                                          : std::string{};
+          },
+          [&](std::string_view name) {
+            return request.has_param(std::string(name));
+          });
+    }
+
+    const auto exact_heuristic_options=params.heuristic;
+    std::string paired_csv_import_error;
+    // An unknown field is refused before the log is read: the controls the
+    // source preparation and the steps below consult are consulted here
+    // without effect first. (The audit after them stays.)
+    if (audit_fields) {
+      for (const char* name : {"mining_input_format", "mining_input_shape", "mining_selectors_json", "match_shown_values"}) audit_form_field(name);
+      auto probe = params;
+      overlay_active_source_selectors(probe, minera::ActiveSourceSelectors{},
+          [&](std::string_view key) {return active_source_supplied(request, key);});
+      (void)minera::exact_heuristic_options_requested([&](std::string_view key) {return active_source_supplied(request, key);});
+      if (const auto unknown = field_audit.unconsulted(request))
+        throw std::invalid_argument("unknown or inapplicable /api/mine form field: " + *unknown);
+    }
+    // Round LN: the log this one replaces stays held while it opens, so a
+    // cancel or a failed open can hand it back (opening BPIC 2017's
+    // applications a second time peaked at 12.4 GB with it). Its size counts
+    // against the budget below, and when the new log would not fit beside it
+    // even with its checks one after another, it is let go before the new
+    // log is read: a cancel then answers active_source_id null and the app
+    // returns to the start page, which offers the log again.
+    // Round LR: a re-mine of the upload the held log was read from (the app
+    // re-sends it with each filter) reuses that read. Taken before the held
+    // log may be let go; dropped at once when the bytes differ, so letting
+    // it go still frees its memory.
+    ReusableImport reuse;
+    std::shared_ptr<const MineSizeEstimate> counted;
+    const auto size_key = mine_size_key(dataset, params);
+    {
+      std::lock_guard<std::mutex> lock(g_session_mutex);
+      if (ticket->previous && ticket->previous->import_source) {
+        reuse = {ticket->previous->import_source, ticket->previous->import_key,
+                 ticket->previous->import_untimed};
+        if (ticket->previous->import_size_key == size_key) counted = ticket->previous->import_size;
+      }
+    }
+    if (reuse.source && (reuse.source->file().name != dataset ||
+                         (&reuse.source->file().bytes != csv && reuse.source->file().bytes != *csv))) reuse = {};
+    if (!reuse.source) counted.reset();
+    const auto size_estimate = check_mine_size_limit(request, *csv, dataset, params, counted.get());
+    const auto held_bytes = release_held_session_for(ticket, size_estimate);
+    // A cancel-mine (or a newer source request, or a disconnect) stops the
+    // read of the upload part-way (source_read_cancel.hpp).
+    const auto read_cancelled = mining_cancel_hook(ticket, connection_cancel_hook(request));
+    const SourceReadCancelScope read_cancel(read_cancelled);
+    ReusableImport imported;
+    auto active_source = std::make_shared<const minera::ActiveEventSource>(
+        prepare_active_event_source(request, *csv, dataset, params, &paired_csv_import_error, true, false,
+                                    &reuse, &imported));
+    reuse = {};
+    // A canceled or superseded request stops between stages with the same
+    // answer publish_active_mining gives; the stages themselves are unchanged.
+    // A client that disconnected stops there too, and inside the decorations.
+    // The long stages poll `cancelled`: a disconnect, or a cancel-mine (or a
+    // newer source request) for this mine, stops them part-way.
+    const auto disconnected = connection_cancel_hook(request);
+    const auto cancelled = mining_cancel_hook(ticket, disconnected);
+    // Between stages; `next` is the stage that follows.
+    const auto checkpoint = [&](std::string_view next) {
+      abort_if_mining_canceled(ticket);
+      minera::throw_if_cancelled(disconnected, "mining request was cancelled: the client disconnected");
+      mine_progress_stage(next);
+    };
+    checkpoint("Directly-follows graph");
+    if(minera::exact_heuristic_options_requested([&](std::string_view key){return active_source_supplied(request,key);}))params.heuristic=exact_heuristic_options;
+    minera::record_exact_effective_options(params);
+    const auto literal_source_selectors = active_source_supplied(request, "mining_selectors_json")
+        ? minera::parse_workflow_selector_strings_json(active_source_field(request, "mining_selectors_json"))
+        : std::map<std::string, std::string>{};
+    // Every control has been read by now; a field nothing consulted is
+    // unknown (or inapplicable) and would otherwise be dropped silently.
+    if (audit_fields) {
+      if (const auto unknown = field_audit.unconsulted(request))
+        throw std::invalid_argument("unknown or inapplicable /api/mine form field: " + *unknown);
+    }
+    // Round KC: the key `activity` on an XES upload (or a CSV upload with a
+    // column of that name) names its own attribute (no alias).
+    const minera::LiteralActivityKeyScope literal_activity(literal_activity_source(*active_source));
+    if (active_source->file().format == "table" ||
+        active_source->selected_kind() != minera::EventDataKind::kEventLog || !literal_source_selectors.empty() || minera::exact_filter_discovery_recording()) {
+      ticket->native_source_dispatch = true;
+      mine_progress_total(0);
+      handle_active_source_mining(request, response, dataset, params, active_source, ticket, paired_csv_import_error);
+      return;
+    }
+    run.params = std::move(params);
+    run.dataset = std::move(dataset);
+    run.active_source = std::move(active_source);
+    run.ticket = ticket;
+    run.size_estimate = size_estimate;
+    run.held_bytes = held_bytes;
+    run.disconnected = disconnected;
+    run.cancelled = cancelled;
+    run.include_traces = include_traces;
+    run.imported = std::move(imported);
+    run.size_key = size_key;
+    run.kept_id = kept_id;
+    run.keep_upload = keep_upload;
+    run.paired_csv_import_error = std::move(paired_csv_import_error);
+    if (models_later && models_may_wait(run)) answer_overview(request, response, run);
+    else mine_checked_log(request, response, run);
     } catch (...) {
       // An earlier stage's error comes first: the footprints ran before the
       // stage that failed. (Their job has ended: its future waited for it
@@ -21576,6 +21696,7 @@ httplib::Server::Handler api_route_handler(std::string path,
       return;
     }
     const auto started = std::chrono::steady_clock::now();
+    if (route_reads_models(path, request) && !wait_for_models(request, response)) return;
     handler(request, response);
     // A handler that read or wrote a large body leaves its working set on the
     // allocator's free lists; small requests skip the (process-wide) trim.
@@ -22079,6 +22200,7 @@ int main(int argc, char** argv) {
     exact_filter_discovery_route::integrated(request,response,"mine",handle_mine);
     deliver_published_mining(request, response);
   });
+  api_post(server, "/api/mine-models", handle_mine_models);
   api_post(server, "/api/cancel-mine", handle_cancel_mine);
   api_get(server, "/api/mine-progress", handle_mine_progress);
   api_get(server, "/api/align-progress", handle_align_progress);

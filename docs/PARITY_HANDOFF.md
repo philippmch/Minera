@@ -17502,6 +17502,77 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NC, the seventy-fifth usability round: a big log opens as soon as it is read,
+and its models follow (big logs/speed/memory line, beside LM-C131 and LM-C132).
+Backend and frontend.
+
+Finding and checking the models took 11 of the 13 seconds of the hospital stays, and
+only Process models and Conformance show them. They come with a second request now.
+In the browser, from the file to its pages, three runs of old and new in turns on
+four cores, the middle one:
+
+| | before | now | its models then after |
+|---|---|---|---|
+| hospital stays (463,259 events), open | 12.6 s | 2.7 s | 13.7 s |
+| hospital stays, a filter | 10.8 s | 1.4 s | 10.5 s |
+| claims (864,295 events), open | 7.7 s | 5.6 s | 9.2 s |
+| claims, a filter | 4.9 s | 2.5 s | 5.9 s |
+| clicks (979,124 events), open | 14.1 s | 4.7 s | 15.9 s |
+| clicks, a filter | 13.4 s | 2.3 s | 12.2 s |
+| tickets (1,164,400 events), open | 15.4 s | 13.2 s | 17.3 s |
+| tickets, a filter | 3.9 s | 2.0 s | 3.8 s |
+
+The models come up to a few seconds later than before (clicks 15.9 instead of 14.1 s,
+claims 9.2 instead of 7.7 s): the page fetches its cases beside them.
+
+- `models_later=true` on `POST /api/mine` (the app sends it, with
+  `include_traces=false` and `case_results_by_reference=true`): a log of 50,000
+  events, 60 activities, a case of 200 steps, or 10,000 events in distinct cases is
+  answered with its overview and `"models_pending": true`; smaller ones in one piece
+  as before (`models_may_wait`). So are requests whose miners name an activity,
+  case or time key of their own, as these are read from the request
+  (`only_plain_mine_fields`), and event tables.
+- `POST /api/mine-models?source_id=ID` (`mine_models.hpp`) works the models out from
+  the settings the open log keeps and answers what the overview left out
+  (`OmitAnalysisOverview`). `mine_checked_log` is the one path for both: `MineRun`
+  carries what differs (`models_of`). Another log or a closed connection stops it;
+  asked again it starts anew. A model imported meanwhile stays (`publish_models`).
+- Routes that read a model of the open log wait for it (`route_reads_models`), and
+  answer 409 after 3 s where nobody asked for the models. A new route that reads
+  `nets`, `tree`, `powl` or `declare` of the session belongs in that list.
+- `pending-models.ts` puts the models into the analysis on screen, in place: what
+  the views found out is kept by the identity of its parts, so never replace `data`
+  for them. A filter stops the request, a cancelled filter starts it again. Views
+  that show a saved model render `ModelsPending` while `data.models_pending`;
+  Process models discovers its own meanwhile. Downloads of the analysis wait.
+- With little memory a log now opens where the whole mine was refused (800,000
+  events in 1.5 GB of address space): the models say so, with "Try again".
+
+Same answers: overview and models together against the answer in one piece, member
+by member, on the four logs and about 250 random ones (CSV and XES, filters, miner
+settings; `fz.py`); replay 2,673 unchanged. Backend tests
+894 of 894 and vitest 12,988 of 12,988; 291 of the former ran before NB's Windows
+fix (d52d24cb) was joined, and after LM-C132 and LM-C133 (frontend only) tsc and the
+test files near the change.
+
+Tests: `minera_server_review_nc_tests`, `usability-nc.test.ts`.
+Harness: `round-nc.tgz` (`me.sh` times open, filter and models in the browser, `nc.sh`
+walks the views while the models are pending, `nc.py` and `fz.py` compare the two
+answers with the whole one, `oomn.py` tries memory limits, `top.py` says what a
+filter's main thread does).
+
+Next round (ND): the models themselves are as slow as before (NB's leads: the
+decorations replay each net again, the walk for precision, `collect_replay_variants`
+four times). Conformance waits for all of them; it could show each model as it is
+ready. While they are worked out, other requests share the cores with them (fetching
+the cases of the claims takes about 1 s longer). A log mined ahead while its columns
+are being checked could have its models started ahead too. A filter on the claims:
+0.3 s of its 1.3 s on the server look for marker keys and take them off on one thread
+(`collect_trace_keys`, `remove_marker` in `active_event_source.cpp`), and the page
+adds 1 s. Opening
+claims and tickets is mostly the reading of the table now: 3-4 s on the server, and
+of the tickets' 13 s about 8 in the page before anything is sent.
+
 Round NB, the seventy-fourth usability round: a big log opens and filters quicker,
 and its rarer tools answer instead of standing still or refusing (big logs/speed/
 memory line, beside LM-C128). Backend and frontend.

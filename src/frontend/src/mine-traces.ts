@@ -14,6 +14,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
+import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
 import { inSlices, SLICED_EVENTS, type Slices } from "./slices";
 import { warmTraceSlices } from "./warm-traces";
@@ -324,6 +325,7 @@ function withTraces(analysis: MineraExport, traces: Trace[]): MineraExport {
  */
 export async function inlineMiningValue<T extends object>(value: T): Promise<T> {
   const analysis = miningAnalysis(value);
+  if (analysis?.models_pending) await loadModels(analysis);
   if (!analysis || analysis.traces || !analysis.trace_summary) return value;
   const filled = withTraces(analysis, await requireTraces(analysis));
   if (analysis === (value as unknown)) return filled as unknown as T;
@@ -396,6 +398,7 @@ const SUMMARY_LINE = '\n  "trace_summary": {"traces": "on_demand"';
  */
 export async function inlineMiningJson(value: object, raw: string | undefined, serialize: (value: object) => string): Promise<string> {
   const analysis = miningAnalysis(value);
+  if (analysis?.models_pending) await loadModels(analysis);
   if (!analysis || analysis.traces || !analysis.trace_summary) return raw ?? serialize(value);
   const traces = await requireTraces(analysis);
   const bytes = rawTraces.get(traces);

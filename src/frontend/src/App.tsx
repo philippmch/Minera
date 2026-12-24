@@ -85,6 +85,8 @@ import {
   type UntimedRows,
 } from "./types";
 import { modelLayouts } from "./model-layouts";
+import { useModels } from "./pending-models";
+import ModelsPending from "./components/ModelsPending";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { PageSections } from "./components/PageSections";
@@ -1595,6 +1597,8 @@ export default function App() {
   // this analysis: a view that shows none of them never pays for their layout. fontsReady
   // starts them over once the display fonts are available, so node boxes are sized
   // against the real text metrics.
+  // Round NC: a big log opens before its models; what shows them waits for them.
+  const models = useModels(data, sourceAvailable && !mining);
   const layouts = useMemo(
     () => (data ? modelLayouts(data) : null),
     [data, fontsReady],
@@ -1804,7 +1808,7 @@ export default function App() {
     ? VIEWS.filter((view) => {
         if (view.id === "log" || view.id === "report" || view.id === "compare" || view.id === "rules") return traceFacts(data).hasCases;
         if (view.id === "dotted") return hasDottedChart;
-        if (view.id === "conformance") return Boolean(data.conformance);
+        if (view.id === "conformance") return Boolean(data.conformance || data.models_pending);
         if (view.id === "resources") return Boolean(source || (data.resources && data.resources.resources.length > 0));
         return true;
       })
@@ -2464,6 +2468,7 @@ export default function App() {
             appliedFilters={appliedFilters} onApplyFilters={source ? applySearchFilters : undefined} />
         </main>
       )}
+      {shownTab === "conformance" && models.status !== "ready" && <main className="layout-log"><ModelsPending data={data} /></main>}
       {shownTab === "model" && (
         <main className="layout-log">
           <ProcessModel
@@ -2512,7 +2517,7 @@ export default function App() {
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
         logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
-      {shownTab === "conformance" && (
+      {shownTab === "conformance" && models.status === "ready" && (
         <main className="layout-log">
           <Conformance
             onOpenSimulation={loadFile}

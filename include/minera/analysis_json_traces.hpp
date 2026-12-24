@@ -24,6 +24,22 @@ class OmitAnalysisTraces {
   bool previous_;
 };
 
+// While an instance lives on a thread, analysis_json leaves out what a log's
+// overview holds: its attributes, metadata, cases or their summary, edges,
+// variants and attribute lists. What stays are the counts, the activities and
+// each part that was handed in (round NC: the models of a log whose overview
+// was answered before them).
+class OmitAnalysisOverview {
+ public:
+  explicit OmitAnalysisOverview(bool omit = true);
+  ~OmitAnalysisOverview();
+  OmitAnalysisOverview(const OmitAnalysisOverview&) = delete;
+  OmitAnalysisOverview& operator=(const OmitAnalysisOverview&) = delete;
+
+ private:
+  bool previous_;
+};
+
 // While an instance lives on a thread, analysis_json writes two long lists
 // of the opening answer by reference (round LK): each token replay path as
 // {"variant": i, "count", "fitness"}, i its position in the answer's own

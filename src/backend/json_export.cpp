@@ -52,6 +52,8 @@ namespace minera {
 namespace {
 // Set while an answer without its cases is written (OmitAnalysisTraces).
 thread_local bool t_omit_analysis_traces = false;
+// Set while an answer of the models alone is written (OmitAnalysisOverview).
+thread_local bool t_omit_analysis_overview = false;
 // Set while the long lists are written by reference (CompactAnalysisLists).
 thread_local bool t_compact_analysis_lists = false;
 // Set while the per-case conformance lists are too (CaseResultsByReference).
@@ -4814,6 +4816,13 @@ void set_analysis_trace_run_id(std::string run_id) {
 
 const std::string& analysis_trace_run_id() { return g_analysis_trace_run_id; }
 
+OmitAnalysisOverview::OmitAnalysisOverview(bool omit)
+    : previous_(t_omit_analysis_overview) {
+  t_omit_analysis_overview = omit;
+}
+
+OmitAnalysisOverview::~OmitAnalysisOverview() { t_omit_analysis_overview = previous_; }
+
 OmitAnalysisTraces::OmitAnalysisTraces(bool omit)
     : previous_(t_omit_analysis_traces) {
   t_omit_analysis_traces = previous_ || omit;
@@ -5568,7 +5577,8 @@ void write_analysis_json(std::ostream& out,
   std::optional<AnswerSection> declare_section, conformance_section, summary_section, attributes_section,
       resources_section;
   // Round MW: so are what is counted over every event and the handovers.
-  if (t_omit_analysis_traces)
+  const bool overview = !t_omit_analysis_overview;
+  if (t_omit_analysis_traces && overview)
     summary_section.emplace(out, beside, [&log, untimed = active_csv_untimed_rows_scope()](std::ostream& text) {
       text << "  \"trace_summary\": ";
       write_analysis_trace_summary(text, log, untimed);
@@ -5578,7 +5588,7 @@ void write_analysis_json(std::ostream& out,
   auto* const attributes_ahead = detail::t_attribute_lists_ahead && detail::t_attribute_lists_ahead->log == &log &&
                                              detail::t_attribute_lists_ahead->text->valid()
                                      ? detail::t_attribute_lists_ahead->text : nullptr;
-  attributes_section.emplace(out, beside && !attributes_ahead, [&log, attributes_ahead](std::ostream& text) {
+  if (overview) attributes_section.emplace(out, beside && !attributes_ahead, [&log, attributes_ahead](std::ostream& text) {
     if (attributes_ahead) {
       text << attributes_ahead->get();
       return;
@@ -5642,68 +5652,72 @@ void write_analysis_json(std::ostream& out,
   out << "  \"trace_count\": " << log.trace_count() << ",\n";
   out << "  \"event_count\": " << log.event_count() << ",\n";
 
-  out << "  \"log_attributes\": ";
-  write_attribute_object(out, log.attributes);
-  // The summary without the cases also leaves out the typed, nested form of
-  // the log's own attributes, which no view reads: BPIC 2012's "meta_"
-  // statistics list every resource and made 7.5 MB of each discovery answer
-  // (round LF). The complete answer, which the downloads ask for, keeps it.
-  if (!t_omit_analysis_traces) {
-    out << ",\n  \"log_attribute_details\": ";
-    write_attribute_details(out, log.attributes);
-  }
-  out << ",\n  \"log_metadata\": ";
-  write_projected_metadata(out, log.metadata);
-  out << ",\n";
-
-  if (!t_omit_analysis_traces) {
-    out << "  \"traces\": ";
-    write_analysis_traces(out, log, graph);
+  if (overview) {
+    out << "  \"log_attributes\": ";
+    write_attribute_object(out, log.attributes);
+    // The summary without the cases also leaves out the typed, nested form of
+    // the log's own attributes, which no view reads: BPIC 2012's "meta_"
+    // statistics list every resource and made 7.5 MB of each discovery answer
+    // (round LF). The complete answer, which the downloads ask for, keeps it.
+    if (!t_omit_analysis_traces) {
+      out << ",\n  \"log_attribute_details\": ";
+      write_attribute_details(out, log.attributes);
+    }
+    out << ",\n  \"log_metadata\": ";
+    write_projected_metadata(out, log.metadata);
     out << ",\n";
-  } else {
-    // The traces are served on demand (GET /api/traces); the summary keeps
-    // what a client needs to decide which log views to offer.
-    summary_section->splice(out);
+
+    if (!t_omit_analysis_traces) {
+      out << "  \"traces\": ";
+      write_analysis_traces(out, log, graph);
+      out << ",\n";
+    } else {
+      // The traces are served on demand (GET /api/traces); the summary keeps
+      // what a client needs to decide which log views to offer.
+      summary_section->splice(out);
+    }
   }
 
   out << "  \"activities\": ";
   write_activity_stats(out, graph);
-  out << ",\n";
+  if (overview) {
+    out << ",\n";
 
-  out << "  \"edges\": [\n";
-  const auto& edges = graph.edges();
-  for (std::size_t i = 0; i < edges.size(); ++i) {
-    out << "    {\"source\": " << edges[i].source
-        << ", \"target\": " << edges[i].target
-        << ", \"count\": " << edges[i].count << '}'
-        << (i + 1 < edges.size() ? "," : "") << '\n';
-  }
-  out << "  ],\n";
+    out << "  \"edges\": [\n";
+    const auto& edges = graph.edges();
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+      out << "    {\"source\": " << edges[i].source
+          << ", \"target\": " << edges[i].target
+          << ", \"count\": " << edges[i].count << '}'
+          << (i + 1 < edges.size() ? "," : "") << '\n';
+    }
+    out << "  ],\n";
 
-  out << "  \"variants\": [\n";
-  for (std::size_t i = 0; i < variant_order.size(); ++i) {
-    const auto idx = variant_order[i];
-    out << "    {\"activities\": [";
-    if (idx != empty_variant_index) {
-      const auto& activities = variants[idx].activities;
-      for (std::size_t j = 0; j < activities.size(); ++j) {
-        out << *graph.activity_id(activities[j])
-            << (j + 1 < activities.size() ? ", " : "");
+    out << "  \"variants\": [\n";
+    for (std::size_t i = 0; i < variant_order.size(); ++i) {
+      const auto idx = variant_order[i];
+      out << "    {\"activities\": [";
+      if (idx != empty_variant_index) {
+        const auto& activities = variants[idx].activities;
+        for (std::size_t j = 0; j < activities.size(); ++j) {
+          out << *graph.activity_id(activities[j])
+              << (j + 1 < activities.size() ? ", " : "");
+        }
       }
-    }
-    out << "], \"count\": " << variant_count(idx);
-    if (variant_durations != nullptr) {
-      if (idx == empty_variant_index) {
-        out << ", \"duration\": ";
-        write_duration_stats(out, DurationStats{});
-      } else if (idx < variant_durations->size()) {
-        out << ", \"duration\": ";
-        write_duration_stats(out, (*variant_durations)[idx]);
+      out << "], \"count\": " << variant_count(idx);
+      if (variant_durations != nullptr) {
+        if (idx == empty_variant_index) {
+          out << ", \"duration\": ";
+          write_duration_stats(out, DurationStats{});
+        } else if (idx < variant_durations->size()) {
+          out << ", \"duration\": ";
+          write_duration_stats(out, (*variant_durations)[idx]);
+        }
       }
+      out << '}' << (i + 1 < variant_order.size() ? "," : "") << '\n';
     }
-    out << '}' << (i + 1 < variant_order.size() ? "," : "") << '\n';
+    out << "  ]";
   }
-  out << "  ]";
 
   if (temporal_profile != nullptr) {
     out << ",\n  \"temporal_profile\": ";
@@ -5720,7 +5734,7 @@ void write_analysis_json(std::ostream& out,
     write_transition_system(out, *transition_system, resolved_transition_system, graph);
   }
 
-  attributes_section->splice(out);
+  if (attributes_section) attributes_section->splice(out);
 
   if (tree != nullptr) {
     out << ",\n  \"process_tree\": ";

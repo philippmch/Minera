@@ -1,3 +1,4 @@
+import ModelsPending from "./ModelsPending";
 import { RawJsonDetails } from "./RawJsonDetails";
 import { runCompleteResult, runJsonBlob, runReportBlob } from "../complete-response";
 import { CompleteDownloadsStatus, useCompleteDownloads } from "./CompleteDownloads";
@@ -47,7 +48,7 @@ export function GraphDiscovery({family,data,available,mining}:{family:GraphDisco
       <button className="btn-open" onClick={()=>void discover()}>Discover graph configuration</button></fieldset>
       {pending&&<p role="status">Discovering graph… <button className="btn-ghost" onClick={cancel}>Cancel graph discovery</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
     </section>
-    {run?<GraphInspection key={sequence.current} run={run}/>:family==='footprints'?data.footprints&&<FootprintsModel data={data} footprints={data.footprints} title="Saved footprints"/>:data.transition_system&&<TransitionSystemModel model={data.transition_system} data={data} title="Saved transition system" configurationNote="These settings belong to the saved analysis."/>}
+    {run?<GraphInspection key={sequence.current} run={run}/>:data.models_pending?<ModelsPending data={data}/>:family==='footprints'?data.footprints&&<FootprintsModel data={data} footprints={data.footprints} title="Saved footprints"/>:data.transition_system&&<TransitionSystemModel model={data.transition_system} data={data} title="Saved transition system" configurationNote="These settings belong to the saved analysis."/>}
   </>;
 }
 function GraphInspection({run}:{run:GraphDiscoveryRun}) {

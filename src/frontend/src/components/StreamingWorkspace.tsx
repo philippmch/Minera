@@ -19,6 +19,7 @@ import { ReaderStreamWorkspace } from "./ReaderStreamWorkspace";
 import { type CsvOptions } from "../api";
 import { csvHeaderLine, csvHeaderNames, delimiterForHeader, suggestCsvColumns } from "../app-logic";
 import { logFootprintFields, openLogEventCsv, streamingKpis } from "../stream-open-log";
+import { loadModels } from "../pending-models";
 import { STREAM_TASKS, streamTask, streamTaskForm, slowSteps, orderBreaks, unfitCases, type StreamTask } from "../stream-tasks";
 import { waitText } from "../case-paths";
 import { LIVE_XES_VARIANTS, defaultLiveImport, createLiveSession, getLiveSession, appendLiveSession, actLiveSession, listLiveSessions, formFromLive, importsFromLive, releaseLiveSessionQuietly, type LiveRun, type LiveSnapshot, type LiveAction, type LiveImportForm } from "../live-stream-workspace";
@@ -106,6 +107,8 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
       let runForm = form;
       if (task !== "other") {
         if (!data) throw new Error("Open a log first: the checks compare the events with it.");
+        // Round NC: the usual times between steps come with a big log's models.
+        if (task === "slow") await loadModels(data);
         const setup = streamTaskForm(task, data, zeta);
         runForm = { ...setup.form, caseColumn: form.caseColumn, activityColumn: form.activityColumn, timestampColumn: form.timestampColumn, startColumn: form.startColumn };
         setForm(runForm); setSkipped(setup.skipped); setTaskPage(0);

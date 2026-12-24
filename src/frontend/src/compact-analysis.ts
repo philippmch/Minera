@@ -32,6 +32,11 @@ export function wasCompactAnalysis(analysis: object): boolean {
   return expanded.has(analysis);
 }
 
+/** Marks an analysis whose parts came in more than one answer (pending-models.ts). */
+export function markExpandedAnalysis(analysis: object): void {
+  expanded.add(analysis);
+}
+
 /**
  * Puts the referenced replay paths and Declare rules back into `value` (an
  * analysis, or an ACTIVE_SOURCE_MINING envelope's), in place. Answers without

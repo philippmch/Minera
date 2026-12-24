@@ -1,3 +1,4 @@
+import ModelsPending from "./ModelsPending";
 import { RawJsonDetails } from "./RawJsonDetails";
 import { runCompleteResult, runJsonBlob, runReportBlob } from "../complete-response";
 import { CompleteDownloadsStatus, useCompleteDownloads } from "./CompleteDownloads";
@@ -66,6 +67,8 @@ export function ConstraintDiscovery({family,data,available,mining,onOpenLog,onCh
   </>;
 }
 function SavedConstraints({family,data,onCheckDeclare}:{family:ConstraintFamily;data:MineraExport;onCheckDeclare?:(model:File)=>void}) {
+  // Declare opens with a discovery of its own.
+  if (data.models_pending) return family === "declare" ? null : <ModelsPending data={data}/>;
   return family === "declare" ? data.declare&&<DeclareModel model={data.declare} conformance={data.declare_conformance} data={data} title="Declare model" onCheckLog={onCheckDeclare}/> : data.log_skeleton&&<LogSkeletonModel model={data.log_skeleton} conformance={data.log_skeleton_conformance} data={data} title="Log skeleton"/>;
 }
 function ConstraintInspection({run,onOpenLog,onCheckDeclare}:{run:ConstraintRun;onOpenLog?:(file:File)=>void;onCheckDeclare?:(model:File)=>void}) {

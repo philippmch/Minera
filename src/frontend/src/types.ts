@@ -7134,6 +7134,8 @@ export interface MineraExport {
   traces?: Trace[];
   /** Stands in for `traces` when the backend serves them on demand (GET /api/traces). */
   trace_summary?: TraceSummary;
+  /** Set while a big log's models are still being worked out (pending-models.ts). */
+  models_pending?: boolean;
   /** Compatibility log-level attributes, when generic attributes exist. */
   log_attributes?: Record<string, string | null>;
   /** Ordered recursive log-level attribute details. */
