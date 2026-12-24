@@ -146,9 +146,20 @@ export class ZoneEvidence {
 /** Offsets of one place alone tell no more than the times do. */
 const several = (labels: ReadonlySet<string>): boolean => new Set([...labels].map((label) => JSON.stringify(zoneOf(label)))).size > 1;
 
-interface Told { /** The columns of times, each with the column of its zones. */ times: Array<{ time: string; zone: string }>; dayFirst: boolean; applied: boolean; /** Why not: the rows are in order without the zones, the zones are a person's, or it was asked for. */ why?: "order" | "person" | "asked"; example: [string, string, string] | null; labels: ReadonlySet<string> }
+export interface Told { /** The columns of times, each with the column of its zones. */ times: Array<{ time: string; zone: string }>; dayFirst: boolean; applied: boolean; /** Why not: the rows are in order without the zones, the zones are a person's, or it was asked for. */ why?: "order" | "person" | "asked"; example: [string, string, string] | null; labels: ReadonlySet<string> }
 const read = new WeakMap<File, Told>();
 export function keepRowZones(from: File, to: File): void { const found = read.get(from); if (found && !read.has(to)) read.set(to, found); }
+/** Round LM-C161: kept with a log for a reload and in a saved analysis, so that its times can still be read the other way. */
+export type KeptZones = Omit<Told, "labels"> & { labels: readonly string[] };
+export const keptZones = (file: File): { zones?: KeptZones } => { const found = read.get(file); return found ? { zones: { ...found, labels: [...found.labels] } } : {}; };
+export function rememberZones(file: File, { labels, ...told }: KeptZones): void { read.set(file, { ...told, labels: new Set(labels) }); }
+/** Those written in a saved analysis; undefined for anything else. */
+export function readKeptZones(value: unknown): KeptZones | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { times, dayFirst, applied, why, example, labels } = value as Record<string, unknown>, texts = (list: unknown): list is string[] => Array.isArray(list) && list.every((item) => typeof item === "string");
+  if (!Array.isArray(times) || !times.length || !times.every((one) => typeof one?.time === "string" && typeof one?.zone === "string") || !texts(labels)) return undefined;
+  return { times: times.map(({ time, zone }) => ({ time, zone })), dayFirst: dayFirst === true, applied: applied === true, ...(why === "order" || why === "person" || why === "asked" ? { why } : {}), example: texts(example) && example.length === 3 ? example as unknown as [string, string, string] : null, labels };
+}
 /** How the times of a table with a column of zones were read, or undefined. */
 export const rowZonesOf = (file: File | null | undefined): Told | undefined => file ? read.get(file) : undefined;
 

@@ -9,6 +9,7 @@ import { readRules, type CaseRule } from "./case-rules";
 import { readTargets, type TargetSetting } from "./case-target";
 import { readChosen, type ChosenColumns } from "./log-setups";
 import { restorableRoute, storableOptions, type LastLog } from "./last-log";
+import { readKeptZones } from "./csv-row-zones";
 import type { FilePick } from "./opened-log-file";
 import type { ReportWords } from "./report-words";
 import { bytesOfFile } from "./pack";
@@ -54,6 +55,8 @@ export interface AnalysisSetup {
   apart?: LastLog["apart"];
   /** Round LM-C93: the table the log was made of when its columns were chosen, to choose them again. */
   table?: LastLog["table"];
+  /** Round LM-C161: how the times beside a column of time zones were read. */
+  zones?: LastLog["zones"];
   /** Round LM-C76: the names of the log's columns as picked, and those chosen by hand: the next export opens like it. */
   columns?: readonly string[];
   chosen?: ChosenColumns;
@@ -110,12 +113,13 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
   const pick = readPick(value.pick), apart = isPlain(value.apart) ? value.apart : {}, path = text(apart.file), said = text(apart.text), back = text(apart.back), partPick = readPick(apart.pick);
   const made = Array.isArray(value.made) ? value.made.filter((note): note is string => typeof note === "string") : [];
   const columns = Array.isArray(value.columns) ? value.columns.filter((name): name is string => typeof name === "string") : [], chosen = readChosen(value.chosen);
+  const zones = readKeptZones(value.zones);
   const table = isPlain(value.table) ? value.table : {}, tablePath = text(table.file), tableChosen = readChosen(table.chosen);
   return {
     ...(tablePath?.startsWith(TABLE) && tableChosen ? { from: { path: tablePath, chosen: tableChosen } } : {}),
     ...(columns.length ? { columns, ...(chosen ? { chosen } : {}) } : {}),
     ...(calendar ? { calendar } : {}),
-    ...(pick ? { pick } : {}), ...(made.length ? { made } : {}),
+    ...(pick ? { pick } : {}), ...(made.length ? { made } : {}), ...(zones ? { zones } : {}),
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
@@ -140,6 +144,6 @@ export async function readAnalysisFile(archive: File, signal?: AbortSignal): Pro
 export const analysisLog = (analysis: Analysis, id: string, now = Date.now()): LastLog => ({
   id, file: analysis.file, savedAt: now, filters: analysis.filters, route: analysis.route,
   ...(analysis.xesActivityAttribute !== undefined ? { xesActivityAttribute: analysis.xesActivityAttribute } : {}),
-  ...(analysis.pick ? { pick: analysis.pick } : {}), ...(analysis.apart ? { apart: analysis.apart } : {}), ...(analysis.table ? { table: analysis.table } : {}), ...(analysis.made ? { made: analysis.made } : {}),
+  ...(analysis.pick ? { pick: analysis.pick } : {}), ...(analysis.apart ? { apart: analysis.apart } : {}), ...(analysis.table ? { table: analysis.table } : {}), ...(analysis.made ? { made: analysis.made } : {}), ...(analysis.zones ? { zones: analysis.zones } : {}),
   ...(analysis.xesOptions ? { xesOptions: analysis.xesOptions } : {}), ...(analysis.miningOptions ? { miningOptions: analysis.miningOptions } : {}),
 });

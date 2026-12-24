@@ -32,9 +32,9 @@ export function StandingCases({ rows, cases, amounts, amount, inProgress, durati
   return <>
     <div className="timing-table-head"><h3>Where the unfinished cases are</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - unfinished`} label="the unfinished cases by the step they are at" tables={() => [standingTable(rows, amount?.label ?? null, working)]} />}</div>
     <p className="query-intro">
-      <strong>{count(total.cases)} {total.cases === 1 ? "case" : "cases"}</strong> ({shareText(total.cases, table.ids.length)}) {total.cases === 1 ? "has" : "have"} got no further than a step most cases go on from when the log ends ({endText}).{amount && total.carrying > 0 && <> Their {amount.label} comes to <strong>{amountText(total.worth)}</strong>.</>}
+      <strong>{count(total.cases)} {total.cases === 1 ? "case" : "cases"}</strong> ({shareText(total.cases, table.ids.length)}) {total.cases === 1 ? "has" : "have"} got no further than a step most cases go on from when the log ends ({endText}).{amount && total.carrying > 0 && <> They add up to <strong>{amountText(total.worth)}</strong> ({amount.label}).</>}
       {total.long > 0 && <> {total.long === total.cases ? "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on: stuck, given up or closed elsewhere.</>}
-      {amount && inProgress !== null && inProgress > 0 && <> On an average day of the log, that of the cases in progress comes to {amountText(inProgress)}.</>}
+      {amount && inProgress !== null && inProgress > 0 && <> On an average day of the log, the cases in progress add up to {amountText(inProgress)}.</>}
     </p>
     <AmountSelect amounts={amounts} amount={amount} />
     <div className="query-table-wrap"><table className="activity-table timing-standing"><thead><tr><th>Step they are at</th><th>Cases</th><th title="There longer than 95% of the cases that went on from the step needed">Longer than usual</th><th>There for</th><th>Longest</th>{amount && <th>{amount.label}</th>}<th><span className="visually-hidden">Its cases</span></th></tr></thead>

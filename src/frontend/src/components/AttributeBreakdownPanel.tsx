@@ -8,7 +8,8 @@ import {
   type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
 import { askAhead } from "../finding-help";
-import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices } from "../log-findings";
+import { causeCasesWords, causeSentence, causeTable, type CombinedCause } from "../combined-causes";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
 import { whereLongerWords } from "../where-longer";
@@ -175,11 +176,13 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     if (!asked) return null;
     return { items: yield* longerCaseSlices(asked), steps: yield* longerThroughSlices(asked),
       // Round LM-C117: and what comes of them.
-      outcomes: yield* outcomeSlices(asked) };
+      outcomes: yield* outcomeSlices(asked),
+      // Round LM-C161: and where a value is missing, or two things come together.
+      combined: yield* combinedSlices(asked) };
   }, [asked], false);
   const longer = slower?.items ?? null;
   const byStep = slower?.steps ?? null;
-  const outcomes = slower?.outcomes ?? null;
+  const outcomes = slower?.outcomes ?? null, combined = slower?.combined ?? null;
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   const waits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
@@ -271,6 +274,18 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     return (
       <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null} title={blocked ?? `Keep only the cases ${words}`} aria-label={`Keep the cases ${words} (“${stepOfName(step)}”)`} onClick={() => send(true)}>Keep</button>
         <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null} title={blocked ?? `Leave out the cases ${words}`} aria-label={`Leave out the cases ${words} (“${stepOfName(step)}”)`} onClick={() => send(false)}>Leave out</button></>
+    );
+  };
+  // Round LM-C161: the cases without a value, or of two things together, by id.
+  const causeKeep = (item: CombinedCause) => {
+    if (!onFilter) return null;
+    const words = causeCasesWords(item, activities), send = (keep: boolean) => {
+      keepWhole();
+      onFilter({ key: words, level: "case", keep, row: { label: words, value: words, cases: item.ids.length, events: 0, median: null, mean: null, picked: { ids: Array.from(item.ids, (index) => traces[index].case_id), text: words } }, shown: traces });
+    };
+    return (
+      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(item.ids.length)} ${words}`} aria-label={`Keep the ${words}`} onClick={() => send(true)}>Keep</button>
+        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the ${count(item.ids.length)} ${words}`} aria-label={`Leave out the ${words}`} onClick={() => send(false)}>Leave out</button></>
     );
   };
   const stepTimesBlock = ownTimes && ownTimes.length > 0 && (
@@ -385,7 +400,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time{stepStartKey(traces) !== null ? ", step start" : ""} and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
-            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown), sheetAmount), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null), sheetAmount)), ...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
+            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown), sheetAmount), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null), sheetAmount)), ...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(combined && combined.length ? [causeTable(combined, activities, working !== null)] : []), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
         )}
       </div>
       {amounts && amounts.columns.length > 0 && (
@@ -420,6 +435,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {combined && combined.length > 0 && (
+        <div className="attribute-breakdown-standout attribute-breakdown-combined">
+          <p className="filters-hint">{combined.every(({ causes }) => causes.length === 1) ? "Where a value is missing" : combined.every(({ causes }) => causes.length === 2) ? "Where two things come together" : "Where a value is missing, or two things come together"}{filtered ? " (among these cases)" : ""}:</p>
+          <ul>{combined.map((item) => <li key={causeCasesWords(item, activities)}>{causeSentence(item, activities, inWords).map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}{causeKeep(item)}</li>)}</ul>
         </div>
       )}
       {outcomes && outcomes.length > 0 && (

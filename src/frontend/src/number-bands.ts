@@ -28,6 +28,8 @@ const NEAR = 0.25;
 
 /** The roundest number above `low` and up to `high`, of those as round the one nearest to `target`. */
 export function roundest(low: number, high: number, target: number): number | null {
+  // Of 0 and 0 there is no last power of ten to come to: it went on for ever where most values are 0.
+  if (!(low < high)) return null;
   for (let power = Math.ceil(Math.log10(Math.max(Math.abs(low), Math.abs(high)))), last = power - 6; power >= last; power--) for (const part of [1, 0.5]) {
     const step = part * 10 ** power, near = [Math.floor(target / step), Math.ceil(target / step)].map((times) => Number((times * step).toPrecision(12))).filter((cut) => cut > low && cut <= high);
     if (near.length) return near.sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0] + 0;

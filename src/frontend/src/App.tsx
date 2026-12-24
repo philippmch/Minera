@@ -14,7 +14,7 @@ import { fileWithPlainDigits, plainDigitsText } from "./csv-digits";
 import { fileWithVersionsApart, versionsText } from "./csv-versions";
 import { fileWithOldDates, oldDatesText } from "./csv-old-dates";
 import { fileWithTimeRanges, timeRangesText } from "./csv-time-ranges";
-import { fileWithRowZones, fileWithRowZonesTurned, rowZonesOf, rowZonesText } from "./csv-row-zones";
+import { fileWithRowZones, fileWithRowZonesTurned, keptZones, rememberZones, rowZonesOf, rowZonesText } from "./csv-row-zones";
 import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
 import {datePartsText, fileWithDateParts} from "./csv-date-parts";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
@@ -1172,7 +1172,7 @@ export default function App() {
     const store = lastLogStore.current, load = ++lastLogLoads.current;
     if (!store) return;
     if (restored) { markTabLog(restored.id); setLastLogSaved(restored.id); return; }
-    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions, pick: filePick(file), made, ...keptApart(file), ...keptTable(file) }).then((id) => {
+    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions, pick: filePick(file), made, ...keptApart(file), ...keptTable(file), ...keptZones(file) }).then((id) => {
       if (!id || load !== lastLogLoads.current) return;
       markTabLog(id);
       setLastLogSaved(id);
@@ -1186,6 +1186,7 @@ export default function App() {
     if (record.apart) keepStepsTogether(record.file, {apart: fileWithPick(record.apart.file, record.apart.pick), text: record.apart.text, back: record.apart.back, pause: record.apart.pause, roles: record.apart.roles});
     restoredCompare.current = record.compare ?? null;
     const file = fileWithPick(record.file, record.pick);
+    if (record.zones) rememberZones(file, record.zones);
     if (record.table) rememberJoinedFile(file, {...record.table.chosen.made, file: record.table.file, roles: record.table.chosen.roles});
     loadFile(file, record.xesActivityAttribute, record.xesOptions, record.miningOptions);
     const route = record.route ? parseRoute(record.route) : null;
@@ -1218,7 +1219,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -2353,7 +2354,7 @@ export default function App() {
         )}
         {hl7Note(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{hl7NoteText(hl7Note(source.file)!)}</p></div>}
         {xesStepWordsText(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{xesStepWordsText(source.file)}</p></div>}
-        {source.reopened && source.made?.filter(note => note !== stepsReadTogether(source.picked)?.text && !SAMPLED_NOTE.test(note)).map(note => (
+        {source.reopened && source.made?.filter(note => note !== stepsReadTogether(source.picked)?.text && note !== rowZonesText(source.file) && !SAMPLED_NOTE.test(note)).map(note => (
           // Round LM-C75: the notes on a log joined, sampled or narrowed before a reload (or in the analysis opened).
           <div key={note} className="lifecycle-steps-notice made-log-notice" role="status"><LongNote text={note} /></div>
         ))}

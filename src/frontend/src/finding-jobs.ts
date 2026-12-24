@@ -13,7 +13,7 @@ import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog } 
 import { casesOfLogSlices } from "./flat-cases";
 import { lateOutcomeSlices } from "./late-outcomes";
 import { logClock, sameClock, type LogClock } from "./log-clock";
-import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
 import { casePeriodSlices } from "./log-parts";
 import { burstSlices } from "./log-pauses";
 import { roundSlices } from "./log-rounds";
@@ -42,6 +42,7 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   longer: (prepared) => byColumns(prepared, longerCaseSlices),
   waits: (prepared) => byColumns(prepared, longerWaitSlices),
   outcomes: (prepared) => byColumns(prepared, outcomeSlices),
+  combined: (prepared) => byColumns(prepared, combinedSlices),
   through: ({ asked }) => longerThroughSlices({ ...asked, breakdowns: [] }),
   steps: ({ asked }) => longerStepSlices({ ...asked, breakdowns: [] }),
   * week(prepared) { return yield* weekTimeSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule !== null); },

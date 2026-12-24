@@ -5,6 +5,7 @@
 
 import { areUsualColumns, durationStandOutSlices, logStartSource, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type DurationStandOut, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
+import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
 import { shownEndMarks } from "./end-marks";
 import { helped, type FindingJob } from "./finding-help";
 import { caseEndingSlices, runningIds, unfinishedIds } from "./open-cases";
@@ -37,7 +38,7 @@ const endingsOf = ({ traces, activities, logSpan, measure }: FindingsAsked) => c
 /** Round NH: by a helper thread, where the log has one and it goes by the same columns (`own` where that does not matter). */
 const byHelper = <T>(job: FindingJob, asked: FindingsAsked, own: () => Slices<T>, anyColumns = false): Slices<T> => anyColumns || areUsualColumns(asked.traces, asked.breakdowns, asked.measure) ? helped(job, asked, own) : own();
 
-const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>();
+const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>();
 
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
@@ -54,6 +55,10 @@ export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> =
     // The limits first, then whose cases take steps the other way round, then what else they come to.
     return turned.length ? [...found.filter(({ limit }) => limit), ...turned, ...found.filter(({ limit }) => !limit)] : found;
   }));
+
+/** Round LM-C161: what goes with a missing value, and with two things only together. */
+export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> => combined(asked.traces, keyOf(asked),
+  () => byHelper("combined", asked, function* () { return yield* combinedCauseSlices(asked.traces, yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.breakdowns, logClock(asked.traces), asked.measure ?? calendarSeconds); }));
 
 /** The values whose cases wait longer or shorter at a step. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }),

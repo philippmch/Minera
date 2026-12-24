@@ -18,12 +18,13 @@ import { farDateSlices } from "./far-dates";
 import { computeLayout, edgeKey, type GraphLayout } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWords, type CaseEndings } from "./open-cases";
 import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
+import { causeTable } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
@@ -225,15 +226,15 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   const measure = schedule?.measure ?? calendarSeconds;
   // Round NA: what the Event log found already.
   const find = {
-    longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked),
+    longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked), combined: () => combinedSlices(asked),
     late: () => helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock),
     week: () => weekTimeSlices(cases, clock, measure, schedule !== null, asked),
     queues: function* () { return filtered ? [] : yield* queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     growing: function* () { return filtered ? [] : yield* growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     ...further,
   };
-  const { longer, through, waits, steps, outcomes, late, week, queues, growing, people, hands } = yield* foundOf(find, asked);
-  return { found: { longer, byStep: through, waitingLonger: waits, stepsLonger: steps, outcomes, lateOutcomes: late, weekTimes: week, queues, growing }, further: { people, hands } };
+  const { longer, through, waits, steps, outcomes, combined, late, week, queues, growing, people, hands } = yield* foundOf(find, asked);
+  return { found: { longer, byStep: through, waitingLonger: waits, stepsLonger: steps, outcomes, combined, lateOutcomes: late, weekTimes: week, queues, growing }, further: { people, hands } };
 }
 
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
@@ -338,6 +339,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   if (sections.has("rules") && findings.rules?.length) tables.push(...ruleTables(findings.rules.map(({ result }) => result), traces, casesOf(traces, activities), findings.clock, findings.dateOnly ? dayDuration : longDuration, findings.amount ? chosenAmount(casesOf(traces, activities).amounts) : null));
   if (sections.has("differences")) {
     if (findings.outcomes?.length) tables.push(outcomeStandOutTable(findings.outcomes, activities));
+    if (findings.combined?.length) tables.push(causeTable(findings.combined, activities, working));
     if (findings.lateOutcomes?.length) tables.push(lateOutcomeTable(findings.lateOutcomes, activities));
     if (findings.growing?.length) tables.push(growingTable(findings.growing, activities, working));
     if (findings.queues?.length) tables.push(queueTable(findings.queues, activities, working));
