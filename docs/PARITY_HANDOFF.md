@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NC (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–ND (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,70 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round ND, the seventy-sixth usability round: big tables are ready to open sooner, their
+cases are read while they arrive, and the report begins at once (big logs/speed/memory
+line, beside LM-C134 to LM-C136). Backend and frontend.
+
+Before a table's columns are shown, and again before it is sent, the page goes through
+all of it: letters, amounts, dates, start and end rows, steps told in sentences. Each
+pass split every row into all of its cells and joined them again. In the browser, from
+the file to its first page, three runs of old and
+new in turns on four cores, the middle one:
+
+| | columns shown, before | now | open, before | now |
+|---|---|---|---|---|
+| claims, written in German (864,295 rows) | 7.4 s | 3.8 s | 12.4 s | 8.8 s |
+| claims, a start and an end row per step (1.7 million) | | | 13.8 s | 8.8 s |
+| tickets, steps told in sentences (1,164,400) | 4.5 s | 3.5 s | 12.5 s | 9.2 s |
+| claims with amounts in dollars | | | 9.5 s | 7.4 s |
+| claims, date and time in two columns | 0.6 s | 0.6 s | 7.7 s | 7.2 s |
+| claims as a database writes them | | | 5.2 s | 5.1 s |
+
+- `CellRows` (`csv-cells.ts`) goes through the records of a table and gives, replaces,
+  drops, moves or adds only the cells asked for; the text between them is copied. What
+  it writes is the same text to the last character. A new pass over a table should use
+  it instead of `csvRecords` and `csvHeaderNames` on every row. Used by the amounts, the
+  times, a date and a time in two columns, sentences, and start/end rows put together
+  (one record a step instead of four lists).
+- `file-text.ts` keeps the decoded text of the last file read or written for 2 s (files
+  up to 192 MiB), so the next pass does not read and decode it again.
+- `POST /api/mine` takes 1 GiB (`kMaxLogUploadBytes`; `Server::set_payload_max_length_for`
+  in the vendored httplib), every other route 128 MiB as before. The page gzipped tables
+  over 128 MiB for 2-3 s and the server inflated them again; they go as they are now. An
+  XES log above 128 MiB is still compressed, as the server keeps it as it was sent.
+- The cases (`GET /api/traces?shape=compact`) are read while they arrive (`CompactCases`
+  in `mine-traces.ts`): a log with a letter beyond ASCII (an "ü") held the page for
+  0.5-0.9 s in one stretch right after it opened (1.6 s in all over 200 ms); now 0.26 s
+  (0.5 s in all).
+- The Report shows its figures, map, paths, durations and steps after 0.6 s
+  (`firstFindingSlices`, `firstSections`) with "Writing the rest of the report…"; the
+  downloads wait for the whole. It said only "Writing the report…" for 14.6 s. The section
+  being read stays in place when the rest joins. Opened within a few seconds of the log,
+  it was also begun a second time once the log's working hours were found, though they
+  did not count (`useReportFindings`, which the Event log's "In short" uses too).
+
+Same results: old and new code on 6,000 random tables cell by cell, 1,500 tables with
+start and end rows, 500 with sentences and amounts, over 10,000 with a date and a time in
+two columns (text by text equal). Replay 2,673
+unchanged, backend tests 894 of 894, vitest 13,291 of 13,291 with LM-C136 joined (the
+backend was built with LM-C134; LM-C135 and LM-C136 are frontend only).
+
+Tests: `usability-nd.test.ts`, `usability-lmc34.test.ts`, the limits in
+`minera_server_parameter_contract_tests`.
+Harness: `round-nd.tgz` (`op1.sh` times picker and open, `rep.js` the report, `trace2.js`
+says what holds the page after opening, `walk.sh` walks the views).
+
+Next round (NE): reading the table on the server is the largest part of opening one now
+(claims 3.5 s, the tickets 4.4 s, mostly one thread in `import_csv_event_data_impl`). The
+passes in the page still run one after another on its own thread; a worker, or showing
+the columns from the first megabytes while the rest is checked, would bring the picker
+within a second. The rest of the report takes 15 s, spread over some 25 findings without
+a slow one: it could show each section as it is ready, and
+the Event log's "In short" (LM-C135) works the same out again: shared, the report would be
+there at once. Clustering 6 s and Find batches
+are the slowest views. An XES log above 128 MiB is still gzipped in the page. NC's, NB's
+and NA's leads stand.
 
 Round NC, the seventy-fifth usability round: a big log opens as soon as it is read,
 and its models follow (big logs/speed/memory line, beside LM-C131 and LM-C132).

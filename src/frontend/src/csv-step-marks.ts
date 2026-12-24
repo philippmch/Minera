@@ -8,7 +8,8 @@
 // they are part of the step's name ("Assess credit started", "Assess credit
 // completed"), the steps can be read together in one click.
 
-import { csvHeaderNames, csvRecords } from "./app-logic";
+import { csvHeaderLine, csvHeaderNames } from "./app-logic";
+import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
 import { fileRewrittenInPieces, fileWithReadableTimes, forEachPieceOf } from "./csv-date-time";
 import { inChunks, inSlices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
@@ -145,7 +146,6 @@ export function stepsNamedTwice(activities: readonly string[], traces: readonly 
   return named >= MOST_NAMED * events && next >= 0.6 * starts ? both : null;
 }
 
-const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
 /** The columns a log was read by, and how each row says which end of its step it is: a lifecycle column, or the steps' names. */
 export interface TogetherColumns {
@@ -169,6 +169,11 @@ export function togetherText({ lifecycle, steps }: Pick<TogetherColumns, "lifecy
   return `${steps.size === 1 ? "A step's start and end are" : `The start and end of ${steps.size} steps are`} read together: “${start}” and “${end}” are the start and the end of “${step}”.`;
 }
 
+const PLAIN_TIME = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/;
+/** Whether a step's start is not after its end. Two plain times of one month say so as they are written. */
+const inTurn = (start: string, end: string, dayFirst: boolean) => start.length === end.length && start <= end && start.startsWith(end.slice(0, 8)) && PLAIN_TIME.test(start) && PLAIN_TIME.test(end)
+  || !(parseStartTime(start, dayFirst) > parseStartTime(end, dayFirst));
+
 /** The names a step's start is written under, the first the table does not have yet. */
 const START_COLUMNS = ["start_timestamp", "step start", "step start time"];
 
@@ -184,39 +189,62 @@ export async function fileWithStepsTogether(file: File, delimiter: string, colum
   const named = new Map<string, readonly [string, StepMark]>();
   for (const [step, [start, end]] of columns.steps ?? []) { named.set(start, [step, "start"]); named.set(end, [step, "complete"]); }
   type Ends = { times: string[]; rows: number[] };
-  const steps = new Map<string, Record<StepMark, Ends>>();
+  // Round ND: nearly every step of a case has one start and one end. 864,295 of them, each with four lists and a key of
+  // its own, took 4 s and 700 MB: they are kept as they are, by case and step, and only what comes again makes lists.
+  type Step = { start: string; startRow: number; end: string; endRow: number; again?: Record<StepMark, Ends> };
+  const steps = new Map<string, Map<string, Step>>(), all: Step[] = [];
   const at = (names: readonly string[]) => ({ id: names.indexOf(columns.id), step: names.indexOf(columns.step), time: names.indexOf(columns.time), lifecycle: columns.lifecycle ? names.indexOf(columns.lifecycle) : -1 });
-  const read = (values: readonly string[], where: ReturnType<typeof at>): readonly [string, StepMark | null] => {
-    const step = (values[where.step] ?? "").trim();
-    return columns.steps ? named.get(step) ?? [step, null] : [step, stepMark(values[where.lifecycle] ?? "")];
+  // The columns read, in the file's order, and where among them each part is.
+  const cells = (where: ReturnType<typeof at>) => {
+    const read = [...new Set([where.id, where.step, where.time, where.lifecycle])].filter((column) => column >= 0).sort((a, b) => a - b);
+    return { read, id: read.indexOf(where.id), step: read.indexOf(where.step), time: read.indexOf(where.time), lifecycle: read.indexOf(where.lifecycle) };
+  };
+  const plainText = eachOnce((text) => text.trim()), markText = eachOnce((text) => stepMark(text));
+  const read = (of: (part: "step" | "lifecycle") => string): readonly [string, StepMark | null] => {
+    const step = plainText(of("step"));
+    return columns.steps ? named.get(step) ?? [step, null] : [step, markText(of("lifecycle"))];
   };
   const sample: string[] = [];
-  let row = 0, other = false;
+  let row = 0, other = false, idBefore: string | undefined, ofCase = new Map<string, Step>();
   await forEachPieceOf(file, (text) => {
-    if (other) return;
-    const [header, ...records] = csvRecords(text, false, Number.POSITIVE_INFINITY), where = at(csvHeaderNames(header, delimiter));
-    for (const record of records) {
-      const values = csvHeaderNames(record, delimiter), [step, mark] = read(values, where), time = (values[where.time] ?? "").trim();
+    const where = cells(at(csvHeaderNames(csvHeaderLine(text), delimiter))), records = new CellRows(text, delimiter, where.read);
+    const cellOf = (part: "id" | "step" | "time" | "lifecycle") => where[part] < 0 ? "" : records.cell(where[part]) ?? "";
+    records.next();
+    while (records.next()) {
+      const [step, mark] = read(cellOf);
       if (mark) {
-        const key = `${(values[where.id] ?? "").trim()}\u0000${step}`;
-        let ends = steps.get(key);
-        if (!ends) steps.set(key, ends = { start: { times: [], rows: [] }, complete: { times: [], rows: [] } });
-        ends[mark].times.push(time); ends[mark].rows.push(row);
+        const time = cellOf("time").trim(), id = cellOf("id").trim();
+        if (id !== idBefore) { idBefore = id; const known = steps.get(id); if (known) ofCase = known; else steps.set(id, ofCase = new Map()); }
+        let own = ofCase.get(step);
+        if (!own) { ofCase.set(step, own = { start: "", startRow: -1, end: "", endRow: -1 }); all.push(own); }
+        if (own.again) { own.again[mark].times.push(time); own.again[mark].rows.push(row); }
+        else if (mark === "start" && own.startRow < 0) { own.start = time; own.startRow = row; }
+        else if (mark === "complete" && own.endRow < 0) { own.end = time; own.endRow = row; }
+        else {
+          own.again = { start: own.startRow < 0 ? { times: [], rows: [] } : { times: [own.start], rows: [own.startRow] }, complete: own.endRow < 0 ? { times: [], rows: [] } : { times: [own.end], rows: [own.endRow] } };
+          own.again[mark].times.push(time); own.again[mark].rows.push(row);
+        }
         if (sample.length < 1000) sample.push(time);
       }
-      else if (whole && record.trim()) other = true;
+      else if (whole) { other = true; return false; }
       row++;
     }
+    return true;
   });
   if (other) return null;
-  // In the order of time, whatever order the file is in; of one time, the row written first.
-  const dayFirst = dayFirstColumn(sample), startOf = new Map<number, string>(), paired = new Set<number>();
-  const inOrder = ({ times, rows }: Ends) => times.map((text, index) => ({ text, row: rows[index], time: parseStartTime(text, dayFirst) })).sort((a, b) => a.time - b.time || a.row - b.row);
-  const pairs = [...steps.values()];
   steps.clear();
-  await inSlices(inChunks(pairs.length, (from, to) => {
+  // In the order of time, whatever order the file is in; of one time, the row written first.
+  const dayFirst = dayFirstColumn(sample), startOf: (string | undefined)[] = new Array<string | undefined>(row), paired = new Uint8Array(row);
+  const inOrder = ({ times, rows }: Ends) => times.map((text, index) => ({ text, row: rows[index], time: parseStartTime(text, dayFirst) })).sort((a, b) => a.time - b.time || a.row - b.row);
+  await inSlices(inChunks(all.length, (from, to) => {
     for (let index = from; index < to; index++) {
-      const { start, complete } = pairs[index];
+      const own = all[index];
+      if (!own.again) {
+        if (own.startRow < 0 || own.endRow < 0 || !inTurn(own.start, own.end, dayFirst)) continue;
+        startOf[own.endRow] = own.start; paired[own.startRow] = 1;
+        continue;
+      }
+      const { start, complete } = own.again;
       if (!start.rows.length || !complete.rows.length) continue;
       const starts = inOrder(start);
       let next = 0;
@@ -224,24 +252,27 @@ export async function fileWithStepsTogether(file: File, delimiter: string, colum
         if (next >= starts.length) break;
         // An end before any start left is one whose start was never written.
         if (starts[next].time > end.time) continue;
-        startOf.set(end.row, starts[next].text); paired.add(starts[next].row); next++;
+        startOf[end.row] = starts[next].text; paired[starts[next].row] = 1; next++;
       }
     }
   }));
   row = 0;
   const written = await fileRewrittenInPieces(file, (text) => {
-    const [header, ...records] = csvRecords(text, false, Number.POSITIVE_INFINITY), names = csvHeaderNames(header, delimiter), where = at(names);
+    const names = csvHeaderNames(csvHeaderLine(text), delimiter), where = at(names), own = cells(where), records = new CellRows(text, delimiter, own.read);
+    const begun = START_COLUMNS.find((name) => !names.includes(name)) ?? "begun";
     const line = (values: readonly string[], start: string) => [...values.filter((_, index) => index !== where.lifecycle), start].map((value) => cell(value, delimiter)).join(delimiter);
-    const lines = [line(names, START_COLUMNS.find((name) => !names.includes(name)) ?? "begun")];
-    for (const record of records) {
+    records.next();
+    records.write(line(names, begun));
+    while (records.next()) {
       const index = row++;
-      if (paired.has(index)) continue;
-      const values = csvHeaderNames(record, delimiter);
+      if (paired[index]) continue;
+      if (!columns.steps && own.lifecycle >= 0) { records.move(own.lifecycle, names.length, startOf[index] ?? ""); continue; }
+      const values = csvHeaderNames(records.record, delimiter);
       while (values.length < names.length) values.push("");
-      if (columns.steps) values[where.step] = read(values, where)[0];
-      lines.push(line(values, startOf.get(index) ?? ""));
+      if (columns.steps) values[where.step] = read((part) => values[where[part]] ?? "")[0];
+      records.write(line(values, startOf[index] ?? ""));
     }
-    return lines.join("\n") + "\n";
+    return records.written();
   });
   together.set(written, { apart, text: togetherText(columns) });
   return written;

@@ -87,9 +87,9 @@ function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting[], mea
   return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set } : null;
 }
 
-export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindings> {
+/** How long the cases take, in the unit and clock the whole report uses. */
+function* reportDurationSlices(request: ReportRequest) {
   const { data, traces } = request;
-  const activities = data.activities.map((activity) => activity.name);
   const clock = dataClock(data, traces), dateOnly = logDateOnly(traces, clock);
   yield;
   const schedule = workingSchedule(request.working, clock), measure: Measure = schedule?.measure ?? calendarSeconds;
@@ -98,6 +98,29 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const durations = yield* fromStarts ? caseDurationWithStartSlices(traces, source, measure) : caseDurationSlices(traces, measure);
   const summary = summarizeDurations(durations);
   const buckets = schedule ? workingBuckets(durations, schedule.dayHours) : durationBuckets(durations, dateOnly);
+  return { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, buckets, bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null };
+}
+
+/** The working hours durations count, in words. */
+const workingHoursWords = ({ text, daysOff }: WorkingNow): string => `${text.trim()}${daysOff?.length ? `, without the ${daysOff.length === 1 ? "day" : `${daysOff.length} days`} nobody worked` : ""}`;
+
+/**
+ * Round ND: what a report can say within a second or two. On 860,000 events the rest takes 12 s, during which the page
+ * said no more than "Writing the report…". For firstSections (report.ts) only: all that takes longer is left empty.
+ */
+export function* firstFindingSlices(request: ReportRequest): Slices<ReportFindings> {
+  const { clock, dateOnly, schedule, duration, fromStarts, summary, buckets, bucketsPicture } = yield* reportDurationSlices(request);
+  return {
+    data: request.data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture, map: request.map, mapNote: request.mapNote,
+    workingHours: schedule ? workingHoursWords(request.working) : null, filters: request.filters ?? [], allCases: request.allCases ?? null,
+    span: null, repeats: null, stepDurations: [], stays: null, waits: [], endings: null, longer: [], byStep: [], waitingLonger: [], work: null, workPictures: [], workNote: null, resourceWork: null,
+  };
+}
+
+export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindings> {
+  const { data, traces } = request;
+  const activities = data.activities.map((activity) => activity.name);
+  const { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, buckets, bucketsPicture: durationsPicture } = yield* reportDurationSlices(request);
   yield;
   const timing = source ? yield* stepTimingSlices(data, traces, source, ROWS, measure) : null;
   const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS);
@@ -152,12 +175,12 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     data, clock, dateOnly, duration, fromStarts, rules, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
-    workingHours: schedule ? `${request.working.text.trim()}${request.working.daysOff?.length ? `, without the ${request.working.daysOff.length === 1 ? "day" : `${request.working.daysOff.length} days`} nobody worked` : ""}` : null,
+    workingHours: schedule ? workingHoursWords(request.working) : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits, spans,
     endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
     longer, byStep, waitingLonger, stepsLonger, outcomes, lateOutcomes, weekTimes, work, resourceWork: people, resourceWaits: waitedFor, map: request.map, mapNote: request.mapNote,
-    bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null,
+    bucketsPicture: durationsPicture,
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
       { title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) },

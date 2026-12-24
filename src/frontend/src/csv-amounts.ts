@@ -12,6 +12,7 @@
 
 import { CSV_ROLE_NAMES, csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, suggestCsvColumns } from "./app-logic";
 import { amountKind } from "./case-amounts";
+import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 
 const SIGN = "[-+\\u2212]";
@@ -147,6 +148,18 @@ const BALANCE = /balance|saldo|kontostand|\bstand\b|solde/i;
 interface ColumnMarks { sides?: SideMarks;  filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number; /** "1,234", but not "40.857". */ threes: number; /** The powers of ten written as words, whether one of them can be nothing else, and a part of one ("1.2k"). */ powers: Set<number>; plainly: boolean; part: boolean }
 const newMarks = (): ColumnMarks => ({ filled: 0, bad: false, comma: 0, point: 0, either: 0, dressed: 0, grouped: 0, units: new Set(), bare: 0, long: 0, threes: 0, powers: new Set(), plainly: false, part: false });
 
+/** What a cell says of its column's amounts: null for no amount, "zero" for an accountant's nothing. */
+interface Reading { parts: Parts; mark: ReturnType<typeof markOf>; zero: boolean; grouped: boolean; /** Marks that part neither thousands nor a fraction: "03.03.2025", "10.0.0.1". */ bad: boolean }
+function readingOf(value: string): Reading | "zero" | null {
+  // Most cells of most columns: plain digits.
+  const parts: Parts | "zero" | null = PLAIN.test(value) ? { negative: false, digits: value.replace(/^[+-]/, ""), unit: "", dressed: false } : amountParts(value) ?? scaledParts(value);
+  if (parts === null || parts === "zero") return parts;
+  const mark = markOf(parts.digits);
+  return { parts, mark, zero: Number(value) === 0, grouped: /['.,].*[.,]|'/.test(parts.digits), bad: mark !== "none" && plainDigits(parts.digits, mark === "either" ? "point" : mark) === null };
+}
+/** Round ND: a case's amount stands on each of its rows, so the text before is often the same one. */
+let readings = eachOnce(readingOf);
+
 function see(marks: ColumnMarks, cell: string): void {
   if (marks.bad && !marks.sides) return;
   const value = cell.trim();
@@ -154,18 +167,16 @@ function see(marks: ColumnMarks, cell: string): void {
   if (marks.sides) seeSide(marks.sides, value);
   if (marks.bad) return;
   marks.filled++;
-  // Most cells of most columns: plain digits.
-  const parts = PLAIN.test(value) ? { negative: false, digits: value.replace(/^[+-]/, ""), unit: "", dressed: false } : amountParts(value) ?? scaledParts(value);
-  if (parts === null) { marks.bad = true; return; }
-  if (parts === "zero") { marks.dressed++; return; }
+  const seen = readings(value);
+  if (seen === null) { marks.bad = true; return; }
+  if (seen === "zero") { marks.dressed++; return; }
+  const { parts, mark, zero, grouped } = seen;
   if (parts.dressed) marks.dressed++;
   if (parts.power) { marks.powers.add(parts.power); if (!LOOSE.test(parts.word!)) marks.plainly = true; if (/[.,]/.test(parts.digits)) marks.part = true; }
-  if (parts.unit) marks.units.add(parts.unit); else if (!parts.power && Number(value) !== 0) marks.bare++;
-  const mark = markOf(parts.digits);
-  // "03.03.2025", "10.0.0.1": marks that part neither thousands nor a fraction.
-  if (mark !== "none" && plainDigits(parts.digits, mark === "either" ? "point" : mark) === null) { marks.bad = true; return; }
+  if (parts.unit) marks.units.add(parts.unit); else if (!parts.power && !zero) marks.bare++;
+  if (seen.bad) { marks.bad = true; return; }
   if (mark === "comma") marks.comma++; else if (mark === "point") marks.point++; else if (mark === "either") { marks.either++; if (parts.digits.includes(",")) marks.threes++; }
-  if (/['.,].*[.,]|'/.test(parts.digits)) marks.grouped++;
+  if (grouped) marks.grouped++;
   if (mark === "none" && parts.digits.length > 3) marks.long++;
 }
 
@@ -258,8 +269,6 @@ function keepExample(examples: Map<number, string>, index: number, cell: string)
   if (!BLANK.test(value) && !PLAIN.test(value) && !examples.has(index)) examples.set(index, value);
 }
 
-const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-
 /** "2.5" and 6 are "2500000": moved in the text, as 2.3 times a million is 2299999.9999999995. */
 function shifted(digits: string, power: number): string {
   const [whole, part = ""] = digits.split("."), all = `${whole}${part.padEnd(power, "0")}`, at = whole.length + power;
@@ -289,7 +298,18 @@ function sidedAmount(text: string, column: AmountColumn): string {
   return below === null || !Number(plain) || sideWord(text, column) !== below ? plain : plain.startsWith("-") ? plain.slice(1) : `-${plain}`;
 }
 
-export function withPlainAmounts(text: string, delimiter: string, columns: readonly AmountColumn[]): string {
+/** How a column's cells are written plainly. */
+const plainOf = (column: AmountColumn) => eachOnce((cell) => column.sides ? sidedAmount(cell, column) : plainAmount(cell, column.decimal, column.scaled));
+
+export function withPlainAmounts(text: string, delimiter: string, columns: readonly AmountColumn[], plain: readonly ((cell: string) => string)[] = columns.map(plainOf)): string {
+  if (!columns.some(({ sides }) => sides?.column)) {
+    const order = columns.map((_, at) => at).sort((a, b) => columns[a].index - columns[b].index), records = new CellRows(text, delimiter, order.map((at) => columns[at].index));
+    while (records.next()) {
+      if (records.index > 0 && records.single) records.keep();
+      else records.replace(order.map((at, k) => { const own = records.cell(k); return own === undefined ? null : records.index === 0 ? columns[at].newName : plain[at](own); }));
+    }
+    return records.written();
+  }
   let width = 0;
   return csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, at) => {
     const values = csvHeaderNames(record, delimiter);
@@ -328,17 +348,17 @@ export async function fileWithPlainAmounts(file: File, sample: string, truncated
   // file's way to write decimals.
   const { marks, examples } = seenMarks(names, undefined, new Set(likely.filter((column) => column.sides).map((column) => column.index)));
   await forEachPieceOf(file, (text) => {
-    const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
-    const open = [...marks].filter(([, item]) => !item.bad || item.sides && !item.sides.inner.bad);
-    for (let at = 1; at < records.length; at++) {
-      const values = csvHeaderNames(records[at], delimiter);
-      if (values.length === 1 && names.length > 1) continue;
-      for (const [index, item] of open) { see(item, values[index] ?? ""); keepExample(examples, index, values[index] ?? ""); }
+    const open = [...marks].filter(([, item]) => !item.bad || item.sides && !item.sides.inner.bad).sort(([a], [b]) => a - b), records = new CellRows(text, delimiter, open.map(([index]) => index));
+    records.next();
+    while (records.next()) {
+      if (names.length > 1 && records.single) continue;
+      open.forEach(([index, item], at) => { const own = records.cell(at) ?? ""; see(item, own); keepExample(examples, index, own); });
     }
   });
+  readings = eachOnce(readingOf);
   const columns = decided(names, marks, delimiter, examples);
   if (!columns.length) return null;
-  const written = await fileRewrittenInPieces(file, (text) => withPlainAmounts(text, delimiter, columns));
+  const plain = columns.map(plainOf), written = await fileRewrittenInPieces(file, (text) => withPlainAmounts(text, delimiter, columns, plain));
   amountsOf.set(written, columns);
   return written;
 }

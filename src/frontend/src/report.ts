@@ -339,6 +339,12 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   return { shown, more: all.length - shown.length };
 }
 
+/** The sections that stand before everything is worked out (firstFindingSlices). */
+const FIRST_SECTIONS: ReadonlySet<ReportSectionId> = new Set(["summary", "map", "variants", "durations", "steps"]);
+/** Round ND: those sections, the summary with its figures but without what is still to be found. */
+export const firstSections = (f: ReportFindings): ReportSection[] =>
+  reportSections(f).filter(({ id }) => FIRST_SECTIONS.has(id)).map((section) => section.id === "summary" ? { ...section, blocks: section.blocks.filter(({ kind }) => kind === "figures") } : section);
+
 /** The sections a log has something to say in, in the order of REPORT_SECTIONS. */
 export function reportSections(f: ReportFindings): ReportSection[] {
   const { data, duration } = f, sections: ReportSection[] = [];

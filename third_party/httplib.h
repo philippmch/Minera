@@ -19,6 +19,8 @@
  *  - header and chunked-trailer lines are bounded in count, and every
  *    protocol line (request line, header, chunk size, trailer) in length,
  *    before it is buffered;
+ *  - Server::set_payload_max_length_for gives some requests a longer
+ *    limit of their own, told by the request's head;
  *  - Client::set_payload_max_length bounds a response body while it streams
  *    (Error::ExceedPayloadMaxLength when it is passed);
  *  - optional whole-phase read deadlines for the request head and body
@@ -1078,6 +1080,8 @@ public:
   Server &set_idle_interval(const std::chrono::duration<Rep, Period> &duration);
 
   Server &set_payload_max_length(size_t length);
+  // MINERA PATCH: a longer limit for some requests, told by their head.
+  Server &set_payload_max_length_for(std::function<size_t(const Request &)> limit);
 
   bool bind_to_port(const std::string &host, int port, int socket_flags = 0);
   int bind_to_any_port(const std::string &host, int socket_flags = 0);
@@ -1109,6 +1113,7 @@ protected:
   time_t idle_interval_sec_ = CPPHTTPLIB_IDLE_INTERVAL_SECOND;
   time_t idle_interval_usec_ = CPPHTTPLIB_IDLE_INTERVAL_USECOND;
   size_t payload_max_length_ = CPPHTTPLIB_PAYLOAD_MAX_LENGTH;
+  std::function<size_t(const Request &)> payload_max_length_for_; // MINERA PATCH
 
 private:
   using Handlers =
@@ -6634,6 +6639,12 @@ inline Server &Server::set_idle_interval(time_t sec, time_t usec) {
   return *this;
 }
 
+// MINERA PATCH
+inline Server &Server::set_payload_max_length_for(std::function<size_t(const Request &)> limit) {
+  payload_max_length_for_ = std::move(limit);
+  return *this;
+}
+
 inline Server &Server::set_payload_max_length(size_t length) {
   payload_max_length_ = length;
   return *this;
@@ -6965,7 +6976,10 @@ Server::read_content_core(Stream &strm, Request &req, Response &res,
     return false;
   }
 
-  if (!detail::read_content(strm, req, payload_max_length_, res.status, nullptr,
+  const auto payload_limit = payload_max_length_for_ // MINERA PATCH
+                                 ? (std::max)(payload_max_length_, payload_max_length_for_(req))
+                                 : payload_max_length_;
+  if (!detail::read_content(strm, req, payload_limit, res.status, nullptr,
                             out, true)) {
     return false;
   }

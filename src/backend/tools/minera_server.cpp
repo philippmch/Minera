@@ -326,6 +326,12 @@ using minera::looks_like_xes;
 // inflates to the 256 MiB XES default) stays within a 8-16 GB machine.  Every
 // OCEL route parses up to the same 128 MiB.
 constexpr std::size_t kMaxRequestPayloadBytes = 128u * 1024u * 1024u;
+// Round ND: a table to open may be larger. Beyond 128 MiB the app compressed it (LM-C6), which took it three seconds
+// and the server another to undo, for the same bytes in memory. The mining budget decides what fits, as it did then.
+constexpr std::size_t kMaxLogUploadBytes = 1024u * 1024u * 1024u;
+std::size_t request_payload_limit(const httplib::Request& request) {
+  return request.path == "/api/mine" ? kMaxLogUploadBytes : kMaxRequestPayloadBytes;
+}
 constexpr std::size_t kMaxResponseBytes = 128u * 1024u * 1024u;
 
 // Round LM-C6: the name a compressed CSV/TSV/TXT log upload is read under
@@ -7601,7 +7607,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       csv = kept_bytes ? kept_bytes.get() : &file.content;
       if (!file.filename.empty()) dataset = file.filename;
       // Round LM-C6: the app compresses a CSV log over the upload limit
-      // (128 MiB) and names it "<name>.csv.gz", so a log of a few hundred
+      // (1 GiB since round ND) and names it "<name>.csv.gz", so a log of a few hundred
       // megabytes opens at all. It is inflated here, up to the XES ceiling
       // (--max-xes-decompressed-bytes), and read under its own name.
       if (const auto plain = gzip_table_upload_name(dataset); plain && minera::detail::is_gzip_data(*csv)) {
@@ -21770,7 +21776,7 @@ httplib::Server::HandlerResponse api_error_body(const httplib::Request& request,
               " KiB/s after the first " + std::to_string(CPPHTTPLIB_BODY_MIN_RATE_GRACE_SECOND) +
               " s";
   } else if (response.status == 413) {
-    message = "the upload is larger than the " + std::to_string(kMaxRequestPayloadBytes >> 20) +
+    message = "the upload is larger than the " + std::to_string(request_payload_limit(request) >> 20) +
               (request.path.starts_with("/api/ocel") ? " MiB server limit"
                                                       : " MiB server limit; compress an XES log as .xes.gz");
   } else if (response.status == 414) {
@@ -21976,6 +21982,7 @@ int main(int argc, char** argv) {
   httplib::Server server;
   // Bound multipart bodies before the HTTP library buffers or parses them.
   server.set_payload_max_length(kMaxRequestPayloadBytes);
+  server.set_payload_max_length_for(request_payload_limit);
   // JSON, XML and text bodies are repaired before httplib frames them (repair_api_json_body
   // in the route wrappers, the pre-routing and the error handler). This last
   // step is a safety net that keeps the framing honest: a body still holding

@@ -135,7 +135,8 @@ imports and mines it, so the defaults suit a machine with 8–16 GB of RAM:
 
 | Limit | Default | Change it with |
 |---|---|---|
-| Upload to `minera_server` (any route) | 128 MiB | fixed |
+| Log to open (`/api/mine`) | 1 GiB | fixed |
+| Upload to `minera_server` (any other route) | 128 MiB | fixed |
 | XES document, plain or after gzip expansion | 256 MiB (about 4.3 GB of RAM) | `--xes-max-decompressed-bytes` (`minera_export`), `xes_max_decompressed_bytes` (request field, up to the server ceiling) |
 | Highest `xes_max_decompressed_bytes` a server request may ask for | 2 GiB | `minera_server --max-xes-decompressed-bytes N` |
 | OCEL JSON and OCEL XML documents | 128 MiB | fixed |
@@ -145,14 +146,14 @@ imports and mines it, so the defaults suit a machine with 8–16 GB of RAM:
 | `/api/mine` requests running at once | 1 | fixed |
 
 A larger XES log can still be uploaded as `.xes.gz`: the server reads gzip
-directly, so a compressed upload under 128 MiB may hold up to 256 MiB of XES,
+directly, so a compressed upload may hold up to 256 MiB of XES,
 or more when the request raises `xes_max_decompressed_bytes`. A request may
 raise it up to the server's ceiling (2 GiB unless `minera_server` was started
 with `--max-xes-decompressed-bytes`); above that it gets a 400 that names the
 flag.
 
-The app does this itself: a CSV, TSV or text log (or a plain XES) over
-128 MiB is gzip-compressed in the browser before the upload, and the server
+The app does this itself: a CSV, TSV or text log over 1 GiB (or a plain XES
+over 128 MiB) is gzip-compressed in the browser before the upload, and the server
 inflates a `.csv.gz` (`.tsv.gz`, `.txt.gz`) log up to the same ceiling, so
 such a log opens when the mining memory estimate fits.
 

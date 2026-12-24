@@ -8,6 +8,7 @@
 // file has been read without such values since round LM-C79; the texts of a
 // table are now too, in a column beside the texts, which stay as they are.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
+import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
 import { mergedSteps, stepOf } from "./program-log";
@@ -93,21 +94,6 @@ function withoutPerson(text: string, who: string): string | null {
   return /\p{L}{3}/u.test(left) ? left.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : null;
 }
 
-const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-
-/** Round MZ: a function of a text worked out once for each of the texts, which come back on row after row. */
-function eachOnce<T>(of: (text: string) => T): (text: string) => T {
-  const known = new Map<string, T>();
-  return (text) => {
-    let found = known.get(text);
-    if (found === undefined) {
-      found = of(text);
-      if (known.size < 200_000) known.set(text, found);
-    }
-    return found;
-  };
-}
-
 const read = new WeakMap<File, StepTexts>();
 export function keepStepTexts(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
 /** The column of steps made from a file's texts, and the column of the texts. */
@@ -151,7 +137,12 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   if (index < 0) { const naming = textsNaming(names, rows); return naming && await fileWithoutPersons(file, delimiter, names, naming); }
   // Every text decides what changes: a value may come back on the first rows only.
   const texts = new Set<string>();
-  await forEachPieceOf(file, (text) => { if (texts.size < 200_000) for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[index] ?? "").trim()); });
+  await forEachPieceOf(file, (text) => {
+    const records = new CellRows(text, delimiter, [index]);
+    records.next();
+    while (texts.size < 200_000 && records.next()) texts.add((records.cell(0) ?? "").trim());
+    return texts.size < 200_000;
+  });
   texts.delete("");
   // "Order … received" of a mail about order 4711 is what was done with it.
   const named = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean)), about = named && eachOnce(named), told = stepsOf(texts), mail = REPLY_OF.test(plain(names[index]));
@@ -163,15 +154,15 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   for (let n = 2; names.includes(aboutColumn); n++) aboutColumn = `${names[index].trim()} (id ${n})`;
   const changed = [...texts].find((text) => steps(text) !== text);
   if (changed === undefined) return null;
-  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
-    const values = csvHeaderNames(record, delimiter);
-    if (row > 0 && values.length === 1) return record;
-    while (values.length <= index) values.push("");
-    const added = [row === 0 ? column : values[index].trim() ? steps(values[index]) : "", ...(about ? [row === 0 ? aboutColumn : about(values[index])] : [])];
-    values.splice(index + 1, 0, ...added);
-    // A record without quotes has no value that needs them, but for the added ones.
-    return (record.includes('"') || added.some((value) => cell(value, delimiter) !== value) ? values.map((value) => cell(value, delimiter)) : values).join(delimiter);
-  }).join("\n") + "\n");
+  const added = (said: string) => [said.trim() ? steps(said) : "", ...(about ? [about(said)] : [])];
+  const written = await fileRewrittenInPieces(file, (text) => {
+    const records = new CellRows(text, delimiter, [index]);
+    while (records.next()) {
+      if (records.index > 0 && records.single) records.keep();
+      else records.insert(records.index === 0 ? [column, ...(about ? [aboutColumn] : [])] : added(records.cell(0) ?? ""));
+    }
+    return records.written();
+  });
   read.set(written, { index, name: names[index].trim(), column, ...(about ? { about: aboutColumn } : {}), texts: texts.size, steps: kinds.size, example: [changed, steps(changed)] });
   return written;
 }

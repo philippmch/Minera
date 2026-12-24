@@ -4,10 +4,12 @@
 // joins them ("2024-03-01 13:45") and opens the log with it as the timestamp.
 
 import {csvHeaderNames, csvRecords, lastRecordEnd} from "./app-logic";
-import {utf8TableFile} from "./opened-log-file";
+import {CellRows, DROPPED} from "./csv-cells";
+import {markUtf8, utf8TableFile} from "./opened-log-file";
 import {zonedTimeText} from "./zoned-times";
 import {spanName} from "./csv-durations";
 import {looseTimeConverter, wallTime} from "./loose-times";
+import {keepText, textPieces} from "./file-text";
 import {nextTurn} from "./slices";
 
 // Round LM-C58: SAP tables write a date as eight digits ("20250422", CDHDR's UDATE) and a time as six ("134338", UTIME).
@@ -191,7 +193,7 @@ export function dayFirstDates(cells: readonly string[]): boolean {
  * field is written as it was read.
  */
 export function withDateTimeColumn(text: string, delimiter: string, columns: DateTimeColumns): string {
-  const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
+  const records = csvRecords(text, false, 1);
   if (!records.length) return text;
   const header = csvHeaderNames(records[0], delimiter);
   const at = (name: string) => {
@@ -210,23 +212,36 @@ export function withDateTimeColumn(text: string, delimiter: string, columns: Dat
     for (const index of dropped) if (index < values.length) values.splice(index, 1);
     return values.map(value => field(value, delimiter)).join(delimiter);
   };
-  const lines = [joined(header, columns.name, columns.start?.name ?? "")];
-  // Rows read once; only under one shared date are they all read first, to learn how its dates are written.
-  const sharedRows = shared ? records.slice(1).map(record => csvHeaderNames(record, delimiter)) : null;
-  const dayFirst = sharedRows !== null && dayFirstDates(sharedRows.map(values => values[date] ?? ""));
-  for (let index = 1; index < records.length; index += 1) {
-    const values = sharedRows ? sharedRows[index - 1] : csvHeaderNames(records[index], delimiter);
-    let day = (values[date] ?? "").trim();
-    const clock = (values[time] ?? "").trim();
+  // Only under one shared date are the rows gone through before, to learn how its dates are written.
+  const dayFirst = shared && dayFirstDates(cellsOf(text, delimiter, date));
+  const asked = [...new Set([date, time, ...(start ? [start.date, start.time] : [])])].sort((a, b) => a - b), place = (column: number) => asked.indexOf(column);
+  const dateAt = place(date), timeAt = place(time), startDateAt = start ? place(start.date) : -1, startTimeAt = start ? place(start.time) : -1;
+  const next: (string | typeof DROPPED)[] = asked.map(() => DROPPED), rows = new CellRows(text, delimiter, asked);
+  while (rows.next()) {
+    if (rows.index === 0) { rows.write(joined(header, columns.name, columns.start?.name ?? "")); continue; }
+    let day = (rows.cell(dateAt) ?? "").trim();
+    const clock = (rows.cell(timeAt) ?? "").trim();
     let startCell = "";
     if (start) {
-      const startDay = (values[start.date] ?? "").trim(), startClock = (values[start.time] ?? "").trim();
+      const startDay = (rows.cell(startDateAt) ?? "").trim(), startClock = (rows.cell(startTimeAt) ?? "").trim();
       startCell = joinedDayClock(startDay, startClock);
-      if (start.date === date && day && clock && startClock && clockSeconds(clock) < clockSeconds(startClock)) day = nextDayText(day, dayFirst) ?? day;
+      if (shared && day && clock && startClock && clockSeconds(clock) < clockSeconds(startClock)) day = nextDayText(day, dayFirst) ?? day;
     }
-    lines.push(joined(values, joinedDayClock(day, clock), startCell));
+    const cell = joinedDayClock(day, clock);
+    // A row too short for all of them is filled up.
+    if (rows.cell(asked.length - 1) === undefined) { rows.write(joined(csvHeaderNames(rows.record, delimiter), cell, startCell)); continue; }
+    if (startAt >= 0) next[place(startAt)] = startCell;
+    next[place(mainAt)] = cell;
+    rows.replace(next);
   }
-  return lines.join("\n") + "\n";
+  return rows.written();
+}
+
+/** The cells of one column, "" where a row is too short. */
+function cellsOf(text: string, delimiter: string, column: number): string[] {
+  const rows = new CellRows(text, delimiter, [column]), cells: string[] = [];
+  while (rows.next()) if (rows.index > 0) cells.push(rows.cell(0) ?? "");
+  return cells;
 }
 
 /**
@@ -260,19 +275,16 @@ export function zoneNamedColumn(rows: readonly string[][], index: number): boole
  * they were read.
  */
 export function withReadableTimes(text: string, delimiter: string, column: string, convert: (value: string) => string | null): string {
-  const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
-  if (!records.length) return text;
-  const index = csvHeaderNames(records[0], delimiter).indexOf(column);
+  const header = csvRecords(text, false, 1)[0];
+  if (header === undefined) return text;
+  const index = csvHeaderNames(header, delimiter).indexOf(column);
   if (index < 0) throw new Error(`The file has no "${column}" column.`);
-  const lines = [records[0]];
-  for (let row = 1; row < records.length; row += 1) {
-    const values = csvHeaderNames(records[row], delimiter);
-    const written = values[index] === undefined ? null : convert(values[index]);
-    if (written === null) { lines.push(records[row]); continue; }
-    values[index] = written;
-    lines.push(values.map(value => field(value, delimiter)).join(delimiter));
+  const records = new CellRows(text, delimiter, [index]);
+  while (records.next()) {
+    const cell = records.index === 0 ? undefined : records.cell(0), written = cell === undefined ? null : convert(cell);
+    if (written === null) records.keep(); else records.replace([written]);
   }
-  return lines.join("\n") + "\n";
+  return records.written();
 }
 
 /** withReadableTimes for zone-named times ("2024-01-15 10:00:00 CET" becomes "2024-01-15T10:00:00+01:00"). */
@@ -436,14 +448,16 @@ export async function fileWithReadableTimes(file: File, delimiter: string, colum
  */
 export async function fileRewrittenInPieces(file: File, rewrite: (text: string) => string, name = file.name): Promise<File> {
   // Round MZ: each piece is handed over as it is written. All of 150 MB at the end stopped the page for a second.
-  const parts: Blob[] = [];
-  let first = true;
+  const parts: Blob[] = [], texts: string[] = [];
   await forEachPieceOf(file, (body) => {
-    const written = rewrite(body);
-    parts.push(new Blob([first ? written : written.slice(written.indexOf("\n") + 1)]));
-    first = false;
+    const written = rewrite(body), own = parts.length ? written.slice(written.indexOf("\n") + 1) : written;
+    parts.push(new Blob([own]));
+    texts.push(own);
   });
-  return new File(parts, name, {type: file.type || "text/csv", lastModified: file.lastModified});
+  // Round ND: what is written from text is UTF-8, no need to look through all of it again.
+  const result = markUtf8(new File(parts, name, {type: file.type || "text/csv", lastModified: file.lastModified}));
+  keepText(result, texts);
+  return result;
 }
 
 /**
@@ -452,7 +466,6 @@ export async function fileRewrittenInPieces(file: File, rewrite: (text: string) 
  * rewritten. Round LM-C107: `visit` ends the pass by answering false.
  */
 export async function forEachPieceOf(file: File, visit: (text: string) => unknown): Promise<void> {
-  const reader = (await utf8TableFile(file)).stream().pipeThrough(new TextDecoderStream()).getReader();
   let carry = "", header: string | null = null;
   const take = (text: string) => {
     if (!text) return true;
@@ -461,14 +474,12 @@ export async function forEachPieceOf(file: File, visit: (text: string) => unknow
     if (header === null) header = csvRecords(body, false, 1)[0] ?? "";
     return visit(body) !== false;
   };
-  for (;;) {
-    const {done, value} = await reader.read();
-    if (done) break;
-    carry += value;
-    if (carry.length < 1 << 22) continue;
+  for await (const text of textPieces(await utf8TableFile(file))) {
+    carry += text;
+    if (carry.length < 1 << 21) continue;
     const end = completeRecordsEnd(carry);
     if (!end) continue;
-    if (!take(carry.slice(0, end))) { void reader.cancel(); return; }
+    if (!take(carry.slice(0, end))) return;
     carry = carry.slice(end);
     // A file in memory is read without a pause of its own: the page paints and answers between the pieces.
     await nextTurn();

@@ -370,7 +370,7 @@ export function csvRecords(text: string, truncated: boolean, limit: number): str
  * Round LM-C92: where the records of a CSV text end, looked for by the next quote and line break instead of a
  * character at a time (a table of 500,000 rows is split so once for each thing that is read from it).
  */
-class RecordEnds {
+export class RecordEnds {
   private line = -1;
   private feed = -1;
   private quote = -1;
@@ -398,13 +398,15 @@ class RecordEnds {
 }
 
 /** The quote that closes a field whose text begins at `from`, past doubled ones; -1 where there is none. */
-function closingQuote(text: string, from: number): number {
-  for (let at = from; at < text.length; at++) if (text.charCodeAt(at) === 34) { if (text.charCodeAt(at + 1) !== 34) return at; at++; }
+export function closingQuote(text: string, from: number): number {
+  for (let at = text.indexOf('"', from); at >= 0; at = text.indexOf('"', at + 2)) if (text.charCodeAt(at + 1) !== 34) return at;
   return -1;
 }
 
 /** The end of the last complete record of a CSV text (after its line break); 0 when no record is complete. */
 export function lastRecordEnd(text: string): number {
+  // Round ND: without a quote the last line break ends it.
+  if (!text.includes('"')) return Math.max(text.lastIndexOf("\n"), text.lastIndexOf("\r")) + 1;
   const ends = new RecordEnds(text);
   let start = 0;
   for (;;) { const end = ends.next(start); if (end < 0) return start; start = end + 1; }

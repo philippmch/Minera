@@ -1911,10 +1911,14 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
 
 /** The backend's request limit (minera_server kMaxRequestPayloadBytes). */
 export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
+/** Its limit for a log to open (kMaxLogUploadBytes, round ND). */
+export const MAX_LOG_BYTES = 1024 * 1024 * 1024;
+/** The size from which on a log is compressed for the upload. An XES log is kept by the backend as it was sent, so a large one still is; a table is kept inflated anyway. */
+const packedFrom = (name: string) => /\.xes$/i.test(name) ? MAX_UPLOAD_BYTES : MAX_LOG_BYTES;
 
-/** The message for an upload over MAX_UPLOAD_BYTES, naming the limit. */
+/** The message for a log over MAX_LOG_BYTES, naming the limit. */
 export function uploadTooLargeMessage(size?: number, compressed = false): string {
-  const limit = `${MAX_UPLOAD_BYTES / (1024 * 1024)} MiB`;
+  const limit = `${MAX_LOG_BYTES / (1024 * 1024 * 1024)} GiB`;
   const actual = size === undefined ? "" : ` (${(size / (1024 * 1024)).toFixed(1)} MiB)`;
   // Round LM-C6: CSV and XES logs over the limit are compressed before the upload; one still over it is too
   // large to send.
@@ -2038,7 +2042,7 @@ export async function mineActiveDataset(
   }
   // Round LM-C6: a CSV or XES log over the upload limit goes compressed ("orders.csv.gz"); the backend inflates it.
   // An exact native-control mine keeps the file as the user gave it.
-  const file = hasExactFilters(options) ? original : await uploadableFile(original, MAX_UPLOAD_BYTES, signal);
+  const file = hasExactFilters(options) ? original : await uploadableFile(original, packedFrom(original.name), signal);
   const {value, keptId: sentId} = await mineActiveDatasetRaised(file, options, signal);
   if (sentId) rememberSentUpload(original, readName(file.name), sentId);
   return value;
@@ -2087,7 +2091,7 @@ export async function startMineAhead(original: File, options: MineOptions): Prom
   mineAhead = entry;
   const {signal} = entry.controller;
   try {
-    const file = await uploadableFile(original, MAX_UPLOAD_BYTES, signal);
+    const file = await uploadableFile(original, packedFrom(original.name), signal);
     await Promise.all([entry.key, waitForCanceledMine(signal, MINE_BUSY_WAIT_MS)]);
     const form = new FormData();
     form.append("log", file, file.name);
@@ -2170,7 +2174,7 @@ async function mineActiveDatasetOnce(
   /** The upload the backend has already, or the log it mined ahead, named in place of the file. */
   has: {keptId?: string; ahead?: string} = {},
 ): Promise<MinedUpload> {
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error(uploadTooLargeMessage(file.size, /\.gz$/i.test(file.name) && !hasExactFilters(options)));
+  if (file.size > MAX_LOG_BYTES) throw new Error(uploadTooLargeMessage(file.size, /\.gz$/i.test(file.name) && !hasExactFilters(options)));
   const form = new FormData();
   if (hasExactFilters(options)) form.append("log", file); else form.append("log", file, file.name);
   const fields: Array<[string, string]> = has.ahead === undefined ? mineFields(file.name, options, has.keptId)

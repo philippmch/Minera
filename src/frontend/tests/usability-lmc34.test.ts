@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { COMPACT_SLICE_CHARS, compactBodySlices, loadTraces, loadedTraces, markLiveTraces, retainTraces, traceLoad } from "../src/mine-traces";
+import { COMPACT_SLICE_CHARS, CompactCases, loadTraces, loadedTraces, markLiveTraces, requestTraces, retainTraces, traceLoad } from "../src/mine-traces";
 import { csvField, logCsvSlices, logCsvText } from "../src/log-csv";
-import { inSlices, wholly } from "../src/slices";
+import { inSlices } from "../src/slices";
 import { caseDurations, parseTime, traceWaits } from "../src/timing-overview";
 import { findStartSource, stepTiming } from "../src/step-durations";
 import { Kpis } from "../src/components/Kpis";
@@ -49,14 +49,13 @@ function compactBody(traces: Trace[], sourceId = "7", events = traces.reduce((su
   return `{"family":"ANALYSIS_TRACES","source_id":"${sourceId}","run_id":"${RUN}","trace_count":${traces.length},"event_count":${events},"shape":"compact","traces":${list}}`;
 }
 
-/** Runs sliced work to its end, counting the pauses it offered. */
-function pauses<T>(work: Generator<void, T, void>): { value: T; pauses: number } {
-  let count = 0;
-  for (;;) {
-    const step = work.next();
-    if (step.done) return { value: step.value, pauses: count };
-    count++;
-  }
+/** The body read in pieces of so many characters, or null where it is not in the backend's layout. */
+function read(body: string, activities: number, size = COMPACT_SLICE_CHARS): CompactCases | null {
+  const cases = new CompactCases(activities);
+  for (let from = 0; from < body.length; from += size) cases.add(body.slice(from, from + size));
+  if (cases.end()) return cases;
+  if (!cases.head) expect(cases.rest()).toBe(body);
+  return null;
 }
 
 function lazy(traces: Trace[], sourceId = "7"): MineraExport {
@@ -77,22 +76,22 @@ describe("round LM-C34: a big log's cases read a megabyte at a time", () => {
     const traces = cases(40_000);
     const body = compactBody(traces);
     expect(body.length).toBeGreaterThan(3 * COMPACT_SLICE_CHARS);
-    const { value, pauses: count } = pauses(compactBodySlices(body, ACTIVITIES.length));
-    expect(count).toBeGreaterThanOrEqual(3);
-    expect(value?.traces).toEqual(traces);
-    expect(value?.head).toMatchObject({ family: "ANALYSIS_TRACES", source_id: "7", run_id: RUN, trace_count: 40_000, shape: "compact" });
-    // A small body is read in one slice.
-    expect(pauses(compactBodySlices(compactBody(traces.slice(0, 50)), ACTIVITIES.length))).toMatchObject({ pauses: 0, value: { traces: traces.slice(0, 50) } });
+    const whole = read(body, ACTIVITIES.length);
+    expect(whole?.traces).toEqual(traces);
+    expect(whole?.head).toMatchObject({ family: "ANALYSIS_TRACES", source_id: "7", run_id: RUN, trace_count: 40_000, shape: "compact" });
+    // Wherever the pieces are cut.
+    const few = traces.slice(0, 50);
+    for (const size of [1, 2, 3, 7, 100, 333, 1e6]) expect(read(compactBody(few), ACTIVITIES.length, size)?.traces).toEqual(few);
   });
   it("reads a log without cases, and leaves other layouts to the whole read", () => {
-    expect(wholly(compactBodySlices(compactBody([]), 4))).toMatchObject({ traces: [] });
+    expect(read(compactBody([]), 4)).toMatchObject({ traces: [] });
     const other = JSON.stringify({ family: "ANALYSIS_TRACES", source_id: "7", run_id: RUN, trace_count: 1, event_count: 3, shape: "compact", traces: cases(1).map((trace) => JSON.parse(compactCase(trace))) });
-    expect(wholly(compactBodySlices(other, 4))).toBeNull();
-    expect(wholly(compactBodySlices(compactBody(cases(3)).replace(/\}\n\]\}$/, "}]}"), 4))).toBeNull();
-    expect(wholly(compactBodySlices(compactBody(cases(3)).replace('"run_id"', '"run_id" x'), 4))).toBeNull();
+    expect(read(other, 4)).toBeNull();
+    expect(read(compactBody(cases(3)).replace(/\}\n\]\}$/, "}]}"), 4)).toBeNull();
+    expect(read(compactBody(cases(3)).replace('"run_id"', '"run_id" x'), 4)).toBeNull();
   });
   it("says when a case cannot be read", () => {
-    expect(wholly(compactBodySlices(compactBody(cases(3)), 2))).toMatchObject({ traces: null });
+    expect(read(compactBody(cases(3)), 2)).toMatchObject({ traces: null });
   });
   it("loads the cases through GET /api/traces as before", async () => {
     const traces = cases(30_000);
@@ -117,12 +116,14 @@ describe("round LM-C34: a big log's cases read a megabyte at a time", () => {
       expect(state.status === "error" && state.error).toMatch(error);
     }
   });
-  it("stops reading when the load is aborted", async () => {
-    const traces = cases(40_000);
-    const stop = new AbortController();
-    const reading = inSlices(compactBodySlices(compactBody(traces), ACTIVITIES.length), stop.signal, 1);
-    stop.abort();
-    await expect(reading).rejects.toThrow(/Stopped/);
+  it("reads while the answer arrives, and stops when the load is aborted", async () => {
+    const traces = cases(40_000), body = new TextEncoder().encode(compactBody(traces)), stop = new AbortController();
+    let sent = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+      pull(to) { if (sent > body.length / 2) stop.abort(); to.enqueue(body.slice(sent, sent += 100_001)); if (sent >= body.length) to.close(); },
+    }), { status: 200 })));
+    await expect(requestTraces(lazy(traces), stop.signal, "compact")).rejects.toThrow(/abort/i);
+    expect(sent).toBeLessThan(body.length);
   });
 });
 

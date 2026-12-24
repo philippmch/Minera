@@ -4,7 +4,7 @@ import { csvRecords } from "../src/app-logic";
 import { fileWithDateTimeColumn, fileWithReadableTimes, withDateTimeColumn } from "../src/csv-date-time";
 import { utf8TableFile } from "../src/opened-log-file";
 import { compressesForUpload, uploadableFile } from "../src/upload-compression";
-import { MAX_UPLOAD_BYTES, mineActiveDataset, uploadTooLargeMessage } from "../src/api";
+import { MAX_LOG_BYTES, mineActiveDataset, uploadTooLargeMessage } from "../src/api";
 import { untimedRowsText } from "../src/untimed-rows";
 import { groupHeaderText } from "../src/components/CsvColumnPicker";
 import { dottedRangeCounts, dottedTimeAt } from "../src/components/DottedChart";
@@ -104,7 +104,7 @@ describe("logs over the upload limit go compressed (round LM-C6)", () => {
     const fetch = vi.fn(async () => new Response("", { status: 413 }));
     vi.stubGlobal("fetch", fetch);
     const file = new File(["case_id,activity,timestamp\n1,a,2024-01-01\n"], "big.csv");
-    Object.defineProperty(file, "size", { value: MAX_UPLOAD_BYTES + 1 });
+    Object.defineProperty(file, "size", { value: MAX_LOG_BYTES + 1 });
     await expect(mineActiveDataset(file)).rejects.toThrow();
     const form = (fetch.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => init?.body).find((body) => body instanceof FormData) as FormData;
     const log = form.get("log") as File;
@@ -114,7 +114,7 @@ describe("logs over the upload limit go compressed (round LM-C6)", () => {
   });
   it("says so when a log is still too large compressed", () => {
     expect(uploadTooLargeMessage(200 * 1024 * 1024, true)).toBe(
-      "the log is still larger than the 128 MiB upload limit of the Minera backend once compressed (200.0 MiB); filter or split it (fewer cases or a shorter period) before opening it");
+      "the log is still larger than the 1 GiB upload limit of the Minera backend once compressed (200.0 MiB); filter or split it (fewer cases or a shorter period) before opening it");
   });
 });
 

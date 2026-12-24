@@ -1687,6 +1687,24 @@ int main(int argc, char** argv) {
                 bad_length.body.find("Content-Length header must be") != std::string::npos,
             "Content-Length " + length + " gets 400 with the error envelope: " + describe(bad_length));
     }
+    // Round ND: a log to open may be 1 GiB, every other request 128 MiB. What
+    // is over is refused by its head, before any of it is sent.
+    const auto declared = [&](const std::string& route, const std::string& length, bool ends) {
+      const int fd = connect_loopback(port);
+      if (fd < 0) return RawResponse{};
+      send_all(fd, "POST " + route + " HTTP/1.1\r\n" + host_header(port) +
+                       "Content-Type: text/csv\r\nContent-Length: " + length + "\r\n\r\n");
+      if (ends) ::shutdown(fd, SHUT_WR);
+      return read_raw_response(fd);
+    };
+    const auto over_log = declared("/api/mine", "1073741825", false);
+    check(over_log.status == 413 && over_log.body.find("larger than the 1024 MiB server limit") != std::string::npos,
+          "a log over 1 GiB is refused with its limit: " + describe(over_log));
+    const auto over_other = declared("/api/traces", "134217729", false);
+    check(over_other.status == 413 && over_other.body.find("larger than the 128 MiB server limit") != std::string::npos,
+          "any other request over 128 MiB is refused with its limit: " + describe(over_other));
+    const auto big_log = declared("/api/mine", "1073741824", true);
+    check(big_log.status != 413, "a log of 1 GiB is not refused for its size: " + describe(big_log));
     // Ambiguous framing (RFC 9112): an empty Content-Length, Content-Length
     // fields that disagree and Transfer-Encoding next to Content-Length get
     // 400 with the envelope and a closed connection, whatever the method.

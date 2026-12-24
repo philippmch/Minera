@@ -5,7 +5,7 @@ import { useCompareChoice } from "../compare-choice";
 import { wholeFlatCases } from "../flat-cases";
 import { shownLogName } from "../opened-log-file";
 import type { ReportFindings } from "../report";
-import { reportFindingSlices, type ReportRequest } from "../report-findings";
+import { firstFindingSlices, reportFindingSlices, type ReportRequest } from "../report-findings";
 import type { ReportPicture } from "../report-pictures";
 import { known } from "../slices";
 import { useSystemMarks } from "../system-work";
@@ -17,21 +17,24 @@ import { useSliced } from "./useSliced";
 
 /**
  * Everything the report says of the cases shown, for the report and (round LM-C135) for the few lines the Event log
- * opens with; `findings` is null until `ready` and worked out.
+ * opens with; `findings` is null until `ready` and worked out. Round ND: with `begins`, `first` holds what is known at
+ * once (firstSections) before that.
  */
-export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small }: {
+export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins = false }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; logSpan?: readonly [number, number] | null; filters: readonly string[]; allCases: number | null;
-  stoppedFiltered: boolean; filtered: boolean; wholeId?: string; map: ReportPicture | null; mapNote: string | null; small: boolean;
-}): { request: ReportRequest; findings: ReportFindings | null } {
+  stoppedFiltered: boolean; filtered: boolean; wholeId?: string; map: ReportPicture | null; mapNote: string | null; small: boolean; begins?: boolean;
+}): { request: ReportRequest; first: ReportFindings | null; findings: ReportFindings | null } {
   const [working] = useWorkingHours();
   const name = shownLogName(data.dataset), [targets] = useCaseTargets(name), [rules] = useCaseRules(name), [systemMarks] = useSystemMarks(name);
   const allAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined, amountPicks = useAmountPicks();
   const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts };
-  const worked = useSliced(() => ready ? reportFindingSlices(request) : known(null),
-    [ready, data, traces, working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts, amountPicks], small);
+  // Round ND: the hours a log's cases keep are found a few seconds after it opens; where they do not count the work was begun again.
+  const asked = [ready, data, traces, working.on && working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts, amountPicks];
+  const first = useSliced(() => ready && begins ? firstFindingSlices(request) : known(null), [begins, ...asked], small);
+  const worked = useSliced(() => ready ? reportFindingSlices(request) : known(null), asked, small);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
   const { result, overview, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
   const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview } : null, [worked, pending, result, overview]);
-  return { request, findings };
+  return { request, first, findings };
 }

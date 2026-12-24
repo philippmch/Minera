@@ -16,7 +16,7 @@ import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
-import { inSlices, SLICED_EVENTS, type Slices } from "./slices";
+import { inSlices, SLICED_EVENTS, turnTaker } from "./slices";
 import { warmTraceSlices } from "./warm-traces";
 import { isMineraTrace, type MineraExport, type Trace, type TraceSummary } from "./types";
 
@@ -150,39 +150,91 @@ export const COMPACT_SLICE_CHARS = 1 << 20;
  * Read whole, a million events' cases took one 1.2 s task (JSON.parse and
  * the views' objects) during which the page could not be clicked. The
  * backend writes each case on a line of its own and escapes line breaks in
- * text, so the cases split at ",\n{" between them. `traces` is null when a
- * case is not one the views can read; the answer is null when the body is
- * not in that layout (it is then read whole, as before).
+ * text, so the cases split at ",\n{" between them.
+ *
+ * Round ND: read as it arrives. Its text alone, 200 MB of it, held the page
+ * for 1.2 s before the first case was read, and was kept until the last was.
  */
-export function* compactBodySlices(text: string, activities: number): Slices<{ head: Record<string, unknown>; traces: Trace[] | null } | null> {
-  const key = text.indexOf(COMPACT_CASES);
-  if (key < 0 || !text.endsWith("]}")) return null;
-  let head: unknown;
-  try { head = JSON.parse(text.slice(0, key) + ',"shape":"compact"}'); } catch { return null; }
-  if (!record(head)) return null;
-  const start = key + COMPACT_CASES.length;
-  // "]}" right after the opening line: no cases; else the last case ends before "\n]}".
-  const stop = text.length === start + 2 ? start : text.length - 3;
-  if (stop !== start && text[stop] !== "\n") return null;
-  const traces: Trace[] = [];
-  let readable = true;
-  for (let from = start; from < stop;) {
-    let to = text.indexOf(",\n{", Math.min(stop, from + COMPACT_SLICE_CHARS));
-    if (to < 0 || to > stop) to = stop;
-    let cases: unknown;
-    try { cases = JSON.parse(`[${text.slice(from, to)}]`); } catch { return null; }
-    if (!Array.isArray(cases)) return null;
-    if (readable) {
-      for (const item of cases) {
-        const trace = compactTrace(item, activities);
-        if (!trace) { readable = false; break; }
-        traces.push(trace);
-      }
+export class CompactCases {
+  /** The answer without its cases, once its opening is read. */
+  head: Record<string, unknown> | null = null;
+  /** The cases read so far; null once one is not one the views can read. */
+  traces: Trace[] | null = [];
+  /** False once the body is not in that layout. */
+  fits = true;
+  /** What is read but not yet taken: the case that has not ended, or all of a body in another layout. */
+  private held: string[] = [];
+  private seam = "";
+
+  constructor(private readonly activities: number) {}
+
+  /** The next piece of the body. */
+  add(piece: string): void {
+    if (this.fits && !this.head) piece = this.open(this.rest() + piece);
+    const near = this.seam + piece, at = this.fits && this.head ? near.lastIndexOf(",\n{") : -1;
+    if (at >= 0) {
+      const text = this.rest() + piece, end = text.length - near.length + at;
+      this.take(text.slice(0, end));
+      piece = text.slice(end + 2);
+      this.seam = "";
     }
-    from = to + 2;
-    if (from < stop) yield;
+    this.held.push(piece);
+    this.seam = (this.seam + piece).slice(-2);
   }
-  return { head: { ...head, traces: [] }, traces: readable ? traces : null };
+
+  /** The end of the body: whether it was all in the layout. */
+  end(): boolean {
+    const last = this.rest();
+    // "]}" right after the opening line: no cases; else the last case ends before "\n]}".
+    if (this.head && this.fits && !(last === "]}" && this.traces?.length === 0)) {
+      if (last.endsWith("\n]}")) this.take(last.slice(0, -3)); else this.fits = false;
+    } else if (!this.head) { this.fits = false; this.held = [last]; }
+    return this.fits;
+  }
+
+  /** What is held, in one piece; it is held no longer. */
+  rest(): string { const text = this.held.join(""); this.held = []; return text; }
+
+  /** Reads the body's opening, a few hundred characters, and gives what follows it. */
+  private open(text: string): string {
+    const key = text.indexOf(COMPACT_CASES);
+    if (key < 0) { this.fits = text.length < 1 << 16; return text; }
+    let head: unknown = null;
+    try { head = JSON.parse(text.slice(0, key) + ',"shape":"compact"}'); } catch { /* another layout */ }
+    if (!record(head)) { this.fits = false; return text; }
+    this.head = { ...head, traces: [] };
+    this.seam = "";
+    return text.slice(key + COMPACT_CASES.length);
+  }
+
+  private take(text: string): void {
+    let cases: unknown;
+    try { cases = JSON.parse(`[${text}]`); } catch { this.fits = false; return; }
+    if (!this.traces) return;
+    for (const item of cases as unknown[]) {
+      const trace = compactTrace(item, this.activities);
+      if (!trace) { this.traces = null; return; }
+      this.traces.push(trace);
+    }
+  }
+}
+
+/** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. */
+async function compactCases(body: ReadableStream<Uint8Array>, activities: number, signal?: AbortSignal): Promise<CompactCases | string> {
+  const cases = new CompactCases(activities), decoder = new TextDecoder(), reader = body.getReader(), turn = turnTaker(signal);
+  let pieces: string[] = [], length = 0;
+  const add = () => { cases.add(pieces.join("")); pieces = []; length = 0; };
+  for (;;) {
+    const { done, value } = await reader.read();
+    signal?.throwIfAborted();
+    const piece = done ? decoder.decode() : decoder.decode(value, { stream: true });
+    pieces.push(piece);
+    length += piece.length;
+    if (done) break;
+    if (length >= COMPACT_SLICE_CHARS) { add(); await turn(); }
+  }
+  add();
+  return cases.end() || cases.head ? cases : cases.rest();
 }
 
 /** GET /api/traces for the source of `data`, checked against its summary. */
@@ -190,14 +242,14 @@ export async function requestTraces(data: MineraExport, signal?: AbortSignal, sh
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
   const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal });
-  let text: string | null = await response.text().catch(() => "");
   const activities = data.activities.length;
   let value: unknown = null;
-  // Round LM-C34: compact cases are read in slices, the page answering between them.
-  const sliced = response.ok && shape === "compact" ? await inSlices(compactBodySlices(text, activities), signal) : null;
-  if (sliced) value = sliced.head;
-  else try { value = JSON.parse(text); } catch { value = null; }
+  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, signal).catch(() => "") : await response.text().catch(() => "");
   signal?.throwIfAborted();
+  const sliced = typeof read === "string" ? null : read;
+  let text = typeof read === "string" ? read : null;
+  if (sliced) value = sliced.head;
+  else try { value = JSON.parse(text!); } catch { value = null; }
   if (!response.ok) throw new Error(traceError(response.status, value));
   const body = value as { family?: unknown; source_id?: unknown; run_id?: unknown; trace_count?: unknown; event_count?: unknown; shape?: unknown; traces?: unknown } | null;
   if (!body || body.family !== "ANALYSIS_TRACES" || body.source_id !== sourceId || body.run_id !== runId ||
@@ -207,8 +259,7 @@ export async function requestTraces(data: MineraExport, signal?: AbortSignal, sh
   let events = 0;
   let traces: Trace[];
   if (sliced) {
-    text = null;
-    if (!sliced.traces) throw new Error("The backend returned unreadable cases.");
+    if (!sliced.fits || !sliced.traces) throw new Error("The backend returned unreadable cases.");
     traces = sliced.traces;
     for (const trace of traces) events += trace.events.length;
   } else if (body.shape === "compact") {

@@ -50,6 +50,7 @@ import { keepStepClocks } from "./csv-step-clocks";
 import { keepSheetLayout, markSheetLayout } from "./sheet-layout";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
+import { keepText } from "./file-text";
 import { inSlices, textParts } from "./slices";
 import { unionTells, unionText, type UnionNote } from "./csv-union";
 import { encodingPick, keepEncodingPick, likelyEncoding, pieceDecoder, readsGarbled, TWICE } from "./text-encoding";
@@ -182,6 +183,8 @@ export interface EncodingNote {
   picked: boolean;
 }
 const encodingNotes = new WeakMap<File, EncodingNote>(), knownUtf8 = new WeakSet<File>();
+/** A file written here from text: known to be UTF-8. */
+export const markUtf8 = (file: File): File => { knownUtf8.add(file); return file; };
 export const encodingNote = (file: File | null | undefined): EncodingNote | undefined => file ? encodingNotes.get(file) : undefined;
 const keepEncodingNote = (from: File, to: File): File => {
   const note = encodingNotes.get(from);
@@ -298,14 +301,17 @@ async function tellingBytes(file: File, from: number, signal?: AbortSignal): Pro
  * megabytes no longer becomes one string longer than a browser holds.
  */
 async function decodedTableFile(file: File, encoding: string, picked: boolean, signal?: AbortSignal): Promise<File> {
-  const parts: string[] = [], decode = pieceDecoder(encoding);
+  const parts: Blob[] = [], texts: string[] = [], decode = pieceDecoder(encoding);
   for (let at = 0; at < file.size || at === 0; at += TEXT_PIECE) {
-    parts.push(decode(new Uint8Array(await file.slice(at, at + TEXT_PIECE).arrayBuffer()), at + TEXT_PIECE >= file.size));
+    const read = decode(new Uint8Array(await file.slice(at, at + TEXT_PIECE).arrayBuffer()), at + TEXT_PIECE >= file.size), text = at === 0 ? read.replace(/^\uFEFF/, "") : read;
+    // Round ND: handed over piece by piece, as a table rewritten is.
+    parts.push(new Blob([text]));
+    texts.push(text);
     signal?.throwIfAborted();
   }
-  parts[0] = parts[0].replace(/^\uFEFF/, "");
   const decoded = new File(parts, file.name, {type: file.type || "text/csv", lastModified: file.lastModified});
   knownUtf8.add(decoded);
+  keepText(decoded, texts);
   encodingNotes.set(decoded, { source: file, encoding, picked });
   return decoded;
 }

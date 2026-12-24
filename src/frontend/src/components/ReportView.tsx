@@ -5,7 +5,7 @@ import { downloadBlob } from "../download";
 import { exportBaseName } from "../log-csv";
 import type { GraphLayout } from "../layout";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportSectionId } from "../report";
+import { firstSections, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId } from "../report";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
 import { reportDocx } from "../report-docx";
 import { pageMap, reportTables } from "../report-findings";
@@ -26,10 +26,15 @@ const leftOut = new Set<ReportSectionId>((readStored(LEFT_OUT_KEY) ?? "").split(
 /** The report in a tree of its own, so it looks as its file does whatever the app's theme and styles. */
 function Paper({ report }: { report: Report }) {
   const host = useRef<HTMLDivElement | null>(null);
+  const headings = () => [...host.current!.shadowRoot!.querySelectorAll("h2")];
   const body = useMemo(() => reportBody(report), [report]);
   useLayoutEffect(() => {
     const root = host.current!.shadowRoot ?? host.current!.attachShadow({ mode: "open" });
+    // Round ND: the section being read stays where it is when the rest of the report joins it.
+    const read = headings().filter((heading) => heading.getBoundingClientRect().top < 100).at(-1), at = read?.getBoundingClientRect().top ?? 0;
     root.innerHTML = `<style>${REPORT_CSS}</style>${body}`;
+    const same = read && headings().find((heading) => heading.textContent === read.textContent);
+    if (same) window.scrollBy(0, same.getBoundingClientRect().top - at);
   }, [body]);
   return <div className="report-paper" ref={host} />;
 }
@@ -101,12 +106,15 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const differs = layout !== null && fitted !== null && (fitted.layout.nodes.length !== layout.nodes.length || fitted.layout.edges.length !== layout.edges.length);
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
-  const { request, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small });
+  const { request, first, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins: !small });
   const sections = useMemo(() => findings ? reportSections(findings) : null, [findings]);
-  const report = useMemo<Report | null>(() => findings && sections ? {
-    title: title?.trim() || `${name}: process report`, about: reportAbout(findings, shownLogName(data.dataset), new Date()), notes,
-    sections: sections.filter((section) => !off.has(section.id)),
-  } : null, [findings, sections, title, notes, off, name, data.dataset]);
+  const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
+    title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
+    sections: all.filter((section) => !off.has(section.id)),
+  });
+  const report = useMemo<Report | null>(() => findings && sections ? written(findings, sections) : null, [findings, sections, title, notes, off, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Round ND: what is known at once on a big log, while the rest is worked out.
+  const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
   const titleField = useRef<HTMLInputElement | null>(null);
   const [state, setState] = useState<{ busy?: boolean; error?: string } | null>(null);
   const file = (title?.trim() || `${name} - process report`).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "process report"; // eslint-disable-line no-control-regex
@@ -152,9 +160,9 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
         {state?.error && <p className="pnml-error" role="alert">{state.error}</p>}
       </section>
       {findings?.far && <FarDatesNote far={findings.far} clock={findings.clock} dateOnly={findings.dateOnly} events={data.event_count} onKeep={onKeepPeriod} busy={busy} />}
-      {report ? <Paper report={report} />
-        : ready ? <p className="empty-note" role="status">Writing the report…</p>
-        : <TraceLoadNote load={load} cases={data.trace_count} />}
+      {!ready ? <TraceLoadNote load={load} cases={data.trace_count} />
+        : !report && <p className="empty-note" role="status">{begun ? "Writing the rest of the report…" : "Writing the report…"}</p>}
+      {(report ?? begun) && <Paper report={(report ?? begun)!} />}
     </>
   );
 }

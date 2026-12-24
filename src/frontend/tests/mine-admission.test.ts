@@ -74,6 +74,6 @@ describe("mining admission (one mine at a time, size cap)", () => {
 
   it("keeps the upload-limit message for a body-less 413", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", {status: 413})));
-    await expect(mineActiveDataset(new File(["x"], "log.xes"))).rejects.toThrow("128 MiB limit");
+    await expect(mineActiveDataset(new File(["x"], "log.xes"))).rejects.toThrow("1 GiB limit");
   });
 });
