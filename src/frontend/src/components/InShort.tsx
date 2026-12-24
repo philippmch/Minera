@@ -12,7 +12,9 @@ import { useReportFindings } from "./useReportFindings";
 /** Kept in the browser: whoever closes it once has it closed for the next log too. */
 const CLOSED_KEY = "minera.inShortClosed";
 /** A log of more events has it worked out on a click: it goes through every case a dozen times. */
-const AT_ONCE_EVENTS = 250_000;
+const AT_ONCE_EVENTS = 2_000_000;
+/** Round NG: on a log of more events than this it comes after all else the page works out (it waited for a click, and was not seen). */
+const QUIET_EVENTS = 250_000;
 /** What the page itself works out comes first on a log of some size (ms); most of it is used again here. */
 const AFTER_THE_PAGE = 1000;
 
@@ -28,7 +30,7 @@ export function InShort({ data, traces, logSpan, allCases, filtered, wholeId, st
   // The page first, then this.
   useEffect(() => { const timer = window.setTimeout(() => setPainted(true), data.event_count < SLICED_EVENTS ? 0 : AFTER_THE_PAGE); return () => window.clearTimeout(timer); }, [data.event_count]);
   const wanted = open && (asked || data.event_count <= AT_ONCE_EVENTS);
-  const { findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters: NONE, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false });
+  const { findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters: NONE, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, quietly: data.event_count > QUIET_EVENTS });
   const [, setTargets] = useCaseTargets(shownLogName(data.dataset));
   const said = useMemo(() => findings && inShort(findings), [findings]);
   if (said && !said.shown.length) return null;

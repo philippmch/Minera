@@ -146,7 +146,7 @@ import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
 import { BehaviorAnalysis } from "./components/BehaviorAnalysis";
-import { loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
+import { comingTraces, loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
 import type { Trace } from "./types";
 import { networkTieText, type NetworkTieCases } from "./social-network-options";
 import { durationStartColumn, needsStartColumn, type DurationStartColumn, withDurationStart, likelyStartColumn } from "./start-durations";
@@ -1598,7 +1598,7 @@ export default function App() {
   // starts them over once the display fonts are available, so node boxes are sized
   // against the real text metrics.
   // Round NC: a big log opens before its models; what shows them waits for them.
-  const models = useModels(data, sourceAvailable && !mining);
+  const models = useModels(data, sourceAvailable && !mining, comingTraces);
   const layouts = useMemo(
     () => (data ? modelLayouts(data) : null),
     [data, fontsReady],

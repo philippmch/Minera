@@ -16,8 +16,8 @@ import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
-import { inSlices, SLICED_EVENTS, turnTaker } from "./slices";
-import { warmTraceSlices } from "./warm-traces";
+import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
+import { warmLaterSlices, warmTraceSlices } from "./warm-traces";
 import { isMineraTrace, type MineraExport, type Trace, type TraceSummary } from "./types";
 
 export type TraceLoad =
@@ -92,6 +92,9 @@ export function traceLoad(data: MineraExport): TraceLoad {
   return entry && entry.summary === summary ? entry.state : IDLE;
 }
 
+/** The cases of `data` while they are on their way, else null. */
+export const comingTraces = (data: MineraExport): Promise<void> | null => { const summary = lazySummary(data); return summary && entry?.summary === summary && entry.state.status === "loading" ? entry.promise : null; };
+
 /** The loaded traces, or an empty list while they are not (yet) known. */
 export function loadedTraces(load: TraceLoad): Trace[] {
   return load.status === "ready" ? load.traces : NO_TRACES;
@@ -107,8 +110,9 @@ function traceError(status: number, value: unknown): string {
 /**
  * How much of each case GET /api/traces sends. "compact" is what the views
  * show (case id and attributes; per event its activity, timestamp, resource,
- * lifecycle and attributes), about a tenth of "full", which adds every typed
- * detail an export writes back. A large log (BPIC 2017's offers: 368 MB in
+ * lifecycle and attributes, an event's values only where they are not those of
+ * the event before), a small part of "full", which adds every typed detail an
+ * export writes back. A large log (BPIC 2017's offers: 368 MB in
  * full) only fits a browser tab compact.
  */
 export type TraceShape = "compact" | "full";
@@ -116,23 +120,64 @@ export type TraceShape = "compact" | "full";
 const isAttributeMap = (value: unknown): value is Record<string, string | null> =>
   record(value) && Object.values(value).every((item) => item === null || typeof item === "string");
 
-/** One compact case as the views read it, or null when it is not one. */
-function compactTrace(value: unknown, activities: number): Trace | null {
-  if (!record(value) || typeof value.case_id !== "string" || !Array.isArray(value.events)) return null;
+/** Columns events have, by the names a "columns" line gives them; `blank` has them all, for the first events that have. */
+interface Layout { keys: string[]; blank: Record<string, string | null>; }
+
+/** The columns a line names, or null where it names none that can be read. */
+function layoutsOf(value: unknown): Layout[] | null {
+  if (!Array.isArray(value)) return null;
+  const layouts: Layout[] = [];
+  for (const keys of value as unknown[]) {
+    if (!Array.isArray(keys) || !keys.length || !keys.every((key) => typeof key === "string")) return null;
+    layouts.push({ keys: keys as string[], blank: Object.fromEntries((keys as string[]).map((key) => [key, null])) });
+  }
+  return layouts;
+}
+
+/**
+ * Round NG: an event's attributes from the values that follow its layout: texts and nulls, a number n for n values as
+ * in the event before. An event with all of them as before shares that one's object: nobody may change it. Each event
+ * named its columns and said every value, three quarters of the cases' text.
+ */
+function eventAttributes(item: readonly unknown[], { keys, blank }: Layout, before: Record<string, string | null> | undefined): Record<string, string | null> | null {
+  if (before && item.length === 6 && item[5] === keys.length) return before;
+  const attributes = { ...(before ?? blank) };
+  let key = 0;
+  for (let at = 5; at < item.length; at++) {
+    const value = item[at];
+    if (typeof value === "number") {
+      if (!before || !(value > 0) || !Number.isInteger(value)) return null;
+      key += value;
+    } else if (key < keys.length && (value === null || typeof value === "string")) attributes[keys[key++]] = value;
+    else return null;
+  }
+  return key === keys.length ? attributes : null;
+}
+
+/** One compact case as the views read it, its events' columns by their place in `layouts`; null when it is not one. */
+function compactTrace(value: Record<string, unknown>, activities: number, layouts: readonly Layout[]): Trace | null {
+  if (typeof value.case_id !== "string" || !Array.isArray(value.events)) return null;
   if (value.attributes !== undefined && !isAttributeMap(value.attributes)) return null;
   const events: Trace["events"] = new Array(value.events.length);
+  let layout: Layout | undefined, before: Record<string, string | null> | undefined;
   for (let index = 0; index < value.events.length; ++index) {
     const item = value.events[index] as unknown;
-    if (!Array.isArray(item) || item.length < 2 || item.length > 5) return null;
-    const [activity, timestamp, resource, lifecycle, attributes] = item as unknown[];
+    if (!Array.isArray(item) || item.length < 2 || item.length === 5) return null;
+    const activity = item[0] as unknown, timestamp = item[1] as unknown, resource = item[2] as unknown, lifecycle = item[3] as unknown;
     if (typeof activity !== "number" || !Number.isInteger(activity) || activity < 0 || activity >= activities || typeof timestamp !== "string") return null;
     if (resource !== undefined && resource !== null && typeof resource !== "string") return null;
     if (lifecycle !== undefined && lifecycle !== null && typeof lifecycle !== "string") return null;
-    if (attributes !== undefined && !isAttributeMap(attributes)) return null;
     const event: Trace["events"][number] = { activity, timestamp };
     if (typeof resource === "string") event.resource = resource;
     if (typeof lifecycle === "string") event.lifecycle = lifecycle;
-    if (attributes !== undefined) event.attributes = attributes;
+    if (item.length > 5) {
+      const own = layouts[item[4] as number];
+      if (!own) return null;
+      const attributes = eventAttributes(item, own, own === layout ? before : undefined);
+      if (!attributes) return null;
+      event.attributes = before = attributes;
+      layout = own;
+    } else layout = before = undefined;
     events[index] = event;
   }
   const trace: Trace = { case_id: value.case_id, events };
@@ -165,6 +210,8 @@ export class CompactCases {
   /** What is read but not yet taken: the case that has not ended, or all of a body in another layout. */
   private held: string[] = [];
   private seam = "";
+  /** The columns of the cases that follow the last line that named them. */
+  private layouts: readonly Layout[] = [];
 
   constructor(private readonly activities: number) {}
 
@@ -211,10 +258,20 @@ export class CompactCases {
     let cases: unknown;
     try { cases = JSON.parse(`[${text}]`); } catch { this.fits = false; return; }
     if (!this.traces) return;
-    for (const item of cases as unknown[]) {
-      const trace = compactTrace(item, this.activities);
-      if (!trace) { this.traces = null; return; }
-      this.traces.push(trace);
+    this.read(cases as unknown[]);
+  }
+
+  /** The next cases and "columns" lines, parsed. */
+  read(items: readonly unknown[]): void {
+    for (const item of items) {
+      if (!this.traces) return;
+      if (record(item) && item.columns !== undefined) {
+        const layouts = layoutsOf(item.columns);
+        if (layouts) this.layouts = layouts; else this.traces = null;
+        continue;
+      }
+      const trace = record(item) ? compactTrace(item, this.activities, this.layouts) : null;
+      if (trace) this.traces.push(trace); else this.traces = null;
     }
   }
 }
@@ -265,13 +322,11 @@ export async function requestTraces(data: MineraExport, signal?: AbortSignal, sh
   } else if (body.shape === "compact") {
     // Expanded into the views' objects; the text is not kept (only full traces are exported).
     text = null;
-    traces = new Array(received.length);
-    for (let index = 0; index < received.length; ++index) {
-      const trace = compactTrace(received[index], activities);
-      if (!trace) throw new Error("The backend returned unreadable cases.");
-      traces[index] = trace;
-      events += trace.events.length;
-    }
+    const cases = new CompactCases(activities);
+    cases.read(received);
+    if (!cases.traces) throw new Error("The backend returned unreadable cases.");
+    traces = cases.traces;
+    for (const trace of traces) events += trace.events.length;
   } else {
     for (const trace of received) {
       if (!isMineraTrace(trace, activities)) throw new Error("The backend returned unreadable cases.");
@@ -301,11 +356,18 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
   const current: Entry = { summary, sourceId: data.source_id!, state: LOADING, controller, promise: Promise.resolve() };
   entry = current;
   // Round LM-C70: a big log's times, clock and search index are read before the views draw, the page answering meanwhile.
+  const names = data.activities.map((activity) => activity.name), large = (data.event_count ?? 0) >= SLICED_EVENTS;
   current.promise = requestTraces(data, controller.signal, shape).then(async (traces) => {
-    if ((data.event_count ?? 0) >= SLICED_EVENTS) await inSlices(warmTraceSlices(traces, data.activities.map((activity) => activity.name)), controller.signal);
+    if (large) await inSlices(warmTraceSlices(traces, names), controller.signal);
     return traces;
   }).then(
-    (traces) => { if (entry === current) { current.state = { status: "ready", traces }; current.controller = null; emit(); } },
+    (traces) => {
+      if (entry !== current) return;
+      current.state = { status: "ready", traces };
+      emit();
+      // Stopped with the log; whoever asks sooner works them out then.
+      if (large) inSlices(warmLaterSlices(traces, names), controller.signal, undefined, true).catch((cause: unknown) => { if (!(cause instanceof SlicesStopped)) throw cause; });
+    },
     (cause: unknown) => {
       if (entry !== current || controller.signal.aborted) return;
       current.state = { status: "error", error: cause instanceof Error ? cause.message : String(cause) };

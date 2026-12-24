@@ -130,12 +130,15 @@ class AnalysisDeclareCaseOrder {
 [[nodiscard]] std::string analysis_traces_json(const EventLog& log,
                                                const DirectlyFollowsGraph& graph);
 
-// The same cases for display only (GET /api/traces?shape=compact): per case
-// its id and attributes, per event an array [activity id, timestamp,
-// resource or null, lifecycle or null, attributes] with trailing nulls left
-// out. No typed details, states or source keys: about a tenth of the full
-// array, so a browser can list and plot logs of a million events. Exports
-// still fetch the full array.
+// The same cases for display only (GET /api/traces?shape=compact): per case,
+// on a line of its own, its id and attributes, per event an array [activity
+// id, timestamp, resource or null, lifecycle or null, columns, values...]
+// with trailing nulls left out. `columns` is a place in the list of the
+// latest line {"columns": [[names...], ...]}, a value a text or null, and a
+// number n among the values stands for n values equal to those of the event
+// before it (round NG). No typed details, states or source keys: a browser
+// can list and plot logs of a million events. Exports still fetch the full
+// array.
 [[nodiscard]] std::string analysis_traces_compact_json(const EventLog& log,
                                                        const DirectlyFollowsGraph& graph);
 

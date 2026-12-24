@@ -44,21 +44,31 @@ export function nextTurn(): Promise<void> {
   });
 }
 
+/** Sliced work somebody waits for that is under way now. */
+let waitedFor = 0;
+/** How often work nobody waits for looks whether it may go on (ms). */
+const QUIET_PAUSE = 50;
+
 /**
  * Runs sliced work about `budget` milliseconds at a time, giving the browser a
  * turn in between; rejects with `SlicesStopped` once `signal` is aborted.
+ * Round NG: `quietly` for what nobody waits for yet: it rests while other sliced work is under way.
  */
-export async function inSlices<T>(work: Slices<T>, signal?: AbortSignal, budget = 24): Promise<T> {
+export async function inSlices<T>(work: Slices<T>, signal?: AbortSignal, budget = 24, quietly = false): Promise<T> {
   let started = startedTogether();
-  for (;;) {
-    if (performance.now() - started >= budget) {
-      await nextTurn();
-      started = performance.now();
+  if (!quietly) waitedFor++;
+  try {
+    for (;;) {
+      if (performance.now() - started >= budget || quietly && waitedFor > 0) {
+        await nextTurn();
+        while (quietly && waitedFor > 0 && !signal?.aborted) await new Promise((resolve) => setTimeout(resolve, QUIET_PAUSE));
+        started = performance.now();
+      }
+      if (signal?.aborted) throw new SlicesStopped();
+      const step = work.next();
+      if (step.done) return step.value;
     }
-    if (signal?.aborted) throw new SlicesStopped();
-    const step = work.next();
-    if (step.done) return step.value;
-  }
+  } finally { if (!quietly) waitedFor--; }
 }
 
 let together: number | null = null;

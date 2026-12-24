@@ -477,7 +477,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     const defer = (size: number, groupOf: (text: string) => GroupOf) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];
     // Dates (a deadline, a planned end) differ in most cases: broken down by month instead (round LM-C16).
-    const dates = tallies.length > 12 && tallies.filter(([value]) => readsAsDate(value)).length >= 0.9 * tallies.length;
+    const dates = tallies.length > 12 && mostRead(tallies, readsAsDate, 0.9);
     const numeric = !dates && tallies.length > 0 && tallies.every(([value]) => NUMBER.test(value.trim()));
     const many = tallies.length > Math.max(50, entry.cases / 2) || (!numeric && entry.level === "event" && entry.varies && tallies.length > 12 && tallies.length >= 0.9 * entry.events);
     // Whole numbers different in (nearly) every case are numbers of orders or tickets, not amounts.
@@ -581,6 +581,13 @@ export function listParts(value: string, separator: string): string[] {
   return parts.length > 1 ? [...new Set(parts)] : parts;
 }
 
+/** Whether at least this part of the values reads as `reads` says. Round NG: known as soon as too many do not (120,000 policy numbers were each tried as a date). */
+function mostRead(values: ReadonlyArray<readonly [string, unknown]>, reads: (value: string) => boolean, part: number): boolean {
+  let left = values.length;
+  for (const [value] of values) if (!reads(value) && --left < part * values.length) return false;
+  return true;
+}
+
 /**
  * Round LM-C61: the separator of a column whose values are lists of a few items ("backend, urgent", "vip; phone"),
  * or null. A list column holds lists in a good part of its cases, and the items of its lists stand alone too
@@ -595,11 +602,11 @@ export function listSeparator(values: ReadonlyArray<readonly [string, number]>):
   for (const separator of LIST_SEPARATORS) {
     let listCases = 0, lists = 0, partsSeen = 0, partsAlone = 0, written = 0;
     const lengths = new Set<number>();
+    // No value with the separator, or parts that never stand alone in the first lists: no list column, said
+    // without reading 100,000 free texts to their end.
+    if (!values.some(([value]) => value.includes(separator))) continue;
     const alone = new Set<string>();
     for (const [value] of values) if (!value.includes(separator)) alone.add(unbracketed(value));
-    // No value without the separator, or parts that never stand alone in the first lists: no list column, said
-    // without reading 100,000 free texts to their end.
-    if (alone.size === values.length || values.every(([value]) => !value.includes(separator))) continue;
     const items = new Set<string>();
     let long = false;
     for (const [value, cases] of values) {

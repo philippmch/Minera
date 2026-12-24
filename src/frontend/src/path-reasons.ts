@@ -86,15 +86,18 @@ interface ReasonColumn { id: string; values: Map<string, Candidate>; /** The val
 
 const uneven = new WeakMap<readonly Trace[], readonly string[]>();
 /** Round NA: the event columns some events do not have at all: only these can be told of an earlier step where a step lacks them. */
-function unevenColumns(traces: readonly Trace[]): readonly string[] {
+function* unevenColumnSlices(traces: readonly Trace[]): Slices<readonly string[]> {
   const known = uneven.get(traces);
   if (known) return known;
   const events = new Map<string, number>();
-  let all = 0;
-  for (const trace of traces) for (const { attributes } of trace.events) {
+  let all = 0, before: Trace["events"][number]["attributes"], alike = 0;
+  // Events that share their attributes (mine-traces.ts) have the same columns.
+  const count = () => { if (alike) for (const key in before) events.set(key, (events.get(key) ?? 0) + alike); };
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) for (const { attributes } of traces[index].events) {
     all++;
-    for (const key in attributes) events.set(key, (events.get(key) ?? 0) + 1);
-  }
+    if (attributes === before) alike++; else { count(); before = attributes; alike = 1; }
+  } });
+  count();
   const some = [...events].flatMap(([key, count]) => count < all ? [key] : []);
   uneven.set(traces, some);
   return some;
@@ -154,7 +157,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     }
     addTo(column, value, position);
   };
-  const some = unevenColumns(traces), few = some.length <= FEW_COLUMNS;
+  const some = wholly(unevenColumnSlices(traces)), few = some.length <= FEW_COLUMNS;
   /**
    * One time: `seconds`, in case `caseIndex`, after the steps `earlier` (each with its last event before, whose
    * columns are compared too when the step the time belongs to does not carry them), of the step `event` (with
@@ -401,6 +404,7 @@ export function stepDurationStandOutTable(items: readonly StepDurationStandOut[]
 /** Round LM-C33: `stepDurationStandOuts` in slices (see slices.ts). */
 export function* stepDurationStandOutSlices(traces: readonly Trace[], activities: readonly string[], source: StartSource, measure: SpanMeasure = calendar, limit = 5): Slices<StepDurationStandOut[]> {
   const collectors = new Map<number, ReturnType<typeof reasonCollector>>();
+  yield* unevenColumnSlices(traces);
   yield* inChunks(traces.length, (from, to) => {
     for (let caseIndex = from; caseIndex < to; caseIndex++) {
     const trace = traces[caseIndex];

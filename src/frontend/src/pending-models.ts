@@ -103,14 +103,18 @@ export function useModelsLoad(data: MineraExport | null): ModelsLoad {
 /**
  * The state of the models of `data`, asked for while `active`: the backend
  * has the log and mines no other. A filter or another log stops the work, so
- * that all of the computer is there for it.
+ * that all of the computer is there for it. Round NG: so does what `before`
+ * names, the cases while they load: they are waited for on the first page,
+ * and came a fifth later beside the models.
  */
-export function useModels(data: MineraExport | null, active: boolean): ModelsLoad {
+export function useModels(data: MineraExport | null, active: boolean, before?: (data: MineraExport) => Promise<void> | null): ModelsLoad {
   const state = useModelsLoad(data);
   useEffect(() => {
     if (!data?.models_pending || !active || modelsLoad(data).status === "error") return;
-    void loadModels(data).catch(() => {});
-    return () => stopModels(data);
-  }, [data, active]);
+    let stopped = false;
+    const start = () => { if (!stopped) void loadModels(data).catch(() => {}); }, first = before?.(data);
+    if (first) void first.then(start, start); else start();
+    return () => { stopped = true; stopModels(data); };
+  }, [data, active, before]);
   return state;
 }

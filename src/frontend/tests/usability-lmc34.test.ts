@@ -31,13 +31,15 @@ function cases(count: number): Trace[] {
   return traces;
 }
 
+/** The columns of the events of `cases`. */
+const COLUMNS = '{"columns":[["note","amount","empty"]]}';
 /** A compact case as the backend writes it (analysis_traces_compact_json). */
 const compactCase = (trace: Trace) => {
-  const events = trace.events.map((event) => {
+  const events = trace.events.map((event, index) => {
     const item: unknown[] = [event.activity, event.timestamp];
     if (event.resource !== undefined || event.lifecycle !== undefined || event.attributes) item.push(event.resource ?? null);
     if (event.lifecycle !== undefined || event.attributes) item.push(event.lifecycle ?? null);
-    if (event.attributes) item.push(event.attributes);
+    if (event.attributes) item.push(0, ...index ? [3] : Object.values(event.attributes));
     return item;
   });
   return JSON.stringify(trace.attributes ? { case_id: trace.case_id, attributes: trace.attributes, events } : { case_id: trace.case_id, events });
@@ -45,7 +47,7 @@ const compactCase = (trace: Trace) => {
 
 /** A GET /api/traces?shape=compact body in the backend's layout (traces_route.hpp): one case a line. */
 function compactBody(traces: Trace[], sourceId = "7", events = traces.reduce((sum, trace) => sum + trace.events.length, 0)) {
-  const list = traces.length ? `[${traces.map((trace) => `\n${compactCase(trace)}`).join(",")}\n]` : "[\n]";
+  const list = traces.length ? `[\n${COLUMNS},${traces.map((trace) => `\n${compactCase(trace)}`).join(",")}\n]` : "[\n]";
   return `{"family":"ANALYSIS_TRACES","source_id":"${sourceId}","run_id":"${RUN}","trace_count":${traces.length},"event_count":${events},"shape":"compact","traces":${list}}`;
 }
 
@@ -85,7 +87,7 @@ describe("round LM-C34: a big log's cases read a megabyte at a time", () => {
   });
   it("reads a log without cases, and leaves other layouts to the whole read", () => {
     expect(read(compactBody([]), 4)).toMatchObject({ traces: [] });
-    const other = JSON.stringify({ family: "ANALYSIS_TRACES", source_id: "7", run_id: RUN, trace_count: 1, event_count: 3, shape: "compact", traces: cases(1).map((trace) => JSON.parse(compactCase(trace))) });
+    const other = JSON.stringify({ family: "ANALYSIS_TRACES", source_id: "7", run_id: RUN, trace_count: 1, event_count: 3, shape: "compact", traces: [COLUMNS, ...cases(1).map(compactCase)].map((line) => JSON.parse(line)) });
     expect(read(other, 4)).toBeNull();
     expect(read(compactBody(cases(3)).replace(/\}\n\]\}$/, "}]}"), 4)).toBeNull();
     expect(read(compactBody(cases(3)).replace('"run_id"', '"run_id" x'), 4)).toBeNull();

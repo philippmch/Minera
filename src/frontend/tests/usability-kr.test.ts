@@ -29,7 +29,8 @@ function lazy(): MineraExport {
 const respond = (body: string, status = 200) => new Response(body, { status, headers: { "Content-Type": "application/json" } });
 const head = `{"family":"ANALYSIS_TRACES","source_id":"7","run_id":"${RUN}","trace_count":2,"event_count":3`;
 const compactBody = `${head},"shape":"compact","traces":[
-{"case_id":"case-1","attributes":{"channel":"web"},"events":[[0,"2024-01-01T08:00:00Z","Ann","start",{"cost":"5","note":null}],[1,"2024-01-01T09:00:00Z",null,"complete"]]},
+{"columns":[["cost","note"]]},
+{"case_id":"case-1","attributes":{"channel":"web"},"events":[[0,"2024-01-01T08:00:00Z","Ann","start",0,"5",null],[1,"2024-01-01T09:00:00Z",null,"complete"]]},
 {"case_id":"case-2","events":[[0,"2024-01-02T08:00:00Z"]]}
 ]}`;
 const fullTraces = '[\n    {"case_id": "case-1", "case_id_state": "present", "events": [{"activity": 0, "timestamp": "2024-01-01T08:00:00Z", "resource": "Ann", "lifecycle": "start", "attributes": {"cost": "5", "note": null}}, {"activity": 1, "timestamp": "2024-01-01T09:00:00Z", "lifecycle": "complete"}]},\n    {"case_id": "case-2", "events": [{"activity": 0, "timestamp": "2024-01-02T08:00:00Z"}]}\n  ]';

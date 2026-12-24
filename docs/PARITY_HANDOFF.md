@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NF (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NG (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,60 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NG, the seventy-ninth usability round: a big log's cases reach the page in a third of
+the text, and "In short" is worked out by itself on big logs (big logs/speed/memory line,
+beside LM-C143 to LM-C145). Backend and frontend.
+
+In the browser, old and new in turns on four cores, from the file to what is named:
+
+| | before | now |
+|---|---|---|
+| claims (943,141 events): cases listed | 12.2 and 10.7 s | 8.3 and 7.7 s |
+| clicks (979,124): cases listed | 8.7 and 8.3 s | 6.6 and 6.5 s |
+| hospital (555,693): cases listed | 5.5 s | 4.5 s |
+| claims: "In short" | 50 s, if clicked at once | 45 s, by itself |
+| clicks: "In short" | 26 s, if clicked at once | 23 s, by itself |
+
+The first page (4 to 5 s) is as fast as before. The machine was about a quarter slower in
+these runs than when the round began; then the claims' cases took 10.8 and 7.6 s and "In
+short" came after 35 s.
+
+- The compact cases (`GET /api/traces?shape=compact`) name an event's columns once, in a
+  line `{"columns": [...]}` before the cases, and say a value only where it is not that of
+  the event before; a number stands for so many values as before. They are written in parts
+  on several threads (`CompactCasesPart` in `json_export.cpp`). The server alone: 273 MB in
+  1.1 s before and 79 MB in 0.2 s now on the claims, 83 and 48 MB on the clicks.
+- In the page, an event with the values of the one before it shares that one's attributes
+  object (`eventAttributes` in `mine-traces.ts`): nobody may change it.
+- What only a later question needs is worked out after the cases show (`warmLaterSlices`):
+  the texts the search reads (each case's on demand if somebody searches sooner) and the
+  dotted chart's colour columns.
+- "In short" waited for a click from 250,000 events on. Up to 2,000,000 it now comes by
+  itself, quietly: `inSlices(work, signal, budget, quietly)` rests while other sliced work
+  is under way, so a view opened meanwhile comes first.
+- The models of a big log (`/api/mine-models`) are asked for once the cases have arrived;
+  beside them the cases came 0.6 to 0.8 s later.
+- A column's values are no longer all tried as dates or read as lists once it is known that
+  they are neither, and the search for uneven columns goes in slices: the longest step of the
+  findings on the claims went from 0.4 s to 0.1 s, a garbage collection aside.
+
+Same results: the first 50,000 cases of three logs as the page reads them, and the findings
+and report sections of the three logs, equal in every character with LM-C144 joined.
+Replay 2,673 unchanged, backend tests 896 of 896, vitest 13,418 of 13,418 with LM-C143;
+after LM-C145 the types and 2,572 tests in 150 files near the change.
+
+Tests: `test_review_ng.cpp`, `usability-ng.test.ts`; the compact bodies in
+`usability-kr.test.ts` and `usability-lmc34.test.ts` have the new layout.
+Harness: `round-ng.tgz` (`see.js` says when the first page's parts show, `use.js` searches
+and opens the Timeline meanwhile, `tr.py` times the cases on the server alone, `bench/`
+runs the findings of old and new sources in node and compares them).
+
+Next round (NH): the findings still take about 20 s of the page's one thread on 943,141
+events, with a flat profile: the waits per step (`placed`, `waitsOf`) are about 30%, then
+`reasonCollector` and the counting of columns. Clustering's frame view 0.8 s and its
+columns 1.4 s; NE's leads on the server (the upload copied once, its size check,
+performance) and those of ND to NA stand.
 
 Round NF, the seventy-eighth usability round: large tables are read on several threads in
 the page, and a large log's report shows its sections as they are found (big

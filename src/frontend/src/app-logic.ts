@@ -3,7 +3,7 @@ import { type FilterOptions, type MinerOptions } from "./api";
 import { type MineraExport, type Trace } from "./types";
 import { findCases, parseCaseQuery } from "./case-search";
 import { traceFacts } from "./mine-traces";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, type Slices } from "./slices";
 import {
   DECLARE_TEMPLATES,
   FOOTPRINTS_DEFAULT_DISCOVERY_VARIANTS,
@@ -634,7 +634,18 @@ export type CaseSearchRow<T> = { key: number; trace: T; text: string };
  * attribute values (round KT: sorting all cases on every keystroke took ~150 ms on 43k cases).
  */
 export function caseSearchIndex<T extends IndexedCase>(traces: readonly T[], activityNames: readonly string[]): Array<CaseSearchRow<T>> {
-  return knownIndex(traces, activityNames) ?? wholly(caseSearchIndexSlices(traces, activityNames));
+  const known = knownIndex(traces, activityNames);
+  if (known) return known;
+  const lowered = activityNames.map(name => name.toLowerCase()), rows = caseRowEntries(traces, "").map(({ key, trace }): CaseSearchRow<T> => new IndexedRow(key, trace, lowered));
+  searchIndexes.set(traces, { names: activityNames, rows });
+  return rows;
+}
+
+/** Round NG: a case's text is put together when it is first asked for: the list shows the cases without it. */
+class IndexedRow<T extends IndexedCase> {
+  private known: string | null = null;
+  constructor(readonly key: number, readonly trace: T, private readonly lowered: readonly string[]) {}
+  get text(): string { return this.known ??= caseSearchText(this.trace, this.lowered); }
 }
 
 const searchIndexes = new WeakMap<object, { names: readonly string[]; rows: unknown[] }>();
@@ -644,14 +655,10 @@ function knownIndex<T>(traces: readonly T[], names: readonly string[]): Array<Ca
   return known && known.names.length === names.length && known.names.every((name, index) => name === names[index]) ? known.rows as Array<CaseSearchRow<T>> : null;
 }
 
-/** Round LM-C70: caseSearchIndex in slices; the index is kept with the cases, for these names of their steps. */
+/** Round LM-C70: caseSearchIndex with every text, in slices; the index is kept with the cases, for these names of their steps. */
 export function* caseSearchIndexSlices<T extends IndexedCase>(traces: readonly T[], activityNames: readonly string[]): Slices<Array<CaseSearchRow<T>>> {
-  const lowered = activityNames.map(name => name.toLowerCase());
-  const entries = caseRowEntries(traces, ""), rows: Array<CaseSearchRow<T>> = new Array(entries.length);
-  yield* inChunks(entries.length, (from, to) => {
-    for (let index = from; index < to; index++) rows[index] = { ...entries[index], text: caseSearchText(entries[index].trace, lowered) };
-  });
-  searchIndexes.set(traces, { names: activityNames, rows });
+  const rows = caseSearchIndex(traces, activityNames);
+  yield* inChunks(rows.length, (from, to) => { for (let index = from; index < to; index++) void rows[index].text; });
   return rows;
 }
 

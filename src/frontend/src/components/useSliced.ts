@@ -11,8 +11,9 @@ export const sameList = (a: DependencyList, b: DependencyList) => a.length === b
  * it after the page painted. The work starts again when `deps` change, and
  * stops when they change again first or the component goes away.
  * Round LM-C118: also when a step is marked as an end: what is finished, still running or stopped is part of most answers.
+ * Round NG: `quietly` after all else the page works out.
  */
-export function useSliced<T>(make: () => Slices<T>, given: DependencyList, now: boolean): T | null {
+export function useSliced<T>(make: () => Slices<T>, given: DependencyList, now: boolean, quietly = false): T | null {
   const ends = useShownEndMarks(), deps = [ends, ...given];
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const immediate = useMemo(() => now ? wholly(make()) : null, [now, ...deps]);
@@ -20,7 +21,7 @@ export function useSliced<T>(make: () => Slices<T>, given: DependencyList, now: 
   useEffect(() => {
     if (now) return;
     const stop = new AbortController();
-    inSlices(make(), stop.signal).then((value) => setLater({ deps, value }), (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; });
+    inSlices(make(), stop.signal, undefined, quietly).then((value) => setLater({ deps, value }), (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; });
     return () => stop.abort();
   }, [now, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
   if (now) return immediate;

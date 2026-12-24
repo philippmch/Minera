@@ -1,6 +1,6 @@
 import { weekSentence, windowWords } from "../week-times";
 import { bandWords } from "../number-bands";
-import { dottedColorColumns } from "../dotted-chart";
+import { dottedColorColumnSlices } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
@@ -94,9 +94,10 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
 }) {
   const measure = working?.schedule.measure;
   // Round LM-C50: the columns Work over time splits by (2 to 60 values, not dates), as "level\u0000key".
-  const overTimeColumns = useMemo(() => onShowOverTime ? new Set(dottedColorColumns(traces).flatMap((column) => column.by.kind === "case" || column.by.kind === "event" ? [`${column.by.kind}\u0000${column.by.key}`] : [])) : null, [traces, onShowOverTime !== undefined]);
   const events = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0), [traces]);
   const small = events < SLICED_EVENTS;
+  const colorColumns = useSliced(() => onShowOverTime ? dottedColorColumnSlices(traces) : known(null), [traces, onShowOverTime !== undefined], small);
+  const overTimeColumns = useMemo(() => colorColumns && new Set(colorColumns.flatMap((column) => column.by.kind === "case" || column.by.kind === "event" ? [`${column.by.kind}\u0000${column.by.key}`] : [])), [colorColumns]);
   // Round LM-C61: a filtered view reads as lists the columns the whole log does (kept to "urgent", no other label may stand alone).
   const lists = filtered && wholeId !== undefined && wholeLog.id === wholeId ? wholeLog.counts?.lists : undefined;
   // Round LM-C94: what the cases are worth, added up for each value.

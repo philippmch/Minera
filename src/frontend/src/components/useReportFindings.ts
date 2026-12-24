@@ -19,10 +19,11 @@ import { sameList, useSliced } from "./useSliced";
  * Everything the report says of the cases shown, for the report and (round LM-C135) for the few lines the Event log
  * opens with; `findings` is null until `ready` and worked out. Round ND: with `begins`, `first` holds what is known at
  * once (firstSections) before that, and from round NF on what further sections say as they are complete.
+ * Round NG: `quietly` after everything else the page works out.
  */
-export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins = false }: {
+export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins = false, quietly = false }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; logSpan?: readonly [number, number] | null; filters: readonly string[]; allCases: number | null;
-  stoppedFiltered: boolean; filtered: boolean; wholeId?: string; map: ReportPicture | null; mapNote: string | null; small: boolean; begins?: boolean;
+  stoppedFiltered: boolean; filtered: boolean; wholeId?: string; map: ReportPicture | null; mapNote: string | null; small: boolean; begins?: boolean; quietly?: boolean;
 }): { request: ReportRequest; first: ReportFindings | null; findings: ReportFindings | null } {
   const [working] = useWorkingHours();
   const name = shownLogName(data.dataset), [targets] = useCaseTargets(name), [rules] = useCaseRules(name), [systemMarks] = useSystemMarks(name);
@@ -32,7 +33,7 @@ export function useReportFindings({ data, traces, ready, logSpan, filters, allCa
   const asked = [ready, data, traces, working.on && working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts, amountPicks];
   const first = useSliced(() => ready && begins ? firstFindingSlices(request) : known(null), [begins, ...asked], small);
   const [soFar, setSoFar] = useState<{ asked: readonly unknown[]; findings: ReportFindings } | null>(null);
-  const worked = useSliced(() => ready ? reportFindingSlices(request, begins ? (findings) => setSoFar({ asked, findings }) : undefined) : known(null), asked, small);
+  const worked = useSliced(() => ready ? reportFindingSlices(request, begins ? (findings) => setSoFar({ asked, findings }) : undefined) : known(null), asked, small, quietly);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
   const { result, overview, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });

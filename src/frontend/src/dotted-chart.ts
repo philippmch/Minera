@@ -1,5 +1,5 @@
 import { isNear } from "./far-dates";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 
 /** One plotted event: a dot at `time` on the row belonging to its case. */
@@ -146,13 +146,15 @@ const NONE = "(none)";
  * case and event attributes with 2 to 60 different values (dates and times left out: each would be its own colour).
  */
 export function dottedColorColumns(traces: readonly Trace[]): DottedColorColumn[] {
-  return colorColumns.get(traces) ?? wholly(dottedColorColumnSlices(traces));
+  return wholly(dottedColorColumnSlices(traces));
 }
 
-const colorColumns = new WeakMap<readonly Trace[], DottedColorColumn[]>();
+const colorColumns = sharedSlices<DottedColorColumn[]>();
 
-/** Round LM-C70: dottedColorColumns in slices; the answer is kept with the cases. */
-export function* dottedColorColumnSlices(traces: readonly Trace[]): Slices<DottedColorColumn[]> {
+/** Round LM-C70: dottedColorColumns in slices; the answer is kept with the cases, and (round NG) whoever asks meanwhile goes on with it. */
+export const dottedColorColumnSlices = (traces: readonly Trace[]): Slices<DottedColorColumn[]> => colorColumns(traces, [], () => readColorColumns(traces));
+
+function* readColorColumns(traces: readonly Trace[]): Slices<DottedColorColumn[]> {
   const columns: DottedColorColumn[] = [{ by: { kind: "step" }, label: "Step", values: 0 }];
   const resources = new Set<string>(), order: Seen[] = [];
   const seen = { case: new Map<string, Seen>(), event: new Map<string, Seen>() };
@@ -184,7 +186,6 @@ export function* dottedColorColumnSlices(traces: readonly Trace[]): Slices<Dotte
     if (entry.level === "event" && seen.case.has(entry.key)) continue;
     columns.push({ by: { kind: entry.level, key: entry.key }, label: entry.key, values: count });
   }
-  colorColumns.set(traces, columns);
   return columns;
 }
 

@@ -5187,57 +5187,189 @@ void append_attribute_object(std::string& out, AttributeView attributes) {
 
 }  // namespace
 
+namespace {
+
+// Round NG: a part of the compact cases, written on a thread of its own. An
+// event's attributes were an object that named its columns and said every
+// value again, though most of a case's values stay from event to event
+// (943,141 claims: 273 MB, most of it that). They are the place of its
+// column names among the part's (`layouts`) and its values, a number n
+// standing for n values that are those of the event before it.
+class CompactCasesPart {
+ public:
+  CompactCasesPart(const EventLog& log, const DirectlyFollowsGraph& graph) : log_(log), graph_(graph) {}
+
+  void write(std::size_t begin, std::size_t end) {
+    for (std::size_t i = begin; i < end; ++i) {
+      const auto& trace = log_.traces[i];
+      out_ += i > begin ? ",\n" : "";
+      out_ += "{\"case_id\":";
+      append_json_string(out_, trace.case_id);
+      if (!trace.attributes.empty()) {
+        out_ += ",\"attributes\":";
+        append_attribute_object(out_, trace.attributes);
+      }
+      out_ += ",\"events\":[";
+      const Event* before = nullptr;
+      for (const auto& event : trace.events) {
+        if (before) out_ += ',';
+        write_event(event, before);
+        before = &event;
+      }
+      out_ += "]}";
+    }
+  }
+
+  // The line that names the columns of the cases after it, where they have any.
+  [[nodiscard]] std::string columns() const {
+    std::string line;
+    if (layouts_.empty()) return line;
+    line = "{\"columns\":[";
+    for (std::size_t l = 0; l < layouts_.size(); ++l) {
+      line += l ? ",[" : "[";
+      for (std::size_t k = 0; k < layouts_[l].keys.size(); ++k) {
+        if (k) line += ',';
+        append_json_string(line, layouts_[l].keys[k]);
+      }
+      line += ']';
+    }
+    return line += "]}";
+  }
+
+  [[nodiscard]] std::string& text() { return out_; }
+
+ private:
+  struct Layout {
+    std::vector<std::string_view> keys;
+    bool repeats_a_key = false;
+  };
+
+  void append_number(std::size_t number) {
+    char digits[24];
+    out_.append(digits, std::to_chars(digits, digits + sizeof digits, number).ptr);
+  }
+
+  void write_event(const Event& event, const Event* before) {
+    out_ += '[';
+    // Each label's id looked up once (activity_id copies the label to look it up).
+    auto known = ids_.find(event.activity);
+    if (known == ids_.end()) known = ids_.emplace(event.activity, *graph_.activity_id(event.activity)).first;
+    append_number(known->second);
+    out_ += ',';
+    append_json_string(out_, event.timestamp);
+    const bool resource =
+        effective_first_class_state(event.resource_state, event.resource) != FirstClassAttributeState::kMissing;
+    const bool lifecycle =
+        effective_first_class_state(event.lifecycle_state, event.lifecycle) != FirstClassAttributeState::kMissing;
+    const AttributeView attributes = event.attributes;
+    if (resource || lifecycle || !attributes.empty()) {
+      out_ += ',';
+      if (resource) append_json_string(out_, event.resource);
+      else out_ += "null";
+    }
+    if (lifecycle || !attributes.empty()) {
+      out_ += ',';
+      if (lifecycle) append_json_string(out_, event.lifecycle);
+      else out_ += "null";
+    }
+    if (!attributes.empty()) write_attributes(attributes, before);
+    out_ += ']';
+  }
+
+  void write_attributes(AttributeView attributes, const Event* before) {
+    const auto last = layout_;
+    layout_ = layout_of(attributes);
+    out_ += ',';
+    append_number(layout_);
+    const AttributeView earlier = before ? AttributeView(before->attributes) : attributes;
+    const bool compare = before && !earlier.empty() && last == layout_ && !layouts_[layout_].repeats_a_key;
+    std::size_t same = 0;
+    const auto tell_same = [&] {
+      if (!same) return;
+      out_ += ',';
+      append_number(same);
+      same = 0;
+    };
+    for (std::size_t k = 0; k < attributes.size(); ++k) {
+      const auto& attribute = attributes[k];
+      validate_native_na_attribute(attribute, "log export JSON");
+      if (compare) {
+        const auto& other = earlier[k];
+        if (&attribute == &other ||
+            (attribute.is_null == other.is_null &&
+             (attribute.is_null || event_attribute_lexical_value(attribute) == event_attribute_lexical_value(other)))) {
+          ++same;
+          continue;
+        }
+      }
+      tell_same();
+      out_ += ',';
+      if (attribute.is_null) out_ += "null";
+      else append_json_string(out_, event_attribute_lexical_value(attribute));
+    }
+    tell_same();
+  }
+
+  std::size_t layout_of(AttributeView attributes) {
+    const auto is = [&](const Layout& layout) {
+      if (layout.keys.size() != attributes.size()) return false;
+      for (std::size_t k = 0; k < attributes.size(); ++k)
+        if (layout.keys[k] != std::string_view(attributes[k].key)) return false;
+      return true;
+    };
+    if (layout_ < layouts_.size() && is(layouts_[layout_])) return layout_;
+    Layout layout;
+    std::string joined;
+    for (const auto& attribute : attributes) {
+      const std::string_view key(attribute.key);
+      layout.repeats_a_key |= std::find(layout.keys.begin(), layout.keys.end(), key) != layout.keys.end();
+      layout.keys.push_back(key);
+      joined += std::to_string(key.size());
+      joined += ':';
+      joined += key;
+    }
+    const auto [at, added] = places_.try_emplace(std::move(joined), layouts_.size());
+    if (added) layouts_.push_back(std::move(layout));
+    return at->second;
+  }
+
+  const EventLog& log_;
+  const DirectlyFollowsGraph& graph_;
+  std::string out_;
+  std::unordered_map<std::string_view, std::size_t> ids_;
+  std::vector<Layout> layouts_;
+  std::unordered_map<std::string, std::size_t> places_;
+  std::size_t layout_ = 0;
+};
+
+// Cases for each thread that writes them.
+constexpr std::size_t kCompactCasesPerThread = 1000;
+
+}  // namespace
+
 std::string analysis_traces_compact_json(const EventLog& log,
                                          const DirectlyFollowsGraph& graph) {
-  std::string out;
-  out += '[';
-  char digits[24];
-  // Each label's id looked up once (activity_id copies the label to look it up).
-  std::unordered_map<std::string_view, std::size_t> ids;
-  for (std::size_t i = 0; i < log.traces.size(); ++i) {
-    const auto& trace = log.traces[i];
-    out += i ? ",\n" : "\n";
-    out += "{\"case_id\":";
-    append_json_string(out, trace.case_id);
-    if (!trace.attributes.empty()) {
-      out += ",\"attributes\":";
-      append_attribute_object(out, trace.attributes);
+  std::map<std::size_t, CompactCasesPart> parts;
+  std::mutex mutex;
+  detail::in_parallel_parts(log.traces.size(), kCompactCasesPerThread, [&](std::size_t begin, std::size_t end) {
+    if (begin == end) return;
+    CompactCasesPart part(log, graph);
+    part.write(begin, end);
+    const std::lock_guard<std::mutex> lock(mutex);
+    parts.emplace(begin, std::move(part));
+  });
+  std::size_t size = 4;
+  for (auto& [begin, part] : parts) size += part.text().size() + 1024;
+  std::string out = "[";
+  out.reserve(size);
+  for (auto& [begin, part] : parts) {
+    out += begin ? ",\n" : "\n";
+    if (const auto columns = part.columns(); !columns.empty()) {
+      out += columns;
+      out += ",\n";
     }
-    out += ",\"events\":[";
-    for (std::size_t j = 0; j < trace.events.size(); ++j) {
-      const auto& event = trace.events[j];
-      if (j) out += ',';
-      out += '[';
-      auto known = ids.find(event.activity);
-      if (known == ids.end()) known = ids.emplace(event.activity, *graph.activity_id(event.activity)).first;
-      const auto id = std::to_chars(digits, digits + sizeof digits, known->second);
-      out.append(digits, id.ptr);
-      out += ',';
-      append_json_string(out, event.timestamp);
-      const bool resource =
-          effective_first_class_state(event.resource_state, event.resource) !=
-          FirstClassAttributeState::kMissing;
-      const bool lifecycle =
-          effective_first_class_state(event.lifecycle_state, event.lifecycle) !=
-          FirstClassAttributeState::kMissing;
-      const bool attributes = !event.attributes.empty();
-      if (resource || lifecycle || attributes) {
-        out += ',';
-        if (resource) append_json_string(out, event.resource);
-        else out += "null";
-      }
-      if (lifecycle || attributes) {
-        out += ',';
-        if (lifecycle) append_json_string(out, event.lifecycle);
-        else out += "null";
-      }
-      if (attributes) {
-        out += ',';
-        append_attribute_object(out, event.attributes);
-      }
-      out += ']';
-    }
-    out += "]}";
+    out += part.text();
+    std::string().swap(part.text());
   }
   out += "\n]";
   return out;
