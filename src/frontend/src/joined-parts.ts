@@ -59,7 +59,13 @@ export function joinedShares(found: readonly ShareChange[], all: readonly LogPar
 /** Round LM-C115: the same for the cases themselves: the two parts as one, or null where they are not beside each other. */
 export function joinedPart(a: LogPart, b: LogPart, all: readonly LogPart[]): LogPart | null {
   const group = beside(a, b, all);
-  return group && { ...a, group, cases: Int32Array.from(new Set([...a.cases, ...b.cases])).sort() };
+  if (!group) return null;
+  const cases = new Int32Array(a.cases.length + b.cases.length);
+  cases.set(a.cases); cases.set(b.cases, a.cases.length); cases.sort();
+  // A list's items share cases: each is there once.
+  let held = 0;
+  for (const index of cases) if (held === 0 || cases[held - 1] !== index) cases[held++] = index;
+  return { ...a, group, cases: cases.slice(0, held) };
 }
 
 /** Ranges of one column put together at most: what holds for more of them holds for the log. */

@@ -18,6 +18,8 @@ import { roundSlices } from "./log-rounds";
 import { requestTraces } from "./mine-traces";
 import { logCasesSlices } from "./over-time";
 import { showPageLog } from "./page-log";
+import { resourceWaitSlices } from "./resource-waits";
+import { resourceWorkSlices } from "./resource-work";
 import { lookCountSlices } from "./row-looks";
 import { wholly, type Slices } from "./slices";
 import { findStartSource } from "./step-durations";
@@ -45,6 +47,8 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
     const cases = yield* casesOf(prepared), measure = prepared.asked.measure ?? calendarSeconds;
     return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, prepared.clock, measure, cases.later), measure, prepared.schedule?.dayHours ?? null);
   },
+  people: ({ asked: { traces, activities } }) => resourceWorkSlices(traces, activities),
+  * hands(prepared) { return yield* resourceWaitSlices(yield* casesOf(prepared), prepared.asked.measure ?? calendarSeconds); },
   snapshots: ({ asked: { traces } }) => snapshotSlices(traces),
   repeats: ({ asked: { traces } }) => repeatsEventSlices(traces),
   looks: ({ asked: { traces } }) => lookCountSlices(traces),

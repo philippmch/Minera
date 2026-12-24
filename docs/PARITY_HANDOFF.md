@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NJ (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NK (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,55 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NK, the eighty-third usability round: what a big log's page works out by itself takes a
+quarter less time, so "In short", "Cases by attribute" and the report are there sooner (big
+logs/speed/memory line, beside LM-C150). Frontend only.
+
+In a Chrome nobody watches (`raw.sh`, `rawrep.sh`), old (NJ) and new in turns on four cores, from
+the file to what is named:
+
+| | before | now |
+|---|---|---|
+| wide (913,434 events of 24 columns): all of "In short" | 26.2 and 27.6 s | 22.9 and 23.8 s |
+| wide: "Cases by attribute" | 18.1 and 19.2 s | 16.5 and 16.5 s |
+| claims (943,141 events): all of "In short" | 23.5 and 24.0 s | 20.7 and 21.0 s |
+| claims: whole report, opened half a second after the log (one run each) | 28.4 s | 23.2 s |
+| clicks (979,124) / hospital (555,693): all of "In short" (one run each) | 15.1 / 8.5 s | 12.8 / 8.0 s |
+
+The highest memory is about the same (claims 2.1 to 2.4 GB, wide 2.6 to 2.8 GB), and so is
+"Cases by attribute" of the claims (12.7 s). All findings one after another in Node (`bench/n.ts`):
+claims 34.1 -> 24.1 s, wide 31.1 -> 23.3 s; of the claims the hours of the week 3.9 -> 1.3 s, longer
+waits 2.8 -> 1.4, longer steps 4.1 -> 2.5, how cases end 2.6 -> 1.7.
+
+- `numbersOf` (`number-list.ts`) instead of `TypedArray.from(list, fn)`, which goes through the
+  list by its iterator and takes ten times a loop's time; a finding asks something of all cases a
+  few hundred times. Lists take their pieces from shared blocks.
+- `orderOf` and `ranks` sort whole numbers and their places in one go (`withPlaces`); `placed`
+  finds a median without sorting (a sixth of the time).
+- `findWeekTimes` and `waitStandOutSlices` note each wait once and part the waits only for what is
+  asked, not into a list for each value of each column at each step.
+- What a case has in a column it keeps is read once (`caseValues`, `rowsOfCases`), also for the
+  groups of cases (`groupColumn`), whose `holds` read the case's events each time.
+- An event column's values are numbered as they are counted (`codes`, two bytes an event, 120 MB
+  at most and let go at once); what they are grouped into is counted from the numbers.
+- Who did the work and whom the cases wait for are the helper's as well (jobs `people`, `hands`),
+  but where resources are marked as systems or outsiders. What it has not begun the page takes.
+
+Same results: every text of Event log, Timing and the whole report equal on the four logs, on
+the claims in working hours too. Full vitest: 13,584 of 13,584, with LM-C150.
+
+Tests: `usability-nk.test.ts`. Harness: `round-nk.tgz` (`bench/n.ts` with `cmp.sh`: all findings
+old and new with their answers, `PROF=26 STAGE=week` which lines take the time; `dbg.sh` and
+`d2.sh` who works when in the browser).
+
+Next (NL): the page and its helper are now done at about the same time, so only less work in all
+helps. What changed over time is the largest part left (3.5 s, spread over a hundred small loops:
+`valueChangesOf` counts each part of the cases anew). Counting the wide log's columns is 4.7 s, 0.9
+of it to tell how many different document numbers there are, which the server may know already.
+`reasonCollector` looks each column up by name for each event (1.3 s of the claims). After the
+cases are listed the page spends 1.6 s on small things before it counts the columns (the dotted
+chart's colours 0.5 s, though nobody looks at it yet). NJ's other leads stand.
 
 Round NJ, the eighty-second usability round: a big log's page takes a quarter to a third less
 memory, and exports with many columns are gone through faster (big logs/speed/memory line,

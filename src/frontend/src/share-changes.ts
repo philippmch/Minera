@@ -13,6 +13,7 @@ import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, t
 import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
@@ -278,7 +279,7 @@ export function* stepChangeSlices(cases: Pick<LogCases, "table" | "running">, pa
 const MOST_TIMES = 5, USUALLY = 0.5;
 /** The steps the cases go through, and those they do again; null where all do the same. */
 export function* stepDeedSlices({ table, running }: Pick<LogCases, "table" | "running">, cutAtStart: ReadonlySet<string>): Slices<Deeds | null> {
-  const { names, offsets, steps, ids } = table, size = ids.length, cut = Uint8Array.from(ids, (id) => cutAtStart.has(id) ? 1 : 0);
+  const { names, offsets, steps, ids } = table, size = ids.length, cut = numbersOf(Uint8Array, ids, (id) => cutAtStart.has(id) ? 1 : 0);
   const through = new Int32Array(names.length), again = Array.from({ length: MOST_TIMES + 1 }, () => new Int32Array(names.length)), seen = new Int32Array(names.length);
   const places = new Float64Array(names.length);
   // Each step's first time in a case, and its second, third...

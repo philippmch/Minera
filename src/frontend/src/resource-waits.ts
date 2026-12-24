@@ -7,6 +7,7 @@
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
 import { kindColumns } from "./case-columns";
 import type { ComparisonText } from "./compare";
+import { helped, type HelpWanted } from "./finding-help";
 import type { FlatCases } from "./flat-cases";
 import { handsNextSlices, type HandsNext } from "./hands-next";
 import type { LogCases } from "./over-time";
@@ -158,8 +159,11 @@ function joined(parts: readonly Float64Array[]): Float64Array {
 
 const shared = sharedSlices<ResourceWaits | null>();
 /** `apart`: the systems and those outside, whose times are not held against the staff's (names in small letters); `systems`: of them the systems, whose work may have to be done again. */
-export const resourceWaitSlices = (cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: readonly string[] = [], systems: readonly string[] = []): Slices<ResourceWaits | null> =>
-  shared(cases.table, [measure, cases.running.reduce((sum, value) => sum + (value ? 1 : 0), 0), [...apart].sort().join("\n"), [...systems].sort().join("\n")], () => waitsOf(cases, measure, new Set(apart), new Set(systems)));
+export const resourceWaitSlices = (cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: readonly string[] = [], systems: readonly string[] = [], wanted?: HelpWanted): Slices<ResourceWaits | null> =>
+  shared(cases.table, [measure, cases.running.reduce((sum, value) => sum + (value ? 1 : 0), 0), [...apart].sort().join("\n"), [...systems].sort().join("\n")], () => {
+    const own = () => waitsOf(cases, measure, new Set(apart), new Set(systems));
+    return wanted && !apart.length && !systems.length ? helped("hands", wanted, own) : own();
+  });
 
 /** Shares of the time a resource must have to be named, the first one and the next. */
 const FIRST = 0.15, NEXT = 0.1, NAMED = 3;

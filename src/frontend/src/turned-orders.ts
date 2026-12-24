@@ -10,6 +10,7 @@ import { columnGrouping } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart } from "./compare";
+import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { labelOf, type OutcomeStandOut } from "./outcomes";
 import { onlyOtherMonths, startPeriods } from "./same-months";
@@ -90,7 +91,7 @@ export function* turnedOrderSlices(traces: readonly Trace[], { table, running }:
     }
   }
   if (!found.length) return [];
-  const months = startPeriods(Float64Array.from({ length: size }, (_, index) => offsets[index] < offsets[index + 1] ? ends[offsets[index]] : NaN)), out: Found[] = [];
+  const months = startPeriods(numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? ends[offsets[index]] : NaN)), out: Found[] = [];
   for (const item of found.sort((a, b) => b.beyond - a.beyond)) {
     if (out.length === TOLD) break;
     // An order sent before it was approved went out before the second approval as well.

@@ -16,6 +16,7 @@ import { joinedParts, joinedShares } from "./joined-parts";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogPart } from "./log-parts";
+import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
@@ -148,7 +149,7 @@ function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPa
     // In working hours the days off are left out already.
     const own = measure === calendarSeconds ? yield* withDaysOffSlices(spell, cases.table, when, yield* daysOff(), clock) : spell, causes: Cause[] = [];
     for (const { deed, within, group } of passed) if ((!group || group === spell.group) && deed.kind !== "ends" && within.some((at) => spell.within.includes(at))) causes.push({ deed, does: yield* deedSlices(deed, cases.table) });
-    const inside = new Set(spell.within), beside = new Set(spell.around), origins = causes.length ? yield* originsOf(when.seconds, Int8Array.from(when.of, (at, index) => at < 0 || Number.isNaN(when.seconds[index]) || spell.group && !spell.group.holds(index) ? -1 : inside.has(at) ? 1 : beside.has(at) ? 0 : -1), causes, 2) : [];
+    const inside = new Set(spell.within), beside = new Set(spell.around), origins = causes.length ? yield* originsOf(when.seconds, numbersOf(Int8Array, when.of, (at, index) => at < 0 || Number.isNaN(when.seconds[index]) || spell.group && !spell.group.holds(index) ? -1 : inside.has(at) ? 1 : beside.has(at) ? 0 : -1), causes, 2) : [];
     // What more cases did then is all there is to it: one finding.
     const same = origins.length === 1 && origins[0].of >= ALL_OF_IT ? passed.find((share) => share.deed === origins[0].deed && share.group === spell.group && spell.within.every((at) => share.within.includes(at))) : undefined;
     if (same?.takes) same.slows = spell.mean[1] - spell.mean[0];

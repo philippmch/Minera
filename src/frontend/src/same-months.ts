@@ -6,6 +6,7 @@
 // others that started in the same month (week or day, in a short log) too, and left out where little of its difference is
 // left there. A value that took over from another ("System B") has hardly any others beside it in the same months: nothing
 // can be told from them, and it stays.
+import { numbersOf } from "./number-list";
 
 const DAY = 86_400_000;
 /** The part of a difference that must be left among cases of the same months. */
@@ -19,7 +20,7 @@ export function startPeriods(times: ArrayLike<number>): Int32Array {
   for (let index = 0; index < times.length; index++) if (times[index] < first) first = times[index];
   for (let index = 0; index < times.length; index++) if (times[index] > last) last = times[index];
   const span = last - first, length = span >= 120 * DAY ? 30.4375 * DAY : span >= 28 * DAY ? 7 * DAY : span >= 4 * DAY ? DAY : Infinity;
-  return Int32Array.from(times, (time) => Number.isNaN(time) ? -1 : length === Infinity ? 0 : Math.floor((time - first) / length));
+  return numbersOf(Int32Array, times, (time) => Number.isNaN(time) ? -1 : length === Infinity ? 0 : Math.floor((time - first) / length));
 }
 
 /**

@@ -10,6 +10,7 @@ import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type Told } from "./compare";
 import { FEWEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { numbersOf } from "./number-list";
 import { clearestRun, joinedYears, over, passes, runsOf, whenWords, type Figures, type Run, type Sums } from "./spells";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { LogCases } from "./over-time";
@@ -106,7 +107,7 @@ export function* slowSpellSlices({ table, running }: Pick<LogCases, "table" | "r
   const told = joinedYears([...found, ...own], periods), out: SlowSpell[] = [];
   for (const { part, within, around } of told.slice(0, TOLD + PARTS_TOLD)) {
     const inside = new Set(within), beside = new Set(around), figures = part ? sums.get(part)! : whole, rest = part && less(whole, figures), slow = over(figures, within), usual = over(figures, around), counted = new Set(usableOf(figures)), behind: number[] = [];
-    const members = part?.cases ?? Int32Array.from({ length: size }, (_, index) => index);
+    const members = part?.cases ?? numbersOf(Int32Array, size, (_, index) => index);
     yield* inChunks(members.length, (from, to) => { for (let place = from; place < to; place++) if (inside.has(of[members[place]])) behind.push(members[place]); });
     out.push({
       group: part?.group ?? null, when: whenWords(within, periods), from: periods[within[0]].from!, cases: [usual.cases, slow.cases], mean: [usual.mean, slow.mean], others: rest && [over(rest, around).mean, over(rest, within).mean],

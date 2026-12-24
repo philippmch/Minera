@@ -4,7 +4,7 @@
 // filters keep against those they leave out.
 
 import { bandWords, type NumberBand } from "./number-bands";
-import { requestTest, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, rowsOfCases, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
@@ -378,22 +378,30 @@ const KNOWN_SETS = 10_000;
  * outcomes and the turned orders each read every event of a large log again for every column.
  */
 export function rememberedPlaces(size: number, placesOf: NonNullable<Grouping["placesOf"]>): NonNullable<Grouping["placesOf"]> {
-  const sets: number[][] = [], known = new Map<string, number>();
+  const of = rememberedSets(size, placesOf);
+  return (index, into) => { for (const place of of(index)) into(place); };
+}
+
+/** The same, a case's groups at once. */
+function rememberedSets(size: number, placesOf: NonNullable<Grouping["placesOf"]>): (index: number) => readonly number[] {
+  const sets: number[][] = [], known = new Map<string, number>(), alone: number[] = [];
   let of: Uint16Array | null = null, own: number[] = [];
   const note = (place: number) => { own.push(place); };
-  return (index, into) => {
+  return (index) => {
     of ??= new Uint16Array(size);
     // 0: not looked at yet.
     let set = of[index];
     if (!set) {
       own = [];
       placesOf(index, note);
-      const words = own.join(" "), found = known.get(words);
-      if (found === undefined && sets.length === KNOWN_SETS) { own.forEach(into); return; }
-      if (found === undefined) known.set(words, set = sets.push(own)); else set = found;
+      // Most cases are in one group of a column.
+      const [only] = own, one = own.length === 1, words = one ? "" : own.join(" "), found = one ? alone[only] : known.get(words);
+      if (found === undefined && sets.length === KNOWN_SETS) return own;
+      set = found ?? sets.push(own);
+      if (found === undefined) if (one) alone[only] = set; else known.set(words, set);
       of[index] = set;
     }
-    for (const place of sets[set - 1]) into(place);
+    return sets[set - 1];
   };
 }
 
@@ -408,15 +416,15 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
 function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Grouping | null {
   const { key, level } = entry;
   const rows = entry.values.filter((row) => row.cases < traces.length);
-  const groups = rows.map((row): CaseGroup => {
-    const test = requestTest({ key, level, row });
-    return { id: row.value, cases: row.cases, ...(row.band ? { band: row.band } : {}), holds: (index) => test(traces[index]),
+  // Round NK: whether a case is in a group goes by what was remembered of it, too.
+  const groups = rows.map((row, place): CaseGroup => {
+    return { id: row.value, cases: row.cases, ...(row.band ? { band: row.band } : {}), holds: (index) => of(index).includes(place),
       name: { short: row.label, words: `cases with ${key} ${row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
   });
   const without = traces.length - entry.cases;
   if (groups.length && without > 0) groups.push({ id: "\u0000none", cases: without, name: { short: `No ${key}`, words: `cases without ${key}` },
-    holds: (index) => level === "case" ? !traces[index].attributes?.[key] : !traces[index].events.some((event) => event.attributes?.[key]) });
-  const tests = rows.map(rowTest), none = groups.length > rows.length ? rows.length : -1, known = new Map<string, readonly number[]>(), met = new Set<number>();
+    holds: (index) => of(index).includes(rows.length) });
+  const tests = rows.map(rowTest), none = groups.length > rows.length ? rows.length : -1, known = new Map<string, readonly number[]>(), met = new Int32Array(groups.length).fill(-1);
   const read = (value: string | null | undefined): readonly number[] => {
     if (!value) return [];
     let places = known.get(value);
@@ -426,19 +434,29 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
     }
     return places;
   };
-  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, placesOf: rememberedPlaces(traces.length, (index, into) => {
-    const trace = traces[index];
-    if (level === "case") { const value = trace.attributes?.[key]; read(value).forEach(into); if (!value && none >= 0) into(none); return; }
+  // Round NK: a value the case keeps is that of its first event that has one; the others need not be read.
+  const valueOf = level === "case" || entry.perCase ? caseValues(traces, entry) : null, nothing = none >= 0 ? [none] : [];
+  const remembered = rememberedSets(traces.length, (index, into) => {
+    if (valueOf) { read(valueOf(index)).forEach(into); return; }
     let last: string | null = null;
-    met.clear();
-    for (const event of trace.events) {
+    for (const event of traces[index].events) {
       const value = event.attributes?.[key];
       if (!value || value === last) continue;
       last = value;
-      for (const place of read(value)) if (!met.has(place)) { met.add(place); into(place); }
+      for (const place of read(value)) if (met[place] !== index) { met[place] = index; into(place); }
     }
-    if (last === null && none >= 0) into(none);
-  }) } : null;
+    if (last === null) nothing.forEach(into);
+  });
+  // Such a value is in one row at most, unless it is a list or a date.
+  const oneRow = valueOf && !entry.list && !entry.values.some((row) => row.period || row.item || row.picked), alone = oneRow ? entry.values.map((row) => { const place = rows.indexOf(row); return place < 0 ? [] : [place]; }) : [];
+  let rowOf: Int16Array | null = null;
+  const of = (index: number): readonly number[] => {
+    if (valueOf && !valueOf(index)) return nothing;
+    if (!oneRow) return remembered(index);
+    const row = (rowOf ??= rowsOfCases(traces, entry))[index];
+    return row < 0 ? [] : alone[row];
+  };
+  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, placesOf: (index, into) => { for (const place of of(index)) into(place); } } : null;
 }
 
 export interface GroupingsAsked {

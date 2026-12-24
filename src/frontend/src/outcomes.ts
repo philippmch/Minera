@@ -18,6 +18,7 @@
 // cancelled, 4% of the others" hid at which step they part, and where few cases come to that step nothing was said at all.
 import { bandLabel, bandWords, type NumberBand } from "./number-bands";
 import { comesAfterSlices } from "./comes-after";
+import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
 import { forOneSide, limitText, movedWords, MOVING, type StepLimit } from "./step-limits";
 import { requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
@@ -140,7 +141,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
 
   interface Column { entry: AttributeBreakdown; /** Each finished case's row, the number of rows for a value that is not listed, -1 without a value. */ of: Int16Array; cases: Float64Array; held: Float64Array; all: number; allHeld: Float64Array; /** Of them, those that had been at the step it comes only after. */ then: Float64Array; allThen: Float64Array; }
   const read: Column[] = [], limited: OutcomeStandOut[] = [];
-  const months = startPeriods(Float64Array.from({ length: size }, (_, index) => offsets[index] < offsets[index + 1] ? started[offsets[index]] : NaN));
+  const months = startPeriods(numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? started[offsets[index]] : NaN));
   let looked = 0;
   for (const entry of columns) {
     const grouping = columnGrouping(traces, entry), rows = entry.values.filter((row) => row.cases < size);

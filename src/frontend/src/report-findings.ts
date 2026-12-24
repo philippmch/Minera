@@ -9,7 +9,7 @@ import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./b
 import { ruleResultSlices, type CaseRule } from "./case-rules";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseTargets, countTarget, MISSED, MOST_TARGETS, NO_TARGET, targetByValue, targetColumns, targetLateness, withDueTarget, type TargetSetting } from "./case-target";
-import { askAhead, helped, nextFinding } from "./finding-help";
+import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
 import { stepOfDate } from "./case-dates";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
@@ -202,52 +202,73 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   // Round NH: helper threads begin with the differences now, if there are any; the page then does the rest first.
   const byHelpers = askAhead(asked), breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
   const others = () => restSlices(request, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });
+  // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
+  const byPeople = peopleFindings(request, cases, measure, asked);
   let rest = byHelpers ? yield* others() : null;
-  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule);
-  tell({ ...first, ...differences, complete: ["waits", "work", "differences"] });
+  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule, byHelpers ? byPeople : {});
+  tell({ ...first, ...differences.found, complete: ["waits", "work", "differences"] });
   yield;
   rest ??= yield* others();
+  const { people, hands } = byHelpers ? differences.further : yield* foundOf(byPeople, asked);
   return {
-    ...first, ...differences, ...rest,
+    ...first, ...differences.found, ...rest, resourceWork: people ?? null, resourceWaits: hands ?? null,
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
 }
 
-/** What cases differ by. */
-function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null) {
+/** What cases differ by, and what else (`further`) helper threads find meanwhile. */
+function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null, further: Partial<ReturnType<typeof peopleFindings>>) {
   const measure = schedule?.measure ?? calendarSeconds;
   // Round NA: what the Event log found already.
   const find = {
     longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked),
     late: () => helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock),
     week: () => weekTimeSlices(cases, clock, measure, schedule !== null, asked),
+    ...further,
   };
-  type Found = { [job in keyof typeof find]: (typeof find)[job] extends () => Slices<infer T> ? T : never };
-  const found: Partial<Record<keyof Found, unknown>> = {}, left = Object.keys(find) as (keyof Found)[];
-  // Round NH: what helper threads have not begun is done here first, then taken from them what they found.
+  const { longer, through, waits, steps, outcomes, late, week, people, hands } = yield* foundOf(find, asked);
+  return { found: { longer, byStep: through, waitingLonger: waits, stepsLonger: steps, outcomes, lateOutcomes: late, weekTimes: week }, further: { people, hands } };
+}
+
+/** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
+function* foundOf<Find extends Partial<Record<FindingJob, () => Slices<unknown>>>>(find: Find, asked: Omit<FindingsAsked, "breakdowns">) {
+  type Found = { [job in keyof Find]: Find[job] extends () => Slices<infer T> ? T : never };
+  const found: Partial<Record<FindingJob, unknown>> = {}, left = Object.keys(find) as FindingJob[];
   while (left.length) {
     const job = nextFinding(left, asked);
     left.splice(left.indexOf(job), 1);
-    found[job] = yield* find[job]() as Slices<unknown>;
+    found[job] = yield* find[job]!();
   }
-  const { longer, through, waits, steps, outcomes, late, week } = found as Found;
-  return { longer, byStep: through, waitingLonger: waits, stepsLonger: steps, outcomes, lateOutcomes: late, weekTimes: week };
+  return found as Found;
 }
 
-/** Who did it, what is due, what changed since when, and the rules. */
+/** The resources by the systems and those outside among them. */
+function whoIs({ data, systemMarks: marks = {} }: ReportRequest) {
+  const everyone = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name);
+  return { named: systemsAmong(everyone, marks), outsiders: outsideAmong(everyone, marks), nobodyIs: marks[""] === true };
+}
+
+/** Who did it, and whom the cases wait for. */
+function peopleFindings(request: ReportRequest, cases: LogCases, measure: Measure, asked: Omit<FindingsAsked, "breakdowns">) {
+  const { data, traces } = request, any = Boolean(data.resources?.resources.length), { named, outsiders } = whoIs(request);
+  return {
+    people: function* () { return any ? yield* resourceWorkSlices(traces, asked.activities, asked) : null; },
+    hands: function* () { return any ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map(plainName), named.map(plainName), asked) : null; },
+  };
+}
+
+/** What is due, what changed since when, and the rules. */
 function* restSlices(request: ReportRequest, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly }: {
   cases: LogCases; breakdowns: readonly AttributeBreakdown[]; amount: ChosenAmount | null; endings: CaseEndings; clock: LogClock; schedule: WorkingSchedule | null; measure: Measure; dateOnly: boolean;
 }) {
-  const { data, traces } = request, activities = data.activities.map((activity) => activity.name);
-  const people = data.resources?.resources.length ? yield* resourceWorkSlices(traces, activities) : null;
+  const { traces } = request;
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const ownDate = yield* ownDateSlices(cases, request.targets ?? [], measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
-  const marks = request.systemMarks ?? {}, everyone = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), named = systemsAmong(everyone, marks), outsiders = outsideAmong(everyone, marks), nobodyIs = marks[""] === true;
+  const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const changes = yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, yield* aloneChangeSlices(systemWork, cases, clock, measure));
   const standing = yield* standingSlices(cases.table, cases.running, cases.end, measure, amount);
-  const waitedFor = data.resources?.resources.length ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map(plainName), named.map(plainName)) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
@@ -261,7 +282,6 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   return {
     rules, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing,
-    resourceWork: people, resourceWaits: waitedFor,
   };
 }
 

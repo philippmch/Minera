@@ -3,6 +3,7 @@
 // says it of what cases come to, each finding about a time is held here against the values of the other columns: the one
 // with which nearly all of the difference lies is named, with the typical times there and elsewhere.
 import { errorsAmong } from "./chance";
+import { numbersOf } from "./number-list";
 import type { Slices } from "./slices";
 import { STANDING_TIMES } from "./stand-ins";
 
@@ -33,7 +34,7 @@ function inOrder({ times, own }: TimedFinding, stride: number): InOrder {
     const cases: number[] = [];
     for (let index = 0; index < times.length; index += stride) if (own[index] === side && !Number.isNaN(times[index])) cases.push(index);
     // Sorted as numbers, each with its case behind it, is much quicker than by a comparing function (round LM-C126).
-    const sorted = Float64Array.from(cases, (index) => times[index]).sort(), first = new Map<number, number>(), order = new Int32Array(cases.length);
+    const sorted = numbersOf(Float64Array, cases, (index) => times[index]).sort(), first = new Map<number, number>(), order = new Int32Array(cases.length);
     for (let at = sorted.length - 1; at >= 0; at--) first.set(sorted[at], at);
     for (const index of cases) { const at = first.get(times[index])!; order[at] = index; first.set(times[index], at + 1); }
     return { cases: order, times: sorted };

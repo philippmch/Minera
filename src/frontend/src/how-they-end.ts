@@ -18,6 +18,7 @@ import type { GroupOverview } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { joinedGroup, joinedShares } from "./joined-parts";
 import { casePeriodSlices, FEWEST, logPartSlices, TO_COME, UNFINISHED } from "./log-parts";
+import { numbersOf } from "./number-list";
 import { openTooLongSentence, openTooLongSlices, type OpenTooLong } from "./open-too-long";
 import { onlyOtherMonths } from "./same-months";
 import { endShiftSlices, shareChangeSentence, type ShareChange } from "./share-changes";
@@ -115,7 +116,7 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   interface Found extends EndValue { weights: number[]; /** 1: of a case with this value; 0: with another; -1: without any, or still running. */ side: (index: number) => number; months: (end: number) => boolean; }
   const read: { item: Grouping; crossing: { over: Float64Array; open: Float64Array; cases: Float64Array; group: Int16Array } }[] = [];
   const weightsOf = (ways: readonly number[], cases: number, rest: readonly number[], others: number, apart: readonly number[]) => ways.map((count, end) => apart[end] ? Math.abs(Math.asin(Math.sqrt(count / cases)) - Math.asin(Math.sqrt(rest[end] / others))) * Math.sqrt(cases * others / (cases + others)) * (apart[end] > 0 ? 1.5 : 1) : 0);
-  const monthsOf = (side: (index: number) => number) => (end: number) => Boolean(when) && onlyOtherMonths(Float64Array.from(of, (way) => way === end ? 1 : 0), Int8Array.from(of, (_, index) => side(index)), when!.of);
+  const monthsOf = (side: (index: number) => number) => (end: number) => Boolean(when) && onlyOtherMonths(numbersOf(Float64Array, of, (way) => way === end ? 1 : 0), numbersOf(Int8Array, of, (_, index) => side(index)), when!.of);
   let looked = 0;
   for (const item of groupings) {
     if (!item.column || saysOutcome(item.label)) continue;
@@ -171,7 +172,7 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   }
   /** Whether the cases with a step end so more or less often than those without it of the same kind, whatever tells these apart. */
   function* onSameKinds(side: (index: number) => number, end: number, gap: number): Slices<boolean> {
-    const sides = Int8Array.from(of, (way, index) => way < 0 ? -1 : side(index));
+    const sides = numbersOf(Int8Array, of, (way, index) => way < 0 ? -1 : side(index));
     for (const { item, crossing } of read) {
       const cells = item.groups.map(() => [0, 0, 0, 0]);
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const kind = crossing.group[index]; if (sides[index] < 0 || kind < 0) continue; cells[kind][sides[index]]++; if (of[index] === end) cells[kind][2 + sides[index]]++; } });
@@ -204,7 +205,7 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   // Round LM-C125: a value and a step, or two values, that lead there only together.
   const factors: Factor[] = [
     ...read.map(({ item, crossing }): Factor => ({ by: item.id, of: crossing.group, groups: item.groups.map(({ id, name }) => ({ words: name.words, among: name.words.replace(/^cases /, ""), left: id === "\u0000none" })) })),
-    ...steps.filter(({ again, cases }) => !again && !cases.some((ways) => { const all = ways.reduce((sum, own) => sum + own, 0); return all < FEWEST || ways.some((count) => count >= ALWAYS * all); })).map(({ step, side, waited }): Factor => ({ by: `through:${table.names[step]}`, of: Int8Array.from(of, (_, index) => side(index)), step: { without: besideValue({ way: "step", ...(waited === null ? {} : { waited: true }) }) },
+    ...steps.filter(({ again, cases }) => !again && !cases.some((ways) => { const all = ways.reduce((sum, own) => sum + own, 0); return all < FEWEST || ways.some((count) => count >= ALWAYS * all); })).map(({ step, side, waited }): Factor => ({ by: `through:${table.names[step]}`, of: numbersOf(Int8Array, of, (_, index) => side(index)), step: { without: besideValue({ way: "step", ...(waited === null ? {} : { waited: true }) }) },
       groups: [{ words: "", among: "", left: true }, { words: `cases going through “${table.names[step]}”`, among: `going through “${table.names[step]}”` }] })),
   ];
   const asked = groups.map(({ given }) => given !== undefined), together = yield* endsTogetherSlices(factors, of, width, asked);

@@ -14,6 +14,7 @@ import { amountValues } from "./case-amounts";
 import { columnLabel, countTarget, MET, MISSED, NOT_FOR, OPEN, RUNNING, type TargetCount } from "./case-target";
 import { NO_VALUE } from "./case-columns";
 import type { FlatCases } from "./flat-cases";
+import { numbersOf } from "./number-list";
 import { inChunks, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import type { Trace } from "./types";
@@ -190,7 +191,7 @@ function missingIn({ kind, a, b, columns, when }: CaseRule, traces: readonly Tra
  * kept as a table (flat-cases.ts), all but the rules that no value may come twice (`inTables`).
  */
 export function* ruleResultSlices(traces: readonly Trace[] | null, table: FlatCases, running: Uint8Array, rules: readonly CaseRule[], cut: readonly string[] | Uint8Array = traces ? [] : table.begun ?? []): Slices<RuleResult[]> {
-  const results: RuleResult[] = [], cutIds = cut instanceof Uint8Array ? null : new Set(cut), begun = cut instanceof Uint8Array ? cut : Uint8Array.from(table.ids, (id) => Number(cutIds!.has(id)));
+  const results: RuleResult[] = [], cutIds = cut instanceof Uint8Array ? null : new Set(cut), begun = cut instanceof Uint8Array ? cut : numbersOf(Uint8Array, table.ids, (id) => Number(cutIds!.has(id)));
   for (const rule of rules) if (ruleReady(rule) && (traces || inTables(rule))) results.push(yield* ruleResult(rule, traces, table, running, begun));
   return results;
 }

@@ -21,6 +21,7 @@ import { endSteps, shownEndMarks } from "./end-marks";
 import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
+import { numbersOf } from "./number-list";
 import { OPEN_WAIT_SHARE } from "./open-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
@@ -450,7 +451,7 @@ function* missingLonger(table: FlatCases, lastTime: Float64Array, logEnd: number
     const moment = starts && starts[at] <= ends[at] ? starts[at] : ends[at];
     if (!Number.isNaN(moment) && !(first[index] <= moment)) first[index] = moment;
   } });
-  const order = Int32Array.from({ length: size }, (_, index) => index).filter((index) => !Number.isNaN(first[index]) && lastTime[index] >= first[index]).sort((a, b) => first[a] - first[b]);
+  const order = numbersOf(Int32Array, size, (_, index) => index).filter((index) => !Number.isNaN(first[index]) && lastTime[index] >= first[index]).sort((a, b) => first[a] - first[b]);
   const together = Math.max(3 * EARLIER_FEWEST, Math.ceil(order.length / STARTED_TOGETHER));
   // A log often starts with a few cases over a long time: fewer are looked at together there.
   for (let from = EARLIER_FEWEST, until; from < order.length; from = until) {
@@ -459,9 +460,9 @@ function* missingLonger(table: FlatCases, lastTime: Float64Array, logEnd: number
     const own = order.subarray(from, until), every = Math.max(1, from / EARLIER_MOST), earlier = new Float64Array(Math.floor(from / every));
     for (let place = 0; place < earlier.length; place++) { const index = order[Math.floor(place * every)]; earlier[place] = lastTime[index] - first[index]; }
     earlier.sort();
-    const near = Float64Array.from(own, (index) => logEnd > first[index] ? (lastTime[index] - first[index]) / (logEnd - first[index]) : 1).sort();
+    const near = numbersOf(Float64Array, own, (index) => logEnd > first[index] ? (lastTime[index] - first[index]) / (logEnd - first[index]) : 1).sort();
     if (near[Math.ceil(0.95 * near.length) - 1] < PRESSED) continue;
-    const shares = Float64Array.from(own, (index) => {
+    const shares = numbersOf(Float64Array, own, (index) => {
       let low = 0, high = earlier.length;
       while (low < high) { const middle = low + high >> 1; if (earlier[middle] <= logEnd - first[index]) low = middle + 1; else high = middle; }
       return 1 - low / earlier.length;

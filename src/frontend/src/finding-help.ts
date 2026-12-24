@@ -18,8 +18,8 @@ import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./wo
 
 /** What the notices above the Event log look for (each notice's own function): it depends on the cases alone. */
 export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
-/** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts and late-outcomes.ts. */
-export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "steps" | "week" | "late" | CasesJob;
+/** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, resource-work.ts and resource-waits.ts. */
+export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "steps" | "week" | "late" | "people" | "hands" | CasesJob;
 
 /** What a finding depends on besides the cases, as it can be sent. */
 export interface FindingSettings {
@@ -70,10 +70,10 @@ interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | n
 
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
 /** What each helper does first; one without work takes the other's. */
-const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "steps", "week", "through", "late", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", ...BY_CASES, "through", "late"]];
+const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "steps", "week", "people", "hands", "through", "late", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", ...BY_CASES, "people", "hands", "through", "late"]];
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
-const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late"], AFTER_COLUMNS: readonly FindingJob[] = ["outcomes", "longer", "waits"];
+const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["outcomes", "longer", "waits"];
 
 /** The helpers of one log. */
 class Crew {

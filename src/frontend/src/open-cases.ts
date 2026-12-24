@@ -30,6 +30,7 @@
 import { farDateSlices, isNear } from "./far-dates";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import { lateEntrySlices } from "./late-entries";
+import { numbersOf } from "./number-list";
 import type { Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
 import { endSteps, shownEndMarks } from "./end-marks";
@@ -166,7 +167,7 @@ export const unfinishedIds = (endings: CaseEndings): ReadonlySet<string> => new 
 /** Round LM-C110: the cases already under way when the log starts, 1 each in the order of `traces`. */
 export function* begunCaseSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null): Slices<Uint8Array> {
   const ids = new Set((yield* caseEndingSlices(traces, activities, span)).open?.start?.ids);
-  return Uint8Array.from(traces, (trace) => Number(ids.has(trace.case_id)));
+  return numbersOf(Uint8Array, traces, (trace) => Number(ids.has(trace.case_id)));
 }
 
 const YEAR = 365 * 86_400_000;

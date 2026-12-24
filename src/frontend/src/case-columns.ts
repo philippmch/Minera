@@ -49,15 +49,19 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
   const size = traces.length;
   interface Found { label: string; values: Map<string, number>; of: Uint8Array; changing: number; }
   const found = new Map<string, Found | null>();
+  // Round NK: by the column's name alone: an id put together for every value of every case took a second.
+  const byKey = { case: new Map<string, Found | null>(), event: new Map<string, Found | null>() };
   const put = (level: "case" | "event", key: string, value: string | null | undefined, index: number, over: boolean) => {
     if (value === null || value === undefined || value === "" || (level === "case" && key === "concept:name")) return;
-    const id = `${level}:${key}`;
-    let column = found.get(id);
+    let column = byKey[level].get(key);
     if (column === null) return;
-    if (!column) found.set(id, column = { label: key, values: new Map(), of: new Uint8Array(size).fill(NO_VALUE), changing: 0 });
+    if (!column) {
+      byKey[level].set(key, column = { label: key, values: new Map(), of: new Uint8Array(size).fill(NO_VALUE), changing: 0 });
+      found.set(`${level}:${key}`, column);
+    }
     let place = column.values.get(value);
     if (place === undefined) {
-      if (column.values.size === MOST_VALUES) { found.set(id, null); return; }
+      if (column.values.size === MOST_VALUES) { byKey[level].set(key, null); found.set(`${level}:${key}`, null); return; }
       column.values.set(value, place = column.values.size);
     }
     if (column.of[index] !== NO_VALUE && column.of[index] !== place) column.changing++;

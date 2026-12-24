@@ -10,6 +10,7 @@ import type { CasePeriods } from "./log-parts";
 import { meansDiffer, sharesApart } from "./compare";
 import { MET, NOT_FOR, OPEN, type TargetResult } from "./case-target";
 import { timeOf, type GroupOverview } from "./group-overview";
+import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import type { PartChange } from "./part-changes";
 import { deedSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
@@ -103,7 +104,7 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
   const alone = changes.alone ? [{ deed: changes.alone.deed, does: yield* deedSlices(changes.alone.deed, table) }] : [], causes = [...kinds, ...alone, ...turned, ...steps];
   if (!causes.length) return { ...changes, whole: [] };
   const sidesOf = (usable: (period: number) => boolean, since: number, counts: (index: number) => boolean) =>
-    Int8Array.from({ length: size }, (_, index) => of[index] < 0 || !usable(of[index]) || !counts(index) ? -1 : of[index] < since ? 0 : 1);
+    numbersOf(Int8Array, size, (_, index) => of[index] < 0 || !usable(of[index]) || !counts(index) ? -1 : of[index] < since ? 0 : 1);
   const timed = (index: number) => !Number.isNaN(seconds[index]);
 
   let origins: readonly ChangeOrigin[] = [];
@@ -123,7 +124,7 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
   for (const change of changes.steps) told.push(kinds.length ? yield* share(change, Float64Array.from(yield* deedSlices(change.deed, table)), () => true, kinds) : change);
   for (const change of changes.targets) {
     const result = change.deed.kind === "target" ? results.find(({ target }) => change.deed.kind === "target" && target === change.deed.target) : undefined;
-    kept.push(result ? yield* share(change, Float64Array.from(result.met, (met) => met === MET ? 1 : 0), (index) => result.met[index] !== OPEN && result.met[index] !== NOT_FOR, causes) : change);
+    kept.push(result ? yield* share(change, numbersOf(Float64Array, result.met, (met) => met === MET ? 1 : 0), (index) => result.met[index] !== OPEN && result.met[index] !== NOT_FOR, causes) : change);
   }
   for (const change of changes.parts) {
     const sides = sidesOf((at) => change.periods[at].usable, change.at, (index) => timed(index) && change.group.holds(index));
