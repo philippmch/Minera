@@ -20,6 +20,7 @@ import type { SheetTable } from "../sheet-export";
 import { useSliced } from "./useSliced";
 import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
+import { useManyRounds } from "./PauseNotice";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget, type TimeLimit } from "../case-target";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "../over-time";
@@ -99,6 +100,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C24: the cases the log's time frame cuts short or that stop early make "half the cases finish within" read short; say so here too.
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : known(null), [load.status, traces, activityNames, logSpan, schedule], small);
+  const manyRounds = useManyRounds(traces, activityNames, shownLogName(data.dataset), small);
   // Round LM-C68: the times cases should keep, shared with Compare and the report. Round LM-C69: several of them, and
   // since when cases take longer or shorter, both read as Compare reads them.
   const [targetSettings, setTargets] = useCaseTargets(shownLogName(data.dataset));
@@ -223,7 +225,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       {cases && lateOutcomes && <LateOutcomes items={lateOutcomes} names={activityNames} ids={cases.table.ids} first={firstStep} busy={busy} onFilterCases={onFilterCases} onTarget={spanTarget} />}
       {cases && weekTimes && <WeekTimes items={weekTimes} cases={cases} names={activityNames} clock={clock} duration={shown} measure={measure} working={schedule !== null} small={small} busy={busy} onFilterCases={onFilterCases} />}
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases {summary.instant === 1 ? "has all its" : "have all their"} events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}{summary.instant === 1 ? "." : ", often cases with a single event."}</p>}
-      {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
+      {endings && manyRounds === false && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
     </>}
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dayHours={schedule?.dayHours} dateOnly={dateOnly}

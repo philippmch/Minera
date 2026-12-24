@@ -3,7 +3,8 @@
 // (part-changes.ts) and what cases do more often than they did (share-changes.ts) each ask every part, and asking each
 // case for its value again took most of the time.
 import type { SpanMeasure } from "./attribute-breakdown";
-import { caseSpanSlices, everyGroup, startGroupingSlices, type CaseGroup, type Grouping } from "./case-groups";
+import { carriedOverSlices, type CarriedOver } from "./carried-over";
+import { caseSpanSlices, everyGroup, startGroupingSlices, type CaseGroup, type CaseSpans, type Grouping } from "./case-groups";
 import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
@@ -47,8 +48,16 @@ export function casePeriodSlices(table: FlatCases, clock: LogClock, measure: Spa
 }
 const findPeriodsOf = sharedSlices<CasePeriods | null>();
 
+/** Round LM-C152: of the time before an export's own it holds the slow cases only, which tell nothing of how that time was. */
+function withoutCarried(spans: CaseSpans, carried: CarriedOver | null): CaseSpans {
+  if (!carried) return spans;
+  const first = spans.first.slice(), seconds = spans.seconds.slice();
+  for (const index of carried.cases) first[index] = seconds[index] = NaN;
+  return { ...spans, first, seconds };
+}
+
 function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null, byMonth: boolean): Slices<CasePeriods | null> {
-  const spans = yield* caseSpanSlices(table, measure), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
+  const spans = withoutCarried(yield* caseSpanSlices(table, measure), yield* carriedOverSlices(yield* caseSpanSlices(table, measure))), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
   if (periods.length < 4 || size < 2 * FEWEST) return null;
   const of = new Int16Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });

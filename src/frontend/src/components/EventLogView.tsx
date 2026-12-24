@@ -15,16 +15,21 @@ import { amountFigures, amountHeader, amountReading, amountsOfLogSlices, amountT
 import { useChosenAmount } from "./AmountSelect";
 import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { gapsBefore, sameThroughout } from "../case-events";
-import { calendarSeconds } from "../calendar-seconds";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { dataClock, sentenceTime, timeLike, type LogClock } from "../log-clock";
+import { clockDay, dataClock, sentenceTime, timeLike, type LogClock } from "../log-clock";
+import { caseSpanSlices, dayWords } from "../case-groups";
+import { carriedOverSlices } from "../carried-over";
+import { calendarSeconds } from "../calendar-seconds";
+import { casesOfLogSlices } from "../flat-cases";
 import { caseEndingSlices, mostStop } from "../open-cases";
 import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from "../slices";
 import { useSliced } from "./useSliced";
 import { xesStartRewrite } from "../xes-starts";
 import { FarDatesNote } from "./FarDatesNote";
-import { CaseEndNotes } from "./OpenCasesNote";
-import { CodedStepsNote, LookalikeStepsNote } from "./StepRenameFields";
+import { CarriedCasesNote, CaseEndNotes } from "./OpenCasesNote";
+import { useManyRounds } from "./PauseNotice";
+import { CodedStepsNote, LookalikeStepsNote, RenamedStepsNote } from "./StepRenameFields";
+import { renamedMidwaySlices } from "../renamed-midway";
 import type { LookalikeSteps } from "../step-names";
 import { dayDuration, longDuration, workingDuration } from "../timing-overview";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
@@ -823,6 +828,10 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   // Round LM-C24: and the cases that stop early, at a step most cases go on from, long before the end.
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, working?.schedule.measure) : known(null), [load.status, traces, activityNames, logSpan, working], small);
+  // Round LM-C152: the times read once for all that asks for them.
+  const renamed = useSliced(function* () { return load.status === "ready" && onMergeSteps ? yield* renamedMidwaySlices(yield* casesOfLogSlices(traces, activityNames)) : null; }, [load.status, traces, activityNames, !onMergeSteps], small);
+  const carried = useSliced(function* () { return load.status === "ready" ? yield* carriedOverSlices(yield* caseSpanSlices(yield* casesOfLogSlices(traces, activityNames), calendarSeconds)) : null; }, [load.status, traces, activityNames], small);
+  const manyRounds = useManyRounds(traces, activityNames, shownLogName(data.dataset), small);
   // Round LM-C65: dates years away from all the others, said first: they stretch everything below.
   const far = useSliced(() => load.status === "ready" ? farDateSlices(traces) : known(null), [load.status, traces], small);
   const timedEvents = useMemo(() => far ? traces.reduce((sum, trace) => sum + eventTimes(trace).filter((time) => !Number.isNaN(time)).length, 0) : 0, [far, traces]);
@@ -878,9 +887,11 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     )}
     <CodedStepsNote activities={data.activities} column={columnNames?.activity} onName={onMergeSteps} busy={busy} />
     <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} />
+    {renamed && <RenamedStepsNote renamed={renamed} names={activityNames} day={(time) => dayWords(clockDay(clock, time))} onMerge={onMergeSteps} busy={busy} />}
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
-    {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
+    {carried && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} day={dayWords(clockDay(clock, carried.at))} onFilter={filterIds} busy={busy} />}
+    {endings && manyRounds === false && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} />}
     {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filtered={logFiltered} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} />}

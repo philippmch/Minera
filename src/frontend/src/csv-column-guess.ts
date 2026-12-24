@@ -511,6 +511,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.
     const ordered = [...repeating].filter(column => !single.includes(column) && !measured(column)).sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
     guess.caseColumn = ordered[0]?.name ?? notDates().find(column => !measured(column))?.name;
+    // Round LM-C152: a file sorted by machine names one machine only in the rows looked at, and the "product" it was filling was the case.
+    const chosen = ordered[0], alone = rows.length >= 40 && names.some(name => /^(state|status|event|step|operation|zustand|vorgang)$/.test(folded(name).trim())) ? columns.find(column => column.distinct === 1 && column.filled === rows.length && hinted(column.name, MACHINE_WORD)) : undefined;
+    if (alone && chosen && chosen.distinct <= 20 && !caseNamed(chosen.name) && !whichCase(chosen.name) && plain(chosen) <= 0 && !run(chosen)) guess.caseColumn = alone.name;
     // Round LM-C134: "Last Name" beside "Username" in a list of what students did: one login each, and two may share a name.
     const login = columns.find(column => column.name === guess.resourceColumn), half = columns.find(column => column.name === guess.caseColumn);
     if (login && half && NAME_PART.test(folded(half.name).trim()) && login.distinct > 1 && login.filled === half.filled && within(rows, login.index, half.index)) { guess.caseColumn = login.name; delete guess.resourceColumn; }

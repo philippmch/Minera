@@ -13,6 +13,8 @@ import { casePeriodSlices } from "../log-parts";
 import { begunCaseSlices, caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { shownLogName } from "../opened-log-file";
+import { renamedMidwaySlices } from "../renamed-midway";
+import { sinceExportSlices, sinceHead, sinceRows, type SinceRow } from "../since-export";
 import { known, sharedSlices, SLICED_EVENTS, type Slices } from "../slices";
 import { handsGrouping, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks, type SystemWork } from "../system-work";
 import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
@@ -47,6 +49,10 @@ export interface ComparisonState {
   joined: (Pick<JoinedLogs, "shared" | "startsLeftOut" | "only"> & { spans: Pair<string | null> }) | null;
   /** Round LM-C71: more than two logs side by side: the days each covers and the steps only it has. */
   together: readonly { name: string; span: string | null; only: readonly string[]; lacks: readonly string[] }[] | null;
+  /** Round LM-C152: what became of the cases since the earlier of two exports, where the later one holds its cases again; of more than two, the latest two. */
+  since: SinceState | null;
+  /** Round LM-C152: steps of the logs compared that seem to be one under an old and a new name. */
+  renamed: readonly (readonly [from: string, to: string])[];
   /** The cases shown as arrays, once read. */
   flat: FlatCases | null;
   /** The two groups compared, null while they are read (or when one is empty). */
@@ -54,6 +60,11 @@ export interface ComparisonState {
   /** Still working it out. */
   pending: boolean;
 }
+
+function* renamedIn(table: FlatCases): Slices<[string, string][]> { return (yield* renamedMidwaySlices(table)).map(({ from, to }): [string, string] => [table.names[from], table.names[to]]); }
+
+/** What happened since the export `names[0]`, which ends on `day`; `names[1]` is the later one, and `shown` when it is the log open. */
+export interface SinceState { rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; shown: boolean; table: FlatCases; }
 
 /** The mark of each case in the log as opened: a filtered part of it starts later and has cases of its own under way then. */
 function begunOf(ids: readonly string[], { ids: every, begun }: FlatCases): Uint8Array {
@@ -156,7 +167,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     const groups = logsShown.map(({ group }, place): CaseGroup => ({ ...group, holds: (index) => index < all.until[place] && index >= (place ? all.until[place - 1] : 0) }));
     // Logs that follow each other are told as periods are: a later one whose cases still run reads short.
     const inOrder = logsShown.every(({ span }, place) => place === 0 || Boolean(span && logsShown[place - 1].span && span[0] >= logsShown[place - 1].span![1] - OVERLAP * (logsShown[place - 1].span![1] - logsShown[place - 1].span![0])));
-    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place] })) };
+    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), renamed: yield* renamedIn(all.table), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place] })) };
   }, [byLog, picked, choice.same, targets, rules, measure, amountPicks], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
   // Of both logs, or of the whole one beside its filtered cases, each against its own end.
   const resultsBeside = useSliced(function* (): Slices<{ targets: TargetResult[]; rules: RuleResult[]; running: Uint8Array | null } | null> {
@@ -174,6 +185,20 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     for (let at = joined.table.offsets[one.length]; at < joined.table.ends.length; at++) if (!(joined.table.ends[at] <= last)) last = Number.isNaN(joined.table.ends[at]) ? last : joined.table.ends[at];
     return { running: both, targets: targets.length ? yield* targetResultSlices(joined.table, targets, measure, both, [{ until: one.length, end: flatSpan(first)?.[1] ?? NaN }, { until: size, end: last }]) : [], rules: ruled ? yield* ruleResultSlices(null, joined.table, both, rules) : [] };
   }, [targets, rules, measure, byFilter, whole, byLog, picked, joined], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
+  // Round LM-C152: exports that follow each other hold the open cases of the one before again.
+  const since = useSliced(function* (): Slices<{ value: SinceState | null } | null> {
+    if (!byLog || !picked || !logs || !picked.every && !joined) return null;
+    const lastTime = (group: CaseGroup) => flatSpan(logOf(group).table)?.[1] ?? -Infinity;
+    const [a, b] = picked.every ? [...logs.groups].sort((one, two) => lastTime(one) - lastTime(two)).slice(-2) : [picked.a, picked.b!];
+    const both = picked.every ? yield* joinLogSlices(logOf(a), logOf(b), choice.same) : joined!, still = new Uint8Array(both.table.ids.length), first = logOf(a).table;
+    if (!both.shared) return { value: null };
+    still.set(yield* runningCaseSlices(first)); still.set(yield* runningCaseSlices(logOf(b).table), first.ids.length);
+    const found = yield* sinceExportSlices(both, still, measure);
+    if (!found) return { value: null };
+    const inOrder = found.earlier === 0 ? [a, b] : [b, a], day = dayWords(clockDay(logOf(a).clock, found.at)), partOf = (group: CaseGroup) => group.id === "this" ? filtered : others[Number(group.id.slice(6))].filtered;
+    return { value: { rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };
+  }, [byLog, picked, logs, joined, choice.same, measure, duration, filtered], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
+  const renamedBetween = useSliced(() => joined ? renamedIn(joined.table) : known(null), [joined], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
   const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;
   const sides = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);
   const overview = useSliced(function* () {
@@ -209,6 +234,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     overview: overview?.value ?? null, stepChanges,
     together: byLog && picked?.every ? together?.logs ?? null : null,
     joined: byLog && joined && picked ? { ...joined, spans: [spanOf(logOf(picked.a)), spanOf(logOf(picked.b!))] } : null,
+    renamed: byLog ? (picked?.every ? together?.renamed : renamedBetween) ?? [] : [],
+    since: byLog ? since?.value ?? null : null,
     pending: byFilter ? compared === null : needed && (picked ? picked.every ? overview === null : compared === null : byLog ? logs === null : groupings === null),
   };
 }

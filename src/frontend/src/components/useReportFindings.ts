@@ -36,7 +36,7 @@ export function useReportFindings({ data, traces, ready, logSpan, filters, allCa
   const worked = useSliced(() => ready ? reportFindingSlices(request, begins ? (findings) => setSoFar({ asked, findings }) : undefined) : known(null), asked, small, quietly);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
-  const { result, overview, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
-  const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview } : null, [worked, pending, result, overview]);
+  const { result, overview, since, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
+  const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview, since } : null, [worked, pending, result, overview, since]);
   return { request, first: soFar && sameList(soFar.asked, asked) ? soFar.findings : first, findings };
 }

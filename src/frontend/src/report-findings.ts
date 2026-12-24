@@ -12,6 +12,7 @@ import { caseTargets, countTarget, MISSED, MOST_TARGETS, NO_TARGET, targetByValu
 import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
 import { stepOfDate } from "./case-dates";
 import { comparisonTables } from "./compare";
+import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
 import { computeLayout, edgeKey, type GraphLayout } from "./layout";
@@ -338,6 +339,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   }
   if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
   else if (findings.overview && sections.has(findings.overview.value.board ? "ends" : "comparison")) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Where the time goes" ? { ...table, name: "Time by group" } : table));
+  if (findings.since && (findings.comparison || findings.overview) && sections.has("comparison")) tables.push(...sinceTables(findings.since.rows, findings.since.table));
   if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock, null, findings.worth && findings.amount ? { worth: findings.worth, label: findings.amount.label } : null));
   if (sections.has("resources")) { tables.push(resourceTable(data, findings.resourceWork, findings.resourceWaits)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
   return tables;

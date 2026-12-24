@@ -171,16 +171,19 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
   const exact = new Map(names.map((name, step) => [name, step])), plain = new Map<string, number[]>(), plainB = new Map<string, number>();
   for (const [name, step] of exact) plain.set(plainName(name), [...plain.get(plainName(name)) ?? [], step]);
   for (const name of b.names) plainB.set(plainName(name), (plainB.get(plainName(name)) ?? 0) + 1);
-  const inA = new Set(a.steps), inB = new Set(b.steps);
+  const inB = new Set(b.steps);
   // Two names of one log that differ in case only are two steps there: neither is taken for the other log's.
   const alike = (name: string) => { const found = plain.get(plainName(name)); return found?.length === 1 && plainB.get(plainName(name)) === 1 ? found[0] : undefined; };
   const paired = (name: string) => { for (const other of sameSteps(name, same)) { const found = exact.get(other); if (found !== undefined) return found; } return undefined; };
-  const step = b.names.map((name) => paired(name) ?? exact.get(name) ?? alike(name) ?? names.push(name) - 1);
+  // Round LM-C152: a step renamed while the first log went on stands there under both names.
+  const own = same.length ? a.names.map((name, at) => Math.min(at, ...sameSteps(name, same).map((other) => exact.get(other) ?? at))) : null, one = (step: number) => own && step < own.length ? own[step] : step;
+  const step = b.names.map((name) => one(paired(name) ?? exact.get(name) ?? alike(name) ?? names.push(name) - 1));
+  const stepsA = own?.some((step, at) => step !== at) ? a.steps.map(one) : a.steps, inA = new Set(stepsA);
   yield;
   const sizeA = a.ids.length, size = sizeA + b.ids.length, events = a.steps.length, total = events + b.steps.length;
   const offsets = new Int32Array(size + 1), steps = new Int32Array(total), ends = new Float64Array(total);
   const starts = a.starts && b.starts ? new Float64Array(total) : null, sides = new Uint8Array(size).fill(1, 0, sizeA).fill(2, sizeA);
-  offsets.set(a.offsets); steps.set(a.steps); ends.set(a.ends); starts?.set(a.starts!);
+  offsets.set(a.offsets); steps.set(stepsA); ends.set(a.ends); starts?.set(a.starts!);
   const oneClock = first.clock === second.clock || (first.clock.utc && second.clock.utc);
   const moved = (time: number) => oneClock || Number.isNaN(time) ? time : wallToInstant(first.clock, clockWall(second.clock, time).getTime());
   yield* inChunks(b.ids.length, (from, to) => {

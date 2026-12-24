@@ -15,13 +15,14 @@ import { overviewTables } from "../group-overview";
 import { likeliestFirst, sameStepQuestions, type StepQuestion } from "../same-steps";
 import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
+import { sinceTables } from "../since-export";
 import type { MineraExport } from "../types";
 import { useWorkingHours } from "../working-hours";
 import { GroupOverviewPanel } from "./GroupOverviewPanel";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { LOG_FILE_ACCEPT } from "./ui";
-import { useComparison } from "./useComparison";
+import { useComparison, type SinceState } from "./useComparison";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { TargetControl } from "./TargetControl";
 import { WorkingHoursControl } from "./WorkingHoursControl";
@@ -109,16 +110,17 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
             onClick={() => onFilterCases(result.ids(), true, result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
           {(result || overview) && onShowReport && <button type="button" className="btn-ghost" title="The report holds this comparison as a section, to print or open in Word" onClick={() => { setCompareChoice(now); onShowReport(); }}>Show in the report</button>}
           {(result || overview) && <TableExport copy={false} label="the comparison" file={`${exportBaseName(data.dataset, false)} - comparison`}
-            tables={() => result ? comparisonTables(result.compared, result.names, state.schedule !== null) : overviewTables(overview!.value, overview!.label, state.schedule !== null)} />}
+            tables={() => [...(result ? comparisonTables(result.compared, result.names, state.schedule !== null) : overviewTables(overview!.value, overview!.label, state.schedule !== null)), ...(state.since ? sinceTables(state.since.rows, state.since.table) : [])]} />}
           {onOpenOther && <label className={busy ? "btn-ghost compare-other disabled" : "btn-ghost compare-other"} title="Pick another log, such as last year's export of the same process. It opens in place of this one, and the two are compared here">
             Compare with another log…<input type="file" className="visually-hidden" accept={LOG_FILE_ACCEPT} multiple disabled={busy} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; openOther(files); }} /></label>}
         </div>}
       </section>
-      {joined && picked?.b && <JoinedNote names={[picked.a.name.short, picked.b.name.short]} joined={joined} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
+      {joined && picked?.b && <JoinedNote names={[picked.a.name.short, picked.b.name.short]} joined={joined} renamed={state.renamed} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
       {together && <section className="panel compare-logs reveal" aria-label="The logs">
         <ul>{together.map((log, index) => <li key={index}><strong>{log.name}</strong>{log.span ? `: ${log.span}` : ""}{log.only.length ? `. Only here: ${listed(log.only)}` : ""}</li>)}</ul>
-        <SameSteps asked={sameStepQuestions(together)} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />
+        <SameSteps asked={sameStepQuestions(together)} renamed={state.renamed} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />
       </section>}
+      {state.since && <SincePanel since={state.since} busy={busy} onFilterCases={onFilterCases} />}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} byEnd={picked?.grouping.id === "end"} changes={state.stepChanges}
           duration={duration} working={state.schedule !== null} onPick={(id) => pickFrom({ a: id })} onPickOf={(by, id) => pickFrom({ by, a: id })} onPart={(day) => pickFrom({ by: "start", a: "since", b: "before", since: day })} />
         : result ? <Findings compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
@@ -131,8 +133,10 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
 const listed = (steps: readonly string[]) => `${steps.slice(0, 6).map((step) => `“${step}”`).join(", ")}${steps.length > 6 ? ` and ${count(steps.length - 6)} more` : ""}`;
 
 /** Steps only one log has, each with the steps of the others it may be, and those already read as one. */
-function SameSteps({ asked, same, onSame }: { asked: readonly StepQuestion[]; same: readonly (readonly [string, string])[]; onSame: (same: readonly (readonly [string, string])[]) => void }) {
+function SameSteps({ asked: every, renamed, same, onSame }: { asked: readonly StepQuestion[]; /** Pairs that seem to be one step, by when each name is used. */ renamed: readonly (readonly [string, string])[]; same: readonly (readonly [string, string])[]; onSame: (same: readonly (readonly [string, string])[]) => void }) {
+  const asked = every.filter(({ step }) => !renamed.some((pair) => pair.includes(step)));
   return <>
+    {renamed.map((pair) => <p key={pair.join("\u0000")} className="filters-hint">“{pair[0]}” seems to be called “{pair[1]}” later on: the one stops where the other begins, at the same place. <button type="button" className="link-button" onClick={() => onSame([...same, pair])}>Read them as one step</button></p>)}
     {asked.length > 0 && <>
       <p className="filters-hint">A step under another name in one of the logs counts as another step. Say which are the same:</p>
       <div className="compare-same">{asked.slice(0, SAME_STEPS).map(({ step, log, others }) => <label key={step}><span title={`Only in ${log}`}>“{step}” is</span>
@@ -143,9 +147,23 @@ function SameSteps({ asked, same, onSame }: { asked: readonly StepQuestion[]; sa
   </>;
 }
 
+/** Round LM-C152: the later export holds the cases of the earlier one again: what became of them, and what is new. */
+function SincePanel({ since: { rows, head, names, day, shown, table }, busy, onFilterCases }: { since: SinceState; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void }) {
+  return (
+    <section className="panel compare-since reveal" aria-label="Since the earlier export">
+      <div className="panel-head"><h2>Since {day}</h2><span className="panel-meta">{head}</span></div>
+      <p className="filters-hint"><strong>{names[1]}</strong> goes on from <strong>{names[0]}</strong>, which ends on {day}. A case is open while its last step is one most cases go on from.</p>
+      <div className="activity-table-scroll"><table className="activity-table"><thead><tr><th>What the cases did</th><th className="num">Cases</th><th className="num">Of those open then</th><th aria-label="More" /><th aria-label="Keep" /></tr></thead>
+        <tbody>{rows.map(({ what, cases, of, more, keep }) => <tr key={what}><td className="compare-label">{what}</td><td className="num">{count(cases.length)}</td><td className="num">{of ? shareCell(cases.length, of) : ""}</td><td className="compare-since-more">{more}</td>
+          <td className="num">{shown && keep && onFilterCases && <button type="button" className="link-button" disabled={busy} title={`Filter the log to the ${counted(cases.length)} ${keep}, on every view`} onClick={() => onFilterCases(cases.map((index) => table.ids[index]), true, `cases ${keep}`)}>Keep</button>}</td></tr>)}</tbody></table></div>
+    </section>
+  );
+}
+
 /** Round LM-C67: the time each log covers, and what does not match between them. */
-function JoinedNote({ names, joined, same, onSame }: {
+function JoinedNote({ names, joined, renamed, same, onSame }: {
   names: Pair<string>; joined: NonNullable<ReturnType<typeof useComparison>["joined"]>;
+  renamed: readonly (readonly [string, string])[];
   /** Steps read as one under two names, and to change them. */
   same: readonly (readonly [string, string])[]; onSame: (same: readonly (readonly [string, string])[]) => void;
 }) {
@@ -155,7 +173,7 @@ function JoinedNote({ names, joined, same, onSame }: {
       <ul>
         {names.map((name, side) => <li key={side}><strong>{name}</strong>{spans[side] ? `: ${spans[side]}` : ""}{only[side].length ? `. Only here: ${listed(only[side])}` : ""}</li>)}
       </ul>
-      <SameSteps asked={only[0].length ? only[1].map((step) => ({ step, log: names[1], others: likeliestFirst(step, only[0]) })) : []} same={same} onSame={onSame} />
+      <SameSteps asked={only[0].length ? only[1].map((step) => ({ step, log: names[1], others: likeliestFirst(step, only[0]) })) : []} renamed={renamed} same={same} onSame={onSame} />
       {shared > 0 && <p className="filters-hint">{counted(shared)} {shared === 1 ? "has its id" : "have their ids"} in both logs, and {shared === 1 ? "counts" : "count"} in each.</p>}
       {startsLeftOut !== null && <p className="filters-hint">Only “{names[startsLeftOut]}” knows when steps started, so both are read by when steps ended.</p>}
       <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>

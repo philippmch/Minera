@@ -6,7 +6,8 @@
 
 import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountShare, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
-import type { CaseGroup } from "./case-groups";
+import { carriedOverSlices } from "./carried-over";
+import { caseSpanSlices, type CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import { AN_END, brokenShare, endedEarly, gapWords, inFull, meansDiffer, reasonsText, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { errorsAmong } from "./chance";
@@ -58,6 +59,8 @@ export interface OverviewRow {
   unfinished: boolean;
   /** Round LM-C124: and that not for those still running, but because many may go on from where cases may end. */
   recent?: true;
+  /** Round LM-C152: a period told no findings of, as many of its cases are in the log only because they were still open when its time began. */
+  early?: true;
   /** How many of its cases kept each target. */
   targets: readonly TargetCount[];
   /** Round LM-C110: and each rule, and whether it breaks that more or less often than the other cases beyond chance. */
@@ -181,7 +184,10 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   // Many rows hold a difference of three standard errors by chance now and then.
   const errors = every > 12 ? 4 : every > 4 ? 3.5 : 3;
   // Periods whose cases have not all finished read short: they are shown, but neither told nor set against the others.
-  const unfinished = shown.map((_, group) => inOrder && (running[group] >= UNFINISHED * cases[group] && running[group] > 0 || coming[group] > 0 && coming[group] >= TO_COME * cases[group]));
+  // Round LM-C152: and those of before the log's time hold their slow cases only.
+  const carried = inOrder && shown.some((group) => group.from) ? yield* carriedOverSlices(yield* caseSpanSlices(table, measure)) : null;
+  const early = shown.map((group, place) => carried !== null && carried.cases.reduce((sum, index) => sum + (group.holds(index) ? 1 : 0), 0) >= UNFINISHED * Math.max(1, cases[place]));
+  const unfinished = shown.map((_, group) => early[group] || inOrder && (running[group] >= UNFINISHED * cases[group] && running[group] > 0 || coming[group] > 0 && coming[group] >= TO_COME * cases[group]));
   const finished = (values: ArrayLike<number>) => { let sum = values[every]; for (let group = 0; group < every; group++) if (unfinished[group]) sum -= values[group]; return sum; };
   const finishedTimed = finished(timed);
   const against = (group: number, sum: ArrayLike<number>, squares: ArrayLike<number>) => {
@@ -210,7 +216,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
       perCase: Float64Array.from(added, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
-      running: running[index], unfinished: unfinished[index], ...(unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
+      running: running[index], unfinished: unfinished[index], ...(early[index] ? { early: true as const } : unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
   }).filter((row) => row.cases > 0);
   // One slow group makes all the others shorter "than the other cases": the one that explains most is told first, and

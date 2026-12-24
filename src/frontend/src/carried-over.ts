@@ -1,0 +1,52 @@
+// Round LM-C152: cases that are in an export only because they were still open when its time began. "All claims touched
+// in the quarter" holds of March's claims those that were not closed by April: the slow ones. The page read them as what
+// March was like and told "since the week of 30 Mar 36% of the cases go through “Documents requested”, 74% before" of a
+// process in which nothing had changed.
+
+import type { CaseSpans } from "./case-groups";
+import { sharedSlices, type Slices } from "./slices";
+import { ascending } from "./sorted";
+
+export interface CarriedOver {
+  /** The cases by their place in the log. */
+  cases: Int32Array;
+  /** When the export's time begins (ms): the first moment at which any of its cases ends. */
+  at: number;
+}
+
+/** Cases before and after that moment, at least, to tell by. */
+const CARRIED = 8, AFTER = 60;
+/** How unlikely it must be that none of them ended earlier: by chance the sum passes this in 1 of 8,000 logs. */
+const UNLIKELY = 9;
+/** Cases come as often before that moment as after it where none is missing. */
+const MISSING = 0.7;
+
+/**
+ * The cases carried over into the log from before its time, or null where the log has none. In any log a few cases start
+ * before the first one ends; here so many do, and cases of the time after are over so much sooner, that others must have
+ * ended before and been left out.
+ */
+export const carriedOverSlices = (spans: CaseSpans): Slices<CarriedOver | null> => carriedOf(spans, [], () => findCarried(spans));
+const carriedOf = sharedSlices<CarriedOver | null>();
+
+function* findCarried({ first, last }: CaseSpans): Slices<CarriedOver | null> {
+  const size = first.length;
+  if (size < CARRIED + AFTER) return null;
+  let at = Infinity, latest = -Infinity;
+  for (const time of last) if (time < at) at = time;
+  for (const time of first) if (time > latest) latest = time;
+  const before: number[] = [], after: number[] = [];
+  let earliest = at;
+  for (let index = 0; index < size; index++) if (first[index] < at) { before.push(index); if (first[index] < earliest) earliest = first[index]; } else if (first[index] >= at) after.push(last[index] - first[index]);
+  if (before.length < CARRIED || after.length < AFTER || !(latest > at)) return null;
+  yield;
+  const took = ascending(after);
+  let sum = 0;
+  for (const index of before) {
+    let low = 0, high = took.length;
+    while (low < high) { const middle = low + high >> 1; if (took[middle] < at - first[index]) low = middle + 1; else high = middle; }
+    sum -= Math.log(1 - low / (took.length + 1));
+  }
+  const usual = after.length / (latest - at) * (at - earliest);
+  return sum > UNLIKELY && before.length < MISSING * usual ? { cases: Int32Array.from(before), at } : null;
+}

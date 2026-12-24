@@ -5,6 +5,8 @@ import { listedGroups, namesFromList, stepsAreCodes, withListedNames } from "../
 import { numberFormat } from "../types";
 import type { AttributeCondition } from "../api";
 import { conditionPhrases } from "../filter-summary";
+import { cutName } from "../display-label";
+import type { RenamedStep } from "../renamed-midway";
 
 /** Round LM-C44: what the rows and notes call the names they rename: steps, or the resources doing them. */
 export type RenamedKind = "step" | "resource";
@@ -153,6 +155,27 @@ export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "
       <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
     </span>
   </div>;
+}
+
+/** Round LM-C152: a step that got another name while the log goes on: "Payment ordered" until March, "Payout initiated" from April on. */
+export function RenamedStepsNote({ renamed, names, day, onMerge, busy = false }: {
+  renamed: readonly RenamedStep[]; names: readonly string[];
+  /** A time as a day in words. */ day: (time: number) => string;
+  onMerge?: (groups: LookalikeSteps[]) => void; busy?: boolean;
+}) {
+  const [dismissed, setDismissed] = useState<readonly string[]>([]);
+  if (!onMerge) return null;
+  return <>{renamed.map(({ from, to, until, since, times }) => {
+    const old = names[from], name = names[to], key = `${old}\u0000${name}`;
+    return dismissed.includes(key) ? null : <div key={key} className="lifecycle-steps-notice lookalike-steps-note reveal" role="note" aria-label="A step that seems to have been renamed">
+      <p><strong>“{cutName(old)}” seems to be called “{cutName(name)}” now</strong>: the one was done until {day(until)} ({numberFormat.format(times[0])} times), the other from {day(since)} on ({numberFormat.format(times[1])} times), at the same place and never both in a case.
+        Read as one step, the change of name is no longer told as a change of the process.</p>
+      <span className="carried-filters-actions">
+        <button type="button" className="lifecycle-steps-action" disabled={busy} title={`Merge them in the filters (Rename or merge steps) as “${name}”, where the merge can be changed or removed`} onClick={() => onMerge([{ names: [name, old], target: name, others: times[0] }])}>Read them as one step</button>
+        <button type="button" className="btn-ghost" onClick={() => setDismissed([...dismissed, key])}>They are two</button>
+      </span>
+    </div>;
+  })}</>;
 }
 
 /** Round LM-C70: steps that are SAP's codes ("101", "ME21N"), with one click to call them by their words. */

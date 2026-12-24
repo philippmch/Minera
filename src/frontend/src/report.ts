@@ -34,6 +34,8 @@ import { longestWaitedSentence, slowHandsSentences, type ResourceWaits } from ".
 import { handsNextSentence } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
+import type { FlatCases } from "./flat-cases";
+import type { SinceRow } from "./since-export";
 import { handWords, systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
 import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
@@ -167,6 +169,8 @@ export interface ReportFindings {
   comparison?: ReportComparison | null;
   /** Round LM-C67: or every group side by side, as the Compare view shows them. */
   overview?: { value: GroupOverview; label: string } | null;
+  /** Round LM-C152: what became of the cases since the export before, where two are compared. */
+  since?: { rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; table: Pick<FlatCases, "ids"> } | null;
   /** Round NF: while the rest is still worked out: the sections that are complete beside the first ones. */
   complete?: readonly ReportSectionId[];
 }
@@ -551,8 +555,8 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (differences.length) differences.push({ kind: "text", small: true, text: ["Differences go together with these values; they need not be caused by them."] });
   add("differences", differences);
 
-  if (f.comparison) add("comparison", comparisonBlocks(f, f.comparison));
-  else if (f.overview) add(f.overview.value.board ? "ends" : "comparison", overviewBlocks(f, f.overview));
+  if (f.comparison) add("comparison", [...sinceBlocks(f), ...comparisonBlocks(f, f.comparison)]);
+  else if (f.overview) add(f.overview.value.board ? "ends" : "comparison", [...sinceBlocks(f), ...overviewBlocks(f, f.overview)]);
 
   if (f.workPictures.length) add("work", [
     ...(f.workNote ? [{ kind: "text" as const, text: f.workNote }] : []),
@@ -600,6 +604,17 @@ function systemBlocks(f: ReportFindings): ReportBlock[] {
       rows: shown.map(({ step, people, system, outside, nobody, only }) => [names[step], count(people), count(system), ...(work.outside ? [count(outside)] : []), shareCell(system, people + system + outside + nobody), only ? count(only) : "–"]) },
     ...(work.steps.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} steps ${said.people} do most often, of ${count(work.steps.length)}.`] }] : []),
   ];
+}
+
+/** Round LM-C152: what became of the cases of the earlier export, and what is new. */
+function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
+  return since?.rows.length ? [
+    { kind: "subheading", text: `Since ${since.day}` },
+    { kind: "text", text: [{ b: since.names[1] }, " goes on from ", { b: since.names[0] }, `, which ends on ${since.day}: ${since.head}.`] },
+    { kind: "table", columns: [{ header: "What the cases did" }, { header: "Cases", right: true }, { header: "Of those open then", right: true }, { header: "" }],
+      rows: since.rows.map(({ what, cases, of, more }) => [what, count(cases.length), of ? shareCell(cases.length, of) : "", more]) },
+    { kind: "subheading", text: "The two side by side" },
+  ] : [];
 }
 
 /** Two groups of cases side by side: the sentences and figures of the Compare view, and its first rows. */
@@ -748,7 +763,7 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
   const { duration } = f, time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
   const rows = value.rows.slice(0, OVERVIEW_ROWS), times = value.times.slice(0, OVERVIEW_TIMES), left = value.rows.length + value.more - rows.length;
   const worth = (own: AmountFigures | undefined) => value.amount ? [own?.cases ? amountText(own.total) : "–"] : [];
-  const drawn = label === "When they started" ? periodsPicture(value, duration) : null, { board } = value, ended = board ? endsPicture(board) : null, unfinished = value.rows.some((row) => row.unfinished);
+  const drawn = label === "When they started" ? periodsPicture(value, duration) : null, { board } = value, ended = board ? endsPicture(board) : null, unfinished = value.rows.some((row) => row.unfinished && !row.early), early = value.rows.some((row) => row.early);
   return [
     // Round LM-C125: how the cases end is a part of its own, told without a detour over Compare.
     ...(board ? [] : [{ kind: "text" as const, text: [`Groups of cases (${OWN_GROUPS.has(label) ? label.charAt(0).toLowerCase() + label.slice(1) : `by ${label}`}), each beside all the others.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] }]),
@@ -757,8 +772,9 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     ...(board?.periods.some((period) => period.unfinished) ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler still run or may yet go on, and those over so soon may end otherwise than the rest will."] }] : []),
     ...(drawn ? [{ kind: "subheading" as const, text: "Average duration by when cases started" }, { kind: "picture" as const, ...drawn }] : []),
     ...(unfinished ? [{ kind: "text" as const, small: true, text: ["The periods drawn paler are too recent: many of their cases still run or may yet go on when the log ends, so they read shorter than they will be; nothing is said of them above."] }] : []),
+    ...(early ? [{ kind: "text" as const, small: true, text: ["Of the periods marked “only those still open” the log holds just the cases that were not over when its own time began, so mostly the slow ones; nothing is said of them above."] }] : []),
     { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: board ? "Of those that are over" : "Against the others", right: true }],
-      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? row.recent ? "too recent" : "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
+      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? row.early ? "only those still open" : row.recent ? "too recent" : "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
         ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
     ...(value.rules.length ? [
       { kind: "subheading" as const, text: "How they keep the rules" },

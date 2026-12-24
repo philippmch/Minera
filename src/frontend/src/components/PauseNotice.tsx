@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { ActivityStat, MineraExport } from "../types";
+import type { ActivityStat, MineraExport, Trace } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { EACH_DAY, newCaseText, PAUSES } from "../csv-visits";
 import { burstSlices, casesKeptWhole, keepCasesWhole, pauseCounts, type PauseCounts } from "../log-pauses";
@@ -55,6 +55,15 @@ export function PauseSelect({ data, pause, of, filtered = false, onApply, onRoun
 
 /** Round LM-C149: whether the cases hold one round after another, known before their bursts are told. */
 function* roundsFound(find: () => Slices<Rounds | null>): Slices<{ rounds: Rounds | null }> { return { rounds: yield* find() }; }
+
+/**
+ * Round LM-C152: whether the cases of the log `log` are such rounds, one after another, and left so; null until it is
+ * known. A machine's case does not stop early nor still run: where its last round breaks off says nothing.
+ */
+export function useManyRounds(traces: readonly Trace[], names: readonly string[], log: string, small: boolean): boolean | null {
+  const looked = useSliced(() => traces.length ? roundsFound(() => helpedByCases("rounds", traces, () => roundSlices(traces, names))) : known(null), [traces, names], small);
+  return looked && looked.rounds !== null && !casesKeptWhole(log);
+}
 
 /**
  * Round LM-C94: a log with one case for all that someone ever did, whose steps come in bursts: a new case can start after a pause.
