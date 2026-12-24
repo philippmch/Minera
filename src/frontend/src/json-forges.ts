@@ -99,6 +99,16 @@ function gitlabJobs(value: Json): JsonFeed | null {
   return feed(records, found.path, `Read as GitLab's jobs: a case is a pipeline (${cases(records)} of them), a step a job with its start and end.${left ? ` ${capital(count(left, "job"))} that did not finish ${left === 1 ? "is" : "are"} left out.` : ""}`);
 }
 
+/** Round LM-C135: Buildkite's builds, each with its jobs; steps without a name only wait. */
+function buildkiteBuilds(value: Json): JsonFeed | null {
+  const found = under(value, "builds"), jobs = (build: JsonObject) => (Array.isArray(build.jobs) ? build.jobs : []).filter(isObject);
+  if (!found || !most(found.items, (build) => word(build.number) !== "" && text(build.state) && Array.isArray(build.jobs)) || !found.items.some((build) => jobs(build).some((job) => "finished_at" in job && "agent" in job))) return null;
+  const pipeline = (build: JsonObject) => word(inner(build, "pipeline", "slug")), prefix = prefixes(found.items.map(pipeline)), records: JsonObject[] = [];
+  for (const build of oldestFirst(found.items, "created_at")) for (const job of jobs(build)) if (text(job.name) && text(job.finished_at))
+    records.push(known({ case_id: `${prefix(pipeline(build))}#${word(build.number)}`, activity: word(job.name), timestamp: word(job.finished_at), start_timestamp: word(job.started_at), resource: word(inner(job, "agent", "name")), result: inWords(word(job.state)), "build result": inWords(word(build.state)), branch: word(build.branch), "started by": word(inner(build, "creator", "name")) }));
+  return feed(records, found.path, `Read as Buildkite's builds: a case is a build (${cases(records)} of them), a step a job with its start and end.`);
+}
+
 /** GitLab's pipelines. */
 function gitlabPipelines(value: Json): JsonFeed | null {
   const found = under(value, "pipelines");
@@ -197,4 +207,4 @@ function bitbucketActivity(value: Json): JsonFeed | null {
   return feed(records, found.path, `Read as the activity of Bitbucket's pull requests: a case is a pull request (${cases(records)} of them), a step what was done with it.`);
 }
 
-export const forgeFeeds: ReadonlyArray<(value: Json) => JsonFeed | null> = [bitbucketActivity, githubJobs, githubRuns, gitlabJobs, gitlabPipelines, requests, githubIssueEvents, githubActivity, gitlabActivity, gitlabChanges];
+export const forgeFeeds: ReadonlyArray<(value: Json) => JsonFeed | null> = [bitbucketActivity, githubJobs, githubRuns, gitlabJobs, buildkiteBuilds, gitlabPipelines, requests, githubIssueEvents, githubActivity, gitlabActivity, gitlabChanges];

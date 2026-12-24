@@ -2460,7 +2460,7 @@ export default function App() {
     <>
       {shownTab === "log" && (
         <main className="layout-log">
-          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
+          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={filtersActive ? source?.totalCases ?? null : null}
             onKeepPeriod={source ? keepPeriod : undefined} onNearSpan={(nearSpan) => setSource((current) => current && current.nearSpan?.[0] !== nearSpan[0] ? { ...current, nearSpan } : current)}
             wholeId={wholeId}
             onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}

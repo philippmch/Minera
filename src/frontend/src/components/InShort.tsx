@@ -1,0 +1,48 @@
+import { useEffect, useMemo, useState } from "react";
+import { inShort } from "../report";
+import { SLICED_EVENTS } from "../slices";
+import { readStored, writeStored } from "../storage";
+import { VIEWS } from "../tools";
+import type { MineraExport, Trace } from "../types";
+import { openAtPart } from "./PageSections";
+import { useReportFindings } from "./useReportFindings";
+
+/** Kept in the browser: whoever closes it once has it closed for the next log too. */
+const CLOSED_KEY = "minera.inShortClosed";
+/** A log of more events has it worked out on a click: it goes through every case a dozen times. */
+const AT_ONCE_EVENTS = 250_000;
+/** What the page itself works out comes first on a log of some size (ms); most of it is used again here. */
+const AFTER_THE_PAGE = 1000;
+
+/**
+ * Round LM-C135: a log opened on its list of cases, and what is worth knowing of it (since when cases take longer, where
+ * they wait) stood on Timing or in the report, for whoever went there. The first things of it are said at the top now,
+ * each with the view that has its figures.
+ */
+export function InShort({ data, traces, logSpan, allCases, filtered, wholeId, stoppedFiltered }: {
+  data: MineraExport; traces: readonly Trace[]; logSpan?: readonly [number, number] | null; allCases: number | null; filtered: boolean; wholeId?: string; stoppedFiltered: boolean;
+}) {
+  const [open, setOpen] = useState(() => readStored(CLOSED_KEY) !== "1"), [asked, setAsked] = useState(false), [painted, setPainted] = useState(false);
+  // The page first, then this.
+  useEffect(() => { const timer = window.setTimeout(() => setPainted(true), data.event_count < SLICED_EVENTS ? 0 : AFTER_THE_PAGE); return () => window.clearTimeout(timer); }, [data.event_count]);
+  const wanted = open && (asked || data.event_count <= AT_ONCE_EVENTS);
+  const { findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters: NONE, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false });
+  const said = useMemo(() => findings && inShort(findings), [findings]);
+  if (said && !said.shown.length) return null;
+  return (
+    <details className="panel in-short reveal" open={open} aria-label="In short" onToggle={(event) => {
+      const now = event.currentTarget.open;
+      if (now !== open) { setOpen(now); writeStored(CLOSED_KEY, now ? "" : "1"); }
+    }}>
+      <summary><h2>In short</h2></summary>
+      {said ? <>
+        <ul className="compare-sentences">{said.shown.map(({ at, text }, index) => (
+          <li key={index}>{text.map((run, place) => typeof run === "string" ? run : <strong key={place}>{run.b}</strong>)}{" "}
+            <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a></li>))}</ul>
+        <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
+      </> : wanted ? <p className="empty-note" role="status">Looking for what stands out…</p>
+        : <p><button type="button" className="btn-ghost" onClick={() => setAsked(true)}>Find what stands out</button></p>}
+    </details>
+  );
+}
+const NONE: readonly string[] = [];

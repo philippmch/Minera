@@ -1,10 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TimeFilterMode } from "../api";
-import { useCaseRules } from "../case-rules";
-import { useSystemMarks } from "../system-work";
-import { useCaseTargets } from "../case-target";
 import { shownLogName } from "../opened-log-file";
-import { useCompareChoice } from "../compare-choice";
 import { downloadBlob } from "../download";
 import { exportBaseName } from "../log-csv";
 import type { GraphLayout } from "../layout";
@@ -12,20 +8,16 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportSectionId } from "../report";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
 import { reportDocx } from "../report-docx";
-import { pageMap, reportFindingSlices, reportTables, type ReportRequest } from "../report-findings";
+import { pageMap, reportTables } from "../report-findings";
 import { keepReportWords, reportWords } from "../report-words";
 import { mapPicture, pictureBytes } from "../report-pictures";
-import { known, SLICED_EVENTS } from "../slices";
+import { SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
 import type { MineraExport } from "../types";
-import { useWorkingHours } from "../working-hours";
 import { FarDatesNote } from "./FarDatesNote";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { wholeFlatCases } from "../flat-cases";
-import { useAmountPicks } from "./AmountSelect";
-import { useComparison } from "./useComparison";
-import { useSliced } from "./useSliced";
+import { useReportFindings } from "./useReportFindings";
 
 /** The sections left out. Round LM-C76: kept in the browser, for every log: next month's report holds what this one does. */
 const LEFT_OUT_KEY = "minera.reportLeftOut";
@@ -91,8 +83,6 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
 }) {
   const load = useTraces(data);
   const traces = loadedTraces(load), ready = load.status === "ready";
-  const [working] = useWorkingHours();
-  const [targets] = useCaseTargets(shownLogName(data.dataset)), [rules] = useCaseRules(shownLogName(data.dataset)), [systemMarks] = useSystemMarks(shownLogName(data.dataset));
   const name = exportBaseName(data.dataset, false);
   const kept = reportWords(name);
   const [title, setTitle] = useState<string | null>(kept?.title ?? null);
@@ -111,14 +101,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const differs = layout !== null && fitted !== null && (fitted.layout.nodes.length !== layout.nodes.length || fitted.layout.edges.length !== layout.edges.length);
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
-  const allAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined, amountPicks = useAmountPicks();
-  const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts };
-  const worked = useSliced(() => ready ? reportFindingSlices(request) : known(null),
-    [ready, data, traces, working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts, amountPicks], small);
-  // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
-  const choice = useCompareChoice();
-  const { result, overview, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
-  const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview } : null, [worked, pending, result, overview]);
+  const { request, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small });
   const sections = useMemo(() => findings ? reportSections(findings) : null, [findings]);
   const report = useMemo<Report | null>(() => findings && sections ? {
     title: title?.trim() || `${name}: process report`, about: reportAbout(findings, shownLogName(data.dataset), new Date()), notes,

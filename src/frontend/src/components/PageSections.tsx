@@ -17,6 +17,34 @@ export function sectionsOf(page: ParentNode, visible: (heading: HTMLElement) => 
 
 const same = (a: readonly Section[], b: readonly Section[]) => a.length === b.length && a.every((one, at) => one.heading === b[at].heading && one.name === b[at].name);
 
+function scrollToHeading(heading: HTMLElement, row: HTMLElement | null) {
+  const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, above = row ? row.offsetHeight + (parseFloat(getComputedStyle(row).top) || 0) : 0;
+  window.scrollTo({ top: window.scrollY + heading.getBoundingClientRect().top - above - 16, behavior: calm ? "auto" : "smooth" });
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
+/** How long a view may take to have a part (ms) before it is left at its top. */
+const PART_WITHIN = 4000;
+/**
+ * Round LM-C135: goes to the part of the next view that `name` heads, once it is there and nothing above it grows any
+ * more; whoever scrolls or types meanwhile is left alone.
+ */
+export function openAtPart(name: string): void {
+  const until = performance.now() + PART_WITHIN, stop = new AbortController();
+  for (const kind of ["wheel", "touchstart", "keydown", "pointerdown"]) window.addEventListener(kind, () => stop.abort(), { signal: stop.signal, passive: true });
+  let before = NaN;
+  const look = () => {
+    if (stop.signal.aborted) return;
+    const page = document.querySelector<HTMLElement>(".shell-main"), found = page && [...page.querySelectorAll<HTMLElement>("h2, h3")].find((heading) => heading.textContent?.trim() === name && shown(heading));
+    const top = found ? window.scrollY + found.getBoundingClientRect().top : NaN;
+    if (found && top === before) { stop.abort(); scrollToHeading(found, page.querySelector(".page-sections")); return; }
+    before = top;
+    if (performance.now() < until) window.setTimeout(look, 150); else stop.abort();
+  };
+  window.setTimeout(look, 150);
+}
+
 /**
  * Round LM-C116: the parts of a long view in a row that stays at the top, each a click away: the cases of a log lay below
  * all that was found about them, and "Where cases wait longest" two screens down with nothing that said it was there.
@@ -61,12 +89,7 @@ export function PageSections() {
     window.addEventListener("resize", read);
     return () => { row.removeEventListener("scroll", read); window.removeEventListener("resize", read); };
   }, [sections]);
-  const go = ({ heading }: Section) => {
-    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, row = bar.current, above = row ? row.offsetHeight + (parseFloat(getComputedStyle(row).top) || 0) : 0;
-    window.scrollTo({ top: window.scrollY + heading.getBoundingClientRect().top - above - 16, behavior: calm ? "auto" : "smooth" });
-    heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
-  };
+  const go = ({ heading }: Section) => scrollToHeading(heading, bar.current);
   return <nav ref={bar} className="page-sections" aria-label="On this page" hidden={!sections.length}><div ref={line}>
     {sections.map((section, at) => <button key={at} type="button" aria-current={at === current ? "location" : undefined} onClick={() => go(section)}>{section.name}</button>)}
   </div></nav>;

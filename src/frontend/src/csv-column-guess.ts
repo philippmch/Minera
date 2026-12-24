@@ -208,6 +208,10 @@ const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|ab
 const TEAMS = 40, TEAM_ROWS = 0.7;
 /** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). */
 const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|worker|personnel|clinician|nurse|performer)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
+/** Round LM-C135: SAP's personnel number and the badge scanned at a machine, where no other column says who it was. */
+const BADGE = /^pernr$|(^|[^a-z])badge([ _-]?(id|no|nr|num|number))?$/;
+/** Round LM-C135: who did a step beside whom it was given to ("Completed By" beside "Assigned To"). */
+const GIVEN_TO = /^assign(?:ed(?:[ _-]?to)?|ee)$/, DONE_BY = /^(?:completed|done|performed|finished|executed|signed[ _-]?off|erledigt|ausgefuhrt)[ _-]?(?:by|von|durch)$/;
 /** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). */
 const DOER_HINT = /(^|[^a-z])by$|(^|[^a-z])(?:approver|reviewer|processor|examiner)([^a-z]|$)|edby(id)?$|perform|actor|author|updater/;
 /** Whether a column name says it holds a plan ("Planned Start", "Due date", "Soll-Beginn"), not what happened. */
@@ -506,7 +510,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C90: the person before their role or team ("Approver" beside "Approver Role").
     const group = (column: ColumnProfile) => Number(/(^|[^a-z])(role|rolle|group|gruppe|team|type|typ|department|email|e-mail|mail)$/i.test(column.name.trim()));
     guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || group(a) - group(b) || a.index - b.index)[0]?.name
-      ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && hinted(column.name, PERSON_NUMBER))?.name;
+      ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && (hinted(column.name, PERSON_NUMBER) || hinted(column.name, BADGE)))?.name;
     // Round LM-C73: in a table without column names, the texts that read as people ("Anna Schulz", "a.schulz@…").
     guess.resourceColumn ??= notDates().find(column => /^Column \d+$/.test(column.name) && column.distinct > 1 && column.distinct < column.filled &&
       !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean)))?.name;
@@ -734,6 +738,8 @@ export function guessLifecycleColumn(names: readonly string[], rows: readonly st
  */
 export function doerBeside(names: readonly string[], rows: readonly string[][], roles: CsvRoleColumns): string | null {
   const {caseColumn, resourceColumn} = roles, caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn), who = resourceColumn === undefined ? -1 : names.indexOf(resourceColumn);
+  const done = who < 0 || !GIVEN_TO.test(folded(resourceColumn!).trim()) ? -1 : names.findIndex(name => DONE_BY.test(folded(name).trim()));
+  if (done >= 0 && !Object.values(roles).includes(names[done]) && rows.filter(row => (row[done] ?? "").trim()).length >= rows.length * 0.5) return names[done];
   if (caseIndex < 0 || who < 0 || !caseLevelDate(rows, caseIndex, who)) return null;
   const used = new Set(Object.values(roles));
   return names.find((name, index) => {

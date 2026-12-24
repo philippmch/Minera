@@ -1670,6 +1670,10 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
       const present = new Set(entry.values.map((row) => row.value));
       filteredBy(`${entry.level}:${entry.key}:`, column.values, (value) => present.has(value));
     }
+    // Round LM-C135: so do ranges and months of which every case of the log is shown ("Amount in 15,000 – 25,000: 29% of
+    // these, 0% of the others" once 10,000 or more was kept).
+    if (column?.perCase && entry.values.length > 0 && (entry.values[0].band || entry.values[0].period) && entry.values.reduce((sum, row) => sum + row.cases, 0) === total
+      && entry.values.every((row) => wholeCases(whole, entry, row) === row.cases)) emptied.add(`${entry.level}:${entry.key}:`);
     // Round LM-C61: the cases shown are those holding one item (or holding it no longer): the filter was on this list,
     // and its other items are rarer (or more common) by that alone ("urgent" kept: fewer cases hold "backend").
     if (entry.list && column && column.perCase && listFiltered(entry, column.values, total, whole.cases)) continue;

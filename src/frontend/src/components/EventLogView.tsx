@@ -1,4 +1,5 @@
 import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
+import { InShort } from "./InShort";
 import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
 import { type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -25,7 +26,7 @@ import { FarDatesNote } from "./FarDatesNote";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { CodedStepsNote, LookalikeStepsNote } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
-import { dayDuration } from "../timing-overview";
+import { dayDuration, longDuration, workingDuration } from "../timing-overview";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
@@ -683,7 +684,7 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
+export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, allCases = null, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
   /** Round LM-C55: the filters applied now, and how to apply others (a search's Keep / Leave out as filters of its own). */
   appliedFilters?: FilterOptions | null;
@@ -713,6 +714,8 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   onNearSpan?: (within: readonly [number, number]) => void;
   /** Round LM-C24: the filters already keep or leave out the cases that stop early. */
   stoppedFiltered?: boolean;
+  /** The cases of the log as opened, in a filtered view. */
+  allCases?: number | null;
   /** Round LM-C18: names the log as opened, so Cases by attribute compares a filtered view with it. */
   wholeId?: string;
   /** Round LM-C15: keep or leave out the cases of a value in "Cases by attribute". */
@@ -832,7 +835,6 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   }, [endings]);
   const runningIdsRef = useRef(runningIds);
   runningIdsRef.current = runningIds;
-  const shownDuration = working ? (seconds: number | null) => shortWorking(seconds, working.schedule.dayHours) : undefined;
 
   // Round LM-C4: the first and last time by instant, each shown as written
   // (as text, times written in different offsets or spellings, such as
@@ -860,6 +862,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     return min ? { min, max, dateOnly, wholeMinutes } : null;
   }, [traces, startSource, clock], small);
   const dateOnly = timeSpan?.dateOnly ?? false, wholeMinutes = timeSpan?.wholeMinutes ?? false;
+  const inWords = working ? (seconds: number) => workingDuration(seconds, working.schedule.dayHours) : dateOnly ? dayDuration : longDuration;
 
   return (
     <>
@@ -874,8 +877,9 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} />
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
-    {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
+    {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} />}
+    {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filtered={logFiltered} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">

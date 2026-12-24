@@ -184,7 +184,9 @@ function EndMarksNote({ marked }: { marked: readonly string[] }) {
 }
 
 /** Cases that say little: under this share of a log of so many. */
-const FEW = 0.02, FEW_OF = 100;
+const FEW = 0.05, FEW_OF = 100;
+/** Round LM-C135: and that leave the median within this share of itself (15 and 15.1 days). */
+const SAME = 0.015;
 
 /** "27 cases were probably still running when the log ends and 2 stop early: too few to change the figures." */
 function fewWords(open: OpenCases | null, stopped: StoppedCases | null): string | null {
@@ -214,7 +216,7 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
   // Round LM-C126: 29 of 4,200 cases, with or without which half the cases take 5.9 days, stood in two boxes with seven
   // buttons before anything else. So few are a line, with all that was said of them behind it.
   const shown = duration ?? formatDuration, few = (cases: OpenCases | StoppedCases | null) => cases !== null && cases.total >= FEW_OF && cases.ids.length < FEW * cases.total
-    && (cases.allMedian === null || cases.othersMedian === null || shown(cases.allMedian) === shown(cases.othersMedian));
+    && (cases.allMedian === null || cases.othersMedian === null || shown(cases.allMedian) === shown(cases.othersMedian) || Math.abs(cases.allMedian - cases.othersMedian) <= SAME * cases.othersMedian);
   const fewOpen = few(open), fewStopped = few(stopped), said = fewWords(fewOpen ? open : null, fewStopped ? stopped : null);
   return <>
     {!fewOpen && openNote}

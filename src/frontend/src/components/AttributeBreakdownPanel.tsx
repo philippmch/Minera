@@ -17,7 +17,7 @@ import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
 import { againstPlan, againstWords, caseAgainstPlan, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountValues, otherSide, pickAmount } from "../case-amounts";
 import { wholeFlatCases } from "../flat-cases";
-import { dayDuration } from "../timing-overview";
+import { dayDuration, longDuration, workingDuration } from "../timing-overview";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
@@ -112,6 +112,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const breakdowns = counted ?? NO_BREAKDOWNS;
   const calendarDuration = (seconds: number | null | undefined) => dateOnly && seconds !== null && seconds !== undefined ? dayDuration(seconds) : formatDuration(seconds ?? null);
   const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : calendarDuration(seconds);
+  // Round LM-C135: written out in a sentence ("typically 2.4 days"), as every other view does; a table keeps them short.
+  const inWords = (seconds: number) => working ? workingDuration(seconds, working.schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds);
   // Round LM-C18: the log as opened is counted once, so its filtered views say how common each value is in all cases.
   // Counted when the browser is idle after the panel shows (half a second on 100,000 cases), or at once when a Keep comes first.
   const countsWhole = !filtered && wholeId !== undefined && traces.length > 0;
@@ -241,7 +243,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           <li key={`${step}:${reason.label}`}>
             <span className="attribute-breakdown-step-label">{reason.short}</span>
             {reason.also && <span className="attribute-breakdown-also">{` (also ${reason.also.join(", ")})`}</span>}
-            {`: “${stepOfName(step)}” typically takes `}<strong>{duration(reason.median)}</strong> ({count(reason.times)} time{reason.times === 1 ? "" : "s"}), its other times {duration(reason.othersMedian)} ({count(reason.others)})
+            {`: “${stepOfName(step)}” typically takes `}<strong>{inWords(reason.median)}</strong> ({count(reason.times)} time{reason.times === 1 ? "" : "s"}), its other times {inWords(reason.othersMedian)} ({count(reason.others)})
             <span className={reason.median > reason.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{reason.median > reason.othersMedian ? " longer" : " shorter"}</span>
             {too && <span className="attribute-breakdown-also">{`, and so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), activities)}`}</span>}
             {timeKeep(item)}
@@ -259,7 +261,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           <li key={`${item.kind}:${item.step}`}>
             <span className="attribute-breakdown-step-label">{item.label.charAt(0).toUpperCase() + item.label.slice(1)}</span>
             {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
-            {": typically "}<strong>{duration(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {duration(item.othersMedian)} ({count(item.others)})
+            {": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
             <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
             {stepKeep(item)}
           </li>
@@ -410,7 +412,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 <button type="button" className="link-button" title={`Show ${item.key}${item.step !== null ? ` on “${activities[item.step] ?? `step ${item.step + 1}`}”` : ""}`}
                   onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
                 {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
-                {": typically "}<strong>{duration(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {duration(item.othersMedian)} ({count(item.others)})
+                {": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {item.within && <span className="attribute-breakdown-also">{`. ${whereLongerWords(item.within, duration)}`}</span>}
                 {standOutKeep(item, item.step)}
@@ -429,7 +431,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 <button type="button" className="link-button" title={`Show ${item.key} on “${stepOf(item.step)}”`}
                   onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
                 {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
-                {": typically "}<strong>{duration(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {duration(item.othersMedian)} ({count(item.others)})
+                {": typically "}<strong>{inWords(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {item.further && <>, also {furtherWaitWords(item, activities, duration)}</>}
                 {item.within && <span className="attribute-breakdown-also">{`. ${whereLongerWords(item.within, duration)}`}</span>}

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NB (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NC (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -18683,6 +18683,29 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C135, the import/filter/statistics/export line after LM-C134: what stands out in a log is said as soon as it opens, and a filtered view says less of what its filter did.
+Looked at as their owners would, on a server of NC's base: a British group's 3,207 supplier invoices (planted: price mismatches at one supplier group since September 2025, a slow director from 10,000 on), a hotel group's 4,877
+repairs with nothing planted, a Dutch furniture shop's deliveries (planted: one carrier fails more since November 2025), and exports of 36 programs (Coupa, Concur, Expensify, SuccessFactors, BambooHR, Adyen, Klarna, Freshservice,
+dbt, CircleCI, Buildkite, Sentry, Business Central, Flowable, project44, Mews, Primavera, Lever, Xero, TOPdesk and others): of 31 the right columns were taken (looked at in the column picker), the others are below. Frontend only.
+
+- **"In short" at the top of the Event log** (`InShort.tsx`, `inShort` in `report.ts`, `useReportFindings.ts`): a log opened on its list of cases, and since when cases take longer or where they wait stood on Timing or in the report.
+  Up to six sentences now, the report's own: what changed (three at most), a missed target or broken rule, how cases end, the usual path, the longest wait. Each links to the view with its figures and scrolls to that part
+  (`openAtPart` in `PageSections.tsx`). What the Event log says itself is left out. Every planted change of this round's and the last round's logs is among them; what goes with a value all along (the director from 10,000 on) stays under Cases by attribute. Worked out in slices once the page shows (about a second later from
+  20,000 events on), on a click above 250,000 events (2.1 s for 244,536 events, no task over 60 ms), and the report opens in 0.4 s afterwards. Closed once, it stays closed. No sentence of it reads a saved model, so
+  `data.models_pending` does not matter to it. `summaryItems` says for each sentence where its figures are (`at`).
+- **A filtered view** (`standOutSlices` in `attribute-breakdown.ts`): cases kept by "Amount at least 10,000" were told apart by three ranges of that very amount. Ranges and months of which every case is shown say nothing now,
+  as single values did already. Notes on a few unfinished cases fold into one line up to 5% of the cases where they move the median by 1.5% at most ("7 of 214 cases: 14 days with them and 14.1 without" took a box of its own).
+- Durations in the Event log's sentences are written out ("typically 2.4 days", not "2.4d") as in every other view; tables keep them short.
+- Exports: Primavera's dates with their marks ("03-Mar-25 A", `marked` in `csv-old-dates.ts`), Buildkite's builds by their jobs (`json-forges.ts`), SAP's PERNR and a "Badge" as who did it, "Completed By" before "Assigned To".
+- LM-C134's views seen on NC's server: step names from a pasted list, the line of columns that are the same in every case, both fine.
+
+Tests: `usability-lmc135.test.ts` (12); full vitest 13,270 of 13,270 (four shards). Column choices compared with main over 407 older and new files: only the intended ones differ. A set of 31 header lines of milestone tables in 20 languages:
+30 right at the first try ("Planung Start" is taken for a plan). No C++ change, so no native tests and no fixture replay.
+
+LM-C136 ideas: guessing columns is close to done, new sets hardly find anything, so look at the pages instead. The sentences of "In short" and "What changed" are long (three lines for one change): say the change first and fold the
+rest. Two sentences on one change (cases take longer; more go through the step that makes them) could be one. The same few lines could open Compare and Resources. "Position (count) 4 on Wareneingang" beside "Wareneingang more
+than once" still says one thing twice; the ends of a target on the board; Coupa's approvers as steps.
 
 Round LM-C134, the import/filter/statistics/export line after LM-C133: columns headed as offices and databases head them, steps that are only codes, and columns that say nothing in Cases by attribute.
 Looked at as their owners would: a German laboratory's 20,711 rows whose steps are "10", "20", "35" (planted: one device measures again more often), travel expenses (planted: medical cases ask for more documents since October 2025,

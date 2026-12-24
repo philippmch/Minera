@@ -228,90 +228,112 @@ const longerWord = (median: number, others: number) => median > others ? "longer
 /** How many times as long the one half takes as the other. */
 const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(1, Math.min(median, othersMedian));
 
-function summaryItems(f: ReportFindings): ReportText[][] {
-  const { data, duration } = f, items: ReportText[][] = [];
-  items.push([
+/** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
+interface ToldAt { view: "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor"; /** The heading it stands under there. */ part?: string }
+const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
+export interface SummaryItem { at: ToldAt | null; text: ReportText[] }
+
+function summaryItems(f: ReportFindings): SummaryItem[] {
+  const { data, duration } = f, items: SummaryItem[] = [];
+  const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
+  tell(null, [
     { b: `${counted(data.trace_count, "case")} with ${counted(data.event_count, "event")}` },
     f.span && !madeUp(f.span) ? ` ${spanWords(f.clock, f.span, f.dateOnly)}` : "",
     `, going through ${counted(data.activities.length, "different step")}.`,
   ]);
-  if (f.far) items.push([
+  if (f.far) tell(null, [
     { b: `${counted(f.far.events, "event")} ${f.far.events === 1 ? "is" : "are"} dated far from all the others` }, `: ${farDaysText(f.far)}. ${f.far.cases.length === 1 ? "Its case reads" : `Their ${counted(f.far.cases.length, "case")} read`} much too long.`,
   ]);
-  if (f.summary && f.summary.max > 0) items.push([
+  if (f.summary && f.summary.max > 0) tell(null, [
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
     const { label, reading, figures: { cases, total, median, mean }, all, other, plan, furthest } = f.amount;
-    items.push([`${label}${reading && ` (${reading})`}: `, { b: amountText(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
+    tell(null, [`${label}${reading && ` (${reading})`}: `, { b: amountText(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
       cases > 1 ? `, typically ${amountText(median)} a case${median > 0 && mean >= 1.5 * median ? `, on average ${amountText(mean)}` : ""}` : "", all && all.total > 0 ? `; ${shareText(total, all.total)} of the ${amountText(all.total)} of all cases.` : ".",
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
-    if (plan) items.push([`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
+    if (plan) tell(null, [`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
   const board = f.overview?.value.board, activityNames = data.activities.map((activity) => activity.name), changed = wholeChangeSentence(f.periods, f.changes, activityNames, duration);
-  if (board) items.push(...endsInShort(board, activityNames));
-  if (changed) items.push(changed);
-  for (const share of f.changes ? limitMoves(f.changes) : []) items.push(shareChangeSentence(share, activityNames, duration));
-  for (const part of f.changes?.parts ?? []) items.push(partChangeSentence(part, duration, activityNames));
-  for (const { text } of f.changes ? passedSpells(f.changes, activityNames, duration) : []) items.push(text);
+  if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames));
+  if (changed) tell(CHANGED, changed);
+  for (const share of f.changes ? limitMoves(f.changes) : []) tell(CHANGED, shareChangeSentence(share, activityNames, duration));
+  for (const part of f.changes?.parts ?? []) tell(CHANGED, partChangeSentence(part, duration, activityNames));
+  for (const { text } of f.changes ? passedSpells(f.changes, activityNames, duration) : []) tell(CHANGED, text);
   // The first two in short; "What changed" has them all.
-  for (const change of f.changes ? furtherTimes(f.periods, f.changes).slice(0, 2) : []) items.push(valueChangeSentence(change, activityNames, duration));
+  for (const change of f.changes ? furtherTimes(f.periods, f.changes).slice(0, 2) : []) tell(CHANGED, valueChangeSentence(change, activityNames, duration));
   const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration) : null;
-  if (alone) items.push(alone);
-  for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
-  for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) items.push(ruleSentence(result)!);
-  for (const share of f.changes ? shareChanges(f.changes) : []) items.push(shareChangeSentence(share, activityNames, duration));
-  for (const change of f.changes?.amounts ?? []) items.push(valueChangeSentence(change, activityNames, duration));
-  for (const { text } of f.changes ? passedShares(f.changes, activityNames, duration) : []) items.push(text);
+  if (alone) tell({ view: "resources" }, alone);
+  for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) tell({ view: "timing", kind: "held" }, line); }
+  for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) tell({ view: "rules", kind: "held" }, ruleSentence(result)!);
+  for (const share of f.changes ? shareChanges(f.changes) : []) tell(CHANGED, shareChangeSentence(share, activityNames, duration));
+  for (const change of f.changes?.amounts ?? []) tell(CHANGED, valueChangeSentence(change, activityNames, duration));
+  for (const { text } of f.changes ? passedShares(f.changes, activityNames, duration) : []) tell(CHANGED, text);
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
     const covering = variantsCovering(data, 0.8);
-    items.push(top.count > 1 ? [
+    tell({ view: "dfg", kind: "path", part: "Variants" }, top.count > 1 ? [
       { b: `${shareText(top.count, data.trace_count)} of the cases` }, ` take the most common path (${pathWords(names, 8)})`,
       `; ${count(covering)} of the ${count(data.variants.length)} different paths ${covering === 1 ? "covers" : "cover"} ${covering === data.variants.length ? "all cases" : "80%"}.`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
-  } else if (top) items.push([{ b: "Every case takes the same path" }, "."]);
-  if (f.repeats && f.repeats.cases > 0) items.push([
+  } else if (top) tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
+  // Round LM-C135: a step done twice in one case of a hundred is news for the report alone.
+  if (f.repeats && f.repeats.cases > 0) tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count ? { kind: "minor" } as const : {}) }, [
     { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}).`,
   ]);
   const [wait] = f.waits;
-  if (wait) items.push([
+  if (wait) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
     "Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }, `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   const [work] = f.stepDurations;
   // Round LM-C93: a step that mostly rests is no work.
-  if (work && work.held && work.held >= work.total / 2) items.push([{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
-  else if (work) items.push([{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
+  if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
+  else if (work) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
   const value = mainDifference(f.longer), [step] = f.byStep;
-  if (value) items.push([
+  if (value) tell(null, [
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
   const outcome = f.outcomes?.find(({ limit }) => !limit);
   if (outcome && !(board && toldOfEnds(board, outcome.label)) && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
     const [share, others] = outcomeShares(outcome);
-    items.push([`${share} of the cases with `, { b: outcome.label }, ` go through ${outcomeSteps(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
+    tell(null, [`${share} of the cases with `, { b: outcome.label }, ` go through ${outcomeSteps(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
   }
   const [late] = f.lateOutcomes ?? [];
-  if (late) items.push(lateOutcomeSentence(late, activityNames));
+  if (late) tell({ view: "timing", part: "What long waits lead to" }, lateOutcomeSentence(late, activityNames));
   const [when] = f.weekTimes ?? [];
-  if (when) items.push(weekSentence(when, activityNames, duration));
+  if (when) tell({ view: "timing", part: "When in the day and the week" }, weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
-  if (step && (!value || apart(step) > apart(value))) items.push([
+  if (step && (!value || apart(step) > apart(value))) tell(null, [
     step.kind === "again" ? "Cases with " : "Cases going ", { b: step.label },
     ` take ${longerWord(step.median, step.othersMedian)}: typically ${duration(step.median)}, the others ${duration(step.othersMedian)}.`,
   ]);
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
-  if (running && !mostStop(f.endings?.stopped)) items.push([{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
+  if (running && !mostStop(f.endings?.stopped)) tell(null, [{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
   if (mostStop(f.endings?.stopped)) {
     // Round LM-C87: where most cases leave off, how many get to the end is the finding.
     const { finished, total, usual, steps } = f.endings!.stopped!;
-    items.push([{ b: finished && usual.length ? `${finished.toLocaleString("en-US")} of ${counted(total, "case")} (${shareText(finished, total)}) end with ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` : `Most cases (${shareText(stopped!, total)}) leave off on the way` },
+    tell(null, [{ b: finished && usual.length ? `${finished.toLocaleString("en-US")} of ${counted(total, "case")} (${shareText(finished, total)}) end with ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` : `Most cases (${shareText(stopped!, total)}) leave off on the way` },
       `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
-  } else if (stopped) items.push([{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]);
-  if (f.endMarks?.length) items.push([`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
+  } else if (stopped) tell(null, [{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]);
+  if (f.endMarks?.length) tell(null, [`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
   return items;
+}
+
+/** Findings the Event log opens with. */
+const MOST_IN_SHORT = 6, MOST_NEWS = 3;
+
+/**
+ * Round LM-C135: what a log's other views found, for the page it opens on: what changed, what misses its target or
+ * breaks a rule, the usual path and the longest wait. What the Event log says itself is left out. `more`: findings
+ * only the report has.
+ */
+export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number } {
+  const all = summaryItems(f).filter(({ at }) => at !== null), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
+  const first = [...kinds("news").slice(0, MOST_NEWS), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1)];
+  const shown = [...first, ...all.filter((item) => !first.includes(item) && item.at!.kind !== "minor")].slice(0, MOST_IN_SHORT);
+  return { shown, more: all.length - shown.length };
 }
 
 /** The sections a log has something to say in, in the order of REPORT_SECTIONS. */
@@ -330,7 +352,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
       ...(f.summary && f.summary.max > 0 ? [{ value: duration(f.summary.median), label: "typical case duration" }] : []),
       ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },
-    { kind: "list", items: summaryItems(f) },
+    { kind: "list", items: summaryItems(f).map(({ text }) => text) },
   ]);
 
   if (f.map) add("map", [
