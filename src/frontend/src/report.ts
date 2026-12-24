@@ -20,6 +20,7 @@ import { FILTER_NAMES } from "./case-groups";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
+import { growingSentence, type GrowingWait } from "./growing-waits";
 import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { slowHandsLines, slowOnlyThen, weekSentence, type WeekFinding, windowWords } from "./week-times";
@@ -131,6 +132,8 @@ export interface ReportFindings {
   weekTimes?: readonly WeekFinding[];
   /** Round LM-C157: the steps that keep cases waiting because many wait for them at once. */
   queues?: readonly QueueFinding[];
+  /** Round LM-C158: the steps ever more cases wait for, as more come than get done. */
+  growing?: readonly GrowingWait[];
   /** Events dated years away from all the others (`span` is the others'). */
   far?: FarDates | null;
   work: WorkOverTime | null;
@@ -271,7 +274,7 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
-const WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once";
+const WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[] }
 
@@ -312,7 +315,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) tell(null, [`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
-  const activityNames = data.activities.map((activity) => activity.name), news = f.changes ? changesInBrief(f.periods, f.changes, activityNames, duration) : [];
+  const activityNames = data.activities.map((activity) => activity.name), [grows] = f.growing ?? [],
+    // Round LM-C158: that a step is behind, and since when, says why cases wait longer for it.
+    behind = grows && ` and “${activityNames[grows.step]}”`, news = (f.changes ? changesInBrief(f.periods, f.changes, activityNames, duration) : []).filter(({ first, text }) => !(first && behind && text.some((run) => (typeof run === "string" ? run : run.b).includes(behind))));
   // Round LM-C139: not what the news says already ("more cases with Trade “Damp” go through “Survey”").
   const newly = news.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
@@ -323,6 +328,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const also = outcome && telling.filter((item) => item.key !== outcome.key && item.step !== outcome.step && item.step !== outcome.twin && item.twin !== outcome.step && gap(item) >= FAR_APART), further = also?.[0]?.after ? also[0] : undefined;
   const all = f.overview?.value.board, better = [outcome, further].filter((item) => item?.after), board = all && better.length ? { ...all, told: all.told.filter(([value, end]) => !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
   if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames));
+  // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
+  if (grows) tell({ view: "timing", kind: "news", part: GROWING_PART }, growingSentence(grows, activityNames, f.clock, duration));
   tell(CHANGED, ...news.filter(({ first }) => first).map(({ text }) => text));
   const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration) : null;
   if (alone) tell({ view: "resources" }, alone);
@@ -556,6 +563,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
+  if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   if (f.queues?.length) differences.push({ kind: "text", text: ["Some steps keep cases waiting because many wait for them at once:"] }, { kind: "list", items: f.queues.map((item) => [...queueSentence(item, data.activities.map((activity) => activity.name), duration), ` ${queueMostWords(item, f.clock)}`]) });
   if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some times of the day, the week or the month it goes otherwise:"] }, { kind: "list", items: f.weekTimes.map((item) => weekSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });

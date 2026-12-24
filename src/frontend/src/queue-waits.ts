@@ -9,8 +9,12 @@
 // Where a step takes long for another reason, more cases wait for it as well: at night, in the week of a breakdown, since a
 // change. So the two are compared within the same months, hours and weekdays and among cases of the same kind; it must have come
 // up again and again; and while many wait, about as much must get done as else.
+//
+// Round LM-C158: and those of one plant, priority or line. Ulm has two test benches for more parts than they get through,
+// Kassel and Jena have one free most of the time: all three together show no queue, and their log names nobody who tests. The
+// cases of each value of a column are looked at by themselves as well, and those of several values that queue together.
 import type { SpanMeasure } from "./attribute-breakdown";
-import { NO_VALUE, saysOutcome } from "./case-columns";
+import { kindColumns, NO_VALUE, saysOutcome } from "./case-columns";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
 import { helped, type HelpWanted } from "./finding-help";
@@ -31,6 +35,8 @@ export interface QueueFinding {
   step: number;
   /** Whose cases queue, where it is those of one of the people who do the step and not everybody's. */
   by?: string;
+  /** Round LM-C158: which cases queue, where it is those with these values of a column and not the others. */
+  where?: { label: string; values: readonly string[] };
   /** More cases than this waiting is many. */
   cut: number;
   /** Waits that began behind that many, and behind fewer; what each typically took. */
@@ -70,6 +76,10 @@ const LEFT = 0.5, BESIDE = 0.5, SURE = 3;
 const IN_A_WEEK = 0.25, CLOSE = 0.6, WEEK = 7 * 86_400_000;
 /** The same either way: what gets done differs by no more than this. */
 const EITHER_WAY = 0.2;
+/** Round LM-C158: values of a column at most for its cases to be looked at each by themselves, and how much closer their waits must go by those in front than everybody's do. */
+const MOST_KINDS = 12, CLOSER = 0.1;
+/** How many times as long they wait on average as the others: where only theirs queue, they do; the others need not be looked at. */
+const WAIT_MORE = 1.25;
 
 /** Round numbers of cases: 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 120 and so on. */
 function roundCounts(low: number, high: number): number[] {
@@ -82,7 +92,7 @@ const median = (values: Float64Array) => values.length ? placed(values, Math.max
 
 /** The waits for a step: where each began and ended (places in the table), whose case it was and how long it took. */
 interface Waits { since: Places; until: Places; cases: Places; seconds: Numbers; all: number; }
-interface Found extends Omit<QueueFinding, "ids" | "by"> { ids: Int32Array; /** How closely the waits go by those in front. */ close: number; lost: number; }
+interface Found extends Omit<QueueFinding, "ids" | "by" | "where"> { ids: Int32Array; /** How closely the waits go by those in front. */ close: number; lost: number; }
 
 const queuesOf = sharedSlices<QueueFinding[]>();
 /** `dayHours`: `measure` counts working hours only, this many a day; null for the calendar. `wanted`: by a helper thread of the log, where it has one. */
@@ -116,11 +126,11 @@ function* findQueues(table: FlatCases, clock: LogClock, measure: SpanMeasure, da
 
   const asked = names.map((_, step) => step).filter((step) => waits[step].seconds.length >= FEWEST && waits[step].all >= HOLDS * time).sort((a, b) => waits[b].all - waits[a].all).slice(0, MOST_STEPS);
   let kinds: { count: number; of: (since: number, index: number) => number }[] | null = null;
-  const found: (Found & { by?: string })[] = [];
+  const found: (Found & Pick<QueueFinding, "by" | "where">)[] = [], sorts = kindColumns(columns, people?.names ?? []).filter(({ values }) => values.length <= MOST_KINDS);
   for (const step of asked) {
     const own = waits[step], since = own.since.all(), until = own.until.all(), cases = own.cases.all(), seconds = own.seconds.all();
     const everybody = yield* lookAt(step, since, until, cases, seconds);
-    if (everybody && (everybody.close >= CLOSE || !people)) { found.push(everybody); continue; }
+    if (everybody && everybody.close >= CLOSE) { found.push(everybody); continue; }
     // One of them may have more than there is time for while the others keep up.
     const each = new Map<number, { count: number; all: number }>(), theirs: typeof found = [];
     if (people) until.forEach((at, place) => { const who = people.of[at]; if (who < 0) return; const sum = each.get(who) ?? each.set(who, { count: 0, all: 0 }).get(who)!; sum.count++; sum.all += seconds[place]; });
@@ -130,8 +140,32 @@ function* findQueues(table: FlatCases, clock: LogClock, measure: SpanMeasure, da
       const one = yield* lookAt(step, of(since), of(until), of(cases), of(seconds));
       if (one && one.close > (everybody?.close ?? 0)) theirs.push({ ...one, by: people!.spelled?.[who] ?? people!.names[who] });
     }
+    const kind = yield* queueingKind();
+    if (kind && theirs.every(({ close }) => kind.close > close)) { found.push(kind); continue; }
     // Where most of them have, it is told of the step.
     if (everybody && (!theirs.length || 2 * theirs.length > some.length)) found.push(everybody); else found.push(...theirs);
+
+    /** The cases of one value of a column, or of several that queue together, whose waits go by those in front the closest. */
+    function* queueingKind(): Slices<(typeof found)[number] | null> {
+      let closest: (typeof found)[number] | null = null;
+      for (const { label, values, of } of sorts) {
+        const sums = values.map(() => ({ count: 0, all: 0 }));
+        cases.forEach((index, place) => { if (of[index] !== NO_VALUE) { const sum = sums[of[index]]; sum.count++; sum.all += seconds[place]; } });
+        const waited = own.all, wide = sums.flatMap(({ count, all }, value) => count >= FEWEST && count < cases.length && all >= HOLDS * time && all / count >= WAIT_MORE * (waited - all) / (cases.length - count) ? [value] : []);
+        const among = function* (those: readonly number[]) {
+          const mine = <List extends Int32Array | Float64Array>(list: List) => list.filter((_: number, place: number) => those.includes(of[cases[place]])) as List;
+          return yield* lookAt(step, mine(since), mine(until), mine(cases), mine(seconds));
+        };
+        const queueing: { value: number; one: Found }[] = [];
+        for (const value of wide) { const one = yield* among([value]); if (one && one.close >= (everybody?.close ?? 0) + CLOSER) queueing.push({ value, one }); }
+        // Where most values have a queue each, it is not one of them that has too few hands.
+        if (!queueing.length || 2 * queueing.length > sums.filter(({ count }) => count >= SIDE).length) continue;
+        let one = queueing.reduce((most, item) => item.one.close > most.one.close ? item : most).one, told = queueing.filter((item) => item.one === one).map(({ value }) => value);
+        if (queueing.length > 1) { const all = queueing.map(({ value }) => value), together = yield* among(all); if (together && together.close >= one.close) { one = together; told = all; } }
+        if (!closest || one.close > closest.close) closest = { ...one, where: { label, values: told.map((value) => values[value]) } };
+      }
+      return closest;
+    }
   }
   return found.sort((a, b) => b.lost - a.lost).slice(0, TOLD).map(({ close: _, lost: __, ...item }) => ({ ...item, ids: Int32Array.from(new Set(item.ids)) }));
 
@@ -240,14 +274,16 @@ export interface QueueCourse { from: number; to: number; counts: Int32Array; }
 const PARTS = 240;
 
 /** Round LM-C157: how many cases wait for the step of a finding (with the one it is told of) at any time. */
-export function* queueCourseSlices(table: FlatCases, { step, by }: Pick<QueueFinding, "step" | "by">): Slices<QueueCourse | null> {
+export function* queueCourseSlices(table: FlatCases, { step, by, where }: Pick<QueueFinding, "step" | "by" | "where">): Slices<QueueCourse | null> {
   const { offsets, steps, ends, starts, people } = table, joined = numberList(), left = numberList(), who = by === undefined ? -1 : people?.names.indexOf(by.trim().toLowerCase()) ?? -1;
   const pairs = (yield* stepPairSlices(table)).filter(({ to }) => to === step).slice(0, 1), spans = pairs.length ? pairTimes(table, pairs, () => 0) : null;
+  const column = where && [...table.columns?.values() ?? []].find(({ label }) => label === where.label), those = column && new Set(where.values.map((value) => column.values.indexOf(value)));
   const add = (since: number, until: number) => {
     const start = ends[since], end = starts && starts[until] <= ends[until] ? starts[until] : ends[until];
     if (end >= start && (who < 0 || people!.of[until] === who)) { joined.push(start); left.push(end); }
   };
   yield* inChunks(offsets.length - 1, (lower, upper) => { for (let index = lower; index < upper; index++) {
+    if (those && !those.has(column!.of[index])) continue;
     if (spans) spans(index, (_, __, since, until) => add(since, until));
     else for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) if (steps[at] === step && steps[at - 1] !== step) add(at - 1, at);
   } });
@@ -265,26 +301,32 @@ export function* queueCourseSlices(table: FlatCases, { step, by }: Pick<QueueFin
   return { from, to, counts };
 }
 
+/** "Werk “Ulm”", "triage “4” or “5”". */
+const whereWords = ({ label, values }: NonNullable<QueueFinding["where"]>) => `${label} ${values.map((value) => `“${value}”`).join(", ").replace(/, (?=[^,]*$)/, " or ")}`;
+
+/** "with Werk “Ulm” ": whose cases a finding is about, "" for everybody's. */
+export const queueWhose = ({ where }: QueueFinding): string => where ? `with ${whereWords(where)} ` : "";
+
 /** "14", "3.5", "0.8": how many get done. */
 const pace = (value: number) => value >= 10 ? Math.round(value).toLocaleString("en-US") : String(Number(value.toFixed(1)));
 
 /** "Once more than 40 cases wait for “Solved by second level”, the next one typically waits 3.1 working days, otherwise 5 working hours. About 14 a day get done, however many wait." */
-export function queueSentence({ step, by, cut, median: [many, few], done, per, dayHours }: QueueFinding, names: readonly string[], shown: (seconds: number) => string): ComparisonText[] {
+export function queueSentence({ step, by, where, cut, median: [many, few], done, per, dayHours }: QueueFinding, names: readonly string[], shown: (seconds: number) => string): ComparisonText[] {
   const duration = dayHours === undefined ? shown : (seconds: number) => workingDuration(seconds, dayHours), alike = Math.abs(done[0] - done[1]) <= EITHER_WAY * done[1];
-  return ["Once ", { b: `more than ${cut.toLocaleString("en-US")} cases` }, ` wait for “${names[step]}”${by ? " with " : ""}`, ...(by ? [{ b: by }] : []), ", the next one typically waits ", { b: duration(many) }, `, otherwise ${duration(few)}. About ${pace(done[0])} ${per === "hour" ? "an hour" : "a day"} get done${alike ? ", however many wait" : " then"}.`];
+  return ["Once ", { b: `more than ${cut.toLocaleString("en-US")} cases` }, ` wait for “${names[step]}”${by ? " with " : ""}`, ...(by ? [{ b: by }] : []), ...(where ? [" with ", { b: whereWords(where) }] : []), ", the next one typically waits ", { b: duration(many) }, `, otherwise ${duration(few)}. About ${pace(done[0])} ${per === "hour" ? "an hour" : "a day"} get done${alike ? ", however many wait" : " then"}.`];
 }
 
 /** "Most waited on 12 May 2026: 96 cases." */
 export const queueMostWords = ({ most, mostAt, times }: QueueFinding, clock: LogClock): string => `It came to that ${times.toLocaleString("en-US")} times; the most at once were ${most.toLocaleString("en-US")}, on ${clockDay(clock, mostAt)}.`;
 
 /** The cases that came behind many, as a filter names them. */
-export const queueCasesWords = ({ step, by, cut }: QueueFinding, names: readonly string[]): string => `cases that came to wait for “${names[step]}”${by ? ` by ${by}` : ""} behind more than ${cut.toLocaleString("en-US")} others`;
+export const queueCasesWords = (item: QueueFinding, names: readonly string[]): string => `cases ${queueWhose(item)}that came to wait for “${names[item.step]}”${item.by ? ` by ${item.by}` : ""} behind more than ${item.cut.toLocaleString("en-US")} others`;
 
 export function queueTable(items: readonly QueueFinding[], names: readonly string[], working: boolean): SheetTable {
   const unit = working || items.some(({ dayHours }) => dayHours !== undefined) ? "working hours" : "hours";
   return {
     name: "Many waiting at once",
-    columns: [{ header: "Step" }, { header: "By" }, { header: "More waiting than", kind: "count" }, { header: "Waits behind that many", kind: "count" }, { header: `Typical wait then (${unit})`, kind: "hours" }, { header: "Other waits", kind: "count" }, { header: `Typical wait else (${unit})`, kind: "hours" }, { header: "Done then" }, { header: "Done else" }, { header: "Per" }, { header: "Most at once", kind: "count" }, { header: "On", kind: "date" }, { header: "Times it came to that many", kind: "count" }],
-    rows: items.map(({ step, by, cut, waits, median, done, per, most, mostAt, times }) => [names[step], by ?? "", cut, waits[0], hoursCell(median[0]), waits[1], hoursCell(median[1]), Number(pace(done[0]).replace(/,/g, "")), Number(pace(done[1]).replace(/,/g, "")), per, most, { date: mostAt }, times]),
+    columns: [{ header: "Step" }, { header: "By" }, { header: "Of the cases with" }, { header: "More waiting than", kind: "count" }, { header: "Waits behind that many", kind: "count" }, { header: `Typical wait then (${unit})`, kind: "hours" }, { header: "Other waits", kind: "count" }, { header: `Typical wait else (${unit})`, kind: "hours" }, { header: "Done then" }, { header: "Done else" }, { header: "Per" }, { header: "Most at once", kind: "count" }, { header: "On", kind: "date" }, { header: "Times it came to that many", kind: "count" }],
+    rows: items.map(({ step, by, where, cut, waits, median, done, per, most, mostAt, times }) => [names[step], by ?? "", where ? whereWords(where) : "", cut, waits[0], hoursCell(median[0]), waits[1], hoursCell(median[1]), Number(pace(done[0]).replace(/,/g, "")), Number(pace(done[1]).replace(/,/g, "")), per, most, { date: mostAt }, times]),
   };
 }

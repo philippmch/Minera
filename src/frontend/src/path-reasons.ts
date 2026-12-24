@@ -22,6 +22,10 @@ import type { SheetTable } from "./sheet-export";
 import { inChunks, wholly, type Slices } from "./slices";
 import { ascending, inOrder, orderOf } from "./sorted";
 import { standIns, STANDING_TIMES } from "./stand-ins";
+import { amountKind } from "./case-amounts";
+import { personNamed, subjectNamed } from "./csv-column-guess";
+import { readsAsMeasure } from "./measures";
+import { bandLabel, bandWords, numberBandsOf } from "./number-bands";
 
 export interface PathWaitReason {
   /** "step": the case went through `step` before; "value": the path's first step had the value (`level` "event"), or the case has it ("case"). */
@@ -57,6 +61,11 @@ const GAP_STAYS = 0.75;
 const SHORTLIST = 12;
 /** A column with more values than this on the path is not compared (an id per event). */
 const PATH_VALUES = 100;
+/** Round LM-C158: a column of more different numbers than this says how much: its ranges are compared, as in Cases by attribute, and whole numbers different in this part of the cases number them. */
+const MOST_NUMBERS = 12, EVERY_CASE = 0.9;
+/** Columns whose numbers say which one it was, not how much. */
+const NUMBERS_NAME = /(?:^|[^\p{L}])(?:no|nr|id|code|number|nummer|key|machine|maschine|station|desk|bench|line|linie|room|raum|zimmer|bay|dock|gate|lane|team|group|gruppe|unit|ward|shift|schicht|plant|werk|store|filiale|zip|plz|postcode|postleitzahl|zone|region|version|batch|charge|lot|resource|clerk|agent|operator)\s*$/iu;
+const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 /** Columns that name the step, its time or its lifecycle, not something the wait could depend on. */
 const NOT_COMPARED = new Set(["concept:name", "time:timestamp", "lifecycle:transition", "start_timestamp", "case:concept:name", "@@index", "@@case_index"]);
 
@@ -197,7 +206,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     const caseOf = cases.all(), at = eventAt.all(), size = at.length, starts = caseStarts(traces);
     /** The value of each time counted from 1 in the order they come (0: none), and how often each is there. */
     const values = new Uint8Array(size), counts = new Int32Array(PATH_VALUES + 1), named: string[] = [];
-    const take = function* (level: "case" | "event", key: string, read: (() => boolean)): Slices<void> {
+    const take = function* (level: "case" | "event", key: string, read: (() => boolean), ranges?: ReadonlyMap<string, string>): Slices<void> {
       yield;
       if (NOT_COMPARED.has(key)) return;
       counts.fill(0); named.length = 0;
@@ -207,8 +216,8 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       const members = new Int32Array(until[named.length + 1]), next = until.slice();
       for (let position = 0; position < size; position++) if (values[position]) members[next[values[position]]++] = position;
       named.forEach((value, index) => {
-        const own = members.subarray(until[index + 1], until[index + 2]), short = `${columnWords(key)} “${value}”`;
-        candidates.push({ kind: "value", step: -1, name: key, value, level, label: level === "case" ? short : `${short} on “${subject}”`, short, members: { length: own.length, all: () => own } });
+        const own = members.subarray(until[index + 1], until[index + 2]), short = `${columnWords(key)} ${ranges ? bandWords(value) : `“${value}”`}`;
+        candidates.push({ kind: "value", step: -1, name: key, value: ranges?.get(value) ?? value, level, label: level === "case" ? short : `${short} on “${subject}”`, short, members: { length: own.length, all: () => own } });
       });
     };
     /** Reads a column by its texts; false where it has too many values to be compared. */
@@ -226,15 +235,24 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       }
       return true;
     };
+    /** A column by its texts, or by the ranges of its numbers. */
+    const byRange = function* (level: "case" | "event", key: string, textAt: (position: number) => string | null | undefined): Slices<void> {
+      yield;
+      const ranges = NOT_COMPARED.has(key) ? null : rangesOf(key, textAt);
+      if (!ranges) yield* take(level, key, () => byText(textAt));
+      else if (ranges.size) yield* take(level, key, () => byText((position) => ranges.get(textAt(position) ?? "")?.label), new Map([...ranges.values()].map(({ label, value }) => [label, value])));
+    };
     const persons = people.length > 1 ? who.all() : null;
     for (const key of persons && !eventKeys.includes("org:resource") ? ["org:resource", ...eventKeys] : eventKeys) {
       const coded = persons && key === "org:resource" ? null : codedColumn(traces, key);
       if (!coded) {
         const lacking = key === "org:resource" ? persons : null;
-        yield* take("event", key, () => byText((position) => traces[caseOf[position]].events[at[position]].attributes?.[key] || (lacking && people[lacking[position]])));
+        yield* byRange("event", key, (position) => traces[caseOf[position]].events[at[position]].attributes?.[key] || (lacking && people[lacking[position]]));
         continue;
       }
       const { codes, texts } = coded;
+      const textAt = (position: number) => { const code = codes[starts[caseOf[position]] + at[position]]; return code ? texts[code - 1] : null; };
+      if (key !== "org:resource" && !NOT_COMPARED.has(key) && texts.length > MOST_NUMBERS && NUMBER.test(texts[0].trim())) { yield* byRange("event", key, textAt); continue; }
       yield* take("event", key, () => {
         const known = new Uint8Array(texts.length + 1);
         for (let position = 0; position < size; position++) {
@@ -248,7 +266,33 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     const caseKeys = new Set<string>();
     let before = -1;
     for (const index of caseOf) if (index !== before) { before = index; for (const key in traces[index].attributes) caseKeys.add(key); }
-    for (const key of caseKeys) yield* take("case", key, () => byText((position) => traces[caseOf[position]].attributes?.[key]));
+    for (const key of caseKeys) yield* byRange("case", key, (position) => traces[caseOf[position]].attributes?.[key]);
+  };
+  /**
+   * Round LM-C158: the range each of a column's numbers is in; empty where they number the cases, null for a column of texts
+   * or of a few numbers, or one whose numbers are names (of machines, people, rooms). "age “62”: “Seen by doctor” typically
+   * takes 37 minutes, its other times 45" was chance: of 95 ages one is far from the others, and whether the old take longer
+   * was not asked.
+   */
+  const rangesOf = (key: string, textAt: (position: number) => string | null | undefined): ReadonlyMap<string, { label: string; value: string }> | null => {
+    if (NUMBERS_NAME.test(columnWords(key)) || personNamed(key) || subjectNamed(key)) return null;
+    const caseOf = cases.all(), texts = new Map<string, number>();
+    let before = -1, last: string | null | undefined, held = 0;
+    for (let position = 0; position < caseOf.length; position++) {
+      const text = textAt(position);
+      // Once a case, unless it changes there.
+      if (caseOf[position] === before && text === last) continue;
+      before = caseOf[position]; last = text;
+      if (!text) continue;
+      const count = texts.get(text);
+      if (count === undefined && !NUMBER.test(text.trim())) return null;
+      texts.set(text, (count ?? 0) + 1); held++;
+    }
+    if (texts.size <= MOST_NUMBERS) return null;
+    const numbers = [...texts].map(([text, count]): [number, number] => [Number(text), count]).sort((a, b) => a[0] - b[0]), whole = numbers.every(([value]) => Number.isInteger(value));
+    if (whole && texts.size >= EVERY_CASE * held && !amountKind(key) && !readsAsMeasure(key, numbers.map(([value]) => value))) return new Map();
+    const bands = numberBandsOf(numbers), named = bands.map((band, at) => ({ label: bandLabel(band, whole, at === 0, at === bands.length - 1), value: `${band.min}..${band.max}` }));
+    return new Map([...texts.keys()].map((text) => { const at = bands.findIndex(({ max }) => Number(text) <= max); return [text, named[at < 0 ? named.length - 1 : at]]; }));
   };
   let gathered = 0;
   /** What the candidate is a value of; a step taken before (or not) is a column of its own. */

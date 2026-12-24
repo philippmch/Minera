@@ -2928,7 +2928,9 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const apartFrom = yield* withoutStandIns(traces, told, perCase, (item) => ({ id: `${item.step}:${item.direction}`, onStep: item.onStep }), timesOf);
   // Round LM-C141: ranges of a number beside each other that wait about as long for a step are one.
   const own = [...new Set(apartFrom.map((item) => item.step))].flatMap((step) => inARow(apartFrom.filter((item) => item.step === step), perCase, (item) => parts.get(item) ?? new Float64Array(), () => allOf(allBefore, step))).sort(byGap).slice(0, WAITS_TOLD_APART);
-  const picked = oneLineAValue(toldOnce((yield* alongTheSameWay(traces, own, perCase, timesOf, waits))
+  // Round LM-C158: the wait after a step with one column's value and the wait before the next with another's may be the same waits of the same cases.
+  const between = ({ step, neighbour, direction }: WaitStandOut) => neighbour === null ? `${step}:${direction}` : direction === "after" ? `${step}>${neighbour}` : `${neighbour}>${step}`;
+  const picked = oneLineAValue(toldOnce(sameCasesOnce((yield* alongTheSameWay(traces, own, perCase, timesOf, waits)).sort((a, b) => Number(a.onStep) - Number(b.onStep)), between)
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return yield* placed(traces, picked, breakdowns, (item) => {
@@ -3208,8 +3210,10 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     yield;
     const onlyUnfinished = (item: Found) => {
       if (item.kind !== "through") return false;
-      const inside = cutAmong(item.members), smaller = 2 * item.members.length <= timed.length;
-      if (2 * (smaller ? inside : cutTimed - inside) < (smaller ? item.members.length : timed.length - item.members.length)) return false;
+      const inside = cutAmong(item.members), smaller = 2 * item.members.length <= timed.length, outside = timed.length - item.members.length;
+      // Round LM-C158: "through “Permit refused”: 22.5 days, the other cases 12.2" was told of permits refused as quickly as they are granted: a fifth of the others still ran.
+      const uneven = Math.abs(inside / item.members.length - (cutTimed - inside) / outside) >= STILL_RUNNING;
+      if (!uneven && 2 * (smaller ? inside : cutTimed - inside) < (smaller ? item.members.length : timed.length - item.members.length)) return false;
       const part = sortedOf(item.members, cut);
       const again = apart(endedAll, part) ? compareMedians(endedAll, part, false) : null;
       return !again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item));

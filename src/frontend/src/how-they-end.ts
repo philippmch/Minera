@@ -196,6 +196,8 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     }
     return true;
   }
+  // Round LM-C158: with two ways to end, what more of the one means is told once a column: "39% of triage 2 are admitted" and "58% of triage 1 are discharged" are one thing.
+  const twoWays = [...all].sort((a, b) => b - a).slice(0, 2).reduce((sum, cases) => sum + cases, 0) >= (1 - FEW_ENDS) * over;
   const strongest = ({ weights }: Found) => Math.max(...weights);
   found.sort((a, b) => strongest(b) - strongest(a));
   let values = 0, ways = 0, toldWays = 0;
@@ -205,7 +207,7 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     // Once a value, and once a column and end: that the others end so less often follows from it. Beside those of its column,
     // or of this end, that are told another must stand out among the rest: whoever is not moving house is kept as a customer
     // more often, and whoever pays little less often, as all that is cheap is ADSL.
-    if (!kept[value].way && each[end] === TOLD_EACH || told.some(([other, way]) => other === value || way === end && kept[other].by === kept[value].by) || onlyElsewhere(kept[value], end) || kept[value].months(end)) continue;
+    if (!kept[value].way && each[end] === TOLD_EACH || told.some(([other, way]) => other === value || (way === end || twoWays && !kept[value].way) && kept[other].by === kept[value].by) || onlyElsewhere(kept[value], end) || kept[value].months(end)) continue;
     const { by, side } = kept[value], beside = told.filter(([other, way]) => way === end || kept[other].by === by).map(([other]) => kept[other]);
     if (beside.length) {
       const cases = [0, 0], held = [0, 0];

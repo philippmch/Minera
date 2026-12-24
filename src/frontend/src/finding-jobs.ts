@@ -3,6 +3,7 @@
 import { attributeBreakdownSlices, columnsSent, columnsToSend, countedColumns, takeColumns, type SentColumns } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { amountsOfLogSlices, chosenAmount, type AmountPick } from "./case-amounts";
+import { growingWaitSlices } from "./growing-waits";
 import { queueWaitSlices } from "./queue-waits";
 import { repeatsEventSlices } from "./csv-doubled-rows";
 import { snapshotSlices } from "./csv-snapshots";
@@ -49,6 +50,7 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
     return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, prepared.clock, measure, cases.later), measure, prepared.schedule?.dayHours ?? null);
   },
   * queues(prepared) { return yield* queueWaitSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule?.dayHours ?? null); },
+  * growing(prepared) { return yield* growingWaitSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule?.dayHours ?? null); },
   people: ({ asked: { traces, activities } }) => resourceWorkSlices(traces, activities),
   * hands(prepared) { return yield* resourceWaitSlices(yield* casesOf(prepared), prepared.asked.measure ?? calendarSeconds); },
   snapshots: ({ asked: { traces } }) => snapshotSlices(traces),

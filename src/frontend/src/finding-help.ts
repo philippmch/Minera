@@ -20,7 +20,7 @@ import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./wo
 /** What the notices above the Event log look for (each notice's own function): it depends on the cases alone. */
 export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
 /** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, resource-work.ts and resource-waits.ts. */
-export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "steps" | "week" | "late" | "queues" | "people" | "hands" | CasesJob;
+export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "steps" | "week" | "late" | "queues" | "growing" | "people" | "hands" | CasesJob;
 
 /** What a finding depends on besides the cases, as it can be sent. */
 export interface FindingSettings {

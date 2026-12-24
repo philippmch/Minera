@@ -7,10 +7,11 @@ import { dataClock, sentenceTime } from "../log-clock";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { anyChange, changeTables, logChangeSlices } from "../log-changes";
 import { WhatChanged } from "./WhatChanged";
-import { QueueWaits } from "./QueueWaits";
+import { GrowingWaits, QueueWaits } from "./QueueWaits";
 import { LateOutcomes } from "./LateOutcomes";
 import { WeekTimes } from "./WeekTimes";
 import { lateOutcomeSlices, lateOutcomeTable } from "../late-outcomes";
+import { growingTable, growingWaitSlices } from "../growing-waits";
 import { queueTable, queueWaitSlices } from "../queue-waits";
 import { weekCountTableSlices, weekTable, weekTimeSlices, weekUnits } from "../week-times";
 import { helped } from "../finding-help";
@@ -137,6 +138,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const lateOutcomes = useSliced(() => cases ? helped("late", wanted, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock) : known(null), [cases, clock, measure, schedule], small);
   // Round LM-C157: and where it is the cases in front of them they wait for. Those the filters leave out wait as well, and nobody knows of them here.
   const queues = useSliced(() => cases && !filtered ? queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
+  // Round LM-C158: and where more come than get done.
+  const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
   // Round LM-C127: and at which hours and on which weekdays.
   const weekTimes = useSliced(() => cases ? weekTimeSlices(cases, clock, measure, schedule !== null, wanted) : known(null), [cases, clock, measure, schedule], small);
   const firstStep = data.activities.find((activity) => activity.start_count >= 0.95 * data.trace_count)?.name ?? null;
@@ -202,6 +205,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
       ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
       ...(lateOutcomes?.length ? [lateOutcomeTable(lateOutcomes, activityNames)] : []),
+      ...(growing?.length ? [growingTable(growing, activityNames, Boolean(schedule))] : []),
       ...(queues?.length ? [queueTable(queues, activityNames, Boolean(schedule))] : []),
       ...(weekTimes?.length ? [weekTable(weekTimes, activityNames, shown, Boolean(schedule))] : []),
       ...(cases && weekUnits(cases.table, clock).length === 2 ? [yield* weekCountTableSlices(cases.table, clock)] : []),
@@ -229,6 +233,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined}
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
       {cases && <WhatChanged periods={periods} changes={changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
+      {cases && growing && <GrowingWaits items={growing} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} />}
       {cases && queues && <QueueWaits items={queues} cases={cases} names={activityNames} clock={clock} duration={shown} small={small} busy={busy} onFilterCases={onFilterCases} />}
       {cases && lateOutcomes && <LateOutcomes items={lateOutcomes} names={activityNames} ids={cases.table.ids} first={firstStep} busy={busy} onFilterCases={onFilterCases} onTarget={spanTarget} />}
       {cases && weekTimes && <WeekTimes items={weekTimes} cases={cases} names={activityNames} clock={clock} duration={shown} measure={measure} working={schedule !== null} small={small} busy={busy} onFilterCases={onFilterCases} />}

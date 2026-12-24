@@ -15,6 +15,8 @@ export interface HandShare { step: number; who: string; cases: Pair<number>; of:
 const FEWEST = 5;
 /** Told: people at most, steps named for each, and the share of a group's cases with a step from which on it is what all of them do. */
 const TOLD = 2, STEPS_NAMED = 3, NEARLY_ALL = 0.95;
+/** Of the first group's cases, how many must come to a step for who does it to be worth a sentence. */
+const COME = 0.1;
 /** The part of the widest difference another step of the same person must have to be named instead. */
 const NEARLY = 0.6;
 
@@ -70,7 +72,8 @@ export function whoDidLines(hands: readonly HandShare[], cases: Pair<number>, na
   const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);
   const weight = (item: HandShare) => gapOf(item) * item.of[0];
   // What all of the one and none of the others are is what they were picked by.
-  const more = hands.filter((own) => own.notable && !own.own && gapOf(own) > 0 && gapOf(own) < 1 && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
+  // Round LM-C158: "Amy does “Solved by first level” in 100% of those that come to it" was told of a twentieth of the cases.
+  const more = hands.filter((own) => own.notable && !own.own && own.of[0] >= COME * cases[0] && gapOf(own) > 0 && gapOf(own) < 1 && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
   return [...new Set(more.map(({ who }) => who))].slice(0, TOLD).map((who) => {
     const own = more.filter((item) => item.who === who), lead = waited.flatMap((step) => own.filter((item) => item.step === step && weight(item) >= NEARLY * weight(own[0])))[0] ?? own[0];
     const same = [lead, ...own.filter((item) => item !== lead && alike(lead.cases, item.cases))], items = same.slice(0, same.length > STEPS_NAMED + 1 ? 1 : STEPS_NAMED);

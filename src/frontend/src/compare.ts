@@ -141,6 +141,8 @@ export interface CaseEnds {
 export const AN_END = 0.02;
 /** How much more often the cases of one group may still run. */
 const EARLY = 0.1;
+/** Where this share of a group still runs, and fewer of the other, how long they took is not compared. */
+const MOST_OPEN = 0.5;
 /** Whether more of the one group still run, so that how the others ended says little yet. */
 export const endedEarly = (running: Pair<number>, cases: Pair<number>): boolean => Math.abs(running[0] / cases[0] - running[1] / cases[1]) > EARLY;
 
@@ -419,7 +421,10 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const { duration, share, keptBy = [] } = options, [a, b] = compared.groups, { names } = compared, out: ComparisonText[][] = [];
   const byStep = keptBy.some((text) => names.some((name) => text.includes(`“${name}”`)));
   const first = upper(group[0].words), others = group[1].words;
-  if (a.timed && b.timed && (a.max > 0 || b.max > 0)) {
+  // Round LM-C158: "the cases shown typically take 16 hours, the others 23.8 days" was told of the 219 that wait longest of all, as none of them is through.
+  const { ends } = compared, open = endedEarly(ends.running, [a.cases, b.cases]) && Math.max(ends.running[0] / a.cases, ends.running[1] / b.cases) >= MOST_OPEN;
+  if (open) out.push([{ b: share(ends.running[0], a.cases) }, ` of ${group[0].words} probably still run, ${share(ends.running[1], b.cases)} of ${others}: how long they have taken so far does not compare.`]);
+  else if (a.timed && b.timed && (a.max > 0 || b.max > 0)) {
     if (compared.durationsApart) out.push([`${first} typically take `, { b: duration(a.median) }, `, ${others} ${duration(b.median)}.`]);
     else if (duration(a.median) === duration(b.median)) out.push([`${first} and ${others} take equally long: typically ${duration(a.median)}.`]);
     else out.push([`${first} take about as long as ${others}: typically ${duration(a.median)} and ${duration(b.median)}${compared.meansApart ? "" : ", no more apart than chance would have them"}.`]);
@@ -427,13 +432,13 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Where the difference between the averages comes from: the notable parts that go its way.
   const gap = a.mean - b.mean;
   // Of cases that end early, the waits they never come to made up all of it: where both wait, and how long.
-  if (options.byEnd) {
+  if (!open && options.byEnd) {
     if (compared.meansApart && !compared.durationsApart && Math.abs(gap) >= 60) out.push(["On average they take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, "."]);
     const waits = compared.times.filter((time) => time.notable && time.times[0] >= Math.max(FEWEST, OFTEN * a.cases) && time.times[1] >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median)
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1])).slice(0, 2);
     for (const time of waits) out.push(["They typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others}${time.times[1] < OFTEN * b.cases ? " that come to both" : ""} ${duration(time.median[1])}.`]);
   }
-  else if (compared.meansApart && Math.abs(gap) >= 60) {
+  else if (!open && compared.meansApart && Math.abs(gap) >= 60) {
     const parts = compared.times.filter((time) => time.notable && Math.sign(time.perCase[0] - time.perCase[1]) === Math.sign(gap)
       && Math.abs(time.perCase[0] - time.perCase[1]) >= 0.1 * Math.abs(gap)).slice(0, 3);
     const line: ComparisonText[] = [`On average they take `, { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }];
@@ -444,7 +449,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     out.push(line);
   }
   // Round LM-C114: cases that take as long all in all may still wait longer somewhere, made up for elsewhere: the one place where most of that is.
-  else if (!compared.durationsApart && a.timed && b.timed) {
+  else if (!open && !compared.durationsApart && a.timed && b.timed) {
     const time = compared.times.find((time) => time.notable && Math.min(...time.times) >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median) && Math.abs(time.perCase[0] - time.perCase[1]) >= OF_A_CASE * b.mean
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1]));
     if (time) out.push(["But they typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others} ${duration(time.median[1])}.`]);
