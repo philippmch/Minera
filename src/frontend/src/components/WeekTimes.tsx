@@ -12,7 +12,7 @@ import { useSliced } from "./useSliced";
 const count = (n: number) => n.toLocaleString("en-US");
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
-/** Round LM-C127: at which hours and on which weekdays cases wait longer or end otherwise, and the week with what happens when. */
+/** Round LM-C127: at which hours, on which weekdays and (round LM-C156) in which days of the month cases wait longer or end otherwise, and the week with what happens when. */
 export function WeekTimes({ items, cases, names, clock, duration, measure, working, small, busy, onFilterCases }: {
   items: readonly WeekFinding[]; cases: LogCases; names: readonly string[]; clock: LogClock;
   duration: (seconds: number) => string;
@@ -28,12 +28,12 @@ export function WeekTimes({ items, cases, names, clock, duration, measure, worki
   const { daysOff } = useWorkCalendar();
   if (!items.length && !week && !daysOff.length) return null;
   return <div className="what-changed week-times">
-    <h3>When in the day and the week</h3>
+    <h3>When in the day, the week and the month</h3>
     {items.length > 0 && <><ul>{items.map((item) => <li key={`${item.kind}:${"step" in item ? `${item.step}:${"by" in item ? item.by!.name : ""}` : "to" in item ? `${item.from}:${item.to}:${item.by?.name ?? ""}` : ""}:${item.window.unit}`}><p>
       {weekSentence(item, names, duration).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
-      {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${weekCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => ids[index]), true, weekCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}
+      {onFilterCases && item.ids.length > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${weekCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => ids[index]), true, weekCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}
     </p></li>)}</ul>
-    <p className="query-intro">Compared with cases of the same kind and the same months at other times.</p></>}
+    {items.some(({ kind }) => kind !== "days") && <p className="query-intro">Compared with cases of the same kind and the same months at other times.</p>}</>}
     {week && <WeekGrid cases={cases} names={names} clock={clock} small={small} measure={measure} duration={duration} working={working} />}
     {daysOff.length > 0 && <p className="query-intro">Nobody worked on {daysOff.length === 1 ? "one working day" : `${daysOff.length} working days`}, as on public holidays: {daysOffWords(daysOff)}. “Count working hours only” leaves them out.</p>}
   </div>;

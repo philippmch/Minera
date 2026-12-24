@@ -21,6 +21,7 @@ import { workOverTimeTable } from "./components/WorkOverTime";
 import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWords, type CaseEndings } from "./open-cases";
 import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
+import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
 import { outcomeStandOutTable } from "./outcomes";
@@ -280,8 +281,11 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
     const latest = result.broken.length ? breaches(result, traces, cases.table, dateOnly ? dayDuration : longDuration).slice(0, LATEST) : [];
     rules.push({ result, often: brokenMostOften(result, traces, cases.table), over: yield* brokenOverTimeSlices(result, cases.table, clock), latest: latest.map(({ index, what, at }) => ({ id: traces[index].case_id, what, when: Number.isNaN(at) ? "" : sentenceTime(clock, at, dateOnly) })) });
   }
+  // Round LM-C156: who approved their own work, unless that is a rule already.
+  const own = yield* ownApprovalSlices(traces, cases.table, cases.running, endings.open?.start?.ids);
+  const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
   return {
-    rules, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownApprovals, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing,
   };
 }

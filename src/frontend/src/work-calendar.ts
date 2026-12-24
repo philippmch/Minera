@@ -7,6 +7,9 @@
 //
 // What comes in by itself on every day of the week (an online portal, a shop's orders) says nothing of when people
 // work, so where most steps rest on some day of the week only those are read.
+//
+// Round LM-C156: where all invoices are paid on Thursdays, a Thursday has six times the work of a Wednesday, and
+// Wednesdays and Fridays were no working days any more. Steps that keep to one or two days say nothing of the others.
 import type { FlatCases } from "./flat-cases";
 import { clockOffset, type LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
@@ -26,6 +29,8 @@ export const NO_CALENDAR: WorkCalendar = { hours: null, always: false, daysOff: 
 const DAY = 86_400_000, HOUR = 3_600_000, NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /** A step with less than this share on its quietest day of the week rests on that day; steps that do so are read alone where they are this much of the log. */
 const RESTS = 0.02, RESTING = 0.3;
+/** A step keeps to its own days where two of the week hold this share of it; it is left out where the others are this much of the log. */
+const OWN_DAYS = 0.95, WITHOUT_THEM = 0.2;
 /** A weekday with this share of the busiest one's work is a working day. */
 const WORKED = 0.15;
 /** The same weekday in so many weeks before and after says what a day would have had. */
@@ -57,7 +62,9 @@ export function* workCalendarSlices({ names, offsets, steps, ends }: Pick<FlatCa
     if (wall > last) last = wall;
   } });
   if (timed < FEWEST_EVENTS || last - first < FEWEST_DAYS * DAY || isMadeUp(first, last)) return NO_CALENDAR;
-  const resting = week.map((days) => { const all = total(days); return all >= 30 && Math.min(...days) < RESTS * all; }), rest = week.reduce((sum, days, step) => sum + (resting[step] ? total(days) : 0), 0), read = rest >= RESTING * timed ? resting : resting.map(() => true);
+  const resting = week.map((days) => { const all = total(days); return all >= 30 && Math.min(...days) < RESTS * all; }), rest = week.reduce((sum, days, step) => sum + (resting[step] ? total(days) : 0), 0), all = rest >= RESTING * timed ? resting : resting.map(() => true);
+  const kept = week.map((days, step) => { const [first, second] = [...days].sort((a, b) => b - a), sum = total(days); return all[step] && !(sum >= 30 && first + second >= OWN_DAYS * sum); });
+  const others = week.reduce((sum, days, step) => sum + (kept[step] ? total(days) : 0), 0), read = others >= Math.max(FEWEST_EVENTS / 2, WITHOUT_THEM * timed) ? kept : all;
 
   // Cases worked on each day, so that a case with ten steps in an hour is no ten times as busy a day.
   const start = Math.floor(first / DAY), days = Math.floor(last / DAY) - start + 1, counts = new Float64Array(days), hours = Array.from({ length: 7 }, () => new Float64Array(24)), seen = new Int32Array(days).fill(-1);

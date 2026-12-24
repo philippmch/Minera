@@ -16,7 +16,7 @@ import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
-import { hourAndDay, WEEKDAYS as LONG_WEEKDAYS, weekUnits } from "./week-times";
+import { hasMonths, hourAndDay, monthPlace, WEEKDAYS as LONG_WEEKDAYS, weekUnits } from "./week-times";
 
 /** One group to pick: its cases are found when it is picked (`holds`, by the case's position). */
 export interface CaseGroup {
@@ -61,7 +61,7 @@ export const brokenGroup = (rule: CaseRule): string => `broken:${ruleKey(rule)}`
 export const HANDS = "hands";
 /** What a group of cases is set beside at first: those that break a rule beside those that keep it, any other beside all the other cases. */
 export const besideAtFirst = (id: string): string => id.startsWith("broken:") ? `kept:${id.slice(7)}` : OTHERS;
-/** "filter", LOGS, RULES, HANDS, "duration", "start", "weekday", "daytime", "step", "end", "resource", or a column ("case:region", "event:Team"). */
+/** "filter", LOGS, RULES, HANDS, "duration", "start", "weekday", "daytime", "monthpart", "step", "end", "resource", or a column ("case:region", "event:Team"). */
 export type GroupingId = string;
 
 /** What is compared: a grouping and two of its groups (null: not picked yet, the first one; OTHERS for the rest). */
@@ -269,15 +269,19 @@ function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null, 
 /** Parts of the day, by the hours they begin at. */
 const DAY_PARTS = [[0, "At night"], [6, "In the morning"], [12, "In the afternoon"], [18, "In the evening"]] as const;
 
+/** Round LM-C156: parts of the month, by how many of its days (monthPlace) they begin after. */
+const MONTH_PARTS = [[0, "First 5 days", "in the first 5 days of a month"], [5, "In between", "neither in the first nor the last 5 days of a month"], [26, "Last 5 days", "in the last 5 days of a month"]] as const;
+
 /** Round LM-C127: cases by the weekday they started on, and by the time of the day, where the log's times tell (week-times.ts). */
 function weekGroupings(cases: FlatCases, { first }: CaseSpans, clock: LogClock): Grouping[] {
-  const units = weekUnits(cases, clock), size = cases.ids.length;
-  if (!units.length) return [];
-  const day = new Int8Array(size).fill(-1), part = new Int8Array(size).fill(-1);
+  const units = weekUnits(cases, clock), size = cases.ids.length, months = hasMonths(cases);
+  if (!units.length && !months) return [];
+  const month = new Int8Array(size).fill(-1), day = new Int8Array(size).fill(-1), part = new Int8Array(size).fill(-1);
   for (let index = 0; index < size; index++) {
     if (Number.isNaN(first[index])) continue;
     const [hour, weekday] = hourAndDay(clock, first[index]);
     day[index] = weekday; part[index] = Math.floor(hour / 6);
+    if (months) { const [place] = monthPlace(clock, first[index]); month[index] = place < 5 ? 0 : place < 26 ? 1 : 2; }
   }
   const grouping = (id: string, label: string, places: Int8Array, names: readonly GroupName[]): Grouping | null => {
     const counts = new Array<number>(names.length).fill(0);
@@ -288,6 +292,7 @@ function weekGroupings(cases: FlatCases, { first }: CaseSpans, clock: LogClock):
   return [
     units.includes("day") ? grouping("weekday", "The weekday they started", day, LONG_WEEKDAYS.map((name) => ({ short: name, words: `cases started on a ${name}` }))) : null,
     units.includes("hour") ? grouping("daytime", "The time of day they started", part, DAY_PARTS.map(([from, name]) => ({ short: `${name}, ${from}:00–${from + 6}:00`, words: `cases started between ${from}:00 and ${from + 6}:00` }))) : null,
+    months ? grouping("monthpart", "The part of the month they started", month, MONTH_PARTS.map(([, short, words]) => ({ short, words: `cases started ${words}` }))) : null,
   ].filter((found): found is Grouping => found !== null);
 }
 

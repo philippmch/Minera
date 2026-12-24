@@ -220,6 +220,13 @@ export function ruleSentence({ rule, kept, missing }: RuleResult): ComparisonTex
   return kept.missed ? [{ b: `${count(kept.missed)} of ${count(all)} cases (${smallShare(kept.missed, all)})` }, ` ${kept.missed === 1 ? "breaks" : "break"} the rule ${ruleWords(rule)}.`] : [`All ${count(all)} cases keep the rule ${ruleWords(rule)}.`];
 }
 
+/** Round LM-C156: "In 66 of 1,178 cases (5.6%) the same person did “Entered” and “Approved”, all of them with Plant “Ulm”." */
+export function ownApprovalSentence({ rule, kept }: RuleResult, often: OftenBroken | null): ComparisonText[] {
+  const all = kept.met + kept.missed;
+  return ["In ", { b: `${count(kept.missed)} of ${count(all)} cases (${smallShare(kept.missed, all)})` }, ` the same person did “${rule.a}” and “${rule.b}”`,
+    ...(often && often.broken >= 0.5 * kept.missed ? [often.broken === kept.missed ? ", all of them with " : `, ${count(often.broken)} of them with `, { b: `${often.label} “${often.value}”` }] : []), "."];
+}
+
 /** The rules with their counts, and every case that breaks one, for a workbook. */
 export function ruleTables(results: readonly RuleResult[], traces: readonly Trace[], table: FlatCases, clock: LogClock, duration: (seconds: number) => string, amount: ChosenAmount | null = null): SheetTable[] {
   const wall = (time: number): SheetCell => Number.isNaN(time) ? null : clockWall(clock, time).getTime(), people = traces.some((trace) => trace.events.some((event) => event.resource));

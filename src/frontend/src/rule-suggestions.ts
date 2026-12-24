@@ -9,6 +9,7 @@ import { caseText, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } f
 import { columnLabel } from "./case-target";
 import { amountNamed } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
+import { measureNamed } from "./measures";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { outsideNamed, systemNamed } from "./system-work";
 import type { Trace } from "./types";
@@ -31,7 +32,7 @@ const SYSTEM = /^(?:system|sys|auto|automatic|automated|batch|bot|robot|rpa|job|
 /** Nobody of the house: "never by the same person" is no rule for a robot, nor for the customer. */
 const aSystem = (name: string) => SYSTEM.test(name) || systemNamed(name) || outsideNamed(name);
 
-interface Found { rule: CaseRule; broken: readonly number[]; weight: number; }
+interface Found { rule: CaseRule; broken: readonly number[]; weight: number; /** Cases it would be by chance. */ chance?: number; }
 
 /** `cut`: the cases already under way when the log starts, whose first steps are not in it. */
 export const suggestedRuleSlices = (traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = NONE_CUT): Slices<RuleResult[]> =>
@@ -41,9 +42,7 @@ const suggestionsOf = sharedSlices<RuleResult[]>(), NONE_CUT: readonly string[] 
 
 function* findSuggestions(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[]): Slices<RuleResult[]> {
   if (traces.length < FEWEST_CASES) return [];
-  const cutIds = new Set(cut), whole = new Uint8Array(traces.length);
-  table.ids.forEach((id, index) => { whole[index] = Number(!cutIds.has(id)); });
-  const steps = yield* firstTimesSlices(table, whole);
+  const steps = yield* wholeCases(table, cut);
   const found = [
     ...yield* peopleSlices(traces, table, steps),
     ...yield* partSlices(table, steps),
@@ -54,6 +53,26 @@ function* findSuggestions(traces: readonly Trace[], table: FlatCases, running: U
   const results = yield* ruleResultSlices(traces, table, running, found.slice(0, MOST).map(({ rule }) => rule), cut);
   // Counted as the rule counts them, where a case under way at the start may break it as well.
   return results.filter(({ kept: { met, missed }, rule }) => missed > 0 && missed <= (rule.when ? PART_EXCEPTIONS : 2 * EXCEPTIONS) * (met + missed));
+}
+
+function* wholeCases(table: FlatCases, cut: readonly string[]): Slices<Steps> {
+  const cutIds = new Set(cut), whole = new Uint8Array(table.ids.length);
+  table.ids.forEach((id, index) => { whole[index] = Number(!cutIds.has(id)); });
+  return yield* firstTimesSlices(table, whole);
+}
+
+/** Cases somebody approved what they had done themselves in, for it to be told; and how far that is from chance (standard errors, and times). */
+const OWN = 3, NOT_CHANCE = 3, TIMES_CHANCE = 2;
+/**
+ * Round LM-C156: the approvals of one's own work, where hardly anybody does that. In one plant every fifth invoice was entered
+ * and approved by the same clerk, and only who opened Rules was told of it. Where the same few people do both steps as it
+ * comes, some of their own are among them, and that is no news. The later step must be a check, and is held against the first.
+ */
+export function* ownApprovalSlices(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = NONE_CUT): Slices<RuleResult | null> {
+  if (traces.length < FEWEST_CASES || !table.people || !table.names.some((name) => APPROVAL.test(name))) return null;
+  const found = (yield* peopleSlices(traces, table, yield* wholeCases(table, cut))).find(({ rule, broken, chance = 0 }) => APPROVAL.test(rule.b) && broken.length >= OWN
+    && Math.abs(broken.length - chance) >= NOT_CHANCE * Math.sqrt(chance) && (broken.length >= TIMES_CHANCE * chance || broken.length <= chance / TIMES_CHANCE));
+  return found ? (yield* ruleResultSlices(traces, table, running, [found.rule], cut))[0] ?? null : null;
 }
 
 interface Steps {
@@ -245,7 +264,7 @@ function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, pl
     }
   });
   if (people.size < 3) return [];
-  const pairs: { a: number; b: number; weight: number }[] = [];
+  const pairs: { a: number; b: number; weight: number; chance: number }[] = [];
   for (let a = 0; a < width; a++) for (let b = a + 1; b < width; b++) {
     const cases = both[a * width + b], one = same[a * width + b], [first, second] = place[a] <= place[b] ? [a, b] : [b, a];
     if (cases < FEWEST_CASES || !one || one > 2 * EXCEPTIONS * cases) continue;
@@ -253,17 +272,17 @@ function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, pl
     let chance = 0;
     for (const [person, did] of byWhom[a]) chance += did / withWhom[a] * (byWhom[b].get(person) ?? 0) / withWhom[b] * cases;
     const checks = APPROVAL.test(names[ids[second]]);
-    if (checks || (chance >= 15 && one <= chance / 3)) pairs.push({ a: first, b: second, weight: (checks ? 2 : 0) + (APPROVAL.test(names[ids[first]]) ? 0 : 1) - place[first] });
+    if (checks || (chance >= 15 && one <= chance / 3)) pairs.push({ a: first, b: second, chance, weight: (checks ? 2 : 0) + (APPROVAL.test(names[ids[first]]) ? 0 : 1) - place[first] });
   }
   const oneDidBoth = (index: number, a: number, b: number) => {
     for (let one = starts[index]; one < starts[index + 1]; one++) if (done[one] === a) for (let other = starts[index]; other < starts[index + 1]; other++) if (done[other] === b && doers[other] === doers[one]) return true;
     return false;
   };
   const found: Found[] = [];
-  for (const { a, b, weight } of pairs.sort((x, y) => y.weight - x.weight).slice(0, 20)) {
+  for (const { a, b, weight, chance } of pairs.sort((x, y) => y.weight - x.weight).slice(0, 20)) {
     const broken: number[] = [];
     yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (oneDidBoth(index, a, b)) broken.push(index); });
-    found.push({ rule: { kind: "people", a: names[ids[a]], b: names[ids[b]] }, broken, weight: weight + cases[b] / traces.length });
+    found.push({ rule: { kind: "people", a: names[ids[a]], b: names[ids[b]] }, broken, chance, weight: weight + cases[b] / traces.length });
   }
   return apart(found, 2);
 }
@@ -300,7 +319,7 @@ function* repeatedIdSlices(traces: readonly Trace[], table: FlatCases): Slices<F
   }
   const steady = [...seen].filter(([, { cases, changes }]) => cases >= 20 && changes <= 0.02 * cases);
   const amounts = new Set((table.amounts?.columns ?? []).filter((column) => column.likely).map((column) => column.id)), found: Found[] = [];
-  for (const [id] of steady.filter(([id, { cases, numbered }]) => !amounts.has(id) && !amountNamed(columnLabel(id)) && numbered >= 0.95 * cases).slice(0, 8)) {
+  for (const [id] of steady.filter(([id, { cases, numbered }]) => !amounts.has(id) && !amountNamed(columnLabel(id)) && !measureNamed(columnLabel(id)) && numbered >= 0.95 * cases).slice(0, 8)) {
     const groups = new Map<string, number[]>();
     let having = 0;
     yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { const value = caseText(traces[index], id).toLowerCase(); if (!value) continue; having++; const group = groups.get(value); if (group) group.push(index); else groups.set(value, [index]); } });

@@ -6,10 +6,10 @@ import { resourceWorkSlices } from "../resource-work";
 import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 import { useResourceWaits } from "./useResourceWaits";
-import { longestWaitedSentence, slowHandsSentences } from "../resource-waits";
+import { longestWaitedSentence } from "../resource-waits";
 import { longerStepSlices } from "../log-findings";
 import { slowWorkers, slowWorkSentence } from "../path-reasons";
-import { weekSentence } from "../week-times";
+import { slowHandsLines, weekSentence } from "../week-times";
 import { handsNextSentence } from "../hands-next";
 import { shareText } from "../share-words";
 import { SocialNetwork } from "./SocialNetwork";
@@ -88,7 +88,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   // Round MM: in slices on a big log (the table shows its events first, these columns a moment later).
   const work = useSliced(() => traces.length ? resourceWorkSlices(traces, activityNames) : known(null), [traces, activityNames], !(data.event_count >= SLICED_EVENTS));
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? ""));
-  const { waits, duration, measure } = useResourceWaits(data, traces, activityNames, logSpan?.[1] ?? null);
+  const { waits, week, duration, measure } = useResourceWaits(data, traces, activityNames, logSpan?.[1] ?? null);
   // Round LM-C146: whose work itself takes longer, where the log says when steps start.
   const slowWork = useSliced(() => traces.length ? longerStepSlices({ traces, breakdowns: [], activities: activityNames, logSpan, measure }) : known(null), [traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
   const [order, setOrder] = useState<"events" | "cases" | "time" | "waits">("events");
@@ -129,7 +129,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration);
   const workLines = slowWorkers(slowWork ?? []).filter(({ step, reason }) => !waits?.slow.some((item) => item.work && item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())))
     .map((item) => item.when ? weekSentence(item.when, activityNames, duration) : slowWorkSentence(item, activityNames, duration));
-  const waitLines = waits || workLines.length ? [...(mostWaited ? [mostWaited] : []), ...slowHandsSentences(waits?.slow ?? [], all, activityNames, duration), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
+  const waitLines = waits || workLines.length ? [...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
 
   const handovers = network.handovers
     .map((h) => ({
