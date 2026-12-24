@@ -17,6 +17,7 @@ import { burstSlices } from "./log-pauses";
 import { roundSlices } from "./log-rounds";
 import { requestTraces } from "./mine-traces";
 import { logCasesSlices } from "./over-time";
+import { showPageLog } from "./page-log";
 import { lookCountSlices } from "./row-looks";
 import { wholly, type Slices } from "./slices";
 import { findStartSource } from "./step-durations";
@@ -58,8 +59,9 @@ function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given
   return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks };
 }
 
-/** Reads a log's cases as the page does. */
+/** Reads a log's cases as the page does, and names it as the page does: another tab may have opened another one since. */
 async function read({ names, run_id, ...log }: HelpedLog): Promise<Trace[]> {
+  showPageLog(log.source_id, run_id);
   const traces = await requestTraces({ ...log, activities: new Array(names.length), trace_summary: { run_id } as never }, undefined, "compact");
   logClock(traces);
   return traces;

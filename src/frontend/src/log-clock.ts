@@ -104,6 +104,20 @@ export function parseInstant(timestamp: string): number | null {
   return Number.isNaN(iso) ? null : iso;
 }
 
+/** Times in a block, and the most a case may have to share one. */
+const BLOCK = 8_192, SHARES = 512;
+let block = new Float64Array(0), taken = 0;
+/**
+ * Round NJ: room for the times of one case, beside those of others: a list of its own takes 300 bytes besides its
+ * numbers, and a log of 120,000 cases has two or three for each, in the page and in every helper thread.
+ */
+export function roomForTimes(length: number): Float64Array {
+  if (length > SHARES) return new Float64Array(length);
+  if (taken + length > block.length) { block = new Float64Array(BLOCK); taken = 0; }
+  taken += length;
+  return block.subarray(taken - length, taken);
+}
+
 const instantsOf = new WeakMap<readonly unknown[], Float64Array>();
 
 /**
@@ -115,7 +129,7 @@ const instantsOf = new WeakMap<readonly unknown[], Float64Array>();
 export function eventInstants(events: readonly { readonly timestamp?: string | null }[]): Float64Array {
   const known = instantsOf.get(events);
   if (known && known.length === events.length) return known;
-  const instants = new Float64Array(events.length);
+  const instants = roomForTimes(events.length);
   for (let index = 0; index < events.length; index++) {
     const text = events[index].timestamp;
     instants[index] = (text ? parseInstant(text) : null) ?? NaN;

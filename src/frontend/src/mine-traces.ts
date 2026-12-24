@@ -122,16 +122,33 @@ export type TraceShape = "compact" | "full";
 const isAttributeMap = (value: unknown): value is Record<string, string | null> =>
   record(value) && Object.values(value).every((item) => item === null || typeof item === "string");
 
-/** Columns events have, by the names a "columns" line gives them; `blank` has them all, for the first events that have. */
-interface Layout { keys: string[]; blank: Record<string, string | null>; }
+/** Different values up to which a column's texts are each kept once. */
+const MOST_ALIKE = 4_000;
+/** JSON.parse gives texts this short the same place in memory by itself. */
+const SHORT_TEXT = 10;
+/**
+ * Round NJ: a column's texts, each kept once: "Anna Hoffmann" on every tenth event is one text and not 90,000, which are
+ * found and compared faster, too. Null once the column has too many different ones (times, remarks).
+ */
+type AlikeTexts = { known: Map<string, string> | null };
+function keptOnce(texts: AlikeTexts, text: string): string {
+  if (text.length <= SHORT_TEXT || !texts.known) return text;
+  const known = texts.known.get(text);
+  if (known !== undefined) return known;
+  if (texts.known.size >= MOST_ALIKE) texts.known = null; else texts.known.set(text, text);
+  return text;
+}
+
+/** Columns events have, by the names a "columns" line gives them, and their texts; `blank` has them all, for the first events that have. */
+interface Layout { keys: string[]; blank: Record<string, string | null>; texts: AlikeTexts[]; }
 
 /** The columns a line names, or null where it names none that can be read. */
-function layoutsOf(value: unknown): Layout[] | null {
+function layoutsOf(value: unknown, textsOf: (key: string) => AlikeTexts): Layout[] | null {
   if (!Array.isArray(value)) return null;
   const layouts: Layout[] = [];
   for (const keys of value as unknown[]) {
     if (!Array.isArray(keys) || !keys.length || !keys.every((key) => typeof key === "string")) return null;
-    layouts.push({ keys: keys as string[], blank: Object.fromEntries((keys as string[]).map((key) => [key, null])) });
+    layouts.push({ keys: keys as string[], blank: Object.fromEntries((keys as string[]).map((key) => [key, null])), texts: (keys as string[]).map(textsOf) });
   }
   return layouts;
 }
@@ -141,7 +158,7 @@ function layoutsOf(value: unknown): Layout[] | null {
  * in the event before. An event with all of them as before shares that one's object: nobody may change it. Each event
  * named its columns and said every value, three quarters of the cases' text.
  */
-function eventAttributes(item: readonly unknown[], { keys, blank }: Layout, before: Record<string, string | null> | undefined): Record<string, string | null> | null {
+function eventAttributes(item: readonly unknown[], { keys, blank, texts }: Layout, before: Record<string, string | null> | undefined): Record<string, string | null> | null {
   if (before && item.length === 6 && item[5] === keys.length) return before;
   const attributes = { ...(before ?? blank) };
   let key = 0;
@@ -150,14 +167,14 @@ function eventAttributes(item: readonly unknown[], { keys, blank }: Layout, befo
     if (typeof value === "number") {
       if (!before || !(value > 0) || !Number.isInteger(value)) return null;
       key += value;
-    } else if (key < keys.length && (value === null || typeof value === "string")) attributes[keys[key++]] = value;
+    } else if (key < keys.length && (value === null || typeof value === "string")) { attributes[keys[key]] = value === null ? null : keptOnce(texts[key], value); key++; }
     else return null;
   }
   return key === keys.length ? attributes : null;
 }
 
 /** One compact case as the views read it, its events' columns by their place in `layouts`; null when it is not one. */
-function compactTrace(value: Record<string, unknown>, activities: number, layouts: readonly Layout[]): Trace | null {
+function compactTrace(value: Record<string, unknown>, activities: number, layouts: readonly Layout[], people: AlikeTexts): Trace | null {
   if (typeof value.case_id !== "string" || !Array.isArray(value.events)) return null;
   if (value.attributes !== undefined && !isAttributeMap(value.attributes)) return null;
   const events: Trace["events"] = new Array(value.events.length);
@@ -169,17 +186,24 @@ function compactTrace(value: Record<string, unknown>, activities: number, layout
     if (typeof activity !== "number" || !Number.isInteger(activity) || activity < 0 || activity >= activities || typeof timestamp !== "string") return null;
     if (resource !== undefined && resource !== null && typeof resource !== "string") return null;
     if (lifecycle !== undefined && lifecycle !== null && typeof lifecycle !== "string") return null;
-    const event: Trace["events"][number] = { activity, timestamp };
-    if (typeof resource === "string") event.resource = resource;
-    if (typeof lifecycle === "string") event.lifecycle = lifecycle;
+    let attributes: Record<string, string | null> | null = null;
     if (item.length > 5) {
       const own = layouts[item[4] as number];
       if (!own) return null;
-      const attributes = eventAttributes(item, own, own === layout ? before : undefined);
+      attributes = eventAttributes(item, own, own === layout ? before : undefined);
       if (!attributes) return null;
-      event.attributes = before = attributes;
+      before = attributes;
       layout = own;
     } else layout = before = undefined;
+    // Round NJ: made with all it has at once: what is added to an object afterwards takes a second one.
+    let event: Trace["events"][number];
+    if (attributes && typeof lifecycle !== "string") event = typeof resource === "string" ? { activity, timestamp, resource: keptOnce(people, resource), attributes } : { activity, timestamp, attributes };
+    else {
+      event = { activity, timestamp };
+      if (typeof resource === "string") event.resource = keptOnce(people, resource);
+      if (typeof lifecycle === "string") event.lifecycle = lifecycle;
+      if (attributes) event.attributes = attributes;
+    }
     events[index] = event;
   }
   const trace: Trace = { case_id: value.case_id, events };
@@ -214,6 +238,9 @@ export class CompactCases {
   private seam = "";
   /** The columns of the cases that follow the last line that named them. */
   private layouts: readonly Layout[] = [];
+  private readonly people: AlikeTexts = { known: new Map() };
+  private readonly texts = new Map<string, AlikeTexts>();
+  private readonly textsOf = (key: string): AlikeTexts => { let texts = this.texts.get(key); if (!texts) this.texts.set(key, texts = { known: new Map() }); return texts; };
 
   constructor(private readonly activities: number) {}
 
@@ -268,23 +295,43 @@ export class CompactCases {
     for (const item of items) {
       if (!this.traces) return;
       if (record(item) && item.columns !== undefined) {
-        const layouts = layoutsOf(item.columns);
+        const layouts = layoutsOf(item.columns, this.textsOf);
         if (layouts) this.layouts = layouts; else this.traces = null;
         continue;
       }
-      const trace = record(item) ? compactTrace(item, this.activities, this.layouts) : null;
+      const trace = record(item) ? compactTrace(item, this.activities, this.layouts, this.people) : null;
       if (trace) this.traces.push(trace); else this.traces = null;
     }
   }
 }
 
+/** Bytes of an answer read at once. */
+const READ_BYTES = 1 << 18;
+/**
+ * Round NJ: an answer's bytes piece by piece, each read into the same memory as the one before where the browser can: a
+ * large log's cases left 80 to 200 MB of read pieces behind, in the page and in each helper thread. A piece is only good until the next.
+ */
+function bytesOf(body: ReadableStream<Uint8Array>): () => Promise<Uint8Array | null> {
+  let reader: ReadableStreamBYOBReader;
+  try { reader = body.getReader({ mode: "byob" }); } catch {
+    const plain = body.getReader();
+    return async () => (await plain.read()).value ?? null;
+  }
+  let room = new ArrayBuffer(READ_BYTES);
+  return async () => {
+    const { done, value } = await reader.read(new Uint8Array(room));
+    if (value) room = value.buffer;
+    return done || !value ? null : value;
+  };
+}
+
 /** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. */
 async function compactCases(body: ReadableStream<Uint8Array>, activities: number, signal?: AbortSignal): Promise<CompactCases | string> {
-  const cases = new CompactCases(activities), decoder = new TextDecoder(), reader = body.getReader(), turn = turnTaker(signal);
+  const cases = new CompactCases(activities), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
   let pieces: string[] = [], length = 0;
   const add = () => { cases.add(pieces.join("")); pieces = []; length = 0; };
   for (;;) {
-    const { done, value } = await reader.read();
+    const value = await next(), done = value === null;
     signal?.throwIfAborted();
     const piece = done ? decoder.decode() : decoder.decode(value, { stream: true });
     pieces.push(piece);

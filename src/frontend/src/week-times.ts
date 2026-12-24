@@ -27,6 +27,7 @@ import { clockOffset, type LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
 import type { LogCases } from "./over-time";
 import { startPeriods } from "./same-months";
+import { numberList, placeList, type Numbers, type Places } from "./number-list";
 import { shareOfCases } from "./share-words";
 import { hours as hoursCell, type SheetCell, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -158,14 +159,14 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
 
   // Each case's start and its duration, and the waits between steps that follow each other, or that wait for each other while others go on.
   // `at`: the step waited from, or done; `done`: the one waited for.
-  interface Times { from: number; step: number; who: number; at: number[]; done: number[]; cases: number[]; seconds: number[]; all: number }
+  interface Times { from: number; step: number; who: number; at: Places; done: Places; cases: Places; seconds: Numbers; all: number }
   const began = new Int32Array(size).fill(-1), start = { hour: new Uint8Array(size), day: new Uint8Array(size) }, over: number[] = [];
   // Waits and how long each step took (`from`: -1), with each who did it (`who`; -1: with everybody).
   const spent = new Map<number, Times>(), everybody = (people?.names.length ?? 0) + 1, keyOf = (from: number, step: number, who: number) => ((from + 1) * width + step) * everybody + who + 1;
   const add = (from: number, step: number, who: number, at: number, done: number, index: number, seconds: number) => {
     const key = keyOf(from, step, who);
     let times = spent.get(key);
-    if (!times) spent.set(key, times = { from, step, who, at: [], done: [], cases: [], seconds: [], all: 0 });
+    if (!times) spent.set(key, times = { from, step, who, at: placeList(), done: placeList(), cases: placeList(), seconds: numberList(), all: 0 });
     times.at.push(at); times.done.push(done); times.cases.push(index); times.seconds.push(seconds); times.all += seconds;
   };
   const doer = (at: number) => people ? people.of[at] : -1;
@@ -195,7 +196,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
 
   const office = !working && units.includes("day") && names.some((_, step) => pauses("day", step)) ? yield* ownHours(table, clock) : null;
   /** How long each of them took in those hours. */
-  const officeTimes = ({ from, at, done }: Times) => office && Float64Array.from(at, (place, index) => from < 0 ? office.measure(starts![place], ends[place]) : moment(done[index]) > ends[place] ? office.measure(ends[place], moment(done[index])) : 0);
+  const officeTimes = ({ from, at, done }: Times): Float64Array | null => { if (!office) return null; const until = done.all(); return Float64Array.from(at.all(), (place, index) => from < 0 ? office.measure(starts![place], ends[place]) : moment(until[index]) > ends[place] ? office.measure(ends[place], moment(until[index])) : 0); };
   interface Candidate { best: Best; weight: number; asked: Asked; seconds?: Float64Array; /** In the log's working hours. */ office?: boolean; what: { kind: "wait"; from: number; to: number; who: number } | { kind: "work"; step: number; who: number } | { kind: "case" } | { kind: "step"; step: number }; }
   const found: Candidate[] = [];
   /** Times are held against each other by how many are over the middle of all: a few cases of a month each move no typical time. */
@@ -222,8 +223,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     }
   };
   for (const times of longest) {
-    const { from, step, who, at, cases, seconds } = times;
-    timed(Int32Array.from(cases), (unit, place) => (from < 0 ? since! : placeOf)[unit][at[place]], Float64Array.from(seconds), () => officeTimes(times), step, from < 0 ? { kind: "work", step, who } : { kind: "wait", from, to: step, who });
+    const { from, step, who, cases, seconds } = times, at = times.at.all();
+    timed(cases.all(), (unit, place) => (from < 0 ? since! : placeOf)[unit][at[place]], seconds.all(), () => officeTimes(times), step, from < 0 ? { kind: "work", step, who } : { kind: "wait", from, to: step, who });
     yield;
   }
   if (over.length >= 2 * FEWEST) {
@@ -250,14 +251,14 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (what.kind !== "work" && what.kind !== "wait" || what.who < 0) continue;
     const [from, step] = what.kind === "work" ? [-1, what.step] : [what.from, what.to], own = spent.get(keyOf(from, step, what.who))!, all = spent.get(keyOf(from, step, -1))!, places = (from < 0 ? since! : placeOf)[window.unit];
     // The others' times: everybody's, without the ones that are this one's (both in the order of the cases).
-    const sides: number[][] = [[], []], ours: number[][] = [[], []], lasted = item.office ? officeTimes(all)! : all.seconds;
+    const sides = [numberList(), numberList()], ours = [numberList(), numberList()], lasted = item.office ? officeTimes(all)! : all.seconds.all(), mineAt = own.at.all(), mineOf = own.cases.all(), mineLasted = own.seconds.all(), allOf = all.cases.all(), allLasted = item.office ? all.seconds.all() : lasted;
     let mine = 0;
-    all.at.forEach((at, place) => {
-      const one = own.at[mine] === at && own.cases[mine] === all.cases[place] && own.seconds[mine] === all.seconds[place];
+    all.at.all().forEach((at, place) => {
+      const one = mineAt[mine] === at && mineOf[mine] === allOf[place] && mineLasted[mine] === allLasted[place];
       if (one) mine++;
       (one ? ours : sides)[inside(window, places[at]) ? 0 : 1].push(lasted[place]);
     });
-    const [longer, rest] = [ours, sides].map((both) => both.map((side) => side.length ? median(Float64Array.from(side)) : NaN) as [number, number]);
+    const [longer, rest] = [ours, sides].map((both) => both.map((side) => side.length ? median(side.all()) : NaN) as [number, number]);
     if (!(rest[0] - rest[1] <= LESS * (longer[0] - longer[1]))) continue;
     others.set(item, rest);
     if (rest[0] - rest[1] <= ALONE * (longer[0] - longer[1])) alone.add(sameTimes(from, step, window.unit));

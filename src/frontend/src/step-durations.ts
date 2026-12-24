@@ -4,6 +4,7 @@
 // Time"), or start and complete lifecycle events (XES logs such as BPIC
 // 2012). Without start times a log only tells the time between two ends,
 // which mixes the work of the next step into the wait before it.
+import { roomForTimes } from "./log-clock";
 import { looseTimeText } from "./loose-times";
 import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
@@ -249,7 +250,7 @@ const startsRead = new WeakMap<readonly unknown[], { key: string; dayFirst: bool
 export function eventStarts(trace: Trace, { key, dayFirst }: Extract<StartSource, { kind: "column" }>): Float64Array {
   const { events } = trace, known = startsRead.get(events);
   if (known && known.key === key && known.dayFirst === dayFirst && known.starts.length === events.length) return known.starts;
-  const starts = new Float64Array(events.length);
+  const starts = roomForTimes(events.length);
   for (let index = 0; index < events.length; index++) {
     const raw = events[index].attributes?.[key];
     starts[index] = raw ? parseStartTime(raw, dayFirst) : NaN;

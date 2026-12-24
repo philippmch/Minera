@@ -46,8 +46,11 @@ export interface HelpAnswered { ask: number; answer?: { value: unknown } }
 
 /** A smaller log is done before the helpers have read it; of a larger one they would hold too much. */
 const FEWEST_EVENTS = 150_000, MOST_EVENTS = 2_000_000;
-/** Each holds the cases once more, and with its work 700 MB for a million events: one for a larger log, and none on a machine of less memory (GB, where the browser says). */
-const HELPERS = 2, EVENTS_FOR_TWO = 1_000_000, FEWEST_CORES = 4, LEAST_MEMORY = 8;
+/**
+ * Each holds the cases once more, and with its work 700 MB for a million events: one for a larger log, and none on a machine of less memory (GB, where the browser says).
+ * Round NJ: a second one for 940,000 events cost 500 to 700 MB and brought "In short" 0 to 3 s sooner, as the page's own work is what it waits for.
+ */
+const HELPERS = 2, EVENTS_FOR_TWO = 700_000, FEWEST_CORES = 4, LEAST_MEMORY = 8;
 /** Helpers with nothing to do let go of their cases after this (ms). */
 const IDLE_MS = 8_000;
 /** And are done, as far as anyone can tell, after this. */

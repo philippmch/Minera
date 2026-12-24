@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NH (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NJ (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,57 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NJ, the eighty-second usability round: a big log's page takes a quarter to a third less
+memory, and exports with many columns are gone through faster (big logs/speed/memory line,
+after LM-C149). Frontend only.
+
+In a Chrome nobody watches (`raw.js`: Playwright's watching of the network keeps the answers in
+memory), old (LM-C149) and new in turns on four cores, from the file to what is named; the memory
+is the highest of the page's processes:
+
+| | before | now |
+|---|---|---|
+| claims (943,141 events): highest memory | 3.1 to 3.3 GB | 2.2 to 2.5 GB |
+| claims: all of "In short" | 24.2 to 26.0 s | 23.2 to 26.1 s |
+| claims: whole report, opened half a second after the log | 22.5 and 22.7 s | 24.9 and 25.9 s |
+| wide (913,434 events of 24 columns, 290 MB): highest memory | 3.5 to 4.1 GB | 2.4 to 2.7 GB |
+| wide: "Cases by attribute" | 23.3 to 27.3 s | 18.8 to 20.6 s |
+| wide: all of "In short" | 33.9 to 37.9 s | 27.3 to 29.9 s |
+| wide: whole report, opened half a second after the log | 33.2 s | 25.1 s |
+| clicks (979,124): highest memory / "In short" | 2.1 to 2.2 GB / 14.6 to 16.2 s | 1.5 to 1.6 GB / 13.6 to 14.4 s |
+| hospital (555,693): highest memory / "In short" | 1.6 to 1.7 GB / 9.0 to 9.5 s | 1.6 GB / 9.0 to 9.2 s |
+
+- From 700,000 events on there is one helper thread, not two (`EVENTS_FOR_TWO`, was 1,000,000).
+  A second one holds all cases once more: 500 to 700 MB for 0 to 3 s of the claims, and nothing
+  on the other two. The whole report of the claims takes 2 to 3 s longer for it: known and kept.
+- Numbers gathered one at a time go in pieces that are never copied (`number-list.ts`):
+  `waitStandOutSlices`, `findWeekTimes`, `reasonCollector`. V8 raises a thread's limit fourfold
+  after its first large collection, so what lists growing by one leave is not tidied up again.
+- An event column with more values than half the cases that holds no dates, lists or amounts is
+  only counted once it has 10,000 of them (`lookApart`, `row-hashes.ts`): it is not broken down
+  anyway. Whole numbers that turn out to be amounts, or to come again, are counted once more.
+  The wide log's columns 6.3 -> 3.8 s.
+- The cases themselves are smaller: a column's texts are each kept once (up to 4,000 different
+  ones), an event is made with all it has at once, and the times of the cases share blocks
+  (`roomForTimes`). Held in each thread: wide 477 -> 414 MB, claims 339 -> 312, clicks 162 -> 136.
+- The server's cases are read into the same 256 KB again and again where the browser can
+  (`bytesOf`).
+- A helper names its page's log (LM-C148) when it reads the cases. With another tab's log open
+  since, it was given the wrong one, and the page did all the work itself.
+
+Same results: every text of Event log, Timing and the whole report equal on the four logs, on
+the claims in working hours too. Full vitest: 13,559 of 13,559.
+
+Tests: `usability-nj.test.ts`. Harness: `round-nj.tgz` (`raw.sh` and `rawrep.sh` old and new in
+turns, `gct.sh` and `gcread.py` collections by thread and second, `samp.sh` which functions
+allocate in each thread, `sm.py` memory by region, `gen_wide.py` the wide log).
+
+Next (NK): NI's leads for the page's own work stand (board of how cases end, what changed, who
+waits for whom): it is what "In short" waits for. On the wide log the table comes after 19 s, 9 s
+after the cases, the largest wait left. The text each case is searched by (`caseSearchIndexSlices`)
+is built for every log and held. A log of 526 MB is refused on 16 GB (413) as too large for the
+memory. Handing the helper the cases as flat arrays, and NE's server leads, stand.
 
 Round NI, the eighty-first usability round: a big log's "In short" says its first lines as soon
 as its cases are listed, and its columns are counted sooner (big logs/speed/memory line, beside
