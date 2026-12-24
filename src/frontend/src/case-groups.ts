@@ -10,6 +10,7 @@ import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from 
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
 import { clockDay, clockText, type LogClock } from "./log-clock";
+import { joinedGroup } from "./joined-parts";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
@@ -461,11 +462,17 @@ export function pickGroups(groupings: readonly Grouping[], asked: CompareChoice)
   return picked && { ...picked, every: choice.a === EVERY && picked.grouping.id === choice.by && manyGroups(picked.grouping) };
 }
 
+/** Round LM-C141: several ranges of a column as one ("25 or more" of "25 – 32" and "33 or more"), as the board of the ends names them. */
+function rangesOf({ groups }: Grouping, id: string | null): CaseGroup | null {
+  const ids = id?.split("|") ?? [], ranges = groups.filter((group) => group.band && ids.includes(group.id)).sort((a, b) => a.band!.min - b.band!.min);
+  return ranges.length > 1 && ranges.length === ids.length ? joinedGroup(...ranges) : null;
+}
+
 function pickPair(groupings: readonly Grouping[], choice: CompareChoice): { grouping: Grouping; a: CaseGroup; b: CaseGroup | null } | null {
   const grouping = groupings.find((item) => item.id === choice.by) ?? groupings[0];
   if (!grouping) return null;
   const chosen = grouping.id === choice.by;
-  const a = (chosen && grouping.groups.find((group) => group.id === choice.a)) || grouping.groups.find((group) => group.id === grouping.first) || grouping.groups[0];
+  const a = (chosen && (grouping.groups.find((group) => group.id === choice.a) ?? rangesOf(grouping, choice.a))) || grouping.groups.find((group) => group.id === grouping.first) || grouping.groups[0];
   const b = chosen && choice.b !== OTHERS && choice.b !== a.id ? grouping.groups.find((group) => group.id === choice.b) ?? null : null;
   return { grouping, a, b };
 }

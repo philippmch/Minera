@@ -123,6 +123,8 @@ function looseTime(value: string): LooseTime | null {
   if (value.length < 6 || value.length > 90 || !/\d/.test(value)) return null;
   const odd = /[\u00a0\u2009\u202f\u200e\u200f]/.test(value);
   let text = value.replace(/[\u200e\u200f]/g, "").replace(/\s+/g, " ").trim();
+  // Round LM-C141: thousandths after a colon ("03 Mar 2025 08:49:55:000", the audit trails of clinical trials).
+  text = text.replace(/(\d{2}:\d{2}:\d{2}):(\d{3})(?!\d)/, "$1.$2");
   // JavaScript's "Mon Feb 03 2025 08:05:00 GMT+0100 (Central European Standard Time)".
   text = text.replace(/ \([^()]*\)$/, "").replace(/ (?:GMT|UTC)(?=[+-]\d)/, " ");
   // Round LM-C108: Go's "2025-09-01 08:00:00.5 +0000 UTC" (its clock's "m=+0.012" behind it), as its services and Uber's data export write times.

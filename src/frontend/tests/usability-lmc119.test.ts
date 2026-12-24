@@ -138,7 +138,7 @@ describe("what cases come to", () => {
   });
   it("says where the difference lies, and only where it does", () => {
     const [there] = found(repairs((trade, firm) => trade === "Plumbing" && firm === "Alder" ? 0.6 : 0.1)).filter(({ within }) => within);
-    expect(whereWords(there)).toMatch(/^Above all with (Trade “Plumbing”|Firm “Alder”): (5\d|6\d)%, the others there \d+%; elsewhere \d+% and \d+%\.$/);
+    expect(whereWords(there)).toMatch(/^Above all with (Trade “Plumbing”|Firm “Alder”): (5\d|6\d)%, the others there \d+%; elsewhere (\d+% and \d+%|\d+% either way)\.$/);
     expect(found(repairs((_, firm) => firm === "Alder" ? 0.4 : 0.1)).filter(({ within }) => within)).toEqual([]);
   });
 });

@@ -414,6 +414,8 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => VISITOR_NAME.test(plain(name.trim())) && comesBack(name)) && names.some((name) => KIND_OF_VISIT.test(plain(name)) && comesBack(name))) return null;
   // Round LM-C132: and the runs of named jobs ("workflowData.name", startedAt, stoppedAt) are the steps of the order they were run for.
   if (spans.length === 2 && RAN_FROM.test(spans[0]) && RAN_TO.test(spans[1]) && names.some((name) => JOB_NAME.test(plain(name)) && comesBack(name) && names.some((other) => other !== name && caseNamed(other) && comesBack(other) && tellsApart(rows, names.indexOf(other), names.indexOf(name))))) return null;
+  // Round LM-C141: nor is a form that was filled in (SurveyCTO's and ODK's "KEY", "uuid:…"), begun and ended, where the household it is about comes back.
+  if (names.some((name, at) => /^(?:key|_uuid|(?:meta[/_-])?instanceid)$/i.test(name.trim()) && rows.every((row) => /^uuid:/i.test((row[at] ?? "").trim()))) && names.some((name) => caseNamed(name) && !/device|sim|phone|form|survey/i.test(name) && comesBack(name))) return null;
   if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.

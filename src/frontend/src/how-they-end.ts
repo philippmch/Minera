@@ -16,7 +16,7 @@ import { endsTogetherSlices, endTogetherSentence, saysAlone, type EndTogether, t
 import type { FlatCases } from "./flat-cases";
 import type { GroupOverview } from "./group-overview";
 import type { LogClock } from "./log-clock";
-import { joinedShares } from "./joined-parts";
+import { joinedGroup, joinedShares } from "./joined-parts";
 import { casePeriodSlices, FEWEST, logPartSlices, TO_COME, UNFINISHED } from "./log-parts";
 import { openTooLongSentence, openTooLongSlices, type OpenTooLong } from "./open-too-long";
 import { onlyOtherMonths } from "./same-months";
@@ -67,6 +67,25 @@ const SAME_KIND = 5, BESIDE = 0.5;
 /** Five points or more, and a quarter more or fewer of those that end so, or do not. */
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
+/** The cases of a group (of `places` in its grouping): how many are over, still run, and end each way. */
+interface Row { group: CaseGroup; places: readonly number[]; over: number; open: number; ways: readonly number[] }
+/** Ranges beside each other whose cases end each way within so much of each other are one. */
+const ALIKE = 0.1;
+/**
+ * Round LM-C141: claims on tools older than two years are refused, and the board had it of "25 – 32" months and of "33 or
+ * more" apart, each held against others the half of which were refused for the same reason.
+ */
+function alikeRanges(rows: readonly Row[]): readonly Row[] {
+  if (rows.some(({ group }) => !group.band)) return rows;
+  const out: Row[] = [], sum = (a: readonly number[], b: readonly number[]) => a.map((own, end) => own + b[end]);
+  for (const row of [...rows].sort((a, b) => a.group.band!.min - b.group.band!.min)) {
+    const last = out.at(-1);
+    if (!last || !last.over || !row.over || last.ways.some((count, end) => Math.abs(count / last.over - row.ways[end] / row.over) > ALIKE)) out.push(row);
+    else out[out.length - 1] = { group: joinedGroup(last.group, row.group), places: [...last.places, ...row.places], over: last.over + row.over, open: last.open + row.open, ways: sum(last.ways, row.ways) };
+  }
+  return out;
+}
+
 /** The board of a log whose cases end as `grouping` (endGrouping) says; `groupings`: everything they can be told apart by. */
 export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping: Grouping, groupings: readonly Grouping[], clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null, dayHours: number | null = null): Slices<EndBoard> {
   const size = table.ids.length, groups = grouping.groups.filter(({ id }) => id !== "\u0000running"), width = groups.length, of = new Int16Array(size).fill(-1), all = new Array<number>(width).fill(0);
@@ -116,21 +135,21 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     // of one customer were held against 1,938 with another, those of the customers listed, and not against all 4,533.
     const rest = { over: 0, open: 0, cases: new Float64Array(width) };
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (crossing.group[index] < 0) { if (of[index] >= 0) { rest.over++; rest.cases[of[index]]++; } else rest.open++; } });
-    const total = sum(crossing.over) + rest.over, open = sum(crossing.open) + rest.open, totals = groups.map((_, end) => sum(crossing.cases, width, end) + rest.cases[end]), own: Found[] = [];
-    let decides = false;
-    for (const { group, at } of known) {
-      const side = (index: number) => of[index] < 0 || crossing.group[index] >= 0 && item.groups[crossing.group[index]].id === "\u0000none" ? -1 : Number(crossing.group[index] === at);
-      const cases = crossing.over[at], others = total - cases, ways = rowOf(crossing.cases, at), without = ways.map((count, end) => totals[end] - count);
+    const total = sum(crossing.over) + rest.over, open = sum(crossing.open) + rest.open, totals = groups.map((_, end) => sum(crossing.cases, width, end) + rest.cases[end]);
+    const rows = known.map(({ group, at }): Row => ({ group, places: [at], over: crossing.over[at], open: crossing.open[at], ways: rowOf(crossing.cases, at) })), without = ({ ways }: Row) => ways.map((count, end) => totals[end] - count);
+    const decides = rows.some((row) => row.over >= FEWEST && total - row.over >= FEWEST && without(row).some((count, end) => { const [a, b] = [row.ways[end] / row.over, count / (total - row.over)]; return Math.max(a, b) >= ALWAYS && Math.min(a, b) <= NEVER; }));
+    if (decides) continue;
+    for (const row of alikeRanges(rows)) {
+      const { group, places, over: cases, open: left, ways } = row, others = total - cases, rest = without(row);
+      const side = (index: number) => of[index] < 0 || crossing.group[index] >= 0 && item.groups[crossing.group[index]].id === "\u0000none" ? -1 : Number(places.includes(crossing.group[index]));
       if (cases < FEWEST || others < FEWEST) continue;
-      if (ways.some((count, end) => { const [a, b] = [count / cases, without[end] / others]; return Math.max(a, b) >= ALWAYS && Math.min(a, b) <= NEVER; })) decides = true;
       // More of its cases still run than of the others: the quick ends came first.
-      const unsure = Math.abs(crossing.open[at] / (crossing.open[at] + cases) - (open - crossing.open[at]) / (open - crossing.open[at] + others)) > STILL;
-      const apart = ways.map((count, end) => !unsure && groups[end].given !== undefined && wide(count / cases, without[end] / others) && sharesApart(count, cases, without[end], others, errors) ? Math.sign(count / cases - without[end] / others) : 0);
+      const unsure = Math.abs(left / (left + cases) - (open - left) / (open - left + others)) > STILL;
+      const apart = ways.map((count, end) => !unsure && groups[end].given !== undefined && wide(count / cases, rest[end] / others) && sharesApart(count, cases, rest[end], others, errors) ? Math.sign(count / cases - rest[end] / others) : 0);
       if (!apart.some(Boolean)) continue;
-      own.push({ by: item.id, column: item.label, id: group.id, name: group.name.short, words: group.name.words, over: cases, cases: ways, others: { over: others, cases: without }, apart, side,
-        weights: weightsOf(ways, cases, without, others, apart), months: monthsOf(side) });
+      found.push({ by: item.id, column: item.label, id: group.id, name: group.name.short, words: group.name.words, over: cases, cases: ways, others: { over: others, cases: rest }, apart, side,
+        weights: weightsOf(ways, cases, rest, others, apart), months: monthsOf(side) });
     }
-    if (!decides) found.push(...own);
   }
   // Round LM-C124: and by the steps on the way.
   const decided = yield* decidedSlices(table, of, width);
@@ -211,7 +230,7 @@ export function withBoard(overview: GroupOverview, board: EndBoard): GroupOvervi
   return { ...overview, board, rows: [...overview.rows].sort((a, b) => at(a) - at(b)) };
 }
 
-const quoted = (name: string) => `“${name}”`, share = (cases: number, over: number) => shareText(cases, over);
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1), quoted = (name: string) => `“${name}”`, share = (cases: number, over: number) => shareText(cases, over);
 
 /** What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often. */
 export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong }: EndBoard, names: readonly string[]): ComparisonText[][] {
@@ -224,7 +243,8 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   }
   for (const item of together) out.push(endTogetherSentence(item, ends[item.end].name));
   if (tooLong) out.push(openTooLongSentence(tooLong, ends[tooLong.end].name, names));
-  return out.map((line) => line.filter((run) => run !== ""));
+  // "Over 99% of the cases".
+  return out.map((line) => line.filter((run) => run !== "").map((run, at) => at ? run : typeof run === "string" ? upper(run) : { ...run, b: upper(run.b) }));
 }
 
 /** Sentences of the report's first part. */

@@ -71,7 +71,7 @@ describe("a system that takes over the small ones", () => {
   it("is one finding for the ranges beside each other", () => {
     const [time, ...more] = changes.times.filter(({ value, group }) => group && value.kind === "time" && value.to === 1);
     expect(more).toEqual([]);
-    expect(time.group!.name.words).toMatch(/Amount.* under [345]00$/);
+    expect(time.group!.name.words).toMatch(/Amount.* under 350$/);
     expect(words(valueChangeSentence(time, names, longDuration))).toMatch(/Since then “Rules engine” does (?:\d+%|over 99%) of “Approved” there, none before\./);
     // The others are those above both ranges, who wait as long as they did.
     expect(time.others![1]).toBeGreaterThan(0.9 * time.others![0]);

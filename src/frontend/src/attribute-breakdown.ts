@@ -18,7 +18,7 @@ import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
-import { bandLabel, bandLimits, bandWords, numberBandsOf, type NumberBand } from "./number-bands";
+import { bandLabel, bandLimits, bandWords, joinedBandLabel, numberBandsOf, type NumberBand } from "./number-bands";
 import { stepLimitSlices, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
@@ -1942,7 +1942,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).filter(numberEnds(kept)).sort(byGap).slice(0, STANDING_MOST);
   // A value read on a step is beside those of the whole case: both are about how long the case took.
   const own = yield* withoutStandIns(traces, told.filter((item) => item.step === null), breakdowns, () => ({ id: "", step: null, onStep: false }), (_, index) => durationsOf[index] ?? NaN);
-  const lines = toldOnce([...periodsInARow(own, breakdowns, (item) => bases.get(item) ?? all), ...told.filter((item) => item.step !== null)]
+  const lines = toldOnce([...inARow(own, breakdowns, ({ row }) => rowDurations.get(row) ?? new Float64Array(), (item) => bases.get(item) ?? all), ...told.filter((item) => item.step !== null)]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return yield* placed(traces, lines, breakdowns, (item) => {
@@ -1953,26 +1953,31 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   });
 }
 
+/** Two ranges beside each other are told as one where their medians lie this close, by the wider of their differences from the others. */
+const ONE_RANGE = 0.25;
 /**
  * Round LM-C106: months of a date column that follow each other are one finding: "Requested Delivery in November 2025 to
- * January 2026", whose Keep keeps them all. Said one by one they took three of the five lines.
+ * January 2026", whose Keep keeps them all. Said one by one they took three of the five lines. Round LM-C141: so are the
+ * ranges of a number that go with about the same time: loans "under 70,000" and "in 70,000 – 99,999", decided in 2 days
+ * where the others wait 12, are those under 100,000.
  */
-function periodsInARow(found: readonly DurationStandOut[], breakdowns: readonly AttributeBreakdown[], allOf: (item: DurationStandOut) => Float64Array): DurationStandOut[] {
-  const longer = (item: DurationStandOut) => item.median > item.othersMedian, out = [...found];
+function inARow<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; also?: string[] }>(found: readonly T[], breakdowns: readonly AttributeBreakdown[], timesOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array): T[] {
+  const longer = (item: T) => item.median > item.othersMedian, gap = (item: T) => Math.abs(item.median - item.othersMedian), out = [...found];
+  const goesOn = (before: T, item: T) => longer(before) === longer(item) && (!item.row.band || Math.abs(before.median - item.median) <= ONE_RANGE * Math.max(gap(before), gap(item)));
   for (const entry of breakdowns) {
-    if (!entry.datePeriod || !(entry.perCase || entry.level === "case")) continue;
-    let run: DurationStandOut[] = [];
+    if (!entry.datePeriod && !entry.values[0]?.band || !(entry.perCase || entry.level === "case")) continue;
+    let run: T[] = [];
     const close = () => {
       if (run.length > 1) {
-        const rows = run.map(({ row }) => row), lists = rows.map((row) => rowDurations.get(row) ?? new Float64Array()), part = Float64Array.from(lists.flatMap((list) => Array.from(list))).sort();
-        const compared = compareMedians(allOf(run[0]), part), last = rows[rows.length - 1], cases = rows.reduce((sum, row) => sum + row.cases, 0);
+        const rows = run.map(({ row }) => row), part = Float64Array.from(run.flatMap((item) => Array.from(timesOf(item)))).sort();
+        const compared = compareMedians(allOf(run[0]), part), first = rows[0], last = rows[rows.length - 1], sum = (of: (row: AttributeValueRow) => number) => rows.reduce((total, row) => total + of(row), 0);
         if (compared) {
-          const row: AttributeValueRow = {
-            label: `${rows[0].label} to ${last.label}`, value: `${rows[0].value}..${last.value}`, period: { members: rows.flatMap((own) => own.period!.members) }, cases, events: rows.reduce((sum, own) => sum + own.events, 0),
-            median: compared.median, mean: part.reduce((sum, took) => sum + took, 0) / part.length,
-          };
+          const counted = { cases: sum((row) => row.cases), events: sum((row) => row.events), median: compared.median, mean: part.reduce((total, took) => total + took, 0) / part.length };
+          const row: AttributeValueRow = first.band && last.band
+            ? { label: joinedBandLabel(first.label, last.label, last.band.below), value: `${first.band.min}..${last.band.max}`, band: { min: first.band.min, max: last.band.max, ...(first.band.from === undefined ? {} : { from: first.band.from }), ...(last.band.below === undefined ? {} : { below: last.band.below }) }, ...counted }
+            : { label: `${first.label} to ${last.label}`, value: `${first.value}..${last.value}`, period: { members: rows.flatMap((own) => own.period!.members) }, ...counted };
           rowDurations.set(row, part);
-          out[out.indexOf(run[0])] = { ...run[0], ...compared, row, value: row.label, label: `${entry.key} in ${row.label}`, also: undefined };
+          out[out.indexOf(run[0])] = { ...run[0], ...compared, row, value: row.label, label: `${entry.key} ${row.band ? bandWords(row.label) : `in ${row.label}`}`, also: undefined };
           for (const item of run.slice(1)) out.splice(out.indexOf(item), 1);
         }
       }
@@ -1980,7 +1985,7 @@ function periodsInARow(found: readonly DurationStandOut[], breakdowns: readonly 
     };
     for (const row of entry.values) {
       const item = found.find((one) => one.row === row);
-      if (!item || row.value === "none" || run.length && longer(run[0]) !== longer(item)) close();
+      if (!item || row.value === "none" || run.length && !goesOn(run[run.length - 1], item)) close();
       if (item && row.value !== "none") run.push(item);
     }
     close();
@@ -2564,8 +2569,9 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const told = withoutEchoes(sameCasesOnce(found.filter((item) => !complement(item)), (item) => `${item.step}:${item.direction}`), (item) => `${item.level}:${item.key}\u0000${item.step}\u0000${item.direction}`, parts,
     (item) => allOf(item.direction === "before" ? allBefore : allAfter, item.step), () => true)
     .sort(byGap).slice(0, STANDING_MOST);
-  const own = (yield* withoutStandIns(traces, told, perCase, (item) => ({ id: `${item.step}:${item.direction}`, step: item.step, onStep: item.onStep }),
-    (item, index, event) => waits.of(traces[index], event, item.direction === "after"))).slice(0, WAITS_TOLD_APART);
+  const apartFrom = yield* withoutStandIns(traces, told, perCase, (item) => ({ id: `${item.step}:${item.direction}`, step: item.step, onStep: item.onStep }), (item, index, event) => waits.of(traces[index], event, item.direction === "after"));
+  // Round LM-C141: ranges of a number beside each other that wait about as long for a step are one.
+  const own = [...new Set(apartFrom.map((item) => item.step))].flatMap((step) => inARow(apartFrom.filter((item) => item.step === step), perCase, (item) => parts.get(item) ?? new Float64Array(), () => allOf(allBefore, step))).sort(byGap).slice(0, WAITS_TOLD_APART);
   const picked = oneLineAValue(toldOnce((yield* alongTheSameWay(traces, own, perCase, lookups, waits))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
@@ -2623,7 +2629,8 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
   const tests = items.map((item) => {
     if (item.onStep) return null;
     const column = perCase.findIndex((entry) => entry.key === item.key && entry.level === item.level), entry = perCase[column], nothing = new Set(entry.values.flatMap((row, index) => saysNothing(row.value) ? [index] : []));
-    return { entry, lookup: lookups[column], row: entry.values.indexOf(item.row), nothing };
+    const { band } = item.row, held = new Set(entry.values.flatMap((row, index) => row === item.row || band && row.band && row.band.min >= band.min && row.band.max <= band.max ? [index] : []));
+    return { entry, lookup: lookups[column], held, nothing };
   });
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
@@ -2640,7 +2647,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
         const way = events[other].activity;
         let sides = ways[at].get(way);
         if (!sides) ways[at].set(way, sides = { part: [], others: [] });
-        (test ? row === test.row : events[position].attributes?.[item.key] === item.value) ? sides.part.push(wait) : sides.others.push(wait);
+        (test ? test.held.has(row) : events[position].attributes?.[item.key] === item.value) ? sides.part.push(wait) : sides.others.push(wait);
       });
     }
   });

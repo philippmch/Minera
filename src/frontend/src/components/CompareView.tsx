@@ -88,7 +88,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
           {picked && <>
             <label className="filters-field"><span className="filters-label">Compare</span>
               <select value={picked.every ? EVERY : picked.a.id} onChange={(event) => choose({ ...now, a: event.target.value, b: picked.grouping.id === RULES ? besideAtFirst(event.target.value) : event.target.value === now.b ? byLog ? picked.a.id : OTHERS : now.b })}>
-                {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : byLog ? "Every log" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length)})</option>}<Options groups={picked.grouping.groups} /></select></label>
+                {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : byLog ? "Every log" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length)})</option>}<Options groups={picked.grouping.groups.includes(picked.a) ? picked.grouping.groups : [picked.a, ...picked.grouping.groups]} /></select></label>
             {!picked.every && <label className="filters-field"><span className="filters-label">With</span>
               <select value={picked.b?.id ?? OTHERS} onChange={(event) => choose({ ...now, b: event.target.value })}>
                 {!byLog && <option value={OTHERS}>All other cases ({count(traces.length - (picked.a.cases ?? 0))})</option>}<Options groups={picked.grouping.groups} leaveOut={picked.a.id} /></select></label>}

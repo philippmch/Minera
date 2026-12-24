@@ -118,6 +118,8 @@ function beside(own: Times, others: Times): { told: TimesBeside; above: number; 
 
 /** "Above all with Branch “North”: 9 days, the others there 4 days; elsewhere 4 days and 4 days", or nothing. */
 export const whereLongerWords = (place: PlacedTimes | undefined, duration: (seconds: number) => string): string => place
-  ? `Above all with ${place.label}: ${duration(place.there.median)}, the others there ${duration(place.there.othersMedian)}; elsewhere ${duration(place.elsewhere.median)} and ${duration(place.elsewhere.othersMedian)}` : "";
+  ? `Above all with ${place.label}: ${duration(place.there.median)}, the others there ${duration(place.there.othersMedian)}; elsewhere ${bothWays(duration(place.elsewhere.median), duration(place.elsewhere.othersMedian))}` : "";
+/** Round LM-C141: "4 days and 5 days"; "4 days either way" where both are the same. */
+export const bothWays = (own: string, others: string): string => own === others ? `${own} either way` : `${own} and ${others}`;
 /** The same for a sheet whose other columns are in hours. */
 export const inHours = (seconds: number): string => `${(seconds / 3600).toLocaleString("en-US", { maximumFractionDigits: 1 })} hours`;

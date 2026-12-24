@@ -231,12 +231,14 @@ const longerWord = (median: number, others: number) => median > others ? "longer
 const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(1, Math.min(median, othersMedian));
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
-interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "here"; /** The heading it stands under there. */ part?: string }
+interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "longer" | "here"; /** The heading it stands under there. */ part?: string }
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[] }
 
 /** Round LM-C136: of all the cases' time, what must go by for somebody's being slower for it to be told among the first things. */
 const HOLDS_UP = 0.02;
+/** Round LM-C141: how many times as long the cases with a value take as the others for the log to open with it. */
+const FAR_LONGER = 1.5;
 
 function summaryItems(f: ReportFindings): SummaryItem[] {
   const { data, duration } = f, items: SummaryItem[] = [];
@@ -283,7 +285,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   ]);
   const [wait] = f.waits;
   if (wait) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
-    "Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }, `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
+    ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   const [work] = f.stepDurations;
   // Round LM-C93: a step that mostly rests is no work.
@@ -295,13 +297,14 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C137: and after whose work something else follows, where that is ten points or more.
   const next = f.resourceWaits?.next.find(({ people: [first], others }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1);
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
+  // Round LM-C139: not what the news says already ("more cases with Trade “Damp” go through “Survey”").
+  const newly = news.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   const value = mainDifference(f.longer), [step] = f.byStep;
-  if (value) tell(null, [
+  // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
+  if (value) tell(apart(value) >= FAR_LONGER && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: "longer" } : null, [
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
-  // Round LM-C139: not what the news says already ("more cases with Trade “Damp” go through “Survey”").
-  const newly = news.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   const outcome = f.outcomes?.find(({ limit, before, label, step }) => !limit && before === undefined && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)));
   if (outcome && !(board && toldOfEnds(board, outcome.label)) && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
     const [share, others] = outcomeShares(outcome);
@@ -339,13 +342,13 @@ const MOST_IN_SHORT = 6, MOST_NEWS = 3;
 /**
  * Round LM-C135: what a log's other views found, for the page it opens on: what changed, what misses its target or
  * breaks a rule, the usual path and the longest wait. What the Event log says itself is left out, but for whose cases
- * go another way where there is room. `more`: findings only the report has.
+ * take far longer, and whose go another way where there is room. `more`: findings only the report has.
  */
 export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number } {
   const all = summaryItems(f).filter(({ at }) => at !== null), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
-  const first = [...kinds("news").slice(0, MOST_NEWS), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1)];
-  const here = kinds("here"), shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT);
-  return { shown, more: all.filter((item) => !shown.includes(item) && !here.includes(item)).length };
+  const first = [...kinds("news").slice(0, MOST_NEWS), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
+  const here = kinds("here"), below = [...kinds("longer"), ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT);
+  return { shown, more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 
 /** The sections that stand before everything is worked out (firstFindingSlices). */

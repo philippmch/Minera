@@ -18815,6 +18815,26 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C141, the import/filter/statistics/export line after LM-C140: the amount from which on cases wait longer is found, whose cases take far longer is among the first things said, and ranges of a number that say the same are one.
+Looked at as their owners would, with something planted in each: a savings bank's loans, a hospital laboratory, a company's onboarding, a Spanish town's building permits, warranty claims, a very small log; and exports of 34 programs not tried before. Frontend
+only, on LM-C140's 4ba3ad9e.
+
+- **Where a wait jumps** (`waitJump` in `step-limits.ts`): "Requested amount of 250,000 or more: typically 13.8 days from “Rating calculated” to “Credit decision”, the other cases 2 days", where the ranges ended at 300,000 before; the permits' at 500 m² instead
+  of 400. The places in order of the waits for each step are held against each other on both sides of a number, with the same demands as `jumpAmong`; the surer of the two jumps begins a range. None where the wait climbs all the way.
+- **Ranges that say the same are one line** (`inARow` in `attribute-breakdown.ts`): "under 100,000: 2 days, the others 13.9" instead of three ranges below it, in durations and in waits. On the board of the ends (`alikeRanges` in `how-they-end.ts`): "92% of the
+  cases with Product age (months) of 25 or more end with “Claim rejected”, none of the others" instead of "33 or more: 93%, 23% of the others". Clicked there, Compare takes the ranges as one group (`rangesOf` in `case-groups.ts`).
+- **In short** (`report.ts`): whose cases take at least half as long again as the others, or that much less (`FAR_LONGER`, `kind: "longer"`), after the longest wait. It stood only further down the Event log. "from one “Reference received” to the next" instead
+  of between the step and itself.
+- **What only repeats a limit** is left out of what cases come to (`goesWithLimit` in `outcomes.ts`). "elsewhere 11% either way" instead of "11% and 11%".
+- **Columns**: a form's "KEY" (SurveyCTO, ODK) is no row of its own case where the household comes back; Medidata's "Subject", PeopleSoft's "TRANSACTIONID", STARLIMS' "USRNAM"; "Dallas, TX" is nobody, nor is Etsy's "Buyer User ID". Times "20250203 08:12:00" and
+  "03 Mar 2025 08:49:55:000" are read. None of 243 older files is guessed otherwise.
+
+Checks: `tests/usability-lmc141.test.ts` (13); full vitest, tsc, vite build. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness: `review-harness/round-lm-c141/round-lm-c141.tgz`.
+
+Next round (LM-C142): with three changes to tell, "In short" has no room for the plainest finding (92% of the older tools' claims are rejected); a change since April told of the whole log although most of it is one centre's since November (warranty); one theatre
+that starts late in the morning is not told in short; the analyser that is slow at weekends only reads "14 minutes, its other times 13"; how cases end in the report beside a target; the same few lines on Resources; "Position (count)" beside "more than once"; ends
+of a target on the board; Coupa's approvers.
+
 Round LM-C140, the import/filter/statistics/export line after LM-C139: the amount from which on cases go wrong is found, the one person who decides otherwise is named, and a change is told by the kind of cases it lies in.
 Looked at as their owners would, with something planted in each: a food delivery, a county's small claims, a health insurer's prior approvals, a railway's overhauls, a town's grants (Dutch), a very small log; and exports of 33 programs not tried before. Frontend
 only, on LM-C139's 1b84dd0f, pushed on b93e683b.

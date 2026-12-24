@@ -372,7 +372,8 @@ export function excelSerialText(value: string): string | null {
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const ORACLE_TIME = /^(\d{1,2})-([a-z]{3})-(\d{2}|\d{4})(?:\s+(\d{1,2})[.:](\d{2})(?:[.:](\d{2})(?:[.,](\d{1,9}))?)?(?:\s*([ap]\.?m\.?))?)?$/i;
 // Round LM-C68: with thousandths and GMT too ("20250203T081200.123 GMT", Pega's times).
-const COMPACT_TIME = /^(\d{4})(\d{2})(\d{2})(?:[T ]?(\d{2})(\d{2})(?:(\d{2})(?:\.(\d{1,9}))?)?(?:\s*(GMT|UTC|Z|[+-]\d{2}:?\d{2}))?)?$/;
+// Round LM-C141: and with colons between hours and minutes ("20250203 08:12:00", laboratory systems).
+const COMPACT_TIME = /^(\d{4})(\d{2})(\d{2})(?:[T ]?(\d{2}):?(\d{2})(?::?(\d{2})(?:\.(\d{1,9}))?)?(?:\s*(GMT|UTC|Z|[+-]\d{2}:?\d{2}))?)?$/;
 // Round LM-C109: eBay's reports ("Sep-02-25").
 const MONTH_FIRST = /^([a-z]{3})-(\d{1,2})-(\d{2}|\d{4})$/i;
 // Round LM-C139: airlines' and forwarders' "03MAR25" and "03MAR25 0812Z".

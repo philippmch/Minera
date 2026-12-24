@@ -83,8 +83,15 @@ export function withRuns(parts: readonly LogPart[]): LogPart[] {
 function beside(a: LogPart, b: LogPart, all: readonly LogPart[]): CaseGroup | null {
   const [low, high] = [a.group, b.group].sort((x, y) => (x.band?.min ?? 0) - (y.band?.min ?? 0));
   if (a.by !== b.by || !low.band || !high.band || all.some(({ by, group }) => by === a.by && group.band && group.band.min > low.band!.max && group.band.max < high.band!.min)) return null;
-  // "16.18 – 266.32" and "266.39 – 487.94": from the one's first number to the other's last.
-  const label = joinedBandLabel(low.name.short, high.name.short, high.band.below);
-  return { id: `${low.id}|${high.id}`, name: { ...low.name, short: label, words: low.name.words.replace(bandWords(low.name.short), bandWords(label)) }, band: { min: low.band.min, max: high.band.max, from: low.band.from, below: high.band.below },
-    holds: (index) => low.holds(index) || high.holds(index), ...(low.cases !== undefined && high.cases !== undefined ? { cases: low.cases + high.cases } : {}) };
+  return joinedGroup(low, high);
+}
+
+/** Round LM-C141: ranges of a column beside each other, from the lowest up, as one group. */
+export function joinedGroup(...ranges: readonly CaseGroup[]): CaseGroup {
+  return ranges.reduce((low, high) => {
+    // "16.18 – 266.32" and "266.39 – 487.94": from the one's first number to the other's last.
+    const label = joinedBandLabel(low.name.short, high.name.short, high.band!.below);
+    return { id: `${low.id}|${high.id}`, name: { ...low.name, short: label, words: low.name.words.replace(bandWords(low.name.short), bandWords(label)) }, band: { min: low.band!.min, max: high.band!.max, from: low.band!.from, below: high.band!.below },
+      holds: (index) => low.holds(index) || high.holds(index), ...(low.cases !== undefined && high.cases !== undefined ? { cases: low.cases + high.cases } : {}) };
+  });
 }

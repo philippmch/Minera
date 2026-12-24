@@ -14,6 +14,7 @@
 // line named "Telephone", as did e-mail and the desk), a further step a value's cases part at goes on its line, where
 // the difference lies is said ("above all with Trade “Plumbing”"), and one that is of the months only is left out.
 import { bandLabel, bandWords, type NumberBand } from "./number-bands";
+import { bothWays } from "./where-longer";
 import { forOneSide, limitText, movedWords, MOVING, type StepLimit } from "./step-limits";
 import { requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
@@ -151,6 +152,18 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   interface Found { column: Column; row: number; step: number; held: number; cases: number; weight: number; }
   // A step taken from an amount on is taken more often where the amounts are higher: that follows from it.
   const byNumber = new Set(limited.length ? read.flatMap(({ entry }) => entry.limits?.map(({ step }) => step) ?? []) : []);
+  /**
+   * Round LM-C141: whether the cases with a range of a number come to a step as often as the others on their side of the
+   * column's limit. Tools older than 24 months are not repaired but rejected, which the limit says; that those of 33
+   * months or more are repaired less often, and new ones received more often, only says it again.
+   */
+  const goesWithLimit = ({ entry, cases, held }: Column, row: number, step: number, share: number) => (entry.limits ?? []).some(({ from }) => {
+    const band = entry.values[row].band;
+    if (!band) return false;
+    let beside = 0, through = 0;
+    entry.values.forEach((other, at) => { if (at !== row && other.band && other.band.min >= from === band.min >= from) { beside += cases[at]; through += held[at * asked.length + step]; } });
+    return beside >= FEWEST && !wide(share, through / beside);
+  });
   const found: Found[] = [], errors = errorsAmong(Math.max(1, looked));
   for (const column of read) {
     yield;
@@ -160,7 +173,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (cases < FEWEST || others < FEWEST || byNumber.has(asked[step])) continue;
       const share = held / cases, beside = rest / others;
       if (Math.max(share, beside) >= ALWAYS && Math.min(share, beside) <= NEVER) decided.add(step);
-      if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errors)) continue;
+      if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errors) || goesWithLimit(column, row, step, share)) continue;
       // How far beyond chance it is; what cases end with, and what they do more often, is told first.
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases * others / (cases + others));
       own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (Math.min(share, beside) <= NEVER ? 0.5 : 1) });
@@ -356,7 +369,7 @@ const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => 
 /** "; and 17% go through “Withdrawn”, 6% of the others", or nothing. */
 export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareText(further.held, cases)} go through ${twinWords(activities, further.step, further.twin)}, ${shareText(further.othersHeld, others)} of the others` : "";
 /** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", or nothing. */
-export const whereWords = ({ within }: OutcomeStandOut): string => within ? `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)} and ${shareText(within.elsewhere.othersHeld, within.elsewhere.others)}.` : "";
+export const whereWords = ({ within }: OutcomeStandOut): string => within ? `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
 
 /** "“Hired”", with the step that decided it where there is one. */
 export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[]) => twinWords(activities, item.step, item.twin);
