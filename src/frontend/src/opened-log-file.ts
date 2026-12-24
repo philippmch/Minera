@@ -455,18 +455,32 @@ async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   return tidy ? keepLeftOutColumns(opened, tidy) : opened;
 }
 
+/** The endings the rest of this file reads, or says of why not. */
+const KNOWN_ENDING = /\.(?:csv|tsv|txt|text|tab|psv|dsv|dat|prn|lst|asc|rpt|md|markdown|xes|mxml|xml|xmlocel|json|jsonl|ndjson|jsonocel|xls|xlt|xlsx|xlsm|xlsb|ods|htm|html|mht|mhtml|docx|parquet|sql|sqlite3?|db|db3|s3db|sdb|zip|gz|tgz|tar|log|out|hl7|mbox|eml|ics|ical|vcs)$/i;
+/** Whether the lines are rows of one table: nearly all with the same number of separators, two or more. */
+function alikeLines(text: string, cut: boolean): boolean {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r\n?|\n/), rows = (cut && lines.length > 3 ? lines.slice(0, -1) : lines).filter((line) => line.trim() !== "");
+  if (rows.length < 3) return false;
+  return ["\t", ";", "|", ","].some((mark) => { const held = rows.map((row) => row.split(mark).length); return held[0] > 2 && held.filter((count) => count === held[0]).length >= rows.length * 0.9; });
+}
+
 /**
  * Round LM-C145: the ending a file without one would have ("queue_log" of a telephone system, "orders" or "export.2025-03"
  * of a nightly job), told by how it begins; null for one that has an ending, or is nothing Minera reads.
  */
 export async function missingEnding(file: File): Promise<string | null> {
-  if (/\.[a-z][\w-]{0,9}$/i.test(file.name)) return null;
+  // Round LM-C146: and one whose ending only its own program knows ("orders.edi", "history.asp_export"): as a table or a
+  // document it opens like any other, everything else is refused by its name as before.
+  const named = /\.[a-z][\w-]{0,9}$/i.test(file.name);
+  if (named && KNOWN_ENDING.test(file.name)) return null;
   const bytes = new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer());
   if (isSqliteHead(bytes)) return ".sqlite";
-  if (isWorkbookBytes(bytes)) return ".xlsx";
+  // A program's own archive (.pbix, .vsdx) is no workbook.
+  if (isWorkbookBytes(bytes)) return named && bytes[0] === 0x50 && !/xl\/|opendocument\.spreadsheet/.test(new TextDecoder("latin1").decode(bytes)) ? null : ".xlsx";
   const start = new TextDecoder("latin1").decode(bytes).replace(/^(?:ï»¿)?\s+|^ï»¿/, ""), wide = bytes[0] === 0xff && bytes[1] === 0xfe || bytes[0] === 0xfe && bytes[1] === 0xff;
   if (start.includes("\0") && !wide) return null;
   if (/^[{[]\s*["{[]/.test(start)) return ".json";
+  if (named && !start.startsWith("<") && !alikeLines(wide ? new TextDecoder(bytes[0] === 0xff ? "utf-16le" : "utf-16be").decode(bytes) : start, bytes.length === 1 << 12)) return null;
   return !start.startsWith("<") ? ".txt" : /<log\b/.test(start) ? ".xes" : /^<(?:!doctype\s+html|html)\b/i.test(start) ? ".html" : ".xml";
 }
 

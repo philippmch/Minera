@@ -6,17 +6,17 @@ import { logCasesSlices } from "../over-time";
 import { resourceWaitSlices, type ResourceWaits } from "../resource-waits";
 import { SLICED_EVENTS } from "../slices";
 import { outsideAmong, plainName, systemsAmong, useSystemMarks } from "../system-work";
-import { calendarSeconds, dayDuration, longDuration, workingDuration } from "../timing-overview";
+import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { useSliced } from "./useSliced";
 
 /** Round LM-C114: whom the cases of a log wait for (resource-waits.ts), and how a wait is written (on the calendar or in working hours); null until counted, or where no case is finished. */
-export function useResourceWaits(data: MineraExport, traces: readonly Trace[], names: readonly string[], logEnd: number | null): { waits: ResourceWaits | null; duration: (seconds: number) => string } {
+export function useResourceWaits(data: MineraExport, traces: readonly Trace[], names: readonly string[], logEnd: number | null): { waits: ResourceWaits | null; duration: (seconds: number) => string; measure: Measure } {
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? "")), [working] = useWorkingHours();
   const clock = useMemo(() => dataClock(data, traces), [data, traces]), schedule = useMemo(() => workingSchedule(working, clock), [working, clock]), measure = schedule?.measure ?? calendarSeconds;
   const dateOnly = useMemo(() => traces.length > 0 && logDateOnly(traces, clock), [traces, clock]);
   const { apart, systems } = useMemo(() => { const all = (data.resources?.resources ?? []).map((resource) => resource.name), systems = systemsAmong(all, marks).map(plainName); return { systems, apart: [...systems, ...outsideAmong(all, marks).map(plainName)] }; }, [data.resources, marks]);
   const waits = useSliced(function* () { return traces.length && data.resources?.resources.length ? { value: yield* resourceWaitSlices(yield* logCasesSlices(traces, names, logEnd), measure, apart, systems) } : null; }, [traces, names, measure, apart, systems, logEnd], !(data.event_count >= SLICED_EVENTS));
-  return { waits: waits?.value ?? null, duration: (seconds) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds) };
+  return { waits: waits?.value ?? null, measure, duration: (seconds) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds) };
 }

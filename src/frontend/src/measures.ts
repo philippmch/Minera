@@ -1,0 +1,26 @@
+// Round LM-C146: whole numbers another one in nearly every case, that say how much all the same.
+//
+// A leasing company's returns carry the "mileage" of each vehicle, a building office's permits a "Floor area", a bank's
+// customers an income. Hardly two are alike, as with the numbers of orders, and the column was listed value by value: that
+// from 60,000 kilometres on four in five vehicles cost extra was not found.
+import { caseNamed, personNamed, subjectNamed } from "./csv-column-guess";
+
+const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
+/** What is measured or counted, by its name. */
+const MEASURE = /(^|[^a-z])(?:mileage|odometer|kilometrage|kilometraje|chilometraggio|(?:kilo)?met(?:er|re)s?|km|miles|distance|strecke|entfernung|size|area|surface|superficie|oppervlakte|sq(?:m|ft)|m2|length|width|height|depth|population|einwohner|income|einkommen|headcount|employees|mitarbeiterzahl|capacity|inhabitants|views|clicks|followers|downloads|bytes|kwh|mwh|watts?|kw)([^a-z]|$)|(?:kilometerstand|laufleistung|flache|grosse|verbrauch)$/;
+/** The largest is so many times the middle one, and what is large so many times what is small. */
+const SKEWED = 3;
+
+/**
+ * Whether the different numbers of a column say how much: by its name, or by how they lie. Numbers given one after the other,
+ * or dealt from a range, have their middle one half way to the largest at the least; amounts have many small ones and a
+ * few large.
+ */
+export function readsAsMeasure(name: string, numbers: readonly number[]): boolean {
+  const own = name.replace(/^\w+:/u, "");
+  if (caseNamed(own) || personNamed(own) || numbers.length < 20) return false;
+  if (MEASURE.test(folded(own))) return true;
+  if (subjectNamed(own)) return false;
+  const sorted = [...numbers].sort((a, b) => a - b), at = (share: number) => sorted[Math.floor(share * (sorted.length - 1))];
+  return sorted[0] >= 0 && at(0.05) > 0 && at(0.99) >= SKEWED * at(0.5) && at(0.95) >= SKEWED * at(0.05);
+}

@@ -7,6 +7,7 @@
 // keeps or leaves out its cases in one click.
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind } from "./case-amounts";
+import { readsAsMeasure } from "./measures";
 import { saysOutcome } from "./case-columns";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -485,7 +486,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     // Round LM-C69: nor are those different in (nearly) every event amounts of a step (a row's id), nor texts different in each a value to split by.
     const everyRow = !perCase && tallies.length > 12 && tallies.length >= 0.9 * entry.events;
     // Round LM-C128: whole numbers of euros are as different from case to case as ids are; their name tells them.
-    const idLike = numeric && !amountKind(entry.key) && (perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
+    const idLike = numeric && !amountKind(entry.key) && (perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim())) && !(perCase && readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
     let limits: readonly StepLimit[] = [], jump: number | null = null;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.

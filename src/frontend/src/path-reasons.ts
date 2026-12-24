@@ -388,6 +388,14 @@ export function stepsTooWords(steps: readonly number[], activities: readonly str
   return more ? `${names.join(", ")} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0] ?? "";
 }
 
+/** Round LM-C146: of the steps' stand-outs, those with whom a step itself takes longer than with the others who do it. */
+export const slowWorkers = (items: readonly StepDurationStandOut[]): StepDurationStandOut[] => items.filter(({ reason }) => reason.kind === "value" && reason.level === "event" && reason.name === "org:resource" && reason.median > reason.othersMedian);
+/** "“Operation” typically takes longer with Dr. Falk (1.5 hours) than with the others who do it (42 minutes).", or with a value of a column. */
+export const slowWorkSentence = ({ step, reason, too }: StepDurationStandOut, activities: readonly string[], duration: (seconds: number) => string): (string | { b: string })[] => {
+  const person = reason.level === "event" && reason.name === "org:resource";
+  return [`“${activities[step] ?? `step ${step + 1}`}” typically takes ${reason.median > reason.othersMedian ? "longer" : "less time"} with `, { b: person ? reason.value : reason.short }, ` (${duration(reason.median)}) than ${person ? "with the others who do it" : "otherwise"} (${duration(reason.othersMedian)})${too?.length ? `; so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), activities)}` : ""}.`];
+};
+
 /** Round LM-C77: the steps' stand-outs as a sheet, a row for each step (times in hours). */
 export function stepDurationStandOutTable(items: readonly StepDurationStandOut[], activities: readonly string[]): SheetTable {
   return {

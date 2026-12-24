@@ -5,7 +5,7 @@
 // The times are put on a day here: the one the file's name says, or a made-up Monday; past midnight on the next one.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
-import { forEachPieceOf, unixTimeUnit } from "./csv-date-time";
+import { forEachPieceOf, plainClock, unixTimeUnit } from "./csv-date-time";
 import { looseTimeText } from "./loose-times";
 import { MADE_UP_DAY } from "./made-up-day";
 
@@ -19,7 +19,7 @@ const DAY = 1440, BACK = 60, BACK_OF_ALL = 360;
 
 /** The minutes since midnight a clock's time says, NaN for any other text. */
 export function clockMinutes(value: string): number {
-  const match = CLOCK.exec(value.trim());
+  const match = CLOCK.exec(plainClock(value));
   if (!match) return NaN;
   const hour = Number(match[1]), half = match[4]?.toLowerCase();
   if (half ? hour < 1 || hour > 12 : hour > 47) return NaN;

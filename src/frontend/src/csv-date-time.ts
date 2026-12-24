@@ -34,9 +34,18 @@ const DATE_ONLY = [new RegExp(`^\\d{1,2}[-/ ]${NAMED_MONTH}[-/ ,]+\\d{2,4}$`, "i
 // long something took, so those with an "h" count only under "Heure" or "Hora" (not "Heures", "Horas" worked).
 const WORDED_CLOCK = /^([01]?\d|2[0-3])(?:\s?h\s?([0-5]\d)?(?:\s?m(?:in)?)?|:([0-5]\d)\s?(?:uhr|h|hrs?))$/i;
 const TIME_OF_DAY = /^\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:\s*[AaPp]\.?[Mm]\.?)?$/;
+// Round LM-C146: the half of the day as Spanish ("10:05 a. m."), Greek, Vietnamese, Korean, Chinese and Japanese computers write
+// it: the column was no time of day, so every step lay at midnight.
+const HALF_BEHIND = /^(\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?)\s*(?:([ap])\.\s?m\.?|([πμ])\.?\s?μ\.?|(SA|CH))$/i, HALF_AHEAD = /^(오전|오후|上午|下午|午前|午後)\s*(\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?)$/;
+/** A time of day with its half as "AM" or "PM", other text as it is. */
+export function plainClock(value: string): string {
+  const text = value.trim(), behind = HALF_BEHIND.exec(text), ahead = behind ? null : HALF_AHEAD.exec(text);
+  if (ahead) return `${ahead[2]} ${/오전|上午|午前/.test(ahead[1]) ? "AM" : "PM"}`;
+  return behind ? `${behind[1]} ${/^(?:a|π|sa)$/i.test(behind[2] ?? behind[3] ?? behind[4]) ? "AM" : "PM"}` : text;
+}
 
 export const looksLikeDateOnly = (value: string): boolean => DATE_ONLY.some(pattern => pattern.test(value.trim()));
-export const looksLikeTimeOfDay = (value: string): boolean => TIME_OF_DAY.test(value.trim());
+export const looksLikeTimeOfDay = (value: string): boolean => TIME_OF_DAY.test(plainClock(value));
 
 /** The value the Timestamp menu uses for "date column + time column". */
 export const COMBINED_TIMESTAMP = "\u0000date+time";
@@ -55,7 +64,8 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Round LM-C101: and "TRNTIM" beside "TRNDAT", in the six letters an AS/400 has for a name.
 // Round LM-C105: "Data inizio" beside "Ora inizio", "Data rozpoczęcia" beside "Godzina rozpoczęcia".
 // Round LM-C114: and "MTTRTM" beside "MTTRDT", "RGTM" beside "RGDT", as Infor M3 names its columns.
-const DATE_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))dt$|dat$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|(?<!up)date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
+// Round LM-C146: and "QDATU" beside "QZEIT", when a warehouse task of SAP was confirmed.
+const DATE_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))dt$|datu?$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|(?<!up)date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
 const TIME_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))tm$|tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock(?![ _-]?(?:in|out)(?:[^a-z]|$))|godz(?:ina)?|(?:^|[^a-z])(?:tm|ora|cas|saat)(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
@@ -132,7 +142,8 @@ const field = (value: string, delimiter: string) => value.includes(delimiter) ||
 
 const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*([AaPp])\.?[Mm]\.?)?$/;
 /** A time of day in seconds since midnight ("14:05" 50700, "2:05 PM" 50700), NaN for other text. */
-export function clockSeconds(text: string): number {
+export function clockSeconds(written: string): number {
+  const text = plainClock(written);
   const compact = COMPACT_CLOCK.exec(text);
   if (compact) return Number(compact[1]) * 3600 + Number(compact[2]) * 60 + Number(compact[3]);
   const worded = WORDED_CLOCK.exec(text);
@@ -150,7 +161,8 @@ export function clockSeconds(text: string): number {
  * A day and a time of day as one time. Round LM-C58: SAP's "20250422" and "134338" join as "2025-04-22 13:43:38", which
  * the CSV reader reads as a time.
  */
-export function joinedDayClock(date: string, time: string): string {
+export function joinedDayClock(date: string, written: string): string {
+  const time = plainClock(written);
   const compactDay = COMPACT_DATE.exec(date), compactClock = COMPACT_CLOCK.exec(time), worded = WORDED_CLOCK.exec(time), short = SHORT_CLOCK.exec(time);
   const day = compactDay ? `${compactDay[1]}-${compactDay[2]}-${compactDay[3]}` : withoutWeekday(date);
   const clock = compactClock ? `${compactClock[1]}:${compactClock[2]}:${compactClock[3]}` : worded ? `${worded[1].padStart(2, "0")}:${worded[2] ?? worded[3] ?? "00"}` : short ? `${short[1].padStart(2, "0")}:${short[2]}` : time;

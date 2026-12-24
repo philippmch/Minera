@@ -18935,6 +18935,24 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C146, the import/filter/statistics/export line after LM-C145: a filtered log begins with what sets its cases apart from the rest, a second outcome as strong as the first is told as well, and so is with whom a step itself takes longer.
+Looked at as their owners would, with something planted in five of six: job applications, traffic fines, a vet (Excel, German), a car leasing company's returns (JSON), a telescope's observation requests, a repair café (nothing planted); and exports of 26 programs. Frontend only, on LM-C145's bddd9193 and pushed on NG's 9d517cbf.
+
+- **In short of a filtered log** (`besideTheRest` in `report.ts`): whoever kept the referrals was told about the night shifts among them. Now up to three sentences of Compare come first: "35% of those that are over end with “Hired”, 9% of the cases the filters leave out." Nothing is said where the two are alike, or where
+  two groups were picked on Compare.
+- **A second outcome** (`second` in `report.ts`): where another column parts the cases at another step by 30 points or more, "In short" tells both ("Night shift" that withdraw and "Referral" that are hired). It picked one.
+- **With whom a step takes longer** (`slowWorkers` in `path-reasons.ts`): "“Operation” typically takes longer with Dr. Falk (1.5 hours) than with the others who do it (42 minutes)", on Resources, and in "In short" from 3% of all the time worked on (`WORK_LOST`).
+- **Numbers of their own that say how much** (`measures.ts`): "mileage" was taken for a number of the vehicle, as hardly two are alike, and never asked for a limit: "76% of the cases with mileage of 60,000 or more go through “Extra charge”, 10% of the others". Known by the name, or by many small ones and a few large.
+- **Unknown endings** (`missingEnding`): ".edi", ".export" and ".report" open where a table, JSON, XML or a workbook is inside; X12, YAML and Power BI files are refused as before.
+- **Columns**: "2:05 p. m.", 오후, 下午, 午後, CH and μμ are halves of the day; SAP's QDATU, QZEIT and QNAME; the door is the step where all were "Granted"; "Document Type" 850, 855, 856 is the step. Of 390 older files none is guessed otherwise.
+- The chance finding on a small log needs no change: of 400 random logs of 60 to 210 cases 4 say something false of case times and 7 of waits.
+
+Checks: `tests/usability-lmc146.test.ts` (26); full vitest (13,470), tsc, vite build; the six logs walked in the browser, kept and downloaded as CSV, Excel and XES and opened again (the same 330 cases), import and Event log looked at on a phone's width. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness:
+`review-harness/round-lm-c146/round-lm-c146.tgz`.
+
+Next round (LM-C147): a line about a filtered log can repeat the filter (keeping what stands out for Dr. Falk says that Dr. Falk does “Nachkontrolle” in 100% of those that come to it); UiPath's "Robot" is nobody; X12 files could be opened as what they are. Still open from before: "Of the cases still undecided more than 7 days after" where the end
+comes weeks later; a theatre whose first operation starts late; a change since April that is mostly one centre's since November; how cases end in the report beside a target; the same few lines on Resources; "Position (count)" beside "more than once"; ends of a target on the board; Coupa's approvers.
+
 Round LM-C145, the import/filter/statistics/export line after LM-C144: where cases come to a step only after another one that not all of them take, what differs is told of the cases that come to that one; files without an ending open.
 Looked at as their owners would, with something planted in five of six: a telephone company's cancellations (German), a railway's wagon inspections, lifts, a foundation's grants (JSON), a blood bank (Excel), a bakery (nothing planted), beside LM-C144's subscriptions; and exports of 28
 programs. Frontend only, on LM-C144's 2a4d81ff.
