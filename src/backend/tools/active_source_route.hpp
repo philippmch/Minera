@@ -989,7 +989,6 @@ struct ActiveMiningTicket {
   std::atomic<bool> canceled = false;
   bool native_source_dispatch = false;
   std::shared_ptr<const MinedSession> previous;
-  std::shared_ptr<const ClusteringAnalysis> previous_clustering;
   std::shared_ptr<const MinedSession> published;
   // Set once the rollback session was released: the client confirmed it
   // consumed the published response (an ack, or a later request bound to the
@@ -1092,7 +1091,7 @@ std::shared_ptr<ActiveMiningTicket> begin_active_mining(const httplib::Request& 
   }
   // A page replaces its own log, not the one another page opened since (page_logs.hpp).
   if (start != MiningStart::kAhead) open_page_log_locked(garbage);
-  ticket->previous = g_session; ticket->previous_clustering = g_clustering_analysis;
+  ticket->previous = g_session;
   if (start == MiningStart::kAhead) {
     if (ticket->id.empty()) throw std::invalid_argument("mine_ahead requires a mining_request_id");
     ticket->ahead = true;
@@ -1106,10 +1105,10 @@ std::shared_ptr<ActiveMiningTicket> begin_active_mining(const httplib::Request& 
   ticket->generation = ++g_active_mining_generation;
   for (auto& [id, previous] : g_active_mining_requests) {
     (void)id;
-    previous->previous.reset(); previous->previous_clustering.reset(); previous->published.reset();
+    previous->previous.reset(); previous->published.reset();
   }
   if (g_rollback_mining_ticket) {
-    g_rollback_mining_ticket->previous.reset(); g_rollback_mining_ticket->previous_clustering.reset();
+    g_rollback_mining_ticket->previous.reset();
     g_rollback_mining_ticket->published.reset(); g_rollback_mining_ticket.reset();
   }
   if (!ticket->id.empty()) {
@@ -1151,21 +1150,19 @@ void publish_active_mining(const std::shared_ptr<ActiveMiningTicket>& ticket,
   t_published_mining_ticket = ticket;
   if (ticket->ahead) {
     // Its answer joins it in deliver_published_mining.
-    ticket->previous.reset(); ticket->previous_clustering.reset();
+    ticket->previous.reset();
     g_mined_ahead = {ticket, session, {}, {}, false};
     return;
   }
   if (t_page_log.from_page && g_session && t_page_log.source_id != g_session->query_source_id)
     keep_page_log_locked(g_session, garbage);
   g_session = session; ticket->published = session;
-  if (g_clustering_analysis && !held_log_locked(g_clustering_analysis->source->query_source_id)) g_clustering_analysis.reset();
   g_kept_upload = {};
   g_rollback_mining_ticket = ticket;
 }
 
 void release_mining_rollback(const std::shared_ptr<ActiveMiningTicket>& ticket) {
   std::shared_ptr<const MinedSession> previous, published;
-  std::shared_ptr<const ClusteringAnalysis> previous_clustering;
   if (ticket->ahead) {
     MinedAhead dropped;
     {
@@ -1181,7 +1178,7 @@ void release_mining_rollback(const std::shared_ptr<ActiveMiningTicket>& ticket) 
     std::lock_guard<std::mutex> lock(g_session_mutex);
     if (ticket->canceled || ticket->released) return;
     ticket->released = true;
-    previous = std::move(ticket->previous); previous_clustering = std::move(ticket->previous_clustering);
+    previous = std::move(ticket->previous);
     // A released ticket can never restore, so it must not keep the published
     // session alive either: once a later request (check-model) replaced
     // g_session, this reference would be the only owner of a full session.
@@ -1191,8 +1188,8 @@ void release_mining_rollback(const std::shared_ptr<ActiveMiningTicket>& ticket) 
   // Destroy the replaced sessions outside the lock.
   const bool sole_owner = published && published.use_count() == 1;
   published.reset();
-  if (!previous && !previous_clustering && !sole_owner) return;
-  previous.reset(); previous_clustering.reset();
+  if (!previous && !sole_owner) return;
+  previous.reset();
   minera_release_free_memory();
 }
 
@@ -1208,7 +1205,6 @@ void forget_mining_rollback_locked(const std::shared_ptr<const MinedSession>& re
     if (!ticket || !replaced || ticket->published != replaced) return;
     garbage.push_back(std::move(ticket->published)); ticket->published.reset();
     garbage.push_back(std::move(ticket->previous)); ticket->previous.reset();
-    garbage.push_back(std::move(ticket->previous_clustering)); ticket->previous_clustering.reset();
   };
   for (const auto& [id, ticket] : g_active_mining_requests) {(void)id; forget(ticket);}
   if (g_rollback_mining_ticket && !g_rollback_mining_ticket->published) g_rollback_mining_ticket.reset();
@@ -1575,10 +1571,10 @@ void handle_cancel_mine(const httplib::Request& request, httplib::Response& resp
     if (ticket->published && !ticket->released && g_session == ticket->published && current) {
       canceled = true;
       replaced = std::move(g_session);
-      g_session = ticket->previous; g_clustering_analysis = ticket->previous_clustering;
+      g_session = ticket->previous;
       std::erase(g_page_logs, g_session);  // open again, so no longer kept beside it
       // The canceled ticket can never restore again, so it holds nothing.
-      ticket->published.reset(); ticket->previous.reset(); ticket->previous_clustering.reset();
+      ticket->published.reset(); ticket->previous.reset();
       if (g_rollback_mining_ticket == ticket) g_rollback_mining_ticket.reset();
     }
     // The source the backend holds once the cancel is applied, so the UI hands

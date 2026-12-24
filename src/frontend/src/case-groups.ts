@@ -152,6 +152,8 @@ const madeUpLog = (first: string, last: string) => isMadeUp(Date.parse(`${first}
 
 /** The days a log may last to be looked through by its days, and by its weeks. */
 const DAYS_TOLD = 27, WEEKS_TOLD = 124;
+/** Round LM-C151: the days a log may last to be looked through by parts of its days, and the hours of one. */
+const PARTS_TOLD = 4, PART_HOURS = 6;
 /** Round LM-C150: the minutes (below a whole day, so that no hour comes twice) a log may last to be told by the time of day; and how fine, by how long it lasts. */
 const DAY_TOLD = 23 * 60, FINE_MINUTES: readonly [upTo: number, size: number][] = [[45, 5], [120, 15], [300, 30], [Infinity, 60]];
 const minutesBetween = (first: string, last: string) => (Date.parse(`${last}Z`) - Date.parse(`${first}Z`)) / 60_000;
@@ -164,8 +166,10 @@ const withinADay = (first: string, last: string) => first.slice(0, 10) === last.
  * through for a change, which takes four of them; three weeks or a quarter had three. So days up to four weeks and
  * weeks up to four months; the weeks and months stay to be picked. Round LM-C150: a morning had three or four hours, and
  * nothing was ever found in it; it is looked through by half or quarter hours. A night is one, not two days.
+ * Round LM-C151: a weekend's festival had three days, and nothing was found in it either; two to four days are looked
+ * through by their mornings, afternoons and evenings, where the times tell the hour (`clocked`).
  */
-function startPeriods(first: string, last: string, byMonth = false, fine = false): StartPeriods {
+function startPeriods(first: string, last: string, byMonth = false, fine = false, clocked = true): StartPeriods {
   const at = (day: string) => Date.parse(`${day.slice(0, 10)}T00:00:00Z`), dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
   const monthOf = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
   if (withinADay(first, last)) {
@@ -178,6 +182,13 @@ function startPeriods(first: string, last: string, byMonth = false, fine = false
     } };
   }
   const days = Math.round((at(last) - at(first)) / DAY) + 1, months = monthOf(last) - monthOf(first) + 1;
+  if (fine && clocked && days <= PARTS_TOLD) {
+    const whole = startPeriods(first, last), text = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
+    return { of: (time) => `${time.slice(0, 11)}${text(Math.floor(Number(time.slice(11, 13)) / PART_HOURS) * PART_HOURS)}`, from: (part) => part, name: (part) => {
+      const day = whole.name(part.slice(0, 10)), from = part.slice(11), short = `${day.short}, ${from}`;
+      return { short, words: `${day.words} from ${from} to ${text(Number(from.slice(0, 2)) + PART_HOURS)}`, since: day.since ? `${day.since}, ${from}` : short };
+    } };
+  }
   // Round LM-C102: on made-up days the third is "day 3" and the fourth week "week 4", not "Wed 5 Jan" and "Week of 24 Jan".
   if (days > 1 && madeUpLog(first, last)) return days <= (fine ? DAYS_TOLD : 14)
     ? { of: (time) => time.slice(0, 10), from: (day) => day, name: (day) => { const words = `day ${madeUpDay(at(day))}`; return { short: `D${words.slice(1)}`, words: `cases started on ${words}`, since: words }; } }
@@ -212,7 +223,7 @@ const groupByStartOf = sharedSlices<Grouping | null>();
 
 function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null, byMonth: boolean): Slices<Grouping | null> {
   const size = spans.first.length, times: string[] = new Array<string>(size).fill("");
-  let first = "", last = "", cases = 0;
+  let first = "", last = "", cases = 0, clocked = false;
   yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
       const time = spans.first[index];
@@ -220,10 +231,11 @@ function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null, 
       const text = times[index] = clockText(clock, time, "minute").replace(" ", "T");
       if (!cases++ || text < first) first = text;
       if (text > last) last = text;
+      clocked ||= !text.endsWith("T00:00");
     }
   });
   if (!cases) return null;
-  const periods = startPeriods(first, last, byMonth, !byMonth), larger = startPeriods(first, last, byMonth), wholes = [first, last].every((time) => larger.name(larger.of(time)).short === periods.name(periods.of(time)).short) ? null : new Map<string, number>(), whole: string[] = wholes ? new Array<string>(size).fill("") : [];
+  const periods = startPeriods(first, last, byMonth, !byMonth, clocked), larger = startPeriods(first, last, byMonth), wholes = [first, last].every((time) => larger.name(larger.of(time)).short === periods.name(periods.of(time)).short) ? null : new Map<string, number>(), whole: string[] = wholes ? new Array<string>(size).fill("") : [];
   // A day's cases are parted at an hour (or a part of one), longer logs at a day.
   const oneDay = withinADay(first, last), moment = oneDay ? periods.of : (time: string) => time.slice(0, 10);
   if (moment(first) === moment(last)) return null;

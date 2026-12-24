@@ -102,7 +102,7 @@ describe("how long cases take", () => {
     expect(longDuration(467329)).toBe("5.4 days");
     expect(longDuration(1209600 * 1.007)).toBe("14.1 days");
     expect(longDuration(86400)).toBe("1 day");
-    expect(longDuration(23836141)).toBe("9.1 months");
+    expect(longDuration(23836141)).toBe("276 days");
     expect(longDuration(0)).toBe("0 seconds");
     expect(longDuration(NaN)).toBe("—");
   });

@@ -50,7 +50,7 @@ describe("round LM-C150: when the cases of a day started", () => {
     expect(night.found.groups[0].name.words).toBe("cases started from 13 Jun 2025, 01:00 on");
   });
   it("no hour comes twice", () => {
-    expect(periods("2025-06-12T10:00:00Z", 23 * 60 + 30).each).toEqual(["Thu 12 Jun", "Fri 13 Jun"]);
+    expect(periods("2025-06-12T10:00:00Z", 23 * 60 + 30).each).toEqual(["Thu 12 Jun, 06:00", "Thu 12 Jun, 12:00", "Thu 12 Jun, 18:00", "Fri 13 Jun, 00:00", "Fri 13 Jun, 06:00"]);
     expect(periods("2025-06-12T00:00:00Z", 23 * 60 + 59).each).toHaveLength(24);
   });
   it("finds what changed during a morning", () => {

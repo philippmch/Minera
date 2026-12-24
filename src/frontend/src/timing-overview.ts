@@ -270,8 +270,10 @@ export function slowestCases(durations: readonly CaseDuration[], limit = 10): Ca
 }
 
 /**
- * A headline duration in words: "47 minutes", "5.4 days", "9 months".
- * Round LM-C85: from one of a unit on (days up to a hundred, to the tenth), the same amounts as the KPIs and tables of
+ * A headline duration in words: "47 minutes", "5.4 days", "113 days".
+ * Round LM-C151: in days up to two years, as formatDuration counts them. Months from a hundred days on put "3.5 months"
+ * beside "96.4 days" in one row, and "45.5 days longer: 3.8 months, 69.9 days before" had to be worked out.
+ * Round LM-C85: from one of a unit on (days up to a hundred to the tenth), the same amounts as the KPIs and tables of
  * the other views (formatDuration): "2 weeks" stood for the Event log's 13.8 days, and "typically 2.3 weeks, the
  * others 13 days" or "2.6 days" beside "33 hours" had to be worked out.
  */
@@ -281,9 +283,9 @@ export function longDuration(seconds: number): string {
   if (seconds < 0.9995) return `${Math.round(seconds * 1000)} ms`;
   // Judged on the shown (rounded) value, so 59.98 minutes read "1 hour"; no "0.3 years".
   const shownIn = (size: number) => Math.round(seconds / size * 10) / 10;
-  const [size, name]: [number, string] = shownIn(YEAR_SECONDS) >= 2 ? [YEAR_SECONDS, "year"] : shownIn(86400) >= 100 ? [YEAR_SECONDS / 12, "month"] : shownIn(86400) >= 1 ? [86400, "day"]
+  const [size, name]: [number, string] = shownIn(YEAR_SECONDS) >= 2 ? [YEAR_SECONDS, "year"] : shownIn(86400) >= 1 ? [86400, "day"]
     : shownIn(3600) >= 1 ? [3600, "hour"] : shownIn(60) >= 1 ? [60, "minute"] : [1, "second"];
-  const value = seconds / size, whole = value >= 10 && name !== "day";
+  const value = seconds / size, whole = value >= (name === "day" ? 100 : 10);
   const shown = String(whole ? Math.round(value) : Math.round(value * 10) / 10);
   return `${shown} ${name}${shown === "1" ? "" : "s"}`;
 }

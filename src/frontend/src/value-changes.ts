@@ -17,7 +17,7 @@ import { amountText } from "./amount-text";
 import { inFull, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { joinedPart, withRuns } from "./joined-parts";
-import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { A_FEW, enoughFor, FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { shareRanks } from "./sorted";
@@ -97,7 +97,7 @@ function* timeNumbers({ table }: Pick<LogCases, "table">, measure: SpanMeasure):
     const key = keyOf(from, to), place = spent.get(key);
     if (!place) spent.set(key, { sum: own, cases: 1, last: index }); else { place.sum += own; if (place.last !== index) { place.last = index; place.cases++; } }
   }); });
-  const kept = [...spent].filter(([, place]) => place.cases >= 2 * FEWEST && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
+  const kept = [...spent].filter(([, place]) => place.cases >= FEWEST + A_FEW && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
   const places = new Map(kept.map(([key], at) => [key, at])), values = kept.map(([key]): CaseTime => { const from = Math.floor(key / (count + 1)); return { kind: "time", from: from === count ? null : from, to: key % (count + 1) }; });
   const total = kept.reduce((sum, [, place]) => sum + place.cases, 0), until = new Int32Array(size + 1), which = new Int32Array(total), numbers = new Float64Array(total);
   let end = 0;
@@ -164,7 +164,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
         const has = usable.filter((at) => whole.cases[one * count + at] > 0), pick = (from: Float64Array) => has.map((at) => from[one * count + at]);
         const point = has.length < 4 ? null : changePoint(pick(mine.cases), pick(mine.sums), pick(mine.squares), errors, wide);
         // A few cases that happen to lie close together make their own spread small: that of both sides together counts too.
-        return point && Math.min(...point.cases) >= FEWEST && Math.abs(point.mean[1] - point.mean[0]) >= errors * Math.sqrt(varianceOf(mine, one, has) * (2 + point.cases[0] / point.cases[1] + point.cases[1] / point.cases[0])) ? { point, usable: has } : null;
+        return point && Math.min(...point.cases) >= A_FEW && Math.abs(point.mean[1] - point.mean[0]) >= errors * Math.sqrt(varianceOf(mine, one, has) * (2 + point.cases[0] / point.cases[1] + point.cases[1] / point.cases[0])) ? { point, usable: has } : null;
       };
       const longer = (usable: readonly number[]) => { const found = split(usable); return found && found.point.mean[1] > found.point.mean[0] ? found : null; }, shorter = split(strict);
       const parted = longer(loose) ?? (usual.length < loose.length ? longer(usual) : null) ?? (shorter && shorter.point.mean[1] < shorter.point.mean[0] ? shorter : null);
@@ -180,7 +180,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       }
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;
       const middle = middles(one, part?.cases ?? null, null, [before, since]);
-      if (tells(values[one], middle) && Math.abs(middle[1] - middle[0]) >= least) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest });
+      if (tells(values[one], middle) && enoughFor(point.cases, middle) && Math.abs(middle[1] - middle[0]) >= least) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest });
     }
     yield;
   }

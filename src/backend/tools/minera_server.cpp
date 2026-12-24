@@ -1801,8 +1801,22 @@ struct LaterModels;  // mine_models.hpp
 
 void let_go_after_answer(std::shared_ptr<void> leftover) noexcept;
 
+// The clustering last made of a log. Its groups are named by their place in the
+// log's cases, so it is of no use without that log.
+struct ClusteringAnalysis {
+  std::string id;
+  std::optional<minera::TraceAttributeClusteringResult> hierarchy;
+  std::optional<minera::ProfileClusteringResult> profiles;
+  std::vector<minera::TraceAttributeClusteringGroup> groups;
+};
+
 struct MinedSession {
   std::uint64_t query_source_id=++g_query_source_sequence;
+  // Round LM-C151: each log holds its own clustering, so that one made in
+  // another tab no longer replaces it. What it points to is read and written
+  // under g_session_mutex; the same log with another model shares it.
+  std::shared_ptr<std::shared_ptr<const ClusteringAnalysis>> clustering =
+      std::make_shared<std::shared_ptr<const ClusteringAnalysis>>();
   // Round KD: whether the mine request named the key `activity` (the
   // session's stored keys then read it literally on a literal source).
   bool mine_named_activity_key = false;
@@ -3280,15 +3294,7 @@ void respond_kept_xes(httplib::Response& response, std::string text) {
                                 });
 }
 
-struct ClusteringAnalysis {
-  std::string id;
-  std::shared_ptr<const MinedSession> source;
-  std::optional<minera::TraceAttributeClusteringResult> hierarchy;
-  std::optional<minera::ProfileClusteringResult> profiles;
-  std::vector<minera::TraceAttributeClusteringGroup> groups;
-};
 std::atomic<std::uint64_t> g_clustering_sequence{0};
-std::shared_ptr<const ClusteringAnalysis> g_clustering_analysis;
 bool g_embedding_runtime_enabled = false;
 // Assigned only during startup; request-owned options receive a callback copy.
 minera::EmbeddingProviderCallback g_embedding_explicit_runtime;
@@ -6141,19 +6147,14 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
   const auto bytes = held_session_bytes(*held) + page_bytes;
   if (!estimate.known || estimate.bytes_for(estimate.events) <= (budget > bytes ? budget - bytes : 0)) return bytes;
   if (ticket->ahead) throw std::invalid_argument("there is no room for this log beside the one that is open");
-  std::shared_ptr<const ClusteringAnalysis> held_clustering;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
     if (g_session != held) return bytes;  // replaced meanwhile (a model import): kept as it is
     g_session.reset();
-    held_clustering = std::move(g_clustering_analysis);
-    g_clustering_analysis.reset();
     ticket->previous.reset();
-    ticket->previous_clustering.reset();
   }
   const auto releasing = std::chrono::steady_clock::now();
   held.reset();
-  held_clustering.reset();
   minera_release_free_memory();
   if (std::getenv("MINERA_STAGE_LOG"))
     std::fprintf(stderr, "[mine] released the previous log (%.1f GB) to make room in %.2f s\n", static_cast<double>(bytes) / 1e9,
@@ -13122,7 +13123,8 @@ bool clustering_cases_requested(const httplib::Request& request,
   return true;
 }
 
-std::string clustering_analysis_json(std::shared_ptr<ClusteringAnalysis> analysis,
+std::string clustering_analysis_json(const MinedSession& session,
+                                     std::shared_ptr<ClusteringAnalysis> analysis,
                                      std::string result_json) {
   const auto quote = minera::embedding_runtime::detail::escape_json;
   if (analysis->profiles) {
@@ -13146,11 +13148,11 @@ std::string clustering_analysis_json(std::shared_ptr<ClusteringAnalysis> analysi
   }
   analysis->id = std::to_string(++g_clustering_sequence);
   std::string body = "{\"family\":\"CLUSTER_ANALYSIS\",\"analysis_id\":" + quote(analysis->id) +
-      ",\"source_id\":" + quote(std::to_string(analysis->source->query_source_id)) +
+      ",\"source_id\":" + quote(std::to_string(session.query_source_id)) +
       ",\"result\":" + result_json + ",\"cases\":[";
-  for (std::size_t i = 0; i < require_prepared_log(*analysis->source).traces.size(); ++i) {
+  for (std::size_t i = 0; i < require_prepared_log(session).traces.size(); ++i) {
     if (i) body += ',';
-    const auto& trace = require_prepared_log(*analysis->source).traces[i];
+    const auto& trace = require_prepared_log(session).traces[i];
     body += "{\"index\":" + std::to_string(i) + ",\"case_id\":" + quote(trace.case_id) +
         ",\"event_count\":" + std::to_string(trace.events.size()) + '}';
   }
@@ -13167,9 +13169,9 @@ std::string clustering_analysis_json(std::shared_ptr<ClusteringAnalysis> analysi
   }
   body += "]}";
   std::lock_guard<std::mutex> lock(g_session_mutex);
-  if (!held_log_locked(analysis->source->query_source_id))
+  if (!held_log_locked(session.query_source_id))
     throw std::invalid_argument("the source log changed during clustering; run again");
-  g_clustering_analysis = std::move(analysis);
+  *session.clustering = std::move(analysis);
   return body;
 }
 
@@ -13191,15 +13193,15 @@ void handle_clustering_export(const httplib::Request& request,
     }
     for (const auto key : {"source_id", "analysis_id", "selection"})
       if (!request.has_param(key)) throw std::invalid_argument(std::string(key) + " is required for clustering export");
+    std::shared_ptr<const MinedSession> source;
     std::shared_ptr<const ClusteringAnalysis> analysis;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      analysis = g_clustering_analysis;
+      source = open_log_locked();
+      if (source) analysis = *source->clustering;
       if (!analysis || analysis->id != request.get_param_value("analysis_id"))
         throw std::invalid_argument("the clustering analysis was replaced; run clustering again");
-      const auto open = open_log_locked();
-      if (!open || request.get_param_value("source_id") != std::to_string(open->query_source_id) ||
-          open->query_source_id != analysis->source->query_source_id)
+      if (request.get_param_value("source_id") != std::to_string(source->query_source_id))
         throw std::invalid_argument("the source log changed; run clustering again");
     }
     const auto selection = request.get_param_value("selection");
@@ -13236,7 +13238,7 @@ void handle_clustering_export(const httplib::Request& request,
     }
     std::sort(indices.begin(), indices.end());
     indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
-    const auto& source_log = require_prepared_log(*analysis->source);
+    const auto& source_log = require_prepared_log(*source);
     minera::EventLog selected;
     minera::copy_event_log_context(source_log, selected);
     selected.traces.reserve(indices.size());
@@ -13248,7 +13250,7 @@ void handle_clustering_export(const httplib::Request& request,
       minera::XesExportOptions options;
       options.preserve_nulls = ocel_query_bool(request, "preserve_nulls", false);
       // A download read by pm4py and reopened with default selectors.
-      options.standard_keys = standard_keys_for_session(*analysis->source);
+      options.standard_keys = standard_keys_for_session(*source);
       options.utc_timestamps = options.standard_keys;  // pandas-normalized UTC clock
       if (ocel_query_bool(request, "keep", false)) {
         respond_kept_xes(response, minera::serialize_xes(selected, options));
@@ -13258,13 +13260,13 @@ void handle_clustering_export(const httplib::Request& request,
     } else if (format == "json") {
       std::vector<std::size_t> event_indices;
       std::size_t ordinal = 0;
-      for (std::size_t trace_index = 0; trace_index < require_prepared_log(*analysis->source).traces.size(); ++trace_index) {
-        const auto& trace = require_prepared_log(*analysis->source).traces[trace_index];
+      for (std::size_t trace_index = 0; trace_index < require_prepared_log(*source).traces.size(); ++trace_index) {
+        const auto& trace = require_prepared_log(*source).traces[trace_index];
         const bool included = std::binary_search(indices.begin(), indices.end(), trace_index);
         for (std::size_t event_index = 0; event_index < trace.events.size(); ++event_index, ++ordinal)
           if (included) event_indices.push_back(ordinal);
       }
-      response.set_content(active_source_table_json_from_log_indices(*analysis->source,event_indices,true), "application/json");
+      response.set_content(active_source_table_json_from_log_indices(*source,event_indices,true), "application/json");
     } else throw std::invalid_argument("clustering export format must be xes or json");
   } catch (const std::exception& error) {
     response.status = 400; response.set_content(error_json(error.what()), "application/json");
@@ -13286,9 +13288,9 @@ void handle_clustering(const httplib::Request& request, httplib::Response& respo
     auto body = minera::trace_attribute_clustering_json(result);
     if (include_cases) {
       auto analysis = std::make_shared<ClusteringAnalysis>();
-      analysis->source = session; analysis->hierarchy = result;
+      analysis->hierarchy = result;
       analysis->groups = minera::trace_attribute_clustering_groups(require_prepared_log(*session), o.trace_attribute);
-      body = clustering_analysis_json(std::move(analysis), std::move(body));
+      body = clustering_analysis_json(*session, std::move(analysis), std::move(body));
     }
     response.set_content(body,"application/json");
   } catch (const std::exception& e) { response.status=400; response.set_content(error_json(e.what()),"application/json"); }
@@ -13357,8 +13359,8 @@ void handle_profile_clustering(const httplib::Request& request,
     auto body = minera::profile_clustering_json(result);
     if (include_cases) {
       auto analysis = std::make_shared<ClusteringAnalysis>();
-      analysis->source = session; analysis->profiles = result;
-      body = clustering_analysis_json(std::move(analysis), std::move(body));
+      analysis->profiles = result;
+      body = clustering_analysis_json(*session, std::move(analysis), std::move(body));
     }
     response.set_content(body, "application/json");
   } catch (const std::exception& error) {

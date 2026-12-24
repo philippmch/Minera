@@ -10,7 +10,7 @@ import { RUNNING } from "./case-target";
 import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
-import { casePeriodSlices, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { casePeriodSlices, enoughFor, errorsOfFew, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { goneWithout, originTimes, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
@@ -81,12 +81,12 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
     for (const part of parts) {
       const own = yield* tally(part.cases, told), rest = without(left, own), usable = usableOf(own, rest);
       const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS);
-      if (!split || Math.min(...split.cases) < FEWEST) continue;
+      if (!split || !enoughFor(split.cases, split.mean)) continue;
       again.push(part);
       const start = usable[split.at], { gap, beside, weight, others } = held(own, rest, usable, start);
       if (Math.min(...others.cases) < FEWEST) continue;
       // The others changed less than half as much, and by less beyond chance.
-      if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < ERRORS) continue;
+      if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < errorsOfFew(ERRORS, Math.min(...split.cases))) continue;
       likely.push({ part, own, rest, usable, start, gap, weight });
     }
     likely.sort((a, b) => b.weight - a.weight);

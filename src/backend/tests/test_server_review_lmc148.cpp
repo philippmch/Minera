@@ -6,6 +6,7 @@
 // - A page's next log takes the place of its own, not of another page's.
 // - A log no longer held, or of an earlier server run, is a 409.
 // - Without the header the last log mined is the one, as before.
+// - Each log keeps its own clustering (round LM-C151).
 //
 // Usage: minera_server_review_lmc148_tests <minera_server>
 #include <netinet/in.h>
@@ -130,6 +131,24 @@ int main(int argc, char** argv) {
   expect("the second from its own", shows(two, "Bake") && !shows(two, "Pack"), two);
   expect("a request naming none reads the last log", shows("", "Bake"), two);
   const auto id = member(first, "source_id");
+  // Round LM-C151: a clustering made on one page stays when the other page makes one.
+  const auto cluster = [&](const std::string& shown) {
+    return client.Post("/api/profile-clustering?profile_variant=sklearn_profiles&profile_cluster_count=2&include_cases=true&source_id=" +
+        shown.substr(shown.find('.') + 1), page(shown), std::string(), "application/json");
+  };
+  const auto opens = [&](const std::string& shown, const httplib::Result& groups, const std::string& step) {
+    const auto xes = client.Post("/api/clustering/export?analysis_id=" + member(groups, "analysis_id") + "&source_id=" +
+        shown.substr(shown.find('.') + 1) + "&selection=c/0&format=xes", page(shown), std::string(), "application/json");
+    return xes && xes->status == 200 && xes->body.find("\"" + step + "\"") != std::string::npos;
+  };
+  const auto groups_one = cluster(one), groups_two = cluster(two);
+  expect("both pages group their cases", groups_one && groups_one->status == 200 && groups_two && groups_two->status == 200,
+         describe(groups_one) + " / " + describe(groups_two));
+  expect("a group of the first page opens after the second page's clustering", opens(one, groups_one, "Pack"), describe(groups_one));
+  expect("and one of the second", opens(two, groups_two, "Bake"), describe(groups_two));
+  expect("a page cannot open the other's groups", !opens(two, groups_one, "Pack"), describe(groups_one));
+  const auto again = cluster(one);
+  expect("a page's next clustering replaces its own", opens(one, again, "Pack") && !opens(one, groups_one, "Pack"), describe(again));
   const auto schema = client.Get("/api/log-query/schema", page(one));
   expect("a route that names its log says the same one", schema && schema->status == 200 && member(schema, "source_id") == id, describe(schema));
 

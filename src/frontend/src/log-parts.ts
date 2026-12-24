@@ -11,6 +11,19 @@ import { inChunks, sharedSlices, type Slices } from "./slices";
 
 /** Cases on each side of a change, at least; and parts looked at of each column, those with the most cases. */
 export const FEWEST = 30;
+/**
+ * Round LM-C151: a wait that went from five weeks to twenty shows in fifteen cases. Where those on one side are between
+ * A_FEW and FEWEST, a change is told if the figure is at least half as much again (or less by a third).
+ */
+export const A_FEW = 12;
+const FAR = 1.5;
+/** Whether a change between these figures may be told of so many cases on each side. */
+export const enoughFor = (cases: readonly number[], [before, since]: readonly [number, number]): boolean => {
+  const fewest = Math.min(...cases);
+  return fewest >= FEWEST || fewest >= A_FEW && Math.max(before, since) >= FAR * Math.min(before, since);
+};
+/** The standard errors an average of fewer than FEWEST cases must differ by to be as far beyond chance as `errors` are of many (Student's t: 4.5 are 7.6 of 12 cases, 6 of 20). */
+export const errorsOfFew = (errors: number, cases: number): number => cases >= FEWEST ? errors : Math.sqrt((cases - 1) * Math.expm1(errors * errors / (cases - 1)));
 const PARTS = 12;
 /** A period is left out while this share of its cases still runs. */
 export const UNFINISHED = 0.1;
@@ -36,7 +49,7 @@ const findPeriodsOf = sharedSlices<CasePeriods | null>();
 
 function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null, byMonth: boolean): Slices<CasePeriods | null> {
   const spans = yield* caseSpanSlices(table, measure), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
-  if (periods.length < 4 || size < 4 * FEWEST) return null;
+  if (periods.length < 4 || size < 2 * FEWEST) return null;
   const of = new Int16Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });
   if (!later) return { periods, of, seconds: spans.seconds };

@@ -212,6 +212,15 @@ export function mainDifference(items: readonly DurationStandOut[]): DurationStan
   return items.reduce<DurationStandOut | undefined>((best, item) => best && weight(best) >= weight(item) ? best : item, undefined);
 }
 
+/** Of all the time the cases take, what the longer wait of those with a value must hold for the log to open with it; and how many times as long as the others' it is. */
+const WAIT_LOST = 0.05, WAIT_LONGER = 1.5;
+/** Round LM-C151: the value whose cases lose most time by waiting longer at one place than the others, where that is much. */
+export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "waitingLonger" | "summary">): WaitStandOut | undefined {
+  const all = summary ? summary.mean * summary.count : 0, lost = (item: WaitStandOut) => item.cases * (item.median - item.othersMedian);
+  return waitingLonger.filter((item) => lost(item) >= WAIT_LOST * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
+    .reduce<WaitStandOut | undefined>((best, item) => best && lost(best) >= lost(item) ? best : item, undefined);
+}
+
 /** Letters read from right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko). */
 const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
 /** Round LM-C147: the letters of a step's name in a line that has the path only by the way. */
@@ -349,6 +358,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
   if (value) tell(apart(value) >= FAR_LONGER && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: "longer" } : null, [
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
+  ]);
+  // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
+  const held = longestHeld(f), told = held && value && apart(value) >= FAR_LONGER && (value.label === held.label || Boolean(value.within));
+  if (held && !told && !newly.some((line) => line.includes(held.label))) tell({ view: "log", kind: "longer" }, [
+    "Cases with ", { b: held.label }, ` typically wait ${duration(held.median)} ${waitWords(held, activityNames)}, the others ${duration(held.othersMedian)}.${held.within ? ` ${whereLongerWords(held.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
   // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
