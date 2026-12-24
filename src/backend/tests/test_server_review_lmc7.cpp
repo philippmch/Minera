@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
   // Short cells: 32 bytes for each of a column past the four, and 384 for each text that is new, here two in
   // 300 events (round ML; 512 a further column before).
   const auto short_cells = mine(client, rows("case_id,activity,timestamp,amount,region", ",123.45,North"), "short.csv");
-  check(number_after(short_cells, "extra_columns") == 1 && number_after(short_cells, "estimated_bytes") == 300LL * (4608 + 32 + 3),
+  check(number_after(short_cells, "extra_columns") == 1 && number_after(short_cells, "estimated_bytes") == 300LL * (4096 + 32 + 3),
         "short cells plan 32 bytes each: " + short_cells.substr(0, 400));
   // Two text columns of 400 characters: rows of about 829 bytes, 144 planned for (96 + 48 for one further column).
   // The two texts are stored once each: 384 bytes and 3 for each of their bytes past 32, 10 bytes an event.
@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
   const long long row = static_cast<long long>(long_csv.size() - header.size()) / 300, covered = 96 + 48 * 1;
   check(row > 820 && row < 835, "row bytes " + std::to_string(row));
   check(number_after(long_cells, "extra_columns") == 1 &&
-            number_after(long_cells, "estimated_bytes") == 300LL * (4608 + 32 + 10 + 4 * (row - covered)),
+            number_after(long_cells, "estimated_bytes") == 300LL * (4096 + 32 + 10 + 4 * (row - covered)),
         "long text plans 4 bytes for every byte beyond: " + long_cells.substr(0, 400));
   check(long_cells.find("\"family\":\"MINE_LIMIT\"") != std::string::npos, "refused with its plan: " + long_cells.substr(0, 200));
 

@@ -100,7 +100,7 @@ describe("round LM-C33: what a further column costs, and wide XES logs", () => {
     const table = tableColumns(lines.join("\n") + "\n", ",", roleColumns({ resourceColumn: "user" }, names), false)!;
     const all = new Set(table.columns.map(column => column.index));
     expect(columnBytesPerEvent(table, all)).toBe(2 * (32 + 384 / 100));
-    expect(columnsPlan(table, 1000)(all)).toBe(1000 * (4608 + 2 * (32 + 384 / 100)));
+    expect(columnsPlan(table, 1000)(all)).toBe(1000 * (4096 + 2 * (32 + 384 / 100)));
   });
 
   it("counts an XES log's own and trace attributes for the Event log's offer of fewer", () => {

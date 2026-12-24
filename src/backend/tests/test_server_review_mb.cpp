@@ -66,11 +66,11 @@ using Items = httplib::MultipartFormDataItems;
 
 std::string csv() {
   std::string text = "case_id,activity,timestamp,resource\n";
-  const char* steps[] = {"Register", "Check", "Decide", "Notify", "Archive", "Check"};
+  const char* steps[] = {"Register", "Check", "Decide", "Notify", "Archive"};
   for (int c = 0; c < 240; ++c) {
-    const int length = 2 + c % 5;
-    for (int e = 0; e < length; ++e) {
-      const auto step = steps[(e + (c % 3 == 0 && e > 0 ? 1 : 0)) % 6];
+    const int length = 5 + c % 5;
+    for (int e = 0, digits = c; e < length; ++e, digits /= 3) {
+      const auto step = steps[(e + digits % 3) % 5];
       text += "k" + std::to_string(c) + "," + step + ",2024-02-0" + std::to_string(1 + e) + " 0" +
               std::to_string(c % 10) + ":00:00,r" + std::to_string((c + e) % 4) + "\n";
     }
@@ -143,7 +143,8 @@ int main(int argc, char** argv) {
   for (const char c : log) events += c == '\n';
   --events;
   // Side by side, two at a time and one after another (round LK's budgets:
-  // 6 KiB an event side by side, 5 two at a time, 4.5 one after another).
+  // 6.75 KiB an event side by side, where no case is like another, 6 two at a
+  // time, 4 one after another).
   struct Request {
     std::string label;
     std::vector<std::pair<std::string, std::string>> fields;
@@ -163,7 +164,7 @@ int main(int argc, char** argv) {
        "Heuristics Miner: event is missing activity attribute 'nope4'"},
   };
   std::vector<std::vector<std::string>> answers(requests.size());
-  for (const std::uint64_t per_event : {std::uint64_t{20} * 1024, std::uint64_t{11} * 512, std::uint64_t{19} * 256}) {
+  for (const std::uint64_t per_event : {std::uint64_t{20} * 1024, std::uint64_t{13} * 512, std::uint64_t{17} * 256}) {
     const auto server = start(binary, {"--mine-memory-budget", std::to_string(per_event * events)});
     httplib::Client client("127.0.0.1", server.port);
     client.set_read_timeout(120, 0);

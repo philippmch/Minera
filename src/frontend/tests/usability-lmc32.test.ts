@@ -47,8 +47,8 @@ describe("round LM-C32: a joined log's columns chosen together, its own and the 
     // The note is on a third of the events.
     expect(by("note").fill).toBeCloseTo(1 / 3, 5);
     const all = new Set(table.columns.map(column => column.index));
-    const count = 900, refused = count * (4608 + columnBytesPerEvent(table, all));
-    const fit = columnsFit(table, { events: count, bytes: refused, budgetBytes: count * (4608 + 345), limit: "mine_memory_budget" })!;
+    const count = 900, refused = count * (4096 + columnBytesPerEvent(table, all));
+    const fit = columnsFit(table, { events: count, bytes: refused, budgetBytes: count * (4096 + 318), limit: "mine_memory_budget" })!;
     expect(fit.planned(all)).toBe(refused);
     // One-value and id columns are not ticked first; the categories are.
     const ticked = [...fit.initial].map(index => table.columns[index].name);
@@ -79,10 +79,10 @@ describe("round LM-C32: a wide table that opened offers fewer columns", () => {
     const plan = columnsPlan(table, 1000);
     const index = (name: string) => names.indexOf(name);
     // case, activity, time and resource only: the base plan.
-    expect(plan(new Set())).toBe(1000 * 4608);
+    expect(plan(new Set())).toBe(1000 * 4096);
     // Five columns beyond the four: 32 bytes a cell and 384 for each one's single text (round ML; 512 a filled cell before), over the 200 rows read; f, filled on half of them, costs the same.
-    expect(plan(new Set(["a", "b", "c", "d", "e"].map(index)))).toBe(1000 * (4608 + 5 * (32 + 384 / 200)));
-    expect(plan(new Set(["a", "b", "c", "d", "e", "f"].map(index)))).toBe(1000 * (4608 + 6 * (32 + 384 / 200)));
+    expect(plan(new Set(["a", "b", "c", "d", "e"].map(index)))).toBe(1000 * (4096 + 5 * (32 + 384 / 200)));
+    expect(plan(new Set(["a", "b", "c", "d", "e", "f"].map(index)))).toBe(1000 * (4096 + 6 * (32 + 384 / 200)));
   });
 });
 

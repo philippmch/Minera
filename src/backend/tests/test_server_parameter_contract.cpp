@@ -1418,15 +1418,15 @@ int main(int argc, char** argv) {
   // Mining admission, on a third server: MINERA_MINE_STAGE_PAUSE_MS slows
   // every stage boundary (250 ms) so the checks can act while a 4-event mine
 // runs;
-  // --mine-memory-budget 1300000 admits about 282 events of a three-column
-  // CSV (4.5 KiB each, round LW) and --max-mine-events 60 fewer.
+  // --mine-memory-budget 530000 admits about 129 events of a three-column
+  // CSV (4 KiB each; 295 of ever the same case, round NO) and --max-mine-events 60 fewer.
   {
     ::setenv("MINERA_MINE_STAGE_PAUSE_MS", "250", 1);
     const int limit_port = free_port();
     const std::string limit_port_text = std::to_string(limit_port);
     std::vector<std::string> limit_args = {argv[1], "--port", limit_port_text, "--frontend",
                                            "/nonexistent-minera-frontend", "--mine-memory-budget",
-                                           "1300000", "--max-mine-events", "60"};
+                                           "530000", "--max-mine-events", "60"};
     std::vector<char*> limit_raw;
     for (auto& arg : limit_args) limit_raw.push_back(arg.data());
     limit_raw.push_back(nullptr);
@@ -1464,8 +1464,8 @@ int main(int argc, char** argv) {
       check(r && r->status == 413 && contains(r, "\"family\":\"MINE_LIMIT\"") &&
                 contains(r, "\"limit\":\"mine_memory_budget\"") &&
                 contains(r, "\"estimated_events\":300,") &&
-                contains(r, "\"estimated_bytes\":1382400,") &&
-                contains(r, "\"memory_budget_bytes\":1300000,") &&
+                contains(r, "\"estimated_bytes\":1228800,") &&
+                contains(r, "\"memory_budget_bytes\":530000,") &&
                 contains(r, "\"max_mine_events\":60,") &&
                 contains(r, "--mine-memory-budget") && valid_json(r->body),
             "an over-budget log gets 413 MINE_LIMIT with the estimate: " + describe(r));
@@ -1475,7 +1475,9 @@ int main(int argc, char** argv) {
             "a log over --max-mine-events gets 413 MINE_LIMIT: " + describe(r));
       // An XES log is estimated from its <event> tags (and, with zlib, a gzip
       // one as it inflates); three attribute keys mean no extra columns. Each
-      // trace's name is a value of its own: 75 * 384 bytes, 96 an event.
+      // trace's name is a value of its own: 75 * 384 bytes, 96 an event. The
+      // traces are all alike, so an event is planned at 1,792 bytes and 1,024
+      // for XES, those of one of them at 5,120 more (round NO).
       {
         std::string xes = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<log xes.version=\"1.0\">";
         for (int c = 0; c < 75; ++c) {
@@ -1496,7 +1498,7 @@ int main(int argc, char** argv) {
           const auto x = limits.Post("/api/mine", items);
           check(x && x->status == 413 && contains(x, "\"limit\":\"mine_memory_budget\"") &&
                     contains(x, "\"estimated_events\":300,") && contains(x, "\"extra_columns\":0,") &&
-                    contains(x, "\"estimated_bytes\":1411200,"),
+                    contains(x, "\"estimated_bytes\":894080,"),
                 name + " over the budget gets 413 MINE_LIMIT: " + describe(x));
           // xes_max_traces stops the import after that many traces, so the
           // estimate counts only their events (10 traces: 40 events, admitted).
@@ -1604,15 +1606,15 @@ int main(int argc, char** argv) {
       r = mine_on(limits, log, {});
       check(r && r->status == 200 && contains(r, "\"source_id\":"),
             "once the slot is free a mine runs to completion: " + describe(r));
-      // The stream event ceiling is the budget at 2 KiB an event (634 here):
+      // The stream event ceiling is the budget at 2 KiB an event (258 here):
       // a reader whose source holds more events is refused with 429.
       r = limits.Get("/api/live-stream/list");
-      check(r && r->status == 200 && contains(r, "\"max_events\":634}"),
+      check(r && r->status == 200 && contains(r, "\"max_events\":258}"),
             "the stream event ceiling follows --mine-memory-budget: " + describe(r));
       {
         httplib::MultipartFormDataItems source = {{"log", generated(250, 4), "big.csv", "text/csv"}};
         r = limits.Post("/api/stream-reader/create?session_id=budget1&kind=csv_events", source);
-        check(r && r->status == 429 && contains(r, "event budget (634)"),
+        check(r && r->status == 429 && contains(r, "event budget (258)"),
               "a reader past the stream event ceiling gets 429: " + describe(r));
         httplib::MultipartFormDataItems small = {{"log", generated(10, 4), "small.csv", "text/csv"}};
         r = limits.Post("/api/stream-reader/create?session_id=budget2&kind=csv_events", small);
@@ -1744,8 +1746,8 @@ int main(int argc, char** argv) {
   }
 
   // Address-space limits (ulimit -v, prlimit --as). The default mining memory
-  // budget honours one: under 2 GiB it is at most 1 GiB, so a log of 300,000
-  // events (about 1.4 GB estimated) gets 413 MINE_LIMIT before it is parsed
+  // budget honours one: under 2 GiB it is at most 1 GiB, so a log of 700,000
+  // events (about 1.25 GB estimated) gets 413 MINE_LIMIT before it is parsed
   // instead of running the server out of memory. With the budget raised past
   // a 1.5 GiB limit, a mine of 800,000 events (400,000 before round ML made
   // an event smaller) that runs out of memory gets
@@ -1793,8 +1795,8 @@ int main(int argc, char** argv) {
             "under a 2 GiB address-space limit the stream event ceiling is at most 524288: " + describe(list));
     }
     std::string csv = "case_id,activity,timestamp\n";
-    // 300,000 events plan 1.3 GiB one after another (4.5 KiB each, round LW).
-    for (int e = 0; e < (raised ? 800000 : 300000); ++e)
+    // 700,000 events plan 1.2 GiB side by side, all their cases alike (1.75 KiB each, round NO).
+    for (int e = 0; e < (raised ? 800000 : 700000); ++e)
       csv += "c" + std::to_string(e / 10) + ",A" + std::to_string(e % 10) + ",2024-01-01T00:00:00Z\n";
     httplib::MultipartFormDataItems big = {{"log", csv, "big.csv", "text/csv"}};
     const auto r = limited.Post("/api/mine", big);

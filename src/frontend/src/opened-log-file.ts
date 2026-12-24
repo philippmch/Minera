@@ -14,10 +14,12 @@ import { isCalendarName, isMailName } from "./message-lines";
 import { isProgramLogName, keepProgramLogNote, messageFileLog, programLogFile, programLogNote } from "./program-log";
 import { requestOpenableOcel } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
-import { partText, rowsCsvSlices, sheetsTableSlices, workbookAbout, workbookParts, workbookSheets, type WorkbookSheet } from "./xlsx-table";
+import { partText, rowsCsvSlices, sheetsTableSlices, workbookParts, type WorkbookSheet } from "./xlsx-table";
+import { isZipHead, sheetsWorkbook } from "./workbook-read";
+import { workbookTable } from "./workbook-work";
 import { keepOpenedDownload } from "./log-setups";
-import { isCompoundHead, xlsSheets } from "./xls-sheets";
-import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
+import { isCompoundHead } from "./xls-sheets";
+import { markupKind } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
 import { documentParts } from "./docx-tables";
 import { isMxmlHead, mxmlLogFile } from "./mxml-log";
@@ -339,26 +341,9 @@ export function utf16Order(head: Uint8Array): "utf-16le" | "utf-16be" | null {
 
 /** Round LM-C63: files read as a workbook, told by their name; what they hold is told by their first bytes. */
 const WORKBOOK_NAME = /\.(xlsx|xlsm|xlsb|xls|xlt|ods|html?|mht|mhtml)$/i;
-const isZipHead = (head: Uint8Array) => head[0] === 0x50 && head[1] === 0x4b && head[2] === 3 && head[3] === 4;
 const isWorkbookBytes = (head: Uint8Array) => isZipHead(head) || isCompoundHead(head);
 
 const csvFile = async (pieces: readonly string[], name: string, signal?: AbortSignal): Promise<File> => new File(await textParts(pieces, signal), name, { type: "text/csv" });
-
-/** The sheets of a workbook in whatever format it is under its name (".xls" is often a web page's table), or null for plain text. */
-async function sheetsOf(file: File, signal?: AbortSignal): Promise<{ sheets: WorkbookSheet[]; page: boolean } | null> {
-  if (isZipHead(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
-    const parts = await workbookParts(file), content = parts.get("content.xml");
-    keepOpenedDownload(await workbookAbout(file, parts));
-    return { sheets: content && !parts.has("xl/workbook.xml") && !parts.has("xl/workbook.bin") ? openDocumentSheets(await partText(file, content, signal)) : await workbookSheets(file, signal, parts), page: false };
-  }
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (isCompoundHead(bytes)) return { sheets: xlsSheets(bytes), page: false };
-  const kind = markupKind(new TextDecoder("latin1").decode(bytes.subarray(0, 1 << 14)));
-  if (!kind) return null;
-  const sheets = markupSheets(bytes, kind);
-  if (!sheets.length) throw new Error("this web page holds no table. Open the file the log was exported to (Excel, CSV or XES).");
-  return { sheets, page: kind !== "spreadsheetml" };
-}
 
 /** Round LM-C121: a Word document's tables, or the notes in one without any, as the file it would be in a program made for them. */
 async function documentLog(file: File, signal?: AbortSignal): Promise<{ sheets: WorkbookSheet[] } | File> {
@@ -561,11 +546,11 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   const sheetXml = /\.xml$/i.test(file.name) && markupKind(await file.slice(0, 1 << 14).text()) === "spreadsheetml";
   if (document || WORKBOOK_NAME.test(file.name) || sheetXml || head && (isWorkbookBytes(head) || /^\s*<(!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(head)))) {
     // The sheet with the log (round LM-C12: not just the first sheet with data), as the CSV it would be saved as.
-    const found = document ? { ...document, page: true } : await sheetsOf(file, signal);
+    const found = document ? await sheetsWorkbook({ ...document, page: true }, sheetPicks.get(file), signal) : await workbookTable(file, sheetPicks.get(file), signal);
     signal?.throwIfAborted();
     if (!found) return textTable(await textWorkbook(file), signal);
-    const table = await inSlices(sheetsTableSlices(found.sheets, sheetPicks.get(file), found.page ? "table" : "sheet"), signal);
-    const csv = await csvFile(table.parts, `${file.name}.csv`, signal);
+    if (found.about !== undefined) keepOpenedDownload(found.about);
+    const { table } = found, csv = new File(found.csv, `${file.name}.csv`, { type: "text/csv" });
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.byFile !== undefined) markFileCases(csv, table.byFile);
     markSheetLayout(csv, table.layout);

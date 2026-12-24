@@ -30,7 +30,8 @@ export type TraceLoad =
   | { status: "idle" }
   /** The traces are being fetched. */
   | { status: "loading" }
-  | { status: "error"; error: string }
+  /** `tooLarge`: the cases do not fit into this browser tab, so trying again is no use. */
+  | { status: "error"; error: string; tooLarge?: true }
   /** The analysis has no traces and no source to fetch them from (an old export). */
   | { status: "unavailable" };
 
@@ -326,9 +327,36 @@ function bytesOf(body: ReadableStream<Uint8Array>): () => Promise<Uint8Array | n
   };
 }
 
+/** Events from which the cases might not fit into a browser tab, and the events read before that is told. */
+const MANY_EVENTS = 1_000_000, TOLD_BY_EVENTS = 100_000;
+/** The share of a tab's memory its cases may take: the views' own work needs the rest. */
+const CASES_SHARE = 0.9;
+const gigabytes = (bytes: number) => (bytes / 2 ** 30).toFixed(1);
+
+/** The cases of a log are more than this browser tab can hold. */
+export class CasesTooLarge extends Error {}
+
+/**
+ * Round NO: what a big log's cases take in the page at the most, from the text of the first of them. Measured while
+ * 4.7 million events of 4 columns (43 characters an event) were read: 500 bytes an event; 3.1 million of 14 (84): 990;
+ * 2.2 million of 24 (225): 1,110.
+ */
+export const casesMemory = (events: number, textPerEvent: number): number => events * Math.min(1200, 100 + 10 * textPerEvent);
+
+/**
+ * Stops the cases of a log that would run the browser tab out of memory, which ends the whole page, analysis and all.
+ * Browsers that do not say what a tab may take (Firefox, Safari) go on.
+ */
+export function casesMustFit(events: number, textPerEvent: number, limit = (performance as { memory?: { jsHeapSizeLimit?: number } }).memory?.jsHeapSizeLimit): void {
+  const needed = casesMemory(events, textPerEvent);
+  if (!limit || needed <= limit * CASES_SHARE) return;
+  throw new CasesTooLarge(`The ${events.toLocaleString("en-US")} events of this log are too many for one browser tab: their cases would take about ${gigabytes(needed)} GB of the ${gigabytes(limit)} GB it may use. Keep a part of the log with a filter, such as a time frame, to see its cases. The process map, the models and the figures here are of the whole log.`);
+}
+
 /** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. */
-async function compactCases(body: ReadableStream<Uint8Array>, activities: number, signal?: AbortSignal): Promise<CompactCases | string> {
+async function compactCases(body: ReadableStream<Uint8Array>, activities: number, events: number, signal?: AbortSignal): Promise<CompactCases | string> {
   const cases = new CompactCases(activities), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
+  let told = events < MANY_EVENTS, text = 0;
   let pieces: string[] = [], length = 0;
   const add = () => { cases.add(pieces.join("")); pieces = []; length = 0; };
   for (;;) {
@@ -338,7 +366,15 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
     pieces.push(piece);
     length += piece.length;
     if (done) break;
-    if (length >= COMPACT_SLICE_CHARS) { add(); await turn(); }
+    if (length >= COMPACT_SLICE_CHARS) {
+      text += length;
+      add();
+      if (!told && cases.traces) {
+        const read = cases.traces.reduce((sum, trace) => sum + trace.events.length, 0);
+        if (read >= TOLD_BY_EVENTS) { told = true; casesMustFit(events, text / read); }
+      }
+      await turn();
+    }
   }
   add();
   return cases.end() || cases.head ? cases : cases.rest();
@@ -348,10 +384,18 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
 export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count"> & { event_attributes?: readonly ColumnCount[] }, signal?: AbortSignal, shape: TraceShape = "full"): Promise<Trace[]> {
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
-  const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal });
+  // Ended by the log's end, or here where its cases are too many for the page.
+  const reading = new AbortController(), stop = () => reading.abort(signal?.reason);
+  signal?.throwIfAborted();
+  signal?.addEventListener("abort", stop, { once: true });
+  const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal: reading.signal });
   const activities = data.activities.length;
   let value: unknown = null;
-  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, signal).catch(() => "") : await response.text().catch(() => "");
+  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, data.event_count ?? 0, signal).catch((cause: unknown) => {
+    if (!(cause instanceof CasesTooLarge)) return "";
+    reading.abort();
+    throw cause;
+  }) : await response.text().catch(() => "");
   signal?.throwIfAborted();
   const sliced = typeof read === "string" ? null : read;
   let text = typeof read === "string" ? read : null;
@@ -423,7 +467,7 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
     },
     (cause: unknown) => {
       if (entry !== current || controller.signal.aborted) return;
-      current.state = { status: "error", error: cause instanceof Error ? cause.message : String(cause) };
+      current.state = { status: "error", error: cause instanceof Error ? cause.message : String(cause), ...(cause instanceof CasesTooLarge ? { tooLarge: true as const } : {}) };
       current.controller = null;
       emit();
     });

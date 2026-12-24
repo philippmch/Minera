@@ -425,14 +425,18 @@ OCEL files the server generates for download are limited to 128 MiB.
 **Mining size cap and one mine at a time.** Before parsing, `/api/mine`
 estimates the memory a mine needs: it counts the CSV's non-blank rows after
 the header (quote-aware) or the XES `<event` start tags (inflating a gzip XES
-as it counts; without zlib a gzip XES is not pre-scanned), and takes 4.5 KiB
-per event plus 32 bytes for every column of a CSV beyond four (case,
+as it counts; without zlib a gzip XES is not pre-scanned), and takes 4 KiB
+per event (1 KiB more for XES) plus 32 bytes for every column of a CSV beyond four (case,
 activity, timestamp and resource), or for every attribute beyond four that an
 event of an XES log carries on average (its own and its trace's, counted over
 every trace). A value that repeats in its column is kept once, so a further
 384 bytes are planned only for each value that is new there. That is the size of a mine whose model checks run
-one after another; a log whose events at 5 KiB (two at a time) or 6 KiB
-(side by side) fit the budget runs them together, which is faster. The budget is half of the physical memory, or of the
+one after another; a log whose events at 6 KiB (two at a time) or 7 KiB
+(side by side) fit the budget runs them together, which is faster. What the
+models need grows with the cases that differ, not with the events: a log is
+also planned at 1.75 KiB per event plus 5 KiB for each event of its distinct
+cases (told apart by their activities), and the smaller plan counts, so 3.1
+million events of 14 columns and 705 variants open on a 16 GB machine. The budget is half of the physical memory, or of the
 container's cgroup limit when lower; `minera_server --mine-memory-budget
 BYTES` (suffix K, M, G or T) sets it and `--max-mine-events N` adds an event
 cap. A log over either gets 413 with `{"family":"MINE_LIMIT", "error",

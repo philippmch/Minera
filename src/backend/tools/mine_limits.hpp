@@ -36,6 +36,8 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -52,7 +54,10 @@
 // from XES, 3.4 KiB two at a time and 3.0 KiB one after another from XES
 // (rounds LP-LV had already taken them from 6.5 / 6.9 / 4.7 KiB). The plans
 // keep about a third in hand.
-constexpr std::uint64_t kMineBytesPerEvent = 6 * 1024;
+// Round NO: measured again after the rounds since: 6.4 KiB an event for a log
+// whose cases take sixty steps in any order (two at a time 4.0, one after
+// another 2.6), 6.6 with 120 steps (5.8, 4.0), 4.1 for a hospital's cases, none like another.
+constexpr std::uint64_t kMineBytesPerEvent = 7 * 1024;
 // Round MN: since the copies of the log share their cells (round ML) most of
 // that is the replays' own state, which grows with the distinct cases and not
 // with the events. A log of repeated cases peaks far lower side by side: 2.1
@@ -62,17 +67,28 @@ constexpr std::uint64_t kMineBytesPerEvent = 6 * 1024;
 // at 7.1 KiB. So such a log is planned at the first figure for each event
 // and the second more for each event of its distinct cases, whenever that is
 // less than kMineBytesPerEvent.
-constexpr std::uint64_t kMineRepeatedBytesPerEvent = 3 * 1024;
-constexpr std::uint64_t kMineDistinctCaseBytesPerEvent = 4 * 1024;
+// Round NO: 1.4 KiB an event for 1.5 million events of four columns, 1.9 with
+// ten further ones on 943,141 and on 3.1 million events, 3.0 with twenty; 4.1
+// where no case is like another. Since these figures also decide what is
+// admitted (bytes_for), 3.1 million events of 14 columns open on a 16 GB
+// machine, in 6 GB, where they were refused with a plan of 15.8.
+constexpr std::uint64_t kMineRepeatedBytesPerEvent = 1792;
+constexpr std::uint64_t kMineDistinctCaseBytesPerEvent = 5 * 1024;
 // Round LK: planned size of a mine whose checks and decorations run two at a
-// time, for a log too large for kMineBytesPerEvent.
-constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 5 * 1024;
+// time, for a log too large for kMineBytesPerEvent (round NO: 5.8 KiB an event
+// at the most, cases of 120 steps in any order; 5 planned before).
+constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 6 * 1024;
 // Round LC: the admission check plans for the one-after-another mine, the
 // smallest a log can be mined with. Planned at 10 KB, a log that loads in the
 // budget one after another was refused (BPIC 2017's 1.2M events on a 16 GB
 // machine); at 6 KB (round LO) the same machine admits 1.4M events, at
-// 4.5 KiB (round LW) 1.8M.
-constexpr std::uint64_t kMineSequentialBytesPerEvent = 4608;
+// 4.5 KiB (round LW) 1.8M, at 4 KiB (round NO, at most that measured: cases of
+// 120 steps in any order; 2.6 with 60 steps) 2M.
+constexpr std::uint64_t kMineSequentialBytesPerEvent = 4096;
+// Round NO: what an XES log adds to each of these: its events' attributes are
+// read one by one (claims 0.7 KiB an event above the same log as CSV, the log
+// of sixty steps 1.1 side by side and 0.8 two at a time).
+constexpr std::uint64_t kMineXesBytesPerEvent = 1024;
 // What further columns add. Round ML: a repeated text of a column is one value
 // in memory, shared by the rows of the table, the events' attributes and the
 // copies of the log (SharedCell; before, every cell was a value of its own in
@@ -178,6 +194,12 @@ struct MineSizeEstimate {
   // The bytes of a CSV's data rows; the text of the attribute values of an
   // XES log's events.
   std::uint64_t text_bytes = 0;
+  // An XES log (kMineXesBytesPerEvent).
+  bool xes = false;
+  // The events of the log's distinct cases, told apart by their activities as
+  // they stand in the file; where they were not counted, every case may be one.
+  bool distinct_counted = false;
+  std::uint64_t distinct_events = 0;
   // Further columns a row fills on average (rounded up).
   std::uint64_t extra_columns() const {
     if (cells_counted && events != 0) {
@@ -186,10 +208,11 @@ struct MineSizeEstimate {
     }
     return columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;
   }
-  // What the further columns add to an event.
+  // What the further columns and the format add to an event.
   std::uint64_t column_bytes_per_event() const {
     if (events == 0) return 0;
-    std::uint64_t bytes = columns > kMineBaseColumns ? kMineBytesPerCell * (columns - kMineBaseColumns) : 0;
+    std::uint64_t bytes = xes ? kMineXesBytesPerEvent : 0;
+    bytes += columns > kMineBaseColumns ? kMineBytesPerCell * (columns - kMineBaseColumns) : 0;
     bytes += (kMineBytesPerStoredCell * stored_cells + kMineBytesPerStoredTextByte * stored_text_bytes + events - 1) / events;
     const auto row = text_bytes / events, covered = kMineRowBytesCovered + kMineCellBytesCovered * extra_columns();
     if (row > covered) bytes += kMineBytesPerTextByte * (row - covered);
@@ -216,10 +239,14 @@ struct MineSizeEstimate {
     if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
     return events * per_event;
   }
+  // What the admission plans with: the mine one after another, or side by side
+  // where the log's cases repeat so much that this takes less.
   std::uint64_t bytes_for(std::uint64_t retained_events) const {
     const auto per_event = kMineSequentialBytesPerEvent + column_bytes_per_event();
     if (retained_events != 0 && per_event > UINT64_MAX / retained_events) return UINT64_MAX;
-    return retained_events * per_event;
+    const auto one_after_another = retained_events * per_event;
+    if (!distinct_counted) return one_after_another;
+    return std::min(one_after_another, side_by_side_bytes_for(retained_events, std::min(distinct_events, retained_events)));
   }
 };
 
@@ -249,6 +276,55 @@ class RepeatedTexts {
   std::vector<std::size_t> seen_;
 };
 
+// A step more in the sequence of a case's activities.
+std::uint64_t case_sequence_step(std::uint64_t sequence, std::string_view activity) {
+  return (sequence ^ std::hash<std::string_view>{}(activity)) * 0x9E3779B97F4A7C15ULL + (sequence >> 29);
+}
+
+// The events of a CSV's distinct cases, in the order its rows stand in. Told
+// from the text alone: a log whose rows are not in the order of their times
+// may have more or fewer once it is read, and the mine then counts them again
+// before it runs anything side by side (MineRun::fits_side_by_side).
+class DistinctCsvCases {
+ public:
+  DistinctCsvCases(std::string case_column, std::string activity_column)
+      : case_column_(std::move(case_column)), activity_column_(std::move(activity_column)) {}
+  void header(std::size_t field, std::string_view name) {
+    if (case_field_ == kNone && name == case_column_) case_field_ = field;
+    if (activity_field_ == kNone && name == activity_column_) activity_field_ = field;
+  }
+  void restart() {case_field_ = activity_field_ = kNone;}
+  bool known() const {return case_field_ != kNone && activity_field_ != kNone;}
+  void field(std::size_t field, std::string_view text) {
+    if (field == case_field_) case_ = std::hash<std::string_view>{}(text);
+    if (field == activity_field_) activity_ = text;
+  }
+  void end_row() {
+    if (!known()) return;
+    auto& [sequence, events] = cases_[case_];
+    sequence = case_sequence_step(sequence, activity_);
+    ++events;
+    case_ = 0;
+    activity_ = {};
+  }
+  std::uint64_t events() const {
+    std::unordered_set<std::uint64_t> seen;
+    std::uint64_t events = 0;
+    for (const auto& [id, one] : cases_)
+      if (seen.insert(one.first).second) events += one.second;
+    return events;
+  }
+
+ private:
+  static constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+  std::string case_column_, activity_column_;
+  std::size_t case_field_ = kNone, activity_field_ = kNone;
+  std::uint64_t case_ = 0;
+  std::string_view activity_;
+  // By the hash of a case's name: the sequence so far and its events.
+  std::unordered_map<std::uint64_t, std::pair<std::uint64_t, std::uint64_t>> cases_;
+};
+
 // Quote-aware CSV scan: data rows (non-blank records after the header) and
 // the header's columns, every field of it a frame column as the importer
 // names it (an empty field is read_csv's "Unnamed: i", a repeated name
@@ -262,9 +338,11 @@ class RepeatedTexts {
 // columns are the header's; short rows and rows the importer refuses for
 // having too many fields still count as rows (the import then answers 400).
 // `selected` names the columns the per-event figure stands for (case, activity,
-// time, resource), whose texts are not counted as further ones.
+// time, resource), whose texts are not counted as further ones. `distinct`,
+// where it is given, is told every row's case and activity.
 MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
-                                    const std::vector<std::string>& selected = {}) {
+                                    const std::vector<std::string>& selected = {},
+                                    DistinctCsvCases* distinct = nullptr) {
   MineSizeEstimate estimate;
   estimate.known = true;
   std::size_t i = 0;
@@ -284,7 +362,9 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
       while (!name.empty() && (name.front() == '"' || name.front() == ' ')) name.remove_prefix(1);
       while (!name.empty() && (name.back() == '"' || name.back() == ' ')) name.remove_suffix(1);
       is_selected.push_back(std::find(selected.begin(), selected.end(), name) != selected.end() ? 1 : 0);
+      if (distinct) distinct->header(field, name);
     } else if (field_filled) {
+      if (distinct) distinct->field(field, text);
       ++row_filled;
       if (field < texts.size() && is_selected[field] == 0 && texts[field].stored(std::hash<std::string_view>{}(text))) {
         ++estimate.stored_cells;
@@ -298,9 +378,16 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
     ++field;
     if (row_has_text) {
       if (!header_done) {estimate.columns = field; header_done = true; header_end = i; texts.resize(field);}
-      else {++estimate.events; estimate.filled_cells += std::min<std::uint64_t>(row_filled, estimate.columns);}
+      else {
+        ++estimate.events;
+        estimate.filled_cells += std::min<std::uint64_t>(row_filled, estimate.columns);
+        if (distinct) distinct->end_row();
+      }
     }
-    if (!header_done) is_selected.clear();
+    if (!header_done) {
+      is_selected.clear();
+      if (distinct) distinct->restart();
+    }
     field = 0; row_filled = 0; row_has_text = false; row_open = false;
     state = Quote::kFieldStart;
   };
@@ -343,6 +430,10 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
   }
   if (row_open || state != Quote::kFieldStart) end_row(bytes.size());
   estimate.text_bytes = bytes.size() > header_end ? bytes.size() - header_end : 0;
+  if (distinct && distinct->known()) {
+    estimate.distinct_counted = true;
+    estimate.distinct_events = distinct->events();
+  }
   return estimate;
 }
 
@@ -353,7 +444,8 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
 // carrying a dozen fields was planned without them, one whose first event
 // carried a field the others rarely do as if all did). With xes_max_traces
 // the importer stops after that many traces, so events past them are not
-// counted (as reader_estimated_events does).
+// counted (as reader_estimated_events does). The first of `selected` is the
+// activity attribute, by which its distinct cases are told apart (round NO).
 class XesMineScanner {
  public:
   explicit XesMineScanner(std::size_t max_traces = std::numeric_limits<std::size_t>::max(),
@@ -389,9 +481,13 @@ class XesMineScanner {
         if (++traces_ > max_traces_) {full_ = true; carry_.clear(); return;}
         in_trace_ = true;
         trace_keys_ = trace_events_ = 0;
+        sequence_ = 0;
       } else if (tag.starts_with("</trace")) {
         // The trace's own attributes are columns of each of its events.
-        if (in_trace_) keys_ += trace_keys_ * trace_events_;
+        if (in_trace_) {
+          keys_ += trace_keys_ * trace_events_;
+          if (seen_.insert(sequence_).second) distinct_events_ += trace_events_;
+        }
         in_trace_ = false;
       } else if ((in_trace_ || in_event_) && tag[1] != '/' && tag[1] != '!' && tag[1] != '?') {
         const auto head = tag.substr(0, end);
@@ -408,6 +504,10 @@ class XesMineScanner {
           if (in_event_) ++keys_; else ++trace_keys_;
           const auto key = quoted("key="), value = quoted("value=");
           if (in_event_) text_bytes_ += value.size();
+          if (in_event_ && !selected_.empty() && key == selected_.front()) {
+            sequence_ = case_sequence_step(sequence_, value);
+            activities_ = true;
+          }
           if (in_event_ && std::find(selected_.begin(), selected_.end(), key) != selected_.end()) {
             // The per-event figure stands for it.
           } else if (!in_event_ || texts_.stored(std::hash<std::string_view>{}(key) * 31 +
@@ -433,6 +533,10 @@ class XesMineScanner {
     estimate.stored_cells = stored_;
     estimate.stored_text_bytes = stored_text_bytes_;
     estimate.text_bytes = text_bytes_;
+    estimate.xes = true;
+    // Cases without the activity attribute would all look alike.
+    estimate.distinct_counted = activities_;
+    estimate.distinct_events = distinct_events_ + (in_trace_ ? trace_events_ : 0);
     return estimate;
   }
 
@@ -441,6 +545,10 @@ class XesMineScanner {
   std::uint64_t events_ = 0, keys_ = 0, trace_keys_ = 0, trace_events_ = 0;
   std::uint64_t stored_ = 0, stored_text_bytes_ = 0, text_bytes_ = 0;
   bool in_event_ = false, in_trace_ = false;
+  // The running trace's activities, the ones seen before it and their events.
+  std::uint64_t sequence_ = 0, distinct_events_ = 0;
+  std::unordered_set<std::uint64_t> seen_;
+  bool activities_ = false;
   std::size_t traces_ = 0, max_traces_;
   std::vector<std::string> selected_;
   // The reader's table of an XES log's attributes (RepeatedAttributes), which
@@ -520,14 +628,23 @@ MineSizeEstimate check_mine_size_limit(const httplib::Request& request, const st
   if (active_source_field(request, "mining_input_format") == "table") return {};  // JSON tables are not pre-scanned
   const auto& x = params.xes;
   const auto& c = params.csv;
-  const auto estimate = known ? *known
-      : looks_like_xes(dataset, bytes) ? scan_xes_mine_size(bytes, x.max_decompressed_bytes, x.max_traces,
+  const bool is_xes = !known && looks_like_xes(dataset, bytes);
+  const std::vector<std::string> columns{c.case_id_column, c.activity_column, c.timestamp_column, c.resource_column};
+  auto estimate = known ? *known
+      : is_xes ? scan_xes_mine_size(bytes, x.max_decompressed_bytes, x.max_traces,
                                {x.activity_attribute, x.timestamp_attribute, x.resource_attribute, x.lifecycle_attribute})
-          : scan_csv_mine_size(bytes, c.delimiter,
-                               {c.case_id_column, c.activity_column, c.timestamp_column, c.resource_column});
+          : scan_csv_mine_size(bytes, c.delimiter, columns);
   if (!estimate.known) return estimate;
   const auto budget = mine_memory_budget();
-  const auto needed = estimate.bytes_for(estimate.events);
+  auto needed = estimate.bytes_for(estimate.events);
+  // Round NO: a table too large one after another may still fit where its cases
+  // repeat, so they are counted before it is refused (3.1 million rows: 1 s).
+  if (needed > budget && !known && !is_xes && !estimate.distinct_counted &&
+      estimate.side_by_side_bytes_for(estimate.events, 0) <= budget) {
+    DistinctCsvCases distinct(c.case_id_column, c.activity_column);
+    estimate = scan_csv_mine_size(bytes, c.delimiter, columns, &distinct);
+    needed = estimate.bytes_for(estimate.events);
+  }
   const bool over_events = g_max_mine_events != 0 && estimate.events > g_max_mine_events;
   const bool over_budget = needed > budget;
   if (!over_events && !over_budget) return estimate;

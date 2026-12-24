@@ -17502,6 +17502,57 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NO, the eighty-seventh usability round: 3 million events open on a 16 GB computer, a full Excel
+sheet is read beside the page, and a log too large for a browser tab says so (big logs/speed/memory
+line, beside LM-C156 to LM-C158). C++ (`mine_limits.hpp` only) and frontend.
+
+| | before | now |
+|---|---|---|
+| big (3,142,882 events, 14 columns, 431 MB) on 16 GB | refused (plan 15.8 GB, budget 7.9) | open after 14 s, cases listed after 21-23 s; server at most 5.8 GB, page 3.0 GB |
+| claims as .xlsx (943,141 rows): page memory while it opens | 2.8-2.9 GB | 1.6 GB |
+| the same: longest page stop | 0.41-0.45 s | 0.27 s |
+
+The Excel file takes as long as before (21.5 s): some 10 s are the reading of the sheet, most of it
+garbage collection, now in the helper.
+
+- **The plan.** What a mine needs beyond its log grows with the cases that differ, not with the events.
+  `MineSizeEstimate::bytes_for`, which decides what is refused, now also takes the side-by-side plan with
+  the events of the distinct cases (it was used only to choose how to mine). A CSV's distinct cases
+  are counted in a second scan, only when it would be refused otherwise (`DistinctCsvCases`, 1 s for
+  431 MB); an XES log's in the scan there is. After the log is read `fits_side_by_side` counts them again.
+- **The figures**, measured again (server's peak, bytes an event, side by side / two at a time / one after
+  another): 4 columns 1,392; claims 1,997; 24 columns 3,109; web clicks of 70,158 variants 2,593; hospital, no case like
+  another 4,201 / 2,938 / 2,403; 60 steps in any order 6,590 / 4,143 / 2,713; 120 steps in any order 6,763 / 5,942 /
+  4,108; the same logs as XES 700 to 1,100 more. Planned: 1,792 and 5,120 for each event of a distinct
+  case, at most 7,168; 6,144; 4,096; XES 1,024 more. `own-columns.ts` has the 4,096 and the 1,024 too.
+- **The page** (`casesMustFit` in `mine-traces.ts`): after 100,000 events of a log above a million, the text
+  they took tells what all will take; above 0.9 of what a tab may use (`performance.memory`, Chrome
+  and Edge; others go on) reading stops with words that say why and what to do, instead of the tab
+  running out of memory. The map, models, Behavior, Conformance and Resources work without the cases.
+  On 16 GB the server refuses such a log first; it matters from 32 GB on.
+- **Excel** (`workbook-read.ts`, `workbook-worker.ts`, `workbook-work.ts`): from 2 MB on, with the page's own
+  reading where the thread fails. The cases the server gets from claims.xlsx are the same (hash).
+- "since January 2022 100% of the cases with Channel “Mail” go through …; before that no case did" of a log
+  that begins in January 2022: the first cases had only not come to the step yet. A step came during
+  the log only if the cases that began before its first day rarely went through it (`outcomes.ts`).
+
+Leaving out 50,634 cases of big takes 8 s, its cases listed after 17.5; Undo 7 s; server at most 7.0 GB, page 3.4 GB.
+Full ctest: 900 of 900; replay 2,673 unchanged; full vitest: 13,722 of 13,722, with LM-C158.
+
+All views were opened on big. Clustering says that the log is too big to group at once (its own bound).
+
+Tests: `test_server_review_no.cpp`, `usability-no.test.ts`; the budgets of LK, LMC, LMC7, LMC8, LN, MB, MC and the parameter
+contract follow the new figures (LK, MB and MC now with cases that all differ, or two at a time and one
+after another would never run). Harness: `round-no.tgz` (README.no; `peaks.sh BIN BUDGET LOG...` server
+peaks, `mt.sh SRV DIST LOG PORT SCRIPT` one script against one server, `tl.js`, `cpu.js`, `limit.js`, `xeq.js`).
+
+Leads for NP, biggest first: on 3.1 million events "Cases by attribute" comes only after 49 s (11 s for 0.94 million): above 2 million events
+no helper thread takes part, as each would hold the cases once more (700 MB a million events), and the page counts alone; "Find what stands out" there was not timed. A filtered view could share the whole
+log's cases. A log that fits only without its models could open with its overview alone instead of being refused. Excel's
+10 s of reading. What an open log holds is planned at about twice its real size (`held_session_bytes`), so a second log lets the first go
+sooner than needed. "is an end too" 8.3 s. XES with a start column in C++. Page stops: process map of big 1.0 s, Clustering "Open these
+cases" 1.3 s, Behavior threshold 0.7 s and its CSV 0.9 s.
+
 Round NN, the eighty-sixth usability round: undoing or removing a filter on a big log shows what was
 found out about it at once, and a full Excel sheet opens with shorter stops (big logs/speed/memory
 line, beside LM-C155). Frontend only.

@@ -247,8 +247,11 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === item.step) { held[side]++; break; }
     } });
     const before = item.cases - cases[1], share = Math.max(...[0, 1].map((side) => held[side] / Math.max(1, cases[side])));
+    // Round NO: the cases that began before its first day and went through it all the same: only a few that were still running where it came during
+    // the log, as many as ever where the log's first cases had just not come to it yet ("since January 2022 …; before that no case did" of a log that begins in January 2022).
+    const all = item.column.all - cases[0] - cases[1], earlier = item.column.allHeld[item.step] - held[0] - held[1], always = earlier * 2 > all * (held[0] + held[1]) / (cases[0] + cases[1]);
     // So many would have gone through it before, had it been there, that none did is no luck.
-    if (Math.min(before, ...cases) >= FEWEST && share * Math.min(before, item.column.all - cases[0] - cases[1]) >= CAME && wide(held[1] / cases[1], held[0] / cases[0])) came.set(item, { cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], moved: { was: null, since: movedWords(first) } });
+    if (!always && Math.min(before, ...cases) >= FEWEST && share * Math.min(before, all) >= CAME && wide(held[1] / cases[1], held[0] / cases[0])) came.set(item, { cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], moved: { was: null, since: movedWords(first) } });
   }
   const twins = new Map<number, number | undefined>();
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }

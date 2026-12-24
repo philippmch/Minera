@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
   const int port = free_port();
   const std::string port_text = std::to_string(port);
   std::vector<std::string> args = {argv[1], "--port", port_text, "--frontend", "/nonexistent-minera-frontend",
-                                   "--mine-memory-budget", "1200000"};
+                                   "--mine-memory-budget", "500000"};
   std::vector<char*> raw;
   for (auto& arg : args) raw.push_back(arg.data());
   raw.push_back(nullptr);
@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
     const auto refused = mine(sparse, {});
     expect("a sparse CSV is planned by its filled cells, a column past the four at 32 bytes a cell (round ML)",
            refused && refused->status == 413 && int_field(refused->body, "extra_columns") == 0 &&
-               int_field(refused->body, "estimated_bytes") == 300LL * (4608 + 8 * 32),
+               int_field(refused->body, "estimated_bytes") == 300LL * (4096 + 8 * 32),
            describe(refused));
     std::string dense = "case_id,activity,timestamp,e1,e2\n";
     for (int c = 0; c < 100; ++c)
@@ -167,7 +167,7 @@ int main(int argc, char** argv) {
     const auto planned = mine(dense, {});
     expect("a repeated value counts once: 32 bytes a cell, 384 for each of the two texts (round ML)",
            planned && planned->status == 413 && int_field(planned->body, "extra_columns") == 1 &&
-               int_field(planned->body, "estimated_bytes") == 300LL * (4608 + 32 + 3),
+               int_field(planned->body, "estimated_bytes") == 300LL * (4096 + 32 + 3),
            describe(planned));
   }
 

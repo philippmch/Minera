@@ -6,6 +6,7 @@ import { useFindingHelpers } from "./finding-help";
 import { installScrollableFocus } from "./scrollable-focus";
 import { usePackHelper } from "./pack";
 import { useHelpers } from "./table-work";
+import { useWorkbookHelper } from "./workbook-work";
 import { showPageLog } from "./page-log";
 import "./styles.css";
 import "./shell.css";
@@ -16,6 +17,7 @@ useHelpers(typeof Worker === "undefined" ? null : () => new Worker(new URL("./ta
 useFindingHelpers(typeof Worker === "undefined" ? null : () => new Worker(new URL("./finding-worker.ts", import.meta.url), { type: "module" }),
   { cores: navigator.hardwareConcurrency ?? 1, memory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory });
 usePackHelper(typeof Worker === "undefined" || (navigator.hardwareConcurrency ?? 1) < 2 ? null : () => new Worker(new URL("./pack-worker.ts", import.meta.url), { type: "module" }));
+useWorkbookHelper(typeof Worker === "undefined" || (navigator.hardwareConcurrency ?? 1) < 2 ? null : () => new Worker(new URL("./workbook-worker.ts", import.meta.url), { type: "module" }));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

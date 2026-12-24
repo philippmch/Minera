@@ -420,8 +420,8 @@ export function columnGroups(choices: readonly ColumnStat[], lookups: LookupInfo
   ].filter(group => group.columns.length);
 }
 
-/** The server's plan of a mine one step after another (kMineSequentialBytesPerEvent), its smallest. */
-const BYTES_PER_EVENT = 4608;
+/** The server's plan of a mine one step after another (kMineSequentialBytesPerEvent), its smallest, and what an XES log adds (kMineXesBytesPerEvent). */
+const BYTES_PER_EVENT = 4096, XES_BYTES_PER_EVENT = 1024;
 
 /**
  * Round LM-C32: the plan for any choice of a table's columns on a log that
@@ -430,7 +430,7 @@ const BYTES_PER_EVENT = 4608;
  */
 export function columnsPlan(table: TableColumns, events: number): (kept: ReadonlySet<number>) => number {
   const roles = table.columns.filter(column => column.role).map(column => column.index);
-  return kept => events * (BYTES_PER_EVENT + columnBytesPerEvent(table, new Set([...kept, ...roles])));
+  return kept => events * (BYTES_PER_EVENT + (table.xes ? XES_BYTES_PER_EVENT : 0) + columnBytesPerEvent(table, new Set([...kept, ...roles])));
 }
 
 /** Columns beyond those a log is read by from which a log of many events is offered fewer (round LM-C32). */

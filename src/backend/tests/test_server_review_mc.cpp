@@ -69,8 +69,9 @@ std::string xes() {
   for (int c = 0; c < 180; ++c) {
     text += "<trace><string key=\"concept:name\" value=\"case " + std::to_string(c) + "\"/>\n";
     const int length = 5 + c % 5;
-    for (int e = 0; e < length; ++e) {
-      const auto step = steps[(e + (c % 4 == 0 && e > 1 ? 2 : 0) + (c % 7 == 0 ? e % 2 : 0)) % 7];
+    // No case is like another (round NO: where cases repeat, side by side takes least).
+    for (int e = 0, digits = c; e < length; ++e, digits /= 3) {
+      const auto step = steps[(e + digits % 3) % 7];
       text += "<event><string key=\"concept:name\" value=\"" + std::string(step) +
               "\"/><string key=\"org:resource\" value=\"r" + std::to_string((c + e) % 5) +
               "\"/><date key=\"time:timestamp\" value=\"2024-03-" + (e < 9 ? std::string("0") : std::string()) +
@@ -83,11 +84,11 @@ std::string xes() {
 
 std::string csv() {
   std::string text = "case_id,activity,start_timestamp,timestamp\n";
-  const char* steps[] = {"Register", "Check", "Decide", "Notify", "Archive", "Check"};
+  const char* steps[] = {"Register", "Check", "Decide", "Notify", "Archive"};
   for (int c = 0; c < 200; ++c) {
-    const int length = 2 + c % 5;
-    for (int e = 0; e < length; ++e) {
-      const auto step = steps[(e + (c % 3 == 0 && e > 0 ? 1 : 0)) % 6];
+    const int length = 5 + c % 5;
+    for (int e = 0, digits = c; e < length; ++e, digits /= 3) {
+      const auto step = steps[(e + digits % 3) % 5];
       const std::string day = "2024-02-0" + std::to_string(1 + e);
       text += "k" + std::to_string(c) + "," + step + "," + day + " 0" + std::to_string(c % 10) + ":00:00," + day +
               " 1" + std::to_string(c % 10) + ":30:00\n";
@@ -154,18 +155,19 @@ int main(int argc, char** argv) {
   struct Upload {
     std::string label, name, type, body;
     std::size_t events;
+    std::uint64_t added;  // what the format adds to an event's plan
   };
   const std::string xes_text = xes(), csv_text = csv();
   std::size_t xes_events = 0, csv_events = 0;
   for (std::size_t at = xes_text.find("<event>"); at != std::string::npos; at = xes_text.find("<event>", at + 1)) ++xes_events;
   for (const char c : csv_text) csv_events += c == '\n';
   --csv_events;
-  const std::vector<Upload> uploads = {{"XES upload", "mc.xes", "application/xml", xes_text, xes_events},
-                                       {"CSV upload with a start column", "mc.csv", "text/csv", csv_text, csv_events}};
+  const std::vector<Upload> uploads = {{"XES upload", "mc.xes", "application/xml", xes_text, xes_events, 1024},
+                                       {"CSV upload with a start column", "mc.csv", "text/csv", csv_text, csv_events, 0}};
   for (const auto& upload : uploads) {
     std::vector<std::string> answers, maps;
-    for (const std::uint64_t per_event : {std::uint64_t{20} * 1024, std::uint64_t{11} * 512, std::uint64_t{19} * 256}) {
-      const auto server = start(binary, {"--mine-memory-budget", std::to_string(per_event * upload.events)});
+    for (const std::uint64_t per_event : {std::uint64_t{20} * 1024, std::uint64_t{13} * 512, std::uint64_t{17} * 256}) {
+      const auto server = start(binary, {"--mine-memory-budget", std::to_string((per_event + upload.added) * upload.events)});
       httplib::Client client("127.0.0.1", server.port);
       client.set_read_timeout(120, 0);
       Items items = {{"log", upload.body, upload.name, upload.type}, {"include_traces", "false", "", ""}};
