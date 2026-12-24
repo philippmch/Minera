@@ -19,6 +19,8 @@ const COMPACT_CLOCK = /^([01]\d|2[0-3])([0-5]\d)([0-5]\d)$/;
 // beside it was taken for the whole timestamp, so no step had a date.
 const NAMED_MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const DATE_ONLY = [new RegExp(`^\\d{1,2}[-/ ]${NAMED_MONTH}[-/ ,]+\\d{2,4}$`, "i"), new RegExp(`^${NAMED_MONTH} \\d{1,2},? \\d{4}$`, "i"), /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/, /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/, COMPACT_DATE,
+  // Round LM-C139: "03MAR25", as airlines write a day.
+  /^\d{1,2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:\d{2}|\d{4})$/i,
   // Round LM-C122: "3. 3. 2025" as Czechs space it, "2025. 3. 3." and "2025年3月3日", beside a column with the time of day.
   /^\d{1,2}\. \d{1,2}\. ?\d{4}$/, /^\d{4}\. ?\d{1,2}\. ?\d{1,2}\.$/, /^\d{4}[年년] ?\d{1,2}[月월] ?\d{1,2}[日일]$/];
 // Round LM-C105: a time of day in words ("14h05", "14 h 05", "14:05 Uhr", "14h"). "1h30" says as well how
@@ -373,6 +375,8 @@ const ORACLE_TIME = /^(\d{1,2})-([a-z]{3})-(\d{2}|\d{4})(?:\s+(\d{1,2})[.:](\d{2
 const COMPACT_TIME = /^(\d{4})(\d{2})(\d{2})(?:[T ]?(\d{2})(\d{2})(?:(\d{2})(?:\.(\d{1,9}))?)?(?:\s*(GMT|UTC|Z|[+-]\d{2}:?\d{2}))?)?$/;
 // Round LM-C109: eBay's reports ("Sep-02-25").
 const MONTH_FIRST = /^([a-z]{3})-(\d{1,2})-(\d{2}|\d{4})$/i;
+// Round LM-C139: airlines' and forwarders' "03MAR25" and "03MAR25 0812Z".
+const RUN_TOGETHER = /^(\d{1,2})([a-z]{3})(\d{2}|\d{4})(?:[ /]?(\d{2}):?(\d{2})(Z)?)?$/i;
 
 /** An Oracle-style or compact-digit time as an ISO wall time ("18-APR-24 08.16.00.000000 PM": "2024-04-18T20:16:00"); null for other text. */
 export function writtenTimeText(value: string): string | null {
@@ -394,6 +398,11 @@ export function writtenTimeText(value: string): string | null {
     const time = wallTime(Number(year), Number(month), Number(day), Number(hour ?? 0), Number(minute ?? 0), Number(second ?? 0), fraction ?? "");
     const offset = /^([+-]\d{2}):?(\d{2})$/.exec(zone ?? "");
     return time && Number(year) >= 1990 ? `${time}${offset ? `${offset[1]}:${offset[2]}` : zone ? "Z" : ""}` : null;
+  }
+  const run = RUN_TOGETHER.exec(text), of = run ? MONTHS.indexOf(run[2].toLowerCase()) + 1 : 0;
+  if (run && of) {
+    const time = wallTime(run[3].length === 4 ? Number(run[3]) : Number(run[3]) + (Number(run[3]) < 50 ? 2000 : 1900), of, Number(run[1]), Number(run[4] ?? 0), Number(run[5] ?? 0));
+    return time && time + (run[6] ? "Z" : "");
   }
   const named = MONTH_FIRST.exec(text), month = named ? MONTHS.indexOf(named[1].toLowerCase()) + 1 : 0;
   if (named && month) return wallTime(named[3].length === 4 ? Number(named[3]) : Number(named[3]) + (Number(named[3]) < 50 ? 2000 : 1900), month, Number(named[2]));

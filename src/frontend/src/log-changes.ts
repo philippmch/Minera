@@ -11,7 +11,7 @@ import { amountCell, amountKey, furtherAmounts, type ChosenAmount } from "./case
 import { partGroupingSlices } from "./case-groups";
 import type { TargetResult } from "./case-target";
 import { inBrief, inFull, texts, type ComparisonText, type Told } from "./compare";
-import { changeTold, timeOf, type GroupOverview } from "./group-overview";
+import { changeTold, sinceName, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import type { LogClock } from "./log-clock";
@@ -19,7 +19,7 @@ import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogP
 import type { LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
-import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { amongCases } from "./share-words";
@@ -106,6 +106,7 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
 /**
  * Round LM-C138: two reviews are asked for instead of three, and the first of them comes later, as the first of two does:
  * nobody takes longer. A wait for a step that is done so much more or less often since then is not told where it is only that.
+ * Round LM-C139: nor are the times from one review to the next, of which there is one less.
  */
 function* apartFromCounts(times: readonly ValueChange[], { offsets, steps }: LogCases["table"], { of }: CasePeriods): Slices<ValueChange[]> {
   const kept: ValueChange[] = [];
@@ -118,7 +119,7 @@ function* apartFromCounts(times: readonly ValueChange[], { offsets, steps }: Log
       if (own) { cases[Number(of[index] >= at)]++; done[Number(of[index] >= at)] += own; }
     } });
     const [before, since] = done.map((own, side) => own / Math.max(1, cases[side]));
-    if (Math.max(before, since) < MORE_OFTEN * Math.min(before, since) || since > before === median[1] > median[0]) kept.push(change);
+    if (Math.max(before, since) < MORE_OFTEN * Math.min(before, since) || since > before === median[1] > median[0] && !(value.kind === "time" && value.from === value.to)) kept.push(change);
   }
   return kept;
 }
@@ -180,7 +181,7 @@ function onlyPart({ parts, whole }: LogChanges, periods: GroupOverview | null, d
   if (!change) return { parts };
   const start = days.indexOf(change.from), gap = change.mean[1] - change.mean[0], near = ({ at }: PartChange) => Math.abs(at - start) <= 1;
   const kept = parts.filter((part) => !(steps.has(part.group) && near(part) && Math.sign(part.mean[1] - part.mean[0]) === Math.sign(gap) && part.cases[1] >= NEARLY_ALL * change.cases[1] && (whole.length ? part.origins?.[0]?.deed === whole[0].deed : !part.origins?.length)));
-  const only = kept.find((part) => near(part) && part.cases[1] < NEARLY_ALL * change.cases[1] && (part.mean[1] - part.mean[0]) * part.cases[1] / change.cases[1] / gap >= ALONE && Math.abs(part.others[1] - part.others[0]) <= STILL * Math.abs(gap));
+  const only = kept.find((part) => near(part) && part.cases[1] < NEARLY_ALL * change.cases[1] && (part.mean[1] - part.mean[0]) * part.cases[1] / change.cases[1] / gap >= ALONE && Math.sign(gap) * (part.others[1] - part.others[0]) <= STILL * Math.abs(gap));
   return only ? { parts: [only, ...kept.filter((part) => part !== only)], only } : { parts: kept };
 }
 
@@ -213,6 +214,8 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   const line = periods ? changeTold(alone || changes?.whole?.[0]?.gone ? { ...periods, change: { ...periods.change!, reasons: [] } } : periods, duration) : null;
   if (line && only) { const from = [" That comes from ", { b: `${only.group.name.words} alone` }, "."]; return { ...line, rest: [...line.rest, ...from], why: from }; }
   const from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration, shares), hands = handsText(changes?.wholeHands, names, false);
+  const change = periods?.change, without = line && change && goneWithout(changes?.whole, change.mean[1] - change.mean[0], names, shares);
+  if (without) return { head: [`Since ${sinceName(periods!.rows[change.row])} `, { b: `${without[0]} cases` }, ` ${without[1]}, so cases take ${duration(change.mean[0] - change.mean[1])} less: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: texts(hands), why: texts(hands) };
   return line && { ...line, rest: [...line.rest, ...texts(from, hands)], why: from ? [from] : line.why.length ? line.why : texts(hands) };
 }
 
@@ -235,8 +238,13 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
     return ` (${amongCases(share.held[1], share.cases[1])}, ${amongCases(share.held[0], share.cases[0])} before)`;
   };
   const start = periods?.change ? periods.rows[periods.change.row].name.short : "";
-  const main = mainPart(periods, changes), partTold = (part: PartChange) => partChangeTold(part, duration, names, originTimes(part.origins, part.mean[1] - part.mean[0], names, duration, sharesOf(part.group, () => part.at)));
-  if (!changes.only) {
+  const main = mainPart(periods, changes), partTold = (part: PartChange) => partChangeTold(part, duration, names, sharesOf(part.group, () => part.at));
+  // Round LM-C139: more of the leads are lost, but only those from a webinar: that is told of these, not of all and of these.
+  const [origin] = changes.whole, inPart = origin && !changes.only && origin.of >= MAINLY ? all.find((change) => change.group && change.deed === origin.deed && !change.limit && Math.abs(change.periods.findIndex(({ name }) => name === start) - change.at) <= 1) : undefined;
+  if (inPart) {
+    for (const change of all) if (change === inPart || change.deed === inPart.deed && !change.group && !change.limit) within.add(change);
+    named.add(inPart.deed); tell(true, shareChangeTold(inPart, names, duration));
+  } else if (!changes.only) {
     const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
     const more = main && main.mean[1] > main.mean[0];
     tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole);

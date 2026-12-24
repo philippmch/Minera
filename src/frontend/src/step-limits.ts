@@ -4,7 +4,7 @@
 // Event log said "Amount of 500 or more: 23% of the 681 cases go through “Director approval”", a limit nobody has. Where
 // nearly every case from a number on goes through a step and hardly any below it (or the other way round), the ranges end
 // at that number, everywhere they are used, and the finding is told by it (outcomes.ts).
-import { roundest } from "./number-bands";
+import { pastRound, roundest } from "./number-bands";
 import type { AttributeBreakdown } from "./attribute-breakdown";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -34,7 +34,7 @@ function limitBetween(low: number, high: number, whole: boolean): number {
 }
 
 /** A limit as it is told: "1,000". */
-export const limitText = (value: number): string => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+export const limitText = (value: number): string => (pastRound(value) ?? value).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 /** The month a limit moved at the turn of, as they mostly do. */
 export const movedMonth = (since: number): number | undefined => [0, 1].map((later) => { const date = new Date(since); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + later, 1); }).find((month) => Math.abs(month - since) <= 7 * 86_400_000);

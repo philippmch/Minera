@@ -18815,6 +18815,27 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C139, the import/filter/statistics/export line after LM-C138: whose cases fail more often is told as a log opens, fewer cases that come to a step are no gain in speed, and nobody is called slow for coming in later or for longer work.
+Looked at as their owners would, with something planted in each: a landlord's repairs, a bank's customer checks, operating theatres, a web shop's returns (German), supplier invoices (French), a sales team's leads; and exports of 34 programs not tried
+before. Frontend only, on LM-C138's 018a50b6.
+
+- **In short** (`report.ts`, `InShort.tsx`): where there is room, whose cases go through a step more often: "25% of the cases with Contractor “Dale & Son” go through “No access”, 12% of the others." It stood only further down the Event log. Not what the news
+  above says already, and it comes last (`kind: "here"`, no link, as its figures are on the same page). A step nearly all cases take two or three times is no news there.
+- **Fewer that come to a step** (`goneWithout` in `share-changes.ts`): "Since Dec 2025 fewer of the cases with Source “Webinar” go through “Demo booked” (32%, 63% before), so they take 6.1 days less" instead of "take 6.1 days less" first, as if that were
+  good. Where most of a change of the whole log is such a share within one part, it is told of the part alone (`inPart` in `changesInBrief`).
+- **Who keeps a step waiting** (`resource-waits.ts`): held against others who come from the same step before, so a seller who loses leads after the proposal is not slower than a caller who loses them after the first call. With the start of the work known,
+  "“Surgery” takes longer with Ms Ede (typically 1.4 hours)" where it is the work and not the wait (`work`).
+- **Two references instead of three**: a step done fewer times is no shorter time from one to the next (`apartFromCounts`). A change lies in one part alone also where the others went a little the other way (`onlyPart`).
+- **Limits just past a round number** (`pastRound` in `number-bands.ts`): "over 600" and "up to 600" for 600.01. A rule of the Rules view keeps the exact number.
+- **Columns**: "Retourennr." is a case, "Aktion am" and "Aktion von" go with "Aktion", "initials" are a person, a code of its own on every row is no step (`rowCodes`). Days as Amadeus writes them ("03MAR25", "0812Z") and columns of 13-digit moments (Vercel) are
+  read. Of 679 older files 6 are guessed otherwise, all of them better.
+
+Checks: `tests/usability-lmc139.test.ts` (15); full vitest, tsc, vite build. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness: `review-harness/round-lm-c139/round-lm-c139.tgz`.
+
+Next round (LM-C140): two surgeons who only do orthopaedics are named for long operations although the kind of operation explains it (hold a doer against others with the same kind of case); planted and still not told in short: one theatre that starts late in the
+morning, cancellations on Mondays; ODK/SurveyCTO's "KEY" beside a household's id; Okta's actor by name instead of id; the same few lines on Resources; how cases end in the report beside a target; "Position (count)" beside "more than once"; ends of a target on the
+board; Coupa's approvers.
+
 Round LM-C138, the import/filter/statistics/export line after LM-C137: a limit that came during the log is told, so is where the cases that come to a step go on to since when, and whose cases do two steps the other way round.
 Looked at as their owners would, with something planted in each: an emergency department, job applications, a university's purchase orders, fibre installations, a journal's reviews, an airline's refunds (German); and exports of 32
 programs not tried before (Duck Creek, Katana, Asana's stories, Harness, Vercel, ...). Frontend only, on LM-C137's 50fbf82.

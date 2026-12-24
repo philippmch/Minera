@@ -13,7 +13,8 @@ const SPAN_NAME = /delay|elapsed|durat|dauer|spent|worked|minutes|mins?(?:[^a-z]
 /** Where a number with a point is a time of day: when somebody clocked in, when work began. */
 const HOUR_NAME = /clock|^\W*(?:(?:actual|act|labou?r|work|shift)[ _]?)?(?:start|begin|end|stop|finish|in|out|beginn|ende|von|bis|kommen|gehen)(?:[ _]?(?:time|zeit|hour|uhrzeit))?\W*$/i;
 /** "1455", "905", "5" (five past midnight), "2400"; pandas adds ".0" to a column with gaps. */
-const DIGITS = /^(\d{1,4})(?:\.0+)?$/;
+// Round LM-C139: airlines' "0812Z" is a quarter past eight, too.
+const DIGITS = /^(\d{1,4}(?=Z?$|\.0+$))(?:\.0+|(?<=^\d{4})Z)?$/;
 const MIDNIGHT = /[ T]+(?:0?0:00(?::00(?:\.0+)?)?|12:00(?::00)? ?AM)Z?$/i;
 
 /** A time of day written as a bare number, as "14:55"; null for any other text. Midnight at the end of the day is the next one's. */
@@ -50,7 +51,7 @@ export function dayClocks(names: readonly string[], rows: readonly (readonly str
   const timed = (at: number) => TIME_NAME.test(names[at]) && !SPAN_NAME.test(names[at]) && !spanName(names[at]);
   // Most times of a day have an hour, and there are more than a few of them; a count of minutes or a room number passes 59 soon.
   const clocks = names.flatMap((_, at) => timed(at) && !midnights.includes(at) && cells[at].length >= rows.length * 0.2 && most(cells[at], (value) => digitClock(value) !== null)
-    && cells[at].filter((value) => Number(value) >= 100).length >= cells[at].length * 0.7 && new Set(cells[at]).size >= Math.min(8, rows.length * 0.5) ? [at] : []);
+    && cells[at].filter((value) => parseFloat(value) >= 100).length >= cells[at].length * 0.7 && new Set(cells[at]).size >= Math.min(8, rows.length * 0.5) ? [at] : []);
   // A name must say so as well: a price or a weight has as many places after its point.
   const hours = names.flatMap((name, at) => timed(at) && HOUR_NAME.test(name) && !midnights.includes(at) && !clocks.includes(at) && cells[at].length >= rows.length * 0.2 && cells[at].every((value) => hoursClock(value) !== null)
     && new Set(cells[at]).size >= Math.min(8, rows.length * 0.5) && cells[at].filter((value) => parseFloat(value) >= 5).length >= cells[at].length * 0.7 ? [{ at, minutes: inMinutes(cells[at]) }] : []);

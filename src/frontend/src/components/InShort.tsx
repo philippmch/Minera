@@ -41,7 +41,7 @@ export function InShort({ data, traces, logSpan, allCases, filtered, wholeId, st
       {said ? <>
         <ul className="compare-sentences">{said.shown.map(({ at, text, hold }, index) => (
           <li key={index}>{text.map((run, place) => typeof run === "string" ? run : <strong key={place}>{run.b}</strong>)}{" "}
-            <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a>
+            {at!.view !== "log" && <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a>}
             {hold && <button type="button" className="btn-ghost" title="Sets it as a target: Timing then says who is late, by how much and since when, Compare which groups are, and the report has it too" onClick={() => setTargets(hold)}>Hold cases to it</button>}</li>))}</ul>
         <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
       </> : wanted ? <p className="empty-note" role="status">Looking for what stands out…</p>

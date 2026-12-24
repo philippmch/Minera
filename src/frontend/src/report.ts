@@ -231,7 +231,7 @@ const longerWord = (median: number, others: number) => median > others ? "longer
 const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(1, Math.min(median, othersMedian));
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
-interface ToldAt { view: "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor"; /** The heading it stands under there. */ part?: string }
+interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "here"; /** The heading it stands under there. */ part?: string }
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[] }
 
@@ -277,8 +277,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       `; ${count(covering)} of the ${count(data.variants.length)} different paths ${covering === 1 ? "covers" : "cover"} ${covering === data.variants.length ? "all cases" : "80%"}.`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
   } else if (top) tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
-  // Round LM-C135: a step done twice in one case of a hundred is news for the report alone.
-  if (f.repeats && f.repeats.cases > 0) tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count ? { kind: "minor" } as const : {}) }, [
+  // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
+  if (f.repeats && f.repeats.cases > 0) tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count || f.repeats.cases > 0.9 * data.trace_count ? { kind: "minor" } as const : {}) }, [
     { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}).`,
   ]);
   const [wait] = f.waits;
@@ -300,10 +300,13 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
-  const outcome = f.outcomes?.find(({ limit, before }) => !limit && before === undefined);
+  // Round LM-C139: not what the news says already ("more cases with Trade “Damp” go through “Survey”").
+  const newly = news.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
+  const outcome = f.outcomes?.find(({ limit, before, label, step }) => !limit && before === undefined && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)));
   if (outcome && !(board && toldOfEnds(board, outcome.label)) && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
     const [share, others] = outcomeShares(outcome);
-    tell(null, [`${share} of the cases with `, { b: outcome.label }, ` ${outcomeDeed(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
+    // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
+    tell({ view: "log", kind: "here" }, [`${share} of the cases with `, { b: outcome.label }, ` ${outcomeDeed(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
   }
   // Round LM-C138: and whose cases take two steps the other way round.
   const turned = f.outcomes?.find(({ before }) => before !== undefined);
@@ -335,14 +338,14 @@ const MOST_IN_SHORT = 6, MOST_NEWS = 3;
 
 /**
  * Round LM-C135: what a log's other views found, for the page it opens on: what changed, what misses its target or
- * breaks a rule, the usual path and the longest wait. What the Event log says itself is left out. `more`: findings
- * only the report has.
+ * breaks a rule, the usual path and the longest wait. What the Event log says itself is left out, but for whose cases
+ * go another way where there is room. `more`: findings only the report has.
  */
 export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number } {
   const all = summaryItems(f).filter(({ at }) => at !== null), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
   const first = [...kinds("news").slice(0, MOST_NEWS), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1)];
-  const shown = [...first, ...all.filter((item) => !first.includes(item) && item.at!.kind !== "minor")].slice(0, MOST_IN_SHORT);
-  return { shown, more: all.length - shown.length };
+  const here = kinds("here"), shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT);
+  return { shown, more: all.filter((item) => !shown.includes(item) && !here.includes(item)).length };
 }
 
 /** The sections that stand before everything is worked out (firstFindingSlices). */

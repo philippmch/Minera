@@ -12,7 +12,7 @@ import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
-import { originTimes, type ChangeOrigin } from "./share-changes";
+import { goneWithout, originTimes, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
 import { caseTimesWalk } from "./step-spans";
 import type { Trace } from "./types";
@@ -140,9 +140,11 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
 export const partChangeSentence = (change: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] => inFull(partChangeTold(change, duration, names));
 
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeTold({ group, since, mean, others, reasons, origins, hands }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], causes: string = originTimes(origins, mean[1] - mean[0], names, duration)): Told {
-  const gap = mean[1] - mean[0], [before, after] = others.map(duration);
+export function partChangeTold({ group, since, mean, others, reasons, origins, hands }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
+  const gap = mean[1] - mean[0], [before, after] = others.map(duration), causes = originTimes(origins, gap, names, duration, shares), without = goneWithout(origins, gap, names, shares);
   const where = reasons && names.length && !origins?.[0]?.gone ? reasonsText(reasons, names, duration) : "", who = names.length ? handsText(hands, names, true) : "";
+  if (without) return { head: [`${sinceWords(since)} `, { b: `${without[0]} ${group.name.words}` }, ` ${without[1]}, so they take ${duration(-gap)} less: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
+    rest: texts(who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(who) };
   return { head: [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
     rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(causes || where || who) };
 }

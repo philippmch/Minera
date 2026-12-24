@@ -15,7 +15,7 @@
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
 import { caseNamed, personNamed, looksLikeDate, plannedColumnName, surelyStep } from "./csv-column-guess";
-import { clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
+import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
@@ -97,6 +97,23 @@ export function dashedDate(text: string): string | null {
 /** Round LM-C65: the values are dates, written with separators or (all of them) in eight digits. */
 const areDates = (values: readonly string[]) => values.filter(looksLikeDate).length >= values.length * 0.8 || values.length >= 3 && values.every((value) => dashedDate(value) !== null);
 
+/** Round LM-C139: names of moments ("created", "startedAt"). */
+const MOMENT_NAME = /(?:[a-z]A|(?:^|[^a-z])a)t$|time|stamp|date|created|started|finished|completed|updated/;
+/** Longest a row's moments lie apart. */
+const APART_MS = 3 * 366 * 86_400_000;
+/**
+ * Round LM-C139: the columns of moments counted in milliseconds ("created" 1741000000000 beside "buildingAt" and "ready"), as web
+ * services answer them: one column by its name, and those whose numbers are moments near it. A row of them was one event, at its first.
+ */
+function epochColumns(names: readonly string[], rows: readonly string[][]): ReadonlySet<number> {
+  const times = names.map((_, index) => {
+    const values = rows.map((row) => (row[index] ?? "").trim());
+    return values.some(Boolean) && values.every((value) => value === "" || value === "0" || /^1\d{12}$/.test(value)) ? values.map((value) => value === "0" ? 0 : Number(value)) : null;
+  });
+  const told = times.findIndex((values, index) => values !== null && MOMENT_NAME.test(names[index]) && values.filter(Boolean).length >= rows.length * 0.8);
+  return new Set(told < 0 ? [] : times.flatMap((values, index) => values?.some(Boolean) && values.every((value, row) => !value || !times[told]![row] || Math.abs(value - times[told]![row]) < APART_MS) ? [index] : []));
+}
+
 /** Round LM-C65: the years systems fill in where there is no date yet: 0001, 1753, 1899, 1900, 1970, 2099, 2999, 9999. */
 const FILLER_YEAR = /(^|\D)(0{3}[01]|1[0-8]\d\d|190[01]|1970|2099|2[1-9]\d\d|[3-9]\d{3})(\D|$)/;
 
@@ -169,6 +186,7 @@ const SIGNED_BY = /[_ ](by|von|door|par|por)$/i;
  */
 function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim()).filter((value) => value !== "");
+  const epochs = epochColumns(names, rows);
   const dates: MilestoneDate[] = [];
   const ids: Array<{ name: string; unique: boolean; distinct: number; filled: number }> = [];
   let common = 0, fillers = false;
@@ -189,7 +207,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
       if (!why && rows.length && (isStageDate(name) || DATE_NAME.test(plain(name.trim())) || /[a-z]Date$/.test(name.trim()))) dates.push({ name, filled: 0, step: false, why: "empty" });
       return;
     }
-    if (areDates(values)) {
+    if (areDates(values) || epochs.has(index)) {
       // Round LM-C90: a date that stands for none is the same one over and over; hospital data moved into the next century (MIMIC) is not.
       const later = values.filter((value) => isFillerDate(value)), far = new Set(later).size > Math.max(3, later.length * 0.3), filled = values.length - (far ? 0 : later.length);
       if (filled < values.length && !why) fillers = true;
@@ -726,7 +744,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const place = plan.steps.map((name, order) => dayOnly.has(order) && FIRST_NAME.test(nameWords(name).join(" ")) ? order - plan.steps.length : order);
   const said = new Set(plan.said?.map((name) => plan.steps.indexOf(name)));
   const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
-  const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? text; };
+  const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? (/^1\d{12}$/.test(text) ? anyUnixTimeText(text) ?? text : text); };
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;

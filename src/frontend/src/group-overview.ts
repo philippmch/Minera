@@ -314,7 +314,7 @@ export const reasonWords = (overview: GroupOverview, row: OverviewRow, index: nu
   `${gapWords([row.gaps[index], 0], duration)} ${timeWords(timeOf(overview, index), overview.names)}`;
 
 /** A period as a sentence names it: "Jun 2025", "the week of 3 Mar". */
-const sinceName = (row: OverviewRow): string => row.name.since ?? row.name.short;
+export const sinceName = (row: OverviewRow): string => row.name.since ?? row.name.short;
 
 /** "Since Jun 2025 cases take 24 hours shorter: 30 hours on average, 2.2 days before. They spend 24 hours less between …"; null without a change. */
 export const changeSentence = (overview: GroupOverview, duration: (seconds: number) => string): ComparisonText[] | null => { const told = changeTold(overview, duration); return told && inFull(told); };

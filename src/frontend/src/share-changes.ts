@@ -546,6 +546,19 @@ export function originTimes(origins: readonly ChangeOrigin[] | undefined, gap: n
   return ` ${origins.map((origin, place) => `${duration(Math.abs(gap * origin.of))} ${place ? "" : "of that come "}from ${originWords(origin, names)}${shares(origin.deed)}`).join(", ")}.`;
 }
 
+/**
+ * Round LM-C139: cases that take less time because fewer of them come to a step, or more are lost on the way, did not become
+ * quicker: of the leads from a webinar half as many book a demo, and "they take 6.1 days less" stood first, as if that were
+ * good. How many go through the step is told first then ("fewer of the", "go through “Demo booked”"), and the time as what
+ * comes of it. Null where the change is another.
+ */
+export function goneWithout(origins: readonly ChangeOrigin[] | undefined, gap: number, names: readonly string[], shares: (deed: CaseDeed) => string = () => ""): readonly [who: string, what: string] | null {
+  const [origin] = origins ?? [];
+  return origin && names.length && gap < 0 && origin.deed.kind === "through" && !origin.gone && origin.replaces === undefined && origin.of >= MOST_SAVED ? [`${origin.more ? "more" : "fewer"} of the`, `go through ${quoted(origin.deed.step, names)}${shares(origin.deed)}`] : null;
+}
+/** How much of the time saved must come of it. */
+const MOST_SAVED = 0.6;
+
 /** " Most of that comes from more cases with Channel “Broker”.", of a change that is no average. */
 export const originShares = (origins: readonly ChangeOrigin[], names: readonly string[]): string =>
   ` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => originWords(origin, names)).join(" and ")}.`;

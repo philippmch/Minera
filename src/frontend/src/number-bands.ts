@@ -5,7 +5,20 @@
 // number near there ("4,000 or more"), and the first and the last one are open, as a filter on them is.
 const numberText = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-const OPEN = /^(under|up to) /, MORE = " or more";
+const OPEN = /^(under|up to|over) /, MORE = " or more", OVER = "over ";
+const digits = (value: number) => String(Math.abs(value)).replace(".", "").replace(/^0+|0+$/g, "").length;
+/**
+ * Round LM-C139: 600 of "over 600", which a range from 600.01 on is: "Cost of 600.01 or more go through “Quote approved”" is a
+ * limit nobody has. Null where the number is no cent past a rounder one.
+ */
+export function pastRound(from: number): number | null {
+  const round = Number((from - 0.01).toPrecision(12));
+  return !Number.isInteger(from) && Number.isInteger(round) && round > 0 && digits(round) < digits(from) ? round : null;
+}
+/** "600 or more", "over 600". */
+export const fromWords = (from: number): string => { const past = pastRound(from); return past === null ? `${numberText(from)}${MORE}` : `${OVER}${numberText(past)}`; };
+/** "under 1,000", "up to 600". */
+export const belowWords = (below: number): string => { const past = pastRound(below); return past === null ? `under ${numberText(below)}` : `up to ${numberText(past)}`; };
 
 /** A range: the smallest and largest value held, and the round numbers it starts at and stays below, where it has them. */
 export interface NumberBand { min: number; max: number; from?: number; below?: number; }
@@ -70,15 +83,15 @@ function bandsWithin(values: readonly (readonly [value: number, cases: number])[
 
 /** "under 1,000", "1,000 – 2,500", "4,000 or more"; `whole`: whole numbers only, "1,000 – 2,499". `open`: whether it is the first, the last of all. */
 export function bandLabel({ min, max, from, below }: NumberBand, whole: boolean, first: boolean, last: boolean): string {
-  if (first && below !== undefined && min !== max) return `under ${numberText(below)}`;
-  if (last && from !== undefined && min !== max) return `${numberText(from)}${MORE}`;
+  if (first && below !== undefined && min !== max) return belowWords(below);
+  if (last && from !== undefined && min !== max) return fromWords(from);
   if (min === max) return numberText(min);
   return `${numberText(from ?? min)} – ${numberText(below === undefined ? max : whole ? below - 1 : below)}`;
 }
 
 /** What a filter on a range asks for: nothing beyond the first and the last. */
 export const bandLimits = ({ min, max, from, below }: NumberBand, label: string): { min?: number; max?: number } =>
-  label.startsWith("under ") ? { max } : label.endsWith(MORE) ? { min: from } : { min: from ?? min, max: below !== undefined && label.endsWith(` ${numberText(below - 1)}`) ? below - 1 : max };
+  /^(under|up to) /.test(label) ? { max } : label.endsWith(MORE) || label.startsWith(OVER) ? { min: from } : { min: from ?? min, max: below !== undefined && label.endsWith(` ${numberText(below - 1)}`) ? below - 1 : max };
 
 /** A range in a sentence, after its column's name: "in 1,000 – 2,500", "under 1,000", "of 4,000 or more". */
 export const bandWords = (label: string): string => OPEN.test(label) ? label : label.endsWith(MORE) ? `of ${label}` : `in ${label}`;
@@ -86,6 +99,6 @@ export const bandWords = (label: string): string => OPEN.test(label) ? label : l
 /** Two ranges beside each other as one; `below`: where the higher one ends. */
 export function joinedBandLabel(low: string, high: string, below?: number): string {
   const top = high.split(" – ").at(-1)!, from = low.split(" – ")[0];
-  if (high.endsWith(MORE)) return `${from}${MORE}`;
-  return OPEN.test(low) ? below === undefined ? `up to ${top}` : `under ${numberText(below)}` : `${from} – ${top}`;
+  if (high.endsWith(MORE) || high.startsWith(OVER)) return `${from}${MORE}`;
+  return OPEN.test(low) ? below === undefined ? `up to ${top}` : belowWords(below) : `${from} – ${top}`;
 }

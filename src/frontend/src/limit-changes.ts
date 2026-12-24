@@ -11,7 +11,8 @@ import type { LogCases } from "./over-time";
 import type { PartChange } from "./part-changes";
 import type { ShareChange } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
-import { limitText, movedMonth, movedWords } from "./step-limits";
+import { bandWords, belowWords, fromWords } from "./number-bands";
+import { movedMonth, movedWords } from "./step-limits";
 import type { Trace } from "./types";
 import type { ValueChange } from "./value-changes";
 
@@ -44,7 +45,7 @@ export function* limitChangeSlices(traces: readonly Trace[], { table, running }:
     // Whoever still runs without the step may yet come to it.
     const sides = (value: (period: number) => number) => [0, 1].map((side) => periods.reduce((sum, _, period) => sum + (usable[period] && Number(period >= at) === side ? value(period) : 0), 0)) as unknown as readonly [number, number], cases = sides((period) => all[period] - open[period]);
     if (at === periods.length || Math.min(...cases) < FEWEST) continue;
-    const range = (value: number) => above ? `of ${limitText(value)} or more` : `under ${limitText(value)}`;
+    const range = (value: number) => bandWords(above ? fromWords(value) : belowWords(value));
     found.push({
       deed: { kind: "through", step }, group: null, since: periods[at].name, from: periods[at].from ?? "", cases, held: sides((period) => held[period]), others: null, instead: null, at, behind: new Int32Array(0),
       periods: periods.map((period, place) => ({ name: period.name.short, cases: all[place] - open[place], held: held[place], usable: usable[place] })),
