@@ -11,6 +11,7 @@ import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
+import { ascending } from "./sorted";
 
 /** The share of the cases with a step that must have been through the one before it; in more than this share it comes right after it: then the wait between two steps in a row says it all. */
 const ALWAYS = 0.95, RIGHT_AFTER = 0.7;
@@ -159,7 +160,7 @@ function* timeSpans(table: FlatCases, measure: SpanMeasure): Slices<StepSpan[]> 
   const lists: number[][] = pairs.map(() => []), each = pairTimes(table, pairs, measure);
   yield* inChunks(table.ids.length, (from, to) => { for (let index = from; index < to; index++) each(index, (pair, seconds) => { lists[pair].push(seconds); }); });
   return pairs.flatMap((pair, at) => {
-    const own = Float64Array.from(lists[at]).sort();
+    const own = ascending(lists[at]);
     return own.length ? [{ ...pair, cases: own.length, median: middleOf(own), p90: own[Math.ceil(0.9 * own.length) - 1], total: own.reduce((sum, value) => sum + value, 0) }] : [];
   }).filter((span) => span.total > 0).sort((a, b) => b.total - a.total);
 }

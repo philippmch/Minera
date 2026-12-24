@@ -8,6 +8,7 @@ import type { Trace } from "./types";
 import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
 import { helped, type HelpWanted } from "./finding-help";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
+import { ascending } from "./sorted";
 
 /** How many of a resource's steps are named. */
 export const RESOURCE_STEPS = 3;
@@ -72,21 +73,21 @@ function* countResources(traces: readonly Trace[], activityNames: readonly strin
     }
   });
   yield;
-  const sortedAll = Float64Array.from(all).sort();
+  const sortedAll = ascending(all);
   const result = new Map<string, ResourceWork>();
   // Someone on nearly every case (the system that closes them) leaves only odd ones out: no comparison.
   const asked = [...people].filter(([, person]) => person.cases <= 0.8 * traces.length && comparable(all.length, person.times.length));
   const apart: { key: string; value: string; step: null; compared: NonNullable<ReturnType<typeof compareMedians>> }[] = [];
   for (const [value, person] of asked) {
     yield;
-    const compared = compareMedians(sortedAll, Float64Array.from(person.times).sort(), true, asked.length);
+    const compared = compareMedians(sortedAll, ascending(person.times), true, asked.length);
     if (compared) apart.push({ key: "", value, step: null, compared });
   }
   const chance = yield* longerByChance(traces, durations, apart, (events, at) => events[at].resource);
   const versus = new Map(apart.filter((item) => !chance.has(item)).map((item) => [item.value, item.compared]));
   for (const [name, person] of people) {
     yield;
-    const times = Float64Array.from(person.times).sort(), compared = versus.get(name);
+    const times = ascending(person.times), compared = versus.get(name);
     result.set(name, {
       name,
       cases: person.cases,

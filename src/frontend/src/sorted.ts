@@ -1,8 +1,48 @@
 // Round NF: numbers and places in order. A list sorted with a comparator calls it a dozen times or more for each number;
 // a typed array sorts itself, five times as fast on the hundred thousand waits of a large log.
 
+/** Fewer numbers than this are sorted as quickly by the browser; bits looked at in one round, and how many different ones they can be. */
+const FEWEST = 2_000, BITS = 11, DIGITS = 1 << BITS;
+/** Lists of up to this many share their working space (2 MB). */
+const SHARED = 1 << 17;
+let space: Uint32Array | null = null;
+/**
+ * Round NL: whole numbers from 0 to 4 billion (seconds, nearly always) in order, sorted by their last 11 bits, then by the
+ * next ones: a fifth of the time the browser takes for a long list. `order`: their places too, equal ones as they stand.
+ * Null for other numbers and short lists. Both are only good until the next sort.
+ */
+function byDigits(values: ArrayLike<number>, places: boolean): { keys: Uint32Array; order: Uint32Array } | null {
+  const size = values.length;
+  if (size < FEWEST) return null;
+  const room = size > SHARED ? new Uint32Array(4 * size) : space ??= new Uint32Array(4 * SHARED);
+  let keys = room.subarray(0, size), order = room.subarray(size, 2 * size), nextKeys = room.subarray(2 * size, 3 * size), nextOrder = room.subarray(3 * size, 4 * size), bits = 0;
+  const counts = new Uint32Array(3 * DIGITS);
+  for (let at = 0; at < size; at++) {
+    const value = values[at], key = value >>> 0;
+    if (key !== value) return null;
+    keys[at] = key; bits |= key;
+    counts[key & DIGITS - 1]++; counts[DIGITS + (key >>> BITS & DIGITS - 1)]++; counts[2 * DIGITS + (key >>> 2 * BITS)]++;
+  }
+  if (places) for (let at = 0; at < size; at++) order[at] = at;
+  for (let round = 0; round < 3; round++) {
+    const shift = round * BITS, from = round * DIGITS;
+    if (!(bits >>> shift & DIGITS - 1)) continue;
+    for (let digit = from, before = 0; digit < from + DIGITS; digit++) { const count = counts[digit]; counts[digit] = before; before += count; }
+    if (places) for (let at = 0; at < size; at++) { const key = keys[at], to = counts[from + (key >>> shift & DIGITS - 1)]++; nextKeys[to] = key; nextOrder[to] = order[at]; }
+    else for (let at = 0; at < size; at++) { const key = keys[at]; nextKeys[counts[from + (key >>> shift & DIGITS - 1)]++] = key; }
+    [keys, nextKeys, order, nextOrder] = [nextKeys, keys, nextOrder, order];
+  }
+  return { keys, order };
+}
+
+/** Puts the numbers themselves in order, from the lowest up (NaN last). */
+export function inOrder(values: Float64Array): Float64Array {
+  const digits = byDigits(values, false);
+  if (digits) values.set(digits.keys); else values.sort();
+  return values;
+}
 /** The numbers from the lowest up, as a list of their own (NaN last). */
-export const ascending = (values: ArrayLike<number>): Float64Array => new Float64Array(values).sort();
+export const ascending = (values: ArrayLike<number>): Float64Array => inOrder(new Float64Array(values));
 
 /** The first place in `sorted` whose number is not below `value`. */
 function firstFrom(sorted: Float64Array, value: number): number {
@@ -30,6 +70,8 @@ function withPlaces(values: ArrayLike<number>): { held: Float64Array; unit: numb
 
 /** The places of the numbers from the lowest up, equal ones as they stand. None may be NaN. */
 export function orderOf(values: ArrayLike<number>): Int32Array {
+  const digits = byDigits(values, true);
+  if (digits) return new Int32Array(digits.order);
   const order = new Int32Array(values.length), whole = withPlaces(values);
   if (whole) { for (let at = 0; at < order.length; at++) order[at] = whole.held[at] % whole.unit; return order; }
   const sorted = ascending(values), taken = new Int32Array(sorted.length);
@@ -39,7 +81,16 @@ export function orderOf(values: ArrayLike<number>): Int32Array {
 
 /** Each number's place in order, from 0 on; equal numbers share the middle of theirs. None may be NaN. */
 export function ranks(values: ArrayLike<number>): Float64Array {
-  const size = values.length, out = new Float64Array(size), whole = withPlaces(values);
+  const size = values.length, out = new Float64Array(size), digits = byDigits(values, true);
+  if (digits) {
+    const { keys, order } = digits;
+    for (let from = 0, to = 0; from < size; from = to) {
+      while (to < size && keys[to] === keys[from]) to++;
+      for (let at = from; at < to; at++) out[order[at]] = (from + to - 1) / 2;
+    }
+    return out;
+  }
+  const whole = withPlaces(values);
   if (whole) {
     const { held, unit } = whole;
     for (let from = 0, to = 0; from < size; from = to) {

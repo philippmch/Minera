@@ -9,6 +9,7 @@
 import { amountPicks, type AmountPick } from "./case-amounts";
 import { logClock, sameClock, type LogClock } from "./log-clock";
 import { shownEndMarks } from "./end-marks";
+import type { ColumnCount } from "./event-codes";
 import { calendarSeconds } from "./calendar-seconds";
 import { neededNow, type Slices } from "./slices";
 import type { HelperThread } from "./table-work";
@@ -33,7 +34,7 @@ export interface FindingSettings {
   picks: readonly AmountPick[];
 }
 /** The log a helper reads: what GET /api/traces is asked with and checked against. */
-export interface HelpedLog { source_id: string; run_id: string; trace_count: number; event_count: number; names: readonly string[]; }
+export interface HelpedLog { source_id: string; run_id: string; trace_count: number; event_count: number; names: readonly string[]; /** Round NL: what the server counted of its columns. */ counts?: readonly ColumnCount[]; }
 
 export type HelpAsked =
   | { log: HelpedLog }
@@ -69,11 +70,13 @@ interface Ask { job: FindingJob; settings: number; answer: { value: unknown } | 
 interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | null; told: Set<number>; columns: Set<number>; }
 
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
-/** What each helper does first; one without work takes the other's. */
-const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "steps", "week", "people", "hands", "through", "late", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", ...BY_CASES, "people", "hands", "through", "late"]];
+/** What each helper does first; one without work takes the other's. Round NL: how long the steps take comes after what needs no columns: with their values numbered (event-codes.ts) it takes half as long. */
+const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "week", "people", "hands", "through", "late", "steps", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", ...BY_CASES, "people", "hands", "through", "late"]];
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
 const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["outcomes", "longer", "waits"];
+/** Those that go by the columns, or are found sooner with them. */
+const WITH_COLUMNS: readonly FindingJob[] = [...AFTER_COLUMNS, "steps"];
 
 /** The helpers of one log. */
 class Crew {
@@ -206,7 +209,7 @@ class Crew {
       this.waiting = this.waiting.filter((other) => other !== ask);
       const number = this.count++, { are } = this.known[ask.settings], counted = this.columnsBy(ask.settings), { columns } = this.known[counted];
       if (!helper.told.has(ask.settings)) { helper.told.add(ask.settings); helper.thread.postMessage({ settings: ask.settings, are } satisfies HelpAsked); }
-      if (columns !== undefined && AFTER_COLUMNS.includes(ask.job) && !helper.columns.has(counted)) { helper.columns.add(counted); helper.thread.postMessage({ settings: ask.settings, columns } satisfies HelpAsked); }
+      if (columns !== undefined && WITH_COLUMNS.includes(ask.job) && !helper.columns.has(counted)) { helper.columns.add(counted); helper.thread.postMessage({ settings: ask.settings, columns } satisfies HelpAsked); }
       helper.doing = { number, ask };
       helper.thread.postMessage({ ask: number, job: ask.job, settings: ask.settings } satisfies HelpAsked);
     });

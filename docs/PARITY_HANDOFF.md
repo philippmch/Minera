@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NK (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NL (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,56 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NL, the eighty-fourth usability round: what a big log's page works out by itself takes less
+work again, most of all where the log has many columns (big logs/speed/memory line, beside
+LM-C151). Frontend only.
+
+In a Chrome nobody watches (`raw.sh`, `rawrep.sh`), old (NK) and new in turns on four cores, from
+the file to what is named, three runs each where not said otherwise:
+
+| | before | now |
+|---|---|---|
+| wide (913,434 events of 24 columns): "Cases by attribute" | 12.6 to 13.4 s | 10.8 to 11.1 s |
+| wide: all of "In short" | 17.6 to 18.4 s | 15.5 to 16.0 s |
+| claims (943,141 events): "Cases by attribute" | 8.9 to 9.0 s | 8.2 to 8.6 s |
+| claims: all of "In short" | 14.2 to 14.4 s | 13.2 to 13.6 s |
+| claims: whole report, opened half a second after the log (two runs) | 15.1 and 15.1 s | 13.9 and 14.1 s |
+| clicks (1,303,590) / hospital (555,693): all of "In short" (one run each) | 12.3 / 5.3 s | 11.4 / 5.2 s |
+
+(The container was faster than NK's: compare only within the table.) The highest memory is about
+the same (claims 2.4 to 2.5 GB, wide 2.7 to 3.0 GB). All findings one after another in Node: wide
+14.5 -> 10.2 s, claims 14.3 -> 12.2 s.
+
+- The numbers of a log's event columns (`codes`) are kept for as long as its cases
+  (`event-codes.ts`), with each event's step. What cases have in a column, their groups, how long
+  the cases with a value at a step take, and the waits by value go by them instead of by the
+  column's name and text. A helper is given them with the columns the page counted.
+- How many different values a column has, where they are too many to list, the server has counted
+  already (`event_attributes[].distinct_values`); it is counted again only where the server's
+  number of events is another one.
+- `reasonCollector` (`path-reasons.ts`) notes only where each time was, and reads one column
+  after another once all times are known. The helper finds how long the steps take after what
+  needs no columns, so that it has their numbers by then (2.1 -> 0.9 s in the helper).
+- Whole numbers are sorted by their digits (`byDigits` in `sorted.ts`, from 2,000 numbers on): a
+  fifth of the browser's time. Use `ascending` (a new list) or `inOrder` (the list itself), not
+  `Float64Array.from(list).sort()`.
+- What the cases do is tallied from lists (`Deeds.lists`), limits that moved count most cases
+  once for all steps, and "Over time" beside a value waits for the table.
+
+Same results: every finding equal byte for byte on the four logs, on the claims in working hours
+too; so are the texts of Event log, Timing and the whole report, there and in Chrome. Full vitest:
+13,610 of 13,610, with LM-C151.
+
+Tests: `usability-nl.test.ts`. Harness: `round-nl.tgz` (new: `prof.js` with `pf.sh`, the page's own
+thread in the browser by function).
+
+Next (NM): the time left is spread thin. On the claims' page thread, of 9 s: what changed over time
+1.9 s, how cases end 0.8, the limits of steps 0.8 (`stepLimitSlices`, half of counting the columns),
+sorting and ranks 0.6, the first small things before the columns 1.5. The helper reads the cases
+once more for 1.9 s before it can begin; the page could hand it the text it has already. With two
+helpers (150,000 to 700,000 events) the second one begins with how long the steps take before the
+columns are there, as before. NJ's other leads stand.
 
 Round NK, the eighty-third usability round: what a big log's page works out by itself takes a
 quarter less time, so "In short", "Cases by attribute" and the report are there sooner (big

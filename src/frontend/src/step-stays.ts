@@ -15,6 +15,7 @@ import { dayFirstColumn, parseStartTime, SEEN_UNTIL } from "./step-durations";
 import { amountCell } from "./amount-text";
 import { tiedHeader, type TiedColumn } from "./case-worth";
 import { inChunks, wholly, type Slices } from "./slices";
+import { ascending } from "./sorted";
 
 export interface StepStay {
   activity: string;
@@ -65,7 +66,7 @@ export function* stepStaySlices(activities: readonly string[], traces: readonly 
     }
   });
   const rows: StepStay[] = [];
-  const middle = (list: readonly number[]) => { const sorted = Float64Array.from(list).sort(), mid = sorted.length >> 1; return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2; };
+  const middle = (list: readonly number[]) => { const sorted = ascending(list), mid = sorted.length >> 1; return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2; };
   for (const [activity, list] of values) {
     yield;
     const waited = soFar.get(activity);

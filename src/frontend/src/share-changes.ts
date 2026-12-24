@@ -78,6 +78,8 @@ export interface Deeds {
   counts: (index: number) => boolean;
   open: (index: number) => boolean;
   visit: (index: number, does: (deed: number) => void) => void;
+  /** Round NL: the same as lists, where there are any: case `c` does does[until[c]] up to does[until[c + 1]]. */
+  lists?: { until: Int32Array; does: Int32Array };
   /** Round LM-C124: whether a case that is over may do it after all, so that recent periods say nothing yet. */
   later?: true;
   /** Round LM-C124: how early in a case a deed is done, on average: of those that change together the first is told. */
@@ -99,8 +101,8 @@ export interface Tally { all: Float64Array; open: Float64Array; held: Float64Arr
 
 const sum = (values: ArrayLike<number>, places: readonly number[]) => { let total = 0; for (const at of places) total += values[at]; return total; };
 
-export function* tallySlices({ deeds, counts, open, visit }: Deeds, { periods, of }: CasePeriods, told: Uint8Array, members: Int32Array | null): Slices<Tally> {
-  const count = periods.length, found: Tally = { all: new Float64Array(count), open: new Float64Array(count), held: new Float64Array(count * deeds.length), heldOpen: new Float64Array(count * deeds.length) };
+export function* tallySlices({ deeds, counts, open, visit, lists }: Deeds, { periods, of }: CasePeriods, told: Uint8Array, members: Int32Array | null): Slices<Tally> {
+  const count = periods.length, { until, does } = lists ?? {}, found: Tally = { all: new Float64Array(count), open: new Float64Array(count), held: new Float64Array(count * deeds.length), heldOpen: new Float64Array(count * deeds.length) };
   yield* inChunks(members?.length ?? of.length, (from, to) => {
     for (let place = from; place < to; place++) {
       const index = members ? members[place] : place, at = of[index];
@@ -108,7 +110,8 @@ export function* tallySlices({ deeds, counts, open, visit }: Deeds, { periods, o
       const still = open(index);
       found.all[at]++;
       if (still) found.open[at]++;
-      visit(index, (deed) => { found.held[deed * count + at]++; if (still) found.heldOpen[deed * count + at]++; });
+      if (until && does) for (let next = until[index]; next < until[index + 1]; next++) { const cell = does[next] * count + at; found.held[cell]++; if (still) found.heldOpen[cell]++; }
+      else visit(index, (deed) => { found.held[deed * count + at]++; if (still) found.heldOpen[deed * count + at]++; });
     }
   });
   return found;
@@ -302,7 +305,7 @@ export function* stepDeedSlices({ table, running }: Pick<LogCases, "table" | "ru
   seen.fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { each(index, (step) => { if (onceAt[step] >= 0) does[place++] = onceAt[step]; }, (step, times) => { if (againAt[times][step] >= 0) does[place++] = againAt[times][step]; }); until[index + 1] = place; } });
   return {
-    deeds, counts: (index) => !cut[index], open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(does[at]); }, later: true,
+    deeds, counts: (index) => !cut[index], open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(does[at]); }, lists: { until, does }, later: true,
     place: (deed) => { const { step } = deeds[deed] as { step: number }; return places[step] / through[step]; },
   };
 }
@@ -409,7 +412,7 @@ export function* kindDeedSlices({ table, running }: Pick<LogCases, "table" | "ru
   kept.forEach(({ cases }, deed) => { for (const index of cases) has[next[index]++] = deed; });
   yield;
   return {
-    deeds: kept.map(({ group }): CaseDeed => ({ kind: "of", group })), idle: (deed, part) => kept[deed].by === part.by, by: (deed) => kept[deed].by, known: (deed) => fixed.has(kept[deed].by), wholeFirst: true, counts: () => true, open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(has[at]); },
+    deeds: kept.map(({ group }): CaseDeed => ({ kind: "of", group })), idle: (deed, part) => kept[deed].by === part.by, by: (deed) => kept[deed].by, known: (deed) => fixed.has(kept[deed].by), wholeFirst: true, counts: () => true, open: (index) => running[index] === RUNNING, visit: (index, tell) => { for (let at = until[index]; at < until[index + 1]; at++) tell(has[at]); }, lists: { until, does: has },
   };
 }
 

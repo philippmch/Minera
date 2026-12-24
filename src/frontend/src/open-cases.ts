@@ -130,7 +130,7 @@ function edgeStep(trace: Trace, at: Float64Array, last: boolean): [number, numbe
 }
 
 const percentile = (values: number[]) => {
-  const sorted = Float64Array.from(values).sort();
+  const sorted = ascending(values);
   return sorted[Math.min(sorted.length - 1, Math.floor(OPEN_WAIT_SHARE * sorted.length))];
 };
 

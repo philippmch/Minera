@@ -3,6 +3,7 @@
 // or repeat, by who worked on them, by how long they take, or the cases the
 // filters keep against those they leave out.
 
+import { codedColumn } from "./event-codes";
 import { bandWords, type NumberBand } from "./number-bands";
 import { caseValues, rowsOfCases, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
@@ -448,8 +449,22 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
   };
   // Round NK: a value the case keeps is that of its first event that has one; the others need not be read.
   const valueOf = level === "case" || entry.perCase ? caseValues(traces, entry) : null, nothing = none >= 0 ? [none] : [];
+  // Round NL: by the numbers of its values, each looked up once, where the log's columns were numbered.
+  const coded = level === "event" && !valueOf ? codedColumn(traces, key) : null, placesBy: (readonly number[] | undefined)[] = [];
   const remembered = rememberedSets(traces.length, (index, into) => {
     if (valueOf) { read(valueOf(index)).forEach(into); return; }
+    if (coded) {
+      const { starts, codes, texts } = coded;
+      let last = 0;
+      for (let at = starts[index]; at < starts[index + 1]; at++) {
+        const code = codes[at];
+        if (!code || code === last) continue;
+        last = code;
+        for (const place of placesBy[code] ??= read(texts[code - 1])) if (met[place] !== index) { met[place] = index; into(place); }
+      }
+      if (!last) nothing.forEach(into);
+      return;
+    }
     let last: string | null = null;
     for (const event of traces[index].events) {
       const value = event.attributes?.[key];

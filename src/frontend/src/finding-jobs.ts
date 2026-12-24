@@ -36,7 +36,7 @@ const casesOf = ({ asked: { traces, activities, logSpan } }: Prepared) => logCas
 
 const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   * cases({ asked: { traces, activities } }) { yield* casesOfLogSlices(traces, activities); return null; },
-  * columns(prepared) { return columnsToSend(yield* columnsOf(prepared)); },
+  * columns(prepared) { return columnsToSend(prepared.asked.traces, yield* columnsOf(prepared)); },
   longer: (prepared) => byColumns(prepared, longerCaseSlices),
   waits: (prepared) => byColumns(prepared, longerWaitSlices),
   outcomes: (prepared) => byColumns(prepared, outcomeSlices),
@@ -64,9 +64,9 @@ function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given
 }
 
 /** Reads a log's cases as the page does, and names it as the page does: another tab may have opened another one since. */
-async function read({ names, run_id, ...log }: HelpedLog): Promise<Trace[]> {
+async function read({ names, run_id, counts, ...log }: HelpedLog): Promise<Trace[]> {
   showPageLog(log.source_id, run_id);
-  const traces = await requestTraces({ ...log, activities: new Array(names.length), trace_summary: { run_id } as never }, undefined, "compact");
+  const traces = await requestTraces({ ...log, event_attributes: counts, activities: new Array(names.length), trace_summary: { run_id } as never }, undefined, "compact");
   logClock(traces);
   return traces;
 }
@@ -93,7 +93,7 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     const cases = await traces;
     if (!cases) return;
     if ("are" in asked) given.set(asked.settings, asked.are);
-    else if ("columns" in asked) takeColumns(cases, columnsSent(asked.columns as SentColumns), ready(cases, asked.settings).asked.measure!);
+    else if ("columns" in asked) takeColumns(cases, columnsSent(cases, asked.columns as SentColumns), ready(cases, asked.settings).asked.measure!);
     else {
       let value: unknown;
       // What goes wrong here goes wrong on the page too, which says it.

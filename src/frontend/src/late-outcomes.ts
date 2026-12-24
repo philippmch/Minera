@@ -20,6 +20,7 @@ import { firstTwin, twinWords } from "./step-twins";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
 import { quantile, type Measure } from "./timing-overview";
+import { ascending } from "./sorted";
 
 /** A time as people set one, and as a target is typed. */
 export interface RoundTime { seconds: number; words: string; amount: string; unit: TargetUnit; }
@@ -96,7 +97,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     const ways = yield* waysTo(to, from), place = new Int32Array(width).fill(-1);
     later.forEach((step, at) => { place[step] = at; });
     for (const way of ways) {
-      const sorted = Float64Array.from(way.seconds).sort(), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
+      const sorted = ascending(way.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
       yield;
       if (!cuts.length || way.cases.length < 2 * FEWEST) continue;
       const held = new Float64Array((cuts.length + 1) * later.length), all = new Float64Array(cuts.length + 1), mark = new Int32Array(later.length).fill(-1);

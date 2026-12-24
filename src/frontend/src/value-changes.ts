@@ -20,7 +20,7 @@ import { joinedPart, withRuns } from "./joined-parts";
 import { A_FEW, enoughFor, FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
-import { shareRanks } from "./sorted";
+import { ascending, shareRanks } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
 import { originShares, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
@@ -231,7 +231,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       if (at < 0 || without?.[index]) continue;
       for (let next = until[index]; next < until[index + 1]; next++) if (which[next] === one) lists[at].push(numbers[next]);
     }
-    return lists.map((list) => list.length ? middleOf(Float64Array.from(list).sort()) : NaN) as [number, number];
+    return lists.map((list) => list.length ? middleOf(ascending(list)) : NaN) as [number, number];
   }
   function describe({ one, part, before, since, usable, settled }: Candidate, also: CaseTime[]): ValueChange {
     const members = part?.cases ?? null, inPart = part && new Uint8Array(size), mine = new Float64Array(count);

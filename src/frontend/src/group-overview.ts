@@ -20,6 +20,7 @@ import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
 import { partedTimesWalk, type TimePart } from "./step-spans";
 import { middleOf } from "./timing-overview";
+import { ascending } from "./sorted";
 
 export interface OverviewTime {
   /** The time between two steps, or (null) the time step `to` itself takes. */
@@ -171,7 +172,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   if (!timed[every]) return null;
   yield;
   const figures = durations.map((values) => {
-    const sorted = Float64Array.from(values).sort(), rank = (share: number) => sorted.length ? sorted[Math.ceil(share * sorted.length) - 1] : NaN;
+    const sorted = ascending(values), rank = (share: number) => sorted.length ? sorted[Math.ceil(share * sorted.length) - 1] : NaN;
     let sum = 0, squares = 0;
     for (const value of sorted) { sum += value; squares += value * value; }
     return { median: middleOf(sorted), p90: rank(0.9), mean: sorted.length ? sum / sorted.length : NaN, sum, squares };

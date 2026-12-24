@@ -26,6 +26,7 @@ import { OPEN_WAIT_SHARE } from "./open-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import type { WorkingSchedule } from "./working-hours";
+import { ascending, inOrder } from "./sorted";
 
 export type TargetUnit = "seconds" | "minutes" | "hours" | "days";
 export const TARGET_UNITS: readonly TargetUnit[] = ["seconds", "minutes", "hours", "days"];
@@ -70,7 +71,7 @@ export function usualUnit({ offsets, ends, starts }: FlatCases): TargetUnit {
     if (span > 0) spans.push(span);
   }
   if (!spans.length) return NO_TARGET.unit;
-  const typical = Float64Array.from(spans).sort()[Math.floor(spans.length / 2)] / 3_600_000;
+  const typical = ascending(spans)[Math.floor(spans.length / 2)] / 3_600_000;
   return typical < 1 / 30 ? "seconds" : typical < 2 ? "minutes" : typical < 48 ? "hours" : "days";
 }
 const NO_TARGETS: readonly TargetSetting[] = [NO_TARGET];
@@ -371,7 +372,7 @@ export function targetByValue({ target, met, took }: TargetResult, columns: Case
   }
   return rows.flatMap(({ value, words }, row) => {
     if (words === null || !times[row].length) return [];
-    const sorted = Float64Array.from(times[row]).sort();
+    const sorted = ascending(times[row]);
     return [{ value, words, kept: kept[row], median: sorted[Math.ceil(0.5 * sorted.length) - 1] }];
   });
 }
@@ -391,7 +392,7 @@ function* markRunning(table: FlatCases, end: number | null = null): Slices<Uint8
   const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
   for (let step = 0; step < count; step++) {
     if (!ending[step] || usual[step] || !waits[step].length) continue;
-    const sorted = Float64Array.from(waits[step]).sort();
+    const sorted = ascending(waits[step]);
     within[step] = sorted[Math.min(sorted.length - 1, Math.floor(OPEN_WAIT_SHARE * sorted.length))];
     yield;
   }
@@ -415,7 +416,7 @@ export function laterCaseSlices(table: FlatCases, end: number | null = null): Sl
 const weighLaterOf = sharedSlices<Float32Array>();
 
 function* weighLater(table: FlatCases, end: number | null = null): Slices<Float32Array> {
-  const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, later = new Float32Array(size), sorted = waits.map((own, step) => usual[step] && ending[step] && own.length >= WENT_ON ? Float64Array.from(own).sort() : null);
+  const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, later = new Float32Array(size), sorted = waits.map((own, step) => usual[step] && ending[step] && own.length >= WENT_ON ? ascending(own) : null);
   yield* missingLonger(table, lastTime, logEnd, later);
   if (!sorted.some(Boolean)) return later;
   yield;
@@ -459,7 +460,7 @@ function* missingLonger(table: FlatCases, lastTime: Float64Array, logEnd: number
     until = from + Math.min(from, together);
     const own = order.subarray(from, until), every = Math.max(1, from / EARLIER_MOST), earlier = new Float64Array(Math.floor(from / every));
     for (let place = 0; place < earlier.length; place++) { const index = order[Math.floor(place * every)]; earlier[place] = lastTime[index] - first[index]; }
-    earlier.sort();
+    inOrder(earlier);
     const near = numbersOf(Float64Array, own, (index) => logEnd > first[index] ? (lastTime[index] - first[index]) / (logEnd - first[index]) : 1).sort();
     if (near[Math.ceil(0.95 * near.length) - 1] < PRESSED) continue;
     const shares = numbersOf(Float64Array, own, (index) => {

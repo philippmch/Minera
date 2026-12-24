@@ -14,6 +14,7 @@ import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
 import type { Trace } from "./types";
+import { ascending } from "./sorted";
 
 /**
  * A case's amount when it changes on the way: the last one given, or all of them (each payment, each step's cost) added
@@ -470,7 +471,7 @@ export function amountFigures(values: ArrayLike<number>, holds?: (index: number)
   const own: number[] = [];
   let total = 0;
   for (let index = 0; index < values.length; index++) if (!Number.isNaN(values[index]) && (!holds || holds(index))) { own.push(values[index]); total += values[index]; }
-  const sorted = Float64Array.from(own).sort();
+  const sorted = ascending(own);
   return { cases: own.length, total, median: sorted.length ? middleOf(sorted) : NaN, mean: sorted.length ? total / sorted.length : NaN };
 }
 

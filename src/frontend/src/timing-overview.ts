@@ -5,6 +5,7 @@ import { parseInstant } from "./log-clock";
 import { eventTimes } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
+import { ascending, inOrder } from "./sorted";
 
 /** Milliseconds since the epoch, or NaN; tolerates more than three fraction digits. */
 export function parseTime(text: string): number {
@@ -63,7 +64,7 @@ export interface DurationSummary { count: number; median: number; mean: number; 
 export function summarizeDurations(durations: readonly CaseDuration[]): DurationSummary | null {
   if (!durations.length) return null;
   // Round LM-C70: numbers in a typed array sort several times faster than with a comparison (150,000 cases: 90 -> 10 ms).
-  const sorted = Float64Array.from(durations, d => d.seconds).sort();
+  const sorted = inOrder(Float64Array.from(durations, d => d.seconds));
   return {
     count: sorted.length,
     median: middleOf(sorted),
@@ -255,7 +256,7 @@ export function* traceWaitSlices(data: Pick<MineraExport, "activities">, traces:
   const all = rows.reduce((sum, row) => sum + row.total, 0), found: WaitingStep[] = [];
   for (const row of rows) {
     yield;
-    const sorted = Float64Array.from(row.values).sort(), mid = sorted.length >> 1;
+    const sorted = ascending(row.values), mid = sorted.length >> 1;
     found.push({from: data.activities[row.from]?.name ?? "?", to: data.activities[row.to]?.name ?? "?", count: row.values.length,
       median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, mean: row.total / row.values.length, total: row.total, share: row.total / all});
   }
@@ -265,7 +266,7 @@ export function* traceWaitSlices(data: Pick<MineraExport, "activities">, traces:
 /** The slowest cases, longest first. */
 export function slowestCases(durations: readonly CaseDuration[], limit = 10): CaseDuration[] {
   // Round LM-C70: only those as long as the `limit`th longest are put in order.
-  const least = durations.length > limit ? Float64Array.from(durations, d => d.seconds).sort()[durations.length - limit] : -Infinity;
+  const least = durations.length > limit ? inOrder(Float64Array.from(durations, d => d.seconds))[durations.length - limit] : -Infinity;
   return durations.filter(d => !(d.seconds < least)).sort((a, b) => b.seconds - a.seconds || a.caseId.localeCompare(b.caseId)).slice(0, limit);
 }
 

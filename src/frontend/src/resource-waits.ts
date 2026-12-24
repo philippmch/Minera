@@ -14,6 +14,7 @@ import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
+import { ascending, inOrder } from "./sorted";
 
 /** Calls `visit` for every piece of a finished case's time, with the place of the event it ends with. */
 export function* caseWaitPieces({ offsets, ends, starts, ids }: FlatCases, running: Uint8Array, measure: SpanMeasure, visit: (event: number, seconds: number) => void): Slices<void> {
@@ -66,7 +67,7 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
   const own = new Map<number, { all: Float64Array[]; steps: StepWait[] }>(), byStep = new Map<number, { who: number; sorted: Float64Array }[]>();
   let compared = 0;
   for (const [key, list] of lists) {
-    const who = Math.floor(key / width), step = key % width, sorted = Float64Array.from(list).sort();
+    const who = Math.floor(key / width), step = key % width, sorted = ascending(list);
     let entry = own.get(who);
     if (!entry) own.set(who, entry = { all: [], steps: [] });
     entry.all.push(sorted);
@@ -77,17 +78,17 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
   }
   const of = new Map<string, ResourceWait>();
   for (const [who, { all, steps: done }] of own) {
-    const sorted = all.length === 1 ? all[0] : joined(all).sort();
+    const sorted = all.length === 1 ? all[0] : inOrder(joined(all));
     of.set(people.names[who], { times: sorted.length, sum: done.reduce((sum, item) => sum + item.sum, 0), typical: middleOf(sorted), steps: done.sort((a, b) => b.sum - a.sum || a.step - b.step) });
     yield;
   }
   const slow: (SlowHands & { weight: number })[] = [], found: { step: number; others: number; weight: number; people: { who: number; typical: number; times: number }[] }[] = [];
   for (const [step, doers] of byStep) {
     if (doers.length < 2) continue;
-    const all = joined(doers.map(({ sorted }) => sorted)).sort();
+    const all = inOrder(joined(doers.map(({ sorted }) => sorted)));
     const longer = doers.flatMap(({ who, sorted }) => { const found = compareMedians(all, sorted, true, compared); return found && found.median > found.othersMedian ? [{ who, sorted, typical: found.median }] : []; });
     yield;
-    const rest = doers.filter(({ who }) => !longer.some((item) => item.who === who)), others = middleOf(joined(rest.map(({ sorted }) => sorted)).sort());
+    const rest = doers.filter(({ who }) => !longer.some((item) => item.who === who)), others = middleOf(inOrder(joined(rest.map(({ sorted }) => sorted))));
     // Beside the ones who are quicker, all of the usual ones are slow: that is not told of them.
     const told = longer.filter(({ typical }) => typical > others);
     if (!told.length || !rest.length || told.length > rest.length + 1) continue;
@@ -114,7 +115,7 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
       step.who.push(who); step.seconds.push(seconds); step.cases.push(index); step.before.push(at > offsets[index] ? steps[at - 1] : -1);
       if (starts && starts[at] < table.ends[at]) put(step.work, who, Math.max(0, measure(starts[at], table.ends[at])));
     });
-    const typical = (lists: readonly number[][]) => middleOf(Float64Array.from(lists.flat()).sort());
+    const typical = (lists: readonly number[][]) => middleOf(ascending(lists.flat()));
     for (const { step, others, weight, people: told } of found) {
       const { who, seconds, before, cases, work } = asked.get(step)!, slower = new Set(told.map((person) => person.who));
       const rest = (of: ReadonlyMap<number, number[]>) => [...of].flatMap(([doer, list]) => slower.has(doer) ? [] : [list]);

@@ -14,12 +14,13 @@
 
 import type { WeekFinding } from "./week-times";
 import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, saysNothing, type SpanMeasure } from "./attribute-breakdown";
+import { caseStarts, codedColumn } from "./event-codes";
 import { caseSteps, type StartSource, type StepInstance } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
 import { numberList, placeList, type Places } from "./number-list";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, wholly, type Slices } from "./slices";
-import { orderOf } from "./sorted";
+import { ascending, inOrder, orderOf } from "./sorted";
 import { standIns, STANDING_TIMES } from "./stand-ins";
 
 export interface PathWaitReason {
@@ -77,18 +78,22 @@ interface Candidate {
   short: string;
   /** The column's key in `columnValues` when not level + name (a value of an earlier step). */
   column?: string;
-  members: Places;
+  members: Members;
 }
+/** The times a step or value was there, by their places. */
+interface Members { readonly length: number; all: () => Int32Array; }
 
 /**
  * Round NA: a column's values and, for each, the times it was there. Found by the column's name and then by the value: a
  * text of both was put together for each value of each event (eight million of them on 860,000 events).
  */
-interface ReasonColumn { id: string; values: Map<string, Candidate>; /** The value read last, and what it is one of: a case's columns say the same on event after event. */ last: string; lastFound: Candidate | null; make: (value: string) => Omit<Candidate, "members">; }
+interface ReasonColumn { id: string; values: Map<string, Gathered>; /** The value read last, and what it is one of: a case's columns say the same on event after event. */ last: string; lastFound: Gathered | null; make: (value: string) => Omit<Candidate, "members">; }
+/** A candidate whose times are added one after the other. */
+type Gathered = Candidate & { members: Places };
 
-const uneven = new WeakMap<readonly Trace[], readonly string[]>();
-/** Round NA: the event columns some events do not have at all: only these can be told of an earlier step where a step lacks them. */
-function* unevenColumnSlices(traces: readonly Trace[]): Slices<readonly string[]> {
+const uneven = new WeakMap<readonly Trace[], { all: readonly string[]; some: readonly string[] }>();
+/** The event columns there are and, round NA, those some events do not have at all: only these can be told of an earlier step where a step lacks them. */
+function* unevenColumnSlices(traces: readonly Trace[]): Slices<{ all: readonly string[]; some: readonly string[] }> {
   const known = uneven.get(traces);
   if (known) return known;
   const events = new Map<string, number>();
@@ -100,9 +105,9 @@ function* unevenColumnSlices(traces: readonly Trace[]): Slices<readonly string[]
     if (attributes === before) alike++; else { count(); before = attributes; alike = 1; }
   } });
   count();
-  const some = [...events].flatMap(([key, count]) => count < all ? [key] : []);
-  uneven.set(traces, some);
-  return some;
+  const found = { all: [...events.keys()], some: [...events].flatMap(([key, count]) => count < all ? [key] : []) };
+  uneven.set(traces, found);
+  return found;
 }
 /** With more of them than this, the columns an event has are gone through at once. */
 const FEW_COLUMNS = 6;
@@ -117,10 +122,12 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
   const times = numberList();
   /** The case (position in `traces`) of each time. */
   const cases = placeList();
+  /** Where each time's event is among its case's, and who did it where only a field of its own says so, by their place among `people` (0: nobody). */
+  const eventAt = placeList(), who = placeList(), people: string[] = [""], numberOf = new Map<string, number>();
   /** The steps and values met, in the order they were. */
-  const candidates: Candidate[] = [], steps = new Map<number, Candidate>();
+  const candidates: Candidate[] = [], steps = new Map<number, Gathered>();
   // By name; null for a column that is not compared.
-  const caseColumns = new Map<string, ReasonColumn | null>(), eventColumns = new Map<string, ReasonColumn | null>(), earlierColumns = new Map<number, Map<string, ReasonColumn | null>>();
+  const earlierColumns = new Map<number, Map<string, ReasonColumn | null>>();
   /** Distinct values per column, to pass over columns with one per event. */
   const columnValues = new Map<string, ReadonlyMap<string, unknown>>();
   const stepName = (step: number) => activities[step] ?? `step ${step + 1}`;
@@ -142,12 +149,6 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     }
     found.members.push(position);
   };
-  const addValue = (level: "case" | "event", key: string, value: string | null | undefined, position: number) => {
-    const columns = level === "case" ? caseColumns : eventColumns;
-    let column = columns.get(key);
-    if (column === undefined) column = columnNamed(columns, `${level}\u0000${key}`, key, (value) => ({ kind: "value", step: -1, name: key, value, level, label: level === "case" ? `${columnWords(key)} “${value}”` : `${columnWords(key)} “${value}” on “${subject}”`, short: `${columnWords(key)} “${value}”` }));
-    addTo(column, value, position);
-  };
   /** Round LM-C27: a value an earlier step carried ("defectType “10” on “Analyze Defect”" before a repair). */
   const addEarlierValue = (step: number, key: string, value: string | null | undefined, position: number) => {
     let columns = earlierColumns.get(step);
@@ -159,17 +160,18 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     }
     addTo(column, value, position);
   };
-  const some = wholly(unevenColumnSlices(traces)), few = some.length <= FEW_COLUMNS;
+  const { all: eventKeys, some } = wholly(unevenColumnSlices(traces)), few = some.length <= FEW_COLUMNS;
   /**
    * One time: `seconds`, in case `caseIndex`, after the steps `earlier` (each with its last event before, whose
-   * columns are compared too when the step the time belongs to does not carry them), of the step `event` (with
-   * `fallback` for a resource it lacks).
+   * columns are compared too when the step the time belongs to does not carry them), of the step at place `at` among
+   * the case's events (with the event `fallback` for a resource it lacks).
    */
-  const time = (seconds: number, caseIndex: number, trace: Trace, earlier: Iterable<[number, TraceEvent | undefined]>, event: TraceEvent, fallback?: TraceEvent) => {
+  const time = (seconds: number, caseIndex: number, trace: Trace, earlier: Iterable<[number, TraceEvent | undefined]>, at: number, fallback?: TraceEvent) => {
     if (!Number.isFinite(seconds)) return;
-    const position = times.length;
+    const position = times.length, event = trace.events[at];
     times.push(seconds);
     cases.push(caseIndex);
+    eventAt.push(at);
     for (const [step, before] of earlier) {
       if (exclude.has(step)) continue;
       let taken = steps.get(step);
@@ -179,12 +181,76 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       if (few && !some.some((key) => key in before.attributes! && !(event.attributes && key in event.attributes))) continue;
       for (const key in before.attributes) if (!(event.attributes && key in event.attributes)) addEarlierValue(step, key, before.attributes[key], position);
     }
-    // Who did the step and what it carried, and the case's own columns.
     const resource = event.resource ?? fallback?.resource;
-    if (resource && !event.attributes?.["org:resource"]) addValue("event", "org:resource", resource, position);
-    if (event.attributes) for (const key in event.attributes) addValue("event", key, event.attributes[key], position);
-    if (trace.attributes) for (const key in trace.attributes) addValue("case", key, trace.attributes[key], position);
+    let person = 0;
+    if (resource && !event.attributes?.["org:resource"]) { person = numberOf.get(resource) ?? 0; if (!person) numberOf.set(resource, person = people.push(resource) - 1); }
+    who.push(person);
   };
+  /**
+   * Round NL: what the steps carried, and the cases' own columns: a column at a time once all times are known, by the
+   * numbers its values were given when the log's columns were counted (event-codes.ts). Each value of each time was
+   * looked up by its text, and put in a list of its own.
+   */
+  const gatherSlices = function* (): Slices<void> {
+    if (gathered === times.length) return;
+    gathered = times.length;
+    const caseOf = cases.all(), at = eventAt.all(), size = at.length, starts = caseStarts(traces);
+    /** The value of each time counted from 1 in the order they come (0: none), and how often each is there. */
+    const values = new Uint8Array(size), counts = new Int32Array(PATH_VALUES + 1), named: string[] = [];
+    const take = function* (level: "case" | "event", key: string, read: (() => boolean)): Slices<void> {
+      yield;
+      if (NOT_COMPARED.has(key)) return;
+      counts.fill(0); named.length = 0;
+      if (!read()) return;
+      const until = new Int32Array(named.length + 2);
+      for (let value = 1; value <= named.length; value++) until[value + 1] = until[value] + counts[value];
+      const members = new Int32Array(until[named.length + 1]), next = until.slice();
+      for (let position = 0; position < size; position++) if (values[position]) members[next[values[position]]++] = position;
+      named.forEach((value, index) => {
+        const own = members.subarray(until[index + 1], until[index + 2]), short = `${columnWords(key)} “${value}”`;
+        candidates.push({ kind: "value", step: -1, name: key, value, level, label: level === "case" ? short : `${short} on “${subject}”`, short, members: { length: own.length, all: () => own } });
+      });
+    };
+    /** Reads a column by its texts; false where it has too many values to be compared. */
+    const byText = (textOf: (position: number) => string | null | undefined) => {
+      const known = new Map<string, number>();
+      let last: string | null | undefined, number = 0;
+      for (let position = 0; position < size; position++) {
+        const text = textOf(position);
+        if (text !== last) {
+          last = text;
+          number = text ? known.get(text) ?? 0 : 0;
+          if (text && !number) { if (named.length === PATH_VALUES) return false; known.set(text, number = named.push(text)); }
+        }
+        values[position] = number; counts[number]++;
+      }
+      return true;
+    };
+    const persons = people.length > 1 ? who.all() : null;
+    for (const key of persons && !eventKeys.includes("org:resource") ? ["org:resource", ...eventKeys] : eventKeys) {
+      const coded = persons && key === "org:resource" ? null : codedColumn(traces, key);
+      if (!coded) {
+        const lacking = key === "org:resource" ? persons : null;
+        yield* take("event", key, () => byText((position) => traces[caseOf[position]].events[at[position]].attributes?.[key] || (lacking && people[lacking[position]])));
+        continue;
+      }
+      const { codes, texts } = coded;
+      yield* take("event", key, () => {
+        const known = new Uint8Array(texts.length + 1);
+        for (let position = 0; position < size; position++) {
+          const code = codes[starts[caseOf[position]] + at[position]];
+          if (code && !known[code]) { if (named.length === PATH_VALUES) return false; known[code] = named.push(texts[code - 1]); }
+          values[position] = known[code]; counts[known[code]]++;
+        }
+        return true;
+      });
+    }
+    const caseKeys = new Set<string>();
+    let before = -1;
+    for (const index of caseOf) if (index !== before) { before = index; for (const key in traces[index].attributes) caseKeys.add(key); }
+    for (const key of caseKeys) yield* take("case", key, () => byText((position) => traces[caseOf[position]].attributes?.[key]));
+  };
+  let gathered = 0;
   /** What the candidate is a value of; a step taken before (or not) is a column of its own. */
   const columnOf = (candidate: Candidate) => candidate.kind === "step" ? `step\u0000${candidate.step}` : candidate.column ?? `${candidate.level}\u0000${candidate.name}`;
   const told = (candidate: Candidate) => candidate.kind !== "value" || !saysNothing(candidate.value) && (columnValues.get(columnOf(candidate))?.size ?? 0) <= PATH_VALUES;
@@ -205,13 +271,14 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     return yield* standIns(found, stride > 1 ? waits.filter((_, index) => index % stride === 0) : waits, ({ column, value }) => { const { values, places } = columns.get(column)!; return { column, values, value: places.get(value)! }; });
   };
   /** Round LM-C78: the steps and values there are to look at (chance.ts). */
-  const looked = () => { let count = 0; for (const candidate of candidates) if (comparable(times.length, candidate.members.length) && told(candidate)) count++; return count; };
-  const finishSlices = function* (traces: readonly Trace[], limit: number, among = looked()): Slices<PathWaitReason[]> {
+  const lookedSlices = function* (): Slices<number> { yield* gatherSlices(); let count = 0; for (const candidate of candidates) if (comparable(times.length, candidate.members.length) && told(candidate)) count++; return count; };
+  const finishSlices = function* (traces: readonly Trace[], limit: number, ofAll?: number): Slices<PathWaitReason[]> {
+    const among = ofAll ?? (yield* lookedSlices());
     if (times.length < 2 * DURATION_CASES) return [];
     const waits = times.all(), caseOf = cases.all();
     const timesOf = (positions: Int32Array) => { const times = new Float64Array(positions.length); for (let at = 0; at < times.length; at++) times[at] = waits[positions[at]]; return times; };
-    const sorted = (positions: Int32Array) => timesOf(positions).sort();
-    const all = waits.slice().sort();
+    const sorted = (positions: Int32Array) => inOrder(timesOf(positions));
+    const all = ascending(waits);
     type Found = Omit<PathWaitReason, "ids"> & { members: Int32Array; column: string };
     const found: Found[] = [];
     for (const candidate of candidates) {
@@ -219,7 +286,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       if (!comparable(waits.length, candidate.members.length) || !told(candidate)) continue;
       const members = candidate.members.all();
       // Round NA: put in order only once they are known to lie apart.
-      const part = timesOf(members), compared = apart(all, part, among) ? compareMedians(all, part.sort(), false) : null;
+      const part = timesOf(members), compared = apart(all, part, among) ? compareMedians(all, inOrder(part), false) : null;
       if (compared) found.push({ kind: candidate.kind, step: candidate.step, name: candidate.name, value: candidate.value, ...(candidate.level ? { level: candidate.level } : {}), label: candidate.label, short: candidate.short,
         times: compared.cases, median: compared.median, others: compared.others, othersMedian: compared.othersMedian, members, column: columnOf(candidate) });
     }
@@ -274,7 +341,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || weight(b) - weight(a))
       .map(({ members, column: _column, ...item }) => ({ ...item, ids: item.kind === "value" ? [...new Set(Array.from(members, (position) => traces[caseOf[position]].case_id))] : [] }));
   };
-  return { time, looked, finishSlices };
+  return { time, lookedSlices, finishSlices };
 }
 
 /**
@@ -311,7 +378,7 @@ export function* pathWaitReasonSlices(traces: readonly Trace[], activities: read
       if (previous >= 0 && events[previous].activity === from && events[index].activity === to && at[index] >= at[previous]) {
         const wait = measure === calendar ? (at[index] - at[previous]) / 1000 : measure(at[previous], at[index]);
         // The steps the case took before this path's first step (not the path's own two steps).
-        collector.time(wait, caseIndex, trace, earlier(), events[previous]);
+        collector.time(wait, caseIndex, trace, earlier(), previous);
       }
       // The step before `previous` is now behind the path's first step: count it as taken before.
       if (previous >= 0) { seen.set(events[previous].activity, mark); last.set(events[previous].activity, events[previous]); }
@@ -356,7 +423,7 @@ export function* stepDurationReasonSlices(traces: readonly Trace[], activities: 
     const instances = caseSteps(trace, source), earlier = stepsDone(trace, instances);
     for (const instance of instances) {
       if (instance.activity !== step || instance.startEvent === undefined) continue;
-      collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier(instance.start), trace.events[instance.event], trace.events[instance.startEvent]);
+      collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier(instance.start), instance.event, trace.events[instance.startEvent]);
     }
   };
   yield* inChunks(traces.length, (first, end) => { for (let caseIndex = first; caseIndex < end; caseIndex++) visit(traces[caseIndex], caseIndex); });
@@ -425,12 +492,12 @@ export function* stepDurationStandOutSlices(traces: readonly Trace[], activities
       if (instance.startEvent === undefined) continue;
       let collector = collectors.get(instance.activity);
       if (!collector) collectors.set(instance.activity, collector = reasonCollector(traces, activities, activities[instance.activity] ?? `step ${instance.activity + 1}`, new Set([instance.activity])));
-      collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier(instance.start), trace.events[instance.event], trace.events[instance.startEvent]);
+      collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier(instance.start), instance.event, trace.events[instance.startEvent]);
     }
   } });
   const found: StepDurationStandOut[] = [];
   let looked = 0;
-  for (const collector of collectors.values()) looked += collector.looked();
+  for (const collector of collectors.values()) looked += yield* collector.lookedSlices();
   for (const [step, collector] of collectors) {
     yield;
     for (const reason of yield* collector.finishSlices(traces, SHORTLIST, looked)) if (reason.kind === "value" && reason.ids.length) found.push({ step, reason });
@@ -471,7 +538,7 @@ export function* startWaitReasonSlices(traces: readonly Trace[], activities: rea
       const previous = instances[index - 1], next = instances[index];
       if (index >= 2) earlier.set(instances[index - 2].activity, trace.events[instances[index - 2].event]);
       if (previous.activity !== from || next.activity !== to) continue;
-      collector.time(next.start > previous.end ? measure(previous.end, next.start) : 0, caseIndex, trace, earlier, trace.events[previous.event], previous.startEvent === undefined ? undefined : trace.events[previous.startEvent]);
+      collector.time(next.start > previous.end ? measure(previous.end, next.start) : 0, caseIndex, trace, earlier, previous.event, previous.startEvent === undefined ? undefined : trace.events[previous.startEvent]);
     }
   };
   yield* inChunks(traces.length, (first, end) => { for (let caseIndex = first; caseIndex < end; caseIndex++) visit(traces[caseIndex], caseIndex); });

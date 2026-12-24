@@ -16,7 +16,8 @@ import { pastRound, roundest } from "./number-bands";
 import type { AttributeBreakdown } from "./attribute-breakdown";
 import { eventInstants } from "./log-clock";
 import { inChunks, sharedSlices, type Slices } from "./slices";
-import { ascending, orderOf, ranks } from "./sorted";
+import { numberList } from "./number-list";
+import { orderOf, placed, ranks } from "./sorted";
 import type { Trace } from "./types";
 
 /** A step taken by the cases with `from` or more of a column (`above`), or by those with less. */
@@ -156,16 +157,20 @@ function* movedLimits(read: Read, order: Int32Array, asked: readonly number[]): 
   if (!(last > first)) return [];
   const knownTo = yield* knownUntil(read.went, order, asked);
   // Cases by when they began and by number, all and those through each step.
-  const timeOf = (index: number) => Math.min(TIMES - 1, Math.floor((starts[index] - first) / (last - first) * TIMES)), partOf = new Int32Array(cases), cells = TIMES * PARTS, all = asked.map(() => new Float64Array(cells)), held = asked.map(() => new Float64Array(cells)), place = placesOf(asked, most);
+  const timeOf = (index: number) => Math.min(TIMES - 1, Math.floor((starts[index] - first) / (last - first) * TIMES)), partOf = new Int32Array(cases), cells = TIMES * PARTS, all = asked.map(() => new Float64Array(cells)), known = new Float64Array(cells), held = asked.map(() => new Float64Array(cells)), place = placesOf(asked, most);
   // Cases of one number are in one range.
   for (let at = 0; at < cases; at++) partOf[at] = at > 0 && read.values[order[at]] === read.values[order[at - 1]] ? partOf[at - 1] : Math.floor(at / cases * PARTS);
+  // Round NL: most cases are known of for every step, and are counted once for all of them.
+  const knownToAll = Math.min(...knownTo);
   yield* inChunks(cases, (from, to) => { for (let at = from; at < to; at++) {
     const index = order[at];
     if (Number.isNaN(starts[index])) continue;
-    const cell = timeOf(index) * PARTS + partOf[at];
-    for (let step = 0; step < asked.length; step++) if (starts[index] <= knownTo[step]) all[step][cell]++;
-    for (let one = read.from[index]; one < read.from[index + 1]; one++) { const step = place[read.did[one]]; if (step >= 0) { held[step][cell]++; if (starts[index] > knownTo[step]) all[step][cell]++; } }
+    const cell = timeOf(index) * PARTS + partOf[at], ofAll = starts[index] <= knownToAll;
+    if (ofAll) known[cell]++;
+    else for (let step = 0; step < asked.length; step++) if (starts[index] <= knownTo[step]) all[step][cell]++;
+    for (let one = read.from[index]; one < read.from[index + 1]; one++) { const step = place[read.did[one]]; if (step >= 0) { held[step][cell]++; if (!ofAll && starts[index] > knownTo[step]) all[step][cell]++; } }
   } });
+  for (const own of all) for (let cell = 0; cell < cells; cell++) own[cell] += known[cell];
   /** The fewest cases on the wrong side of a limit among those that began in a part of the time up to each time (`forward`), or from it on. */
   const fewest = (own: Float64Array, all: Float64Array, above: boolean, [first, until]: Span, forward: boolean) => {
     const does = new Float64Array(PARTS), not = new Float64Array(PARTS), out = new Float64Array(TIMES + 1).fill(Infinity);
@@ -227,7 +232,7 @@ const THERE = 0.95;
  * weeks hardly one had got as far as the committee: they stood on the wrong side of its limit, and it was not found.
  */
 function* knownUntil({ from, did, at: came, starts, ends, most }: Went, order: Int32Array, asked: readonly number[]): Slices<number[]> {
-  const place = placesOf(asked, most), waited = asked.map((): number[] => []);
+  const place = placesOf(asked, most), waited = asked.map(numberList);
   let last = -Infinity;
   yield* inChunks(order.length, (start, to) => { for (let at = start; at < to; at++) {
     const index = order[at];
@@ -239,7 +244,7 @@ function* knownUntil({ from, did, at: came, starts, ends, most }: Went, order: I
       if (after >= 0) waited[step].push(after);
     }
   } });
-  return waited.map((times) => times.length ? last - ascending(times)[Math.floor(THERE * (times.length - 1))] : Infinity);
+  return waited.map((times) => times.length ? last - placed(times.all(), Math.floor(THERE * (times.length - 1))) : Infinity);
 }
 /** From one of the times to before another. */
 type Span = readonly [from: number, until: number];

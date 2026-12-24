@@ -9,6 +9,7 @@ import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
 import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
 import { inChunks, wholly, type Slices } from "./slices";
+import { ascending } from "./sorted";
 
 /** Names of columns that hold a team or group ("Assignment Group", "Team", "org:group", "Abteilung"). */
 const GROUP_WORDS = /group|team|department|\bdept\b|division|\bunit\b|\brole\b|queue|\btier\b|abteilung|gruppe|bereich|referat|équipe|equipo/i;
@@ -208,11 +209,11 @@ export function* groupWorkSlices(traces: readonly Trace[], key: string): Slices<
     }
   });
   const byName = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-  const sortedTimes = Float64Array.from(caseTimes).sort();
+  const sortedTimes = ascending(caseTimes);
   // Round LM-C78: a handover's cases are not longer only because long cases are handed on more often (longerByChance).
   const asked = [...handovers].filter(([, { caseTimes: withIt }]) => comparable(caseTimes.length, withIt.length));
   const apart = asked.flatMap(([value, { caseTimes: withIt }]) => {
-    const compared = compareMedians(sortedTimes, Float64Array.from(withIt).sort(), true, asked.length);
+    const compared = compareMedians(sortedTimes, ascending(withIt), true, asked.length);
     return compared ? [{ key, value, step: null, othersMedian: compared.othersMedian }] : [];
   });
   const chance = yield* longerByChance(traces, durations, apart, (events, at) => {

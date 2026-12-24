@@ -25,6 +25,7 @@ import { inChunks, wholly, type Slices } from "./slices";
 import { partedTimesWalk } from "./step-spans";
 import { middleOf } from "./timing-overview";
 import { whoDidLines, whoDidSlices, type HandShare } from "./who-did";
+import { ascending, inOrder } from "./sorted";
 
 /** Which group a case belongs to: 1 the first, 2 the second, 0 neither. */
 export type CaseSides = Uint8Array;
@@ -114,7 +115,7 @@ export interface Comparison {
 
 const middle = (values: readonly number[]) => {
   if (!values.length) return NaN;
-  const sorted = Float64Array.from(values).sort();
+  const sorted = ascending(values);
   return sorted[Math.ceil(0.5 * sorted.length) - 1];
 };
 
@@ -296,7 +297,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   });
   if (!cases[0] || !cases[1]) return null;
   yield;
-  const sorted = durations.map((values) => Float64Array.from(values).sort());
+  const sorted = durations.map((values) => ascending(values));
   const figures = [0, 1].map((side): GroupFigures => {
     const all = sorted[side], size = all.length;
     let distinct = 0;
@@ -309,7 +310,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   });
   yield;
   const together = new Float64Array(sorted[0].length + sorted[1].length);
-  together.set(sorted[0]); together.set(sorted[1], sorted[0].length); together.sort();
+  together.set(sorted[0]); together.set(sorted[1], sorted[0].length); inOrder(together);
   const total = (values: Float64Array) => values.reduce((sum, value) => sum + value, 0), squares = (values: Float64Array) => values.reduce((sum, value) => sum + value * value, 0);
   yield;
   const gapOf = (pair: Pair<number>) => Math.abs(pair[0] / cases[0] - pair[1] / cases[1]);
@@ -360,7 +361,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
 /** Whether a typical case of the first group is worth notably more or less than one of the second. */
 function worthApart(values: Float64Array, sides: CaseSides): boolean {
   const own = values.filter((value, index) => sides[index] === 1 && !Number.isNaN(value)), all = values.filter((value, index) => sides[index] > 0 && !Number.isNaN(value));
-  return compareMedians(all.sort(), own.sort()) !== null;
+  return compareMedians(inOrder(all), inOrder(own)) !== null;
 }
 
 export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null): Comparison | null => wholly(compareSlices(table, sides, measure, targets, amount));

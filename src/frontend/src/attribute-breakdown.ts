@@ -25,8 +25,9 @@ import { stepLimitSlices, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
+import { caseStarts, codedColumn, codedEvents, keepCodes, keptCodes, toldCount, type CodedColumn, type ColumnCount, type EventCodes } from "./event-codes";
 import { DifferentTexts } from "./row-hashes";
-import { ranks } from "./sorted";
+import { ascending, inOrder, ranks } from "./sorted";
 import { standIns, STANDING_TIMES, type Standing } from "./stand-ins";
 import { inHours, whereLongerSlices, whereLongerWords, type PlaceColumn, type PlacedTimes, type TimedFinding } from "./where-longer";
 import { eventStarts, findStartSource, HOLD_COLUMN, SEEN_UNTIL, type StartSource } from "./step-durations";
@@ -378,10 +379,11 @@ export const findingColumns = (traces: readonly Trace[], counted: readonly Attri
 /** Round NH: whether a helper thread, which counts them itself, finds things out by these same columns. */
 export const areUsualColumns = (traces: readonly Trace[], columns: readonly AttributeBreakdown[], measure: SpanMeasure = calendar): boolean => { const usual = usualOf.get(traces)?.get(measure); return usual !== undefined && usual.length === columns.length && usual.every((entry, index) => entry === columns[index]); };
 /** Round NH: columns as one thread hands them to another: with how long the cases of each value took, which longer cases are found by. */
-export interface SentColumns { columns: readonly AttributeBreakdown[]; durations: readonly (Float64Array | undefined)[]; }
+export interface SentColumns { columns: readonly AttributeBreakdown[]; durations: readonly (Float64Array | undefined)[]; /** Round NL: the numbers of the columns' values, where the log's were kept. */ codes?: ReadonlyMap<string, CodedColumn> | null; }
 const rowsOf = (columns: readonly AttributeBreakdown[]) => columns.flatMap(({ values }) => values);
-export const columnsToSend = (columns: readonly AttributeBreakdown[]): SentColumns => ({ columns, durations: rowsOf(columns).map((row) => rowDurations.get(row)) });
-export function columnsSent({ columns, durations }: SentColumns): AttributeBreakdown[] {
+export const columnsToSend = (traces: readonly Trace[], columns: readonly AttributeBreakdown[]): SentColumns => ({ columns, durations: rowsOf(columns).map((row) => rowDurations.get(row)), codes: keptCodes(traces) });
+export function columnsSent(traces: readonly Trace[], { columns, durations, codes }: SentColumns): AttributeBreakdown[] {
+  if (codes) keepCodes(traces, codes);
   rowsOf(columns).forEach((row, at) => { const own = durations[at]; if (own) rowDurations.set(row, own); });
   return [...columns];
 }
@@ -406,7 +408,7 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   const steps = amounts || lists ? null : columnsByPage(traces, measure);
   if (steps) amounts = chosenAmount(yield* amountsOfLogSlices(traces, steps))?.values;
   // Round NH: by a helper thread where the log has any (finding-help.ts).
-  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, lists ?? null], () => lists ? countedSlices(traces, options) : helpedColumns(traces, measure, columnsSent, () => countedSlices(traces, { ...options, amounts }), columnsToSend));
+  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, lists ?? null], () => lists ? countedSlices(traces, options) : helpedColumns<AttributeBreakdown[], SentColumns>(traces, measure, (sent) => columnsSent(traces, sent), () => countedSlices(traces, { ...options, amounts }), (columns) => columnsToSend(traces, columns)));
   if (!lists) {
     let usual = usualOf.get(traces);
     if (!usual) usualOf.set(traces, usual = new Map());
@@ -440,8 +442,8 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     echo: boolean;
     /** Round LM-C69: so far each step always has the same value (its code), and a case's numbers only rise (a row's number). */
     byStep: Map<number, string> | null; rises: boolean; lastNumber: number;
-    /** Round NJ: its values are too many to list, and only how many there are is still counted (`whole`: so far each is a whole number). */
-    apart: { texts: DifferentTexts; whole: boolean } | null;
+    /** Round NJ: its values are too many to list, and only how many there are is still counted (`whole`: so far each is a whole number). Round NL: `told`: by the server, unless it speaks of other events. */
+    apart: { texts: DifferentTexts; told: ColumnCount | null; whole: boolean } | null;
     /** The number of values at which it is looked whether they are; Infinity once it was. */
     lookAt: number;
     /** Round NK: which value each event of the log has, counted from 1 (0: none); null where that is not kept. */
@@ -469,17 +471,18 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     const values = [...target.values], whole = values.every(([value]) => WHOLE_NUMBER.test(value.trim()));
     if (whole ? amountKind(target.key) || values.length < EVERY_ROW * target.events : values.every(([value]) => NUMBER.test(value.trim()))) return;
     if (mostRead(values, readsAsDate, 0.5) || listSeparator(values.map(([value, tally]) => [value, tally.cases])) !== null) return;
-    const texts = new DifferentTexts();
-    for (const [value] of values) texts.add(value);
-    target.apart = { texts, whole };
+    // Round NL: the server has counted a whole log's columns: a million document numbers were told apart once more.
+    const texts = new DifferentTexts(), told = toldCount(traces, target.key);
+    if (!told) for (const [value] of values) texts.add(value);
+    target.apart = { texts, told, whole };
     target.values = new Map(); target.lastTally = null; target.codes = null;
   };
   /** Its next value; numbers of documents that turn out to be amounts are counted again. */
   const addApart = (target: Column, value: string) => {
     const { apart } = target;
-    if (value === target.lastValue) return;
+    if (apart!.told && !apart!.whole || value === target.lastValue) return;
     target.lastValue = value;
-    apart!.texts.add(value);
+    if (!apart!.told) apart!.texts.add(value);
     if (apart!.whole && !WHOLE_NUMBER.test(value.trim())) { if (NUMBER.test(value.trim())) { target.apart = null; again.add(target); } else apart!.whole = false; }
   };
   const again = new Set<Column>();
@@ -541,7 +544,16 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
       }
     }
   } });
-  for (const target of eventColumns.values()) if (target.apart?.whole && target.apart.texts.size < EVERY_ROW * target.events) { target.apart = null; again.add(target); }
+  const apartOnes = [...eventColumns.values()].filter(({ apart }) => apart), untold = apartOnes.filter(({ apart, events }) => apart!.told && apart!.told.events !== events);
+  if (untold.length) {
+    for (const { apart } of untold) apart!.told = null;
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) for (const { attributes } of traces[index].events) if (attributes) for (const { key, apart } of untold) {
+      const value = attributes[key];
+      if (value) apart!.texts.add(value);
+    } });
+  }
+  const differentOf = ({ apart, values }: Column) => apart ? apart.told?.distinct_values ?? apart.texts.size : values.size;
+  for (const target of apartOnes) if (target.apart!.whole && differentOf(target) < EVERY_ROW * target.events) { target.apart = null; again.add(target); }
   if (again.size) {
     for (const target of again) { target.values = new Map(); target.lastTally = null; target.codes = null; }
     yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) for (const { attributes } of traces[index].events) if (attributes) for (const target of again) {
@@ -549,6 +561,10 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
       if (value) count(target, value, index, 1);
     } });
   }
+
+  const codes = new Map<string, CodedColumn>();
+  for (const { key, codes: own, values } of eventColumns.values()) if (own) codes.set(key, { codes: own, texts: [...values.keys()] });
+  if (only === undefined) keepCodes(traces, codes);
 
   // Round LM-C32: the durations of every column's values counted in one more pass over the events, not one a
   // column (a 42-column export's 200,000 events: 2.4 s -> see the handoff, the Event log no longer stalls).
@@ -560,11 +576,11 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     if (entry.echo && entry.events > 0) continue;
     const key = entry.key;
     if (entry.apart) {
-      const distinct = entry.apart.texts.size;
+      const distinct = differentOf(entry);
       built.push(() => ({ key, level: entry.level, perCase: false, dates: false, cases: entry.cases, events: entry.events, distinct, numeric: entry.apart!.whole, values: [], more: null }));
       continue;
     }
-    const defer = (size: number, groupOf: (text: string) => GroupOf) => groups.add(key, entry.level, size, groupOf, entry.codes && { codes: entry.codes, texts: [...entry.values.keys()] });
+    const defer = (size: number, groupOf: (text: string) => GroupOf) => groups.add(key, entry.level, size, groupOf, entry.level === "event" ? codes.get(key) : null);
     const tallies = [...entry.values];
     // Dates (a deadline, a planned end) differ in most cases: broken down by month instead (round LM-C16).
     const dates = tallies.length > 12 && mostRead(tallies, readsAsDate, 0.9);
@@ -610,7 +626,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
   for (const make of built) { yield; result.push(make()); }
   // Round LM-C69: a step's code and a row's number say again which step it is: every case that goes through has them.
   const known = new Set<string>();
-  for (const { key, varies, distinct, byStep, rises, events } of [...eventColumns.values()].map((column) => ({ ...column, distinct: column.apart?.texts.size ?? column.values.size })))
+  for (const { key, varies, distinct, byStep, rises, events } of [...eventColumns.values()].map((column) => ({ ...column, distinct: differentOf(column) })))
     if (varies && ((byStep && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct) || rises)) known.add(key);
   for (const entry of result) if (entry.level === "event" && (known.has(entry.key) || entry.key === SEEN_UNTIL)) entry.restates = "step";
   // Round LM-C92: a step's time on hold is part of how long its case took.
@@ -641,6 +657,12 @@ function valueInCase(trace: Trace, { level, key }: Pick<AttributeBreakdown, "lev
   return null;
 }
 
+/** The same by the numbers of its values. */
+function codedValue({ starts, codes, texts }: NonNullable<ReturnType<typeof codedColumn>>, index: number): string | null {
+  for (let at = starts[index]; at < starts[index + 1]; at++) if (codes[at]) return texts[codes[at] - 1];
+  return null;
+}
+
 const valuesRead = new WeakMap<readonly Trace[], Map<string, (string | null | undefined)[]>>();
 /** Round NF: `valueInCase` by the case's place among `traces`, looked for once: the findings of a log ask for the same columns a dozen times. */
 export function caseValues(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "level" | "key">): (index: number) => string | null | undefined {
@@ -649,8 +671,9 @@ export function caseValues(traces: readonly Trace[], entry: Pick<AttributeBreakd
   const id = `${entry.level}:${entry.key}`;
   let values = columns.get(id);
   if (!values) columns.set(id, values = new Array<string | null | undefined>(traces.length));
-  const read = values;
+  const read = values, coded = entry.level === "event" ? codedColumn(traces, entry.key) : null;
   // Undefined: not looked for yet.
+  if (coded) return (index) => { const known = read[index]; return known !== undefined ? known : read[index] = codedValue(coded, index); };
   return (index) => { const known = read[index]; return known !== undefined ? known : read[index] = valueInCase(traces[index], entry) ?? null; };
 }
 
@@ -803,14 +826,12 @@ type GroupOf = number | readonly number[] | null;
 const MOST_CODES = 65_535;
 /** The most events numbered, of all columns together (120 MB). */
 const MOST_CODED = 60_000_000;
-/** A column's value at each event of the log, as its place in `texts` counted from 1 (0: none). */
-interface Coded { codes: Uint16Array; texts: readonly string[]; }
 
 class GroupPass {
   private readonly counters: Array<{ key: string; level: "case" | "event"; take: (text: string | null | undefined, events: number, index: number, trace?: Trace, position?: number) => void; takeCoded: ((starts: Int32Array) => Slices<void>) | null; result: Grouped | null; finish: () => Grouped }> = [];
   constructor(private readonly traces: readonly Trace[], private readonly durations: ReadonlyArray<number | null>, private readonly activity: number | undefined, private readonly measure: SpanMeasure = calendar, private readonly amounts: ArrayLike<number> | null = null) {}
 
-  add(key: string, level: "case" | "event", size: number, groupOf: (text: string) => GroupOf, coded: Coded | null = null): () => Grouped {
+  add(key: string, level: "case" | "event", size: number, groupOf: (text: string) => GroupOf, coded: CodedColumn | null = null): () => Grouped {
     const { durations, activity, measure, amounts } = this;
     const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: numberList(), lastCase: -1, before: [] as number[], after: [] as number[], amount: 0, worth: 0 }));
     // Round LM-C19: each value's group read once (an amount is written on every event of its case).
@@ -842,8 +863,8 @@ class GroupPass {
     };
     const finish = (): Grouped => {
       // A typed array sorts numbers without a comparator (several times faster).
-      const sorted = tallies.map((tally) => tally.durations.all().sort());
-      const typical = (values: number[]) => median(Float64Array.from(values).sort());
+      const sorted = tallies.map((tally) => inOrder(tally.durations.all()));
+      const typical = (values: number[]) => median(ascending(values));
       return {
         tallies: tallies.map((tally, index) => {
           let sum = 0;
@@ -880,8 +901,7 @@ class GroupPass {
     const byKey = new Map<string, Array<(typeof this.counters)[number]>>();
     for (const counter of this.counters) if (counter.level === "event" && !counter.takeCoded) byKey.set(counter.key, [...byKey.get(counter.key) ?? [], counter]);
     const one = byKey.size === 1 ? [...byKey][0] : null;
-    const starts = new Int32Array(this.counters.some((counter) => counter.takeCoded) ? traces.length + 1 : 0);
-    for (let index = 1; index < starts.length; index++) starts[index] = starts[index - 1] + traces[index - 1].events.length;
+    const starts = this.counters.some((counter) => counter.takeCoded) ? caseStarts(traces) : new Int32Array();
     for (const { takeCoded } of this.counters) if (takeCoded) yield* takeCoded(starts);
     // Round NI: which column was at each place of an event, and its counters.
     const placedKeys: string[] = [], placed: Array<Array<(typeof this.counters)[number]> | undefined> = [];
@@ -2052,7 +2072,7 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>): Slices<DurationStandOut[]> {
   const breakdowns = tellingColumns(columns);
   const durationsOf = yield* caseDurations(traces, measure);
-  const all = Float64Array.from(durationsOf.filter((value): value is number => value !== null)).sort();
+  const all = ascending(durationsOf.filter((value): value is number => value !== null));
   if (all.length < 2 * DURATION_CASES) return [];
   const found: DurationStandOut[] = [];
   const parts = new Map<DurationStandOut, Float64Array>();
@@ -2077,7 +2097,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
         const merged = new Float64Array(size);
         let at = 0;
         for (const list of lists) { merged.set(list, at); at += list.length; }
-        base = merged.sort();
+        base = inOrder(merged);
       }
     }
     for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with ${withArticle(entry.key)}`);
@@ -2091,9 +2111,9 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     const name = activities[step] ?? `step ${step + 1}`;
     // Round LM-C21: against the other cases with the step (all of them when every case has it).
     const stepCases = withStep.get(step);
-    const base = stepCases && stepCases.length < all.length ? Float64Array.from(stepCases).sort() : all;
+    const base = stepCases && stepCases.length < all.length ? ascending(stepCases) : all;
     for (const [value, durations] of [...values].sort((a, b) => b[1].length - a[1].length).slice(0, BREAKDOWN_VALUES)) {
-      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, Float64Array.from(durations).sort(), stepRow(value, durations.length), base, `with “${name}”`);
+      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, ascending(durations), stepRow(value, durations.length), base, `with “${name}”`);
     }
   }
   for (const { item: asked, part, base } of looked) {
@@ -2149,7 +2169,7 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
     let run: T[] = [];
     const close = () => {
       if (run.length > 1) {
-        const rows = run.map(({ row }) => row), part = Float64Array.from(run.flatMap((item) => Array.from(timesOf(item)))).sort();
+        const rows = run.map(({ row }) => row), part = ascending(run.flatMap((item) => Array.from(timesOf(item))));
         const compared = compareMedians(allOf(run[0]), part), first = rows[0], last = rows[rows.length - 1], sum = (of: (row: AttributeValueRow) => number) => rows.reduce((total, row) => total + of(row), 0);
         if (compared) {
           const counted = { cases: sum((row) => row.cases), events: sum((row) => row.events), median: compared.median, mean: part.reduce((total, took) => total + took, 0) / part.length };
@@ -2204,7 +2224,7 @@ function* leaveOutRunning(traces: readonly Trace[], found: DurationStandOut[], b
     } });
     if (item.median < item.othersMedian) { if (mostly(open, cases, openOthers, others)) found.splice(at, 1); continue; }
     if (!mostly(openOthers, others, open, cases)) continue;
-    const again = compareMedians(over.all().sort(), own.all().sort());
+    const again = compareMedians(inOrder(over.all()), inOrder(own.all()));
     if (!again || again.median < again.othersMedian) found.splice(at, 1);
   }
 }
@@ -2291,7 +2311,7 @@ export function* longerByChance<T extends { key: string; value: string; step: nu
   const chance = new Set<T>();
   if (!asked.length) return chance;
   // Each case's place among all by duration, 0 to 1 (equal ones share the middle of theirs).
-  const timed = Float64Array.from(durations.filter((value): value is number => value !== null)).sort();
+  const timed = ascending(durations.filter((value): value is number => value !== null));
   const below = (value: number, orEqual: boolean) => {
     let low = 0, high = timed.length;
     while (low < high) { const mid = (low + high) >> 1; if (orEqual ? timed[mid] <= value : timed[mid] < value) low = mid + 1; else high = mid; }
@@ -2359,16 +2379,66 @@ export function* longerByChance<T extends { key: string; value: string; step: nu
   return chance;
 }
 
+interface StepDurations { byKey: ReadonlyMap<string, ReadonlyMap<number, ReadonlyMap<string, ArrayLike<number>>>>; withStep: ReadonlyMap<number, ArrayLike<number>>; }
+/** The most places for each step with each value of a column to be counted in (32 MB). */
+const MOST_CELLS = 4_000_000;
+
+/** Round NL: `stepDurations` by the numbers of the columns' values, without a list for each value at each step; null where a column has too many of them. */
+function* codedStepDurations(traces: readonly Trace[], { starts, steps, width, columns }: EventCodes, durations: readonly (number | null)[]): Slices<StepDurations | null> {
+  for (const { texts } of columns.values()) if ((texts.length + 1) * width > MOST_CELLS) return null;
+  /** The durations by cell, each case once: `cellOf` an event's (-1: none). In the order the cells are first met. */
+  const byCell = function* (cells: number, cellOf: (at: number) => number): Slices<{ first: number; order: readonly number[]; of: (cell: number) => Float64Array }> {
+    const counts = new Int32Array(cells), last = new Int32Array(cells).fill(-1), order: number[] = [];
+    let first = -1;
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      if (durations[index] === null) continue;
+      for (let at = starts[index]; at < starts[index + 1]; at++) {
+        const cell = cellOf(at);
+        if (cell < 0 || last[cell] === index) continue;
+        last[cell] = index;
+        if (!counts[cell]++) { order.push(cell); if (first < 0) first = at; }
+      }
+    } });
+    const until = new Int32Array(cells + 1);
+    for (let cell = 0; cell < cells; cell++) until[cell + 1] = until[cell] + counts[cell];
+    const next = until.slice(0, cells), all = new Float64Array(until[cells]);
+    last.fill(-1);
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      const duration = durations[index];
+      if (duration === null) continue;
+      for (let at = starts[index]; at < starts[index + 1]; at++) { const cell = cellOf(at); if (cell >= 0 && last[cell] !== index) { last[cell] = index; all[next[cell]++] = duration; } }
+    } });
+    return { first, order, of: (cell) => all.subarray(until[cell], until[cell + 1]) };
+  };
+  const steady = yield* byCell(width, (at) => steps[at]), found: { key: string; first: number; bySteps: Map<number, Map<string, Float64Array>> }[] = [];
+  for (const [key, { codes, texts }] of columns) {
+    const size = texts.length + 1, { first, order, of } = yield* byCell(size * width, (at) => codes[at] ? steps[at] * size + codes[at] : -1), bySteps = new Map<number, Map<string, Float64Array>>();
+    if (first < 0) continue;
+    for (const cell of order) {
+      const step = Math.floor(cell / size);
+      let values = bySteps.get(step);
+      if (!values) bySteps.set(step, values = new Map());
+      values.set(texts[cell % size - 1], of(cell));
+    }
+    found.push({ key, first, bySteps });
+  }
+  // The columns as the events name them, those met first before the others.
+  const placeIn = (event: number, key: string) => { let index = 0; while (starts[index + 1] <= event) index++; return Object.keys(traces[index].events[event - starts[index]].attributes ?? {}).indexOf(key); };
+  found.sort((a, b) => a.first - b.first || placeIn(a.first, a.key) - placeIn(b.first, b.key));
+  return { byKey: new Map(found.map(({ key, bySteps }) => [key, bySteps])), withStep: new Map(steady.order.map((step) => [step, steady.of(step)])) };
+}
+
 /**
  * Round LM-C19: the durations of the cases per (event column, step, value),
  * each case once per value a step had. Only for columns in `keys`.
  */
-function* stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, measure: SpanMeasure): Slices<{ byKey: Map<string, Map<number, Map<string, number[]>>>; withStep: Map<number, number[]> }> {
+function* stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, measure: SpanMeasure): Slices<StepDurations> {
   const result = new Map<string, Map<number, Map<string, number[]>>>();
   // Round LM-C21: the durations of the cases with each step, each case once.
   const withStep = new Map<number, number[]>();
   if (keys.size === 0) return { byKey: result, withStep };
-  const durations = yield* caseDurations(traces, measure);
+  const durations = yield* caseDurations(traces, measure), coded = codedEvents(traces, keys), numbered = coded && (yield* codedStepDurations(traces, coded, durations));
+  if (numbered) return numbered;
   const last = new Map<Map<string, number[]>, Map<string, number>>();
   const lastStep = new Map<number, number>();
   yield* inChunks(traces.length, (from, to) => {
@@ -2540,8 +2610,16 @@ const rowsKept = new WeakMap<readonly AttributeValueRow[], { traces: readonly Tr
 export function rowsOfCases(traces: readonly Trace[], entry: AttributeBreakdown): Int16Array {
   const known = rowsKept.get(entry.values), id = `${entry.level}:${entry.key}`;
   if (known?.traces === traces && known.id === id) return known.of;
-  const lookup = rowLookup(entry), valueOf = caseValues(traces, entry), of = new Int16Array(traces.length);
-  for (let index = 0; index < of.length; index++) of[index] = lookup(valueOf(index));
+  const lookup = rowLookup(entry), of = new Int16Array(traces.length), coded = entry.level === "event" ? codedColumn(traces, entry.key) : null;
+  if (coded) {
+    // Round NL: each different value is looked up once.
+    const { starts, codes, texts } = coded, rows = Int16Array.from([-1, ...texts.map(lookup)]);
+    for (let index = 0; index < of.length; index++) {
+      let at = starts[index];
+      while (at < starts[index + 1] && !codes[at]) at++;
+      of[index] = at < starts[index + 1] ? rows[codes[at]] : -1;
+    }
+  } else { const valueOf = caseValues(traces, entry); for (let index = 0; index < of.length; index++) of[index] = lookup(valueOf(index)); }
   rowsKept.set(entry.values, { traces, id, of });
   return of;
 }
@@ -2688,7 +2766,9 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   };
   const notedBefore = new Map<number, Noted>(), notedAfter = new Map<number, Noted>();
   type OnStep = { cases: number; before: Numbers; after: Numbers };
-  const byStep = new Map<number, Map<string, Map<string, OnStep>>>();
+  let byStep = new Map<number, Map<string, Map<string, WaitsOfValue>>>();
+  // Round NL: each step's first event in a case, with its waits, parted by the numbers of the columns' values afterwards.
+  const coded = varying.size ? codedEvents(traces, varying) : null, visits = coded && { at: placeList(), before: numberList(), after: numberList() };
   let seen = new Int32Array(64).fill(-1);
   const waits = waitsFrom(new Map((yield* stepPairSlices(yield* casesOfLogSlices(traces, activities))).map(({ from, to }) => [to, from])), starts, measure);
   yield* inChunks(traces.length, (from, to) => {
@@ -2706,6 +2786,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       if (varying.size === 0) continue;
       const after = waits.of(trace, position, true);
       if (!Number.isNaN(after)) note(notedAfter, step, index, position, after);
+      if (visits) { visits.at.push(coded!.starts[index] + position); visits.before.push(before); visits.after.push(after); continue; }
       const attributes = event.attributes;
       if (!attributes) continue;
       for (const key of varyingKeys) {
@@ -2715,7 +2796,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
         if (!keys) byStep.set(step, keys = new Map());
         let values = keys.get(key);
         if (!values) keys.set(key, values = new Map());
-        let found = values.get(value);
+        let found = values.get(value) as OnStep | undefined;
         if (!found) values.set(value, found = { cases: 0, before: numberList(), after: numberList() });
         found.cases += 1;
         if (!Number.isNaN(before)) found.before.push(before);
@@ -2724,6 +2805,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     }
   } });
   yield;
+  if (visits) byStep = yield* waitsByValue(coded!, visits.at.all(), visits.before.all(), visits.after.all());
   const whole = (map: ReadonlyMap<number, Noted>) => new Map([...map].map(([step, { cases, events, times }]): [number, TimesOfCases] => [step, { cases: cases.all(), events: events.all(), times: times.all() }]));
   const allBefore = whole(notedBefore), allAfter = whole(notedAfter);
   notedBefore.clear(); notedAfter.clear();
@@ -2732,7 +2814,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     let cache = sortedAll.get(map);
     if (!cache) sortedAll.set(map, cache = new Map());
     let found = cache.get(step);
-    if (!found) cache.set(step, found = map.get(step)?.times.slice().sort() ?? new Float64Array());
+    if (!found) cache.set(step, found = ascending(map.get(step)?.times ?? []));
     return found;
   };
   const found: WaitStandOut[] = [];
@@ -2768,12 +2850,12 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       yield;
       const parts = Array.from(counts, (count) => new Float64Array(count)), filled = new Int32Array(counts.length);
       for (let at = 0; at < cases.length; at++) { const row = rows[cases[at]]; if (row >= 0) parts[row][filled[row]++] = times[at]; }
-      const none = entry.values.findIndex((value) => saysNothing(value.value)), given = none >= 0 && counts[none] > 0 ? without(all, parts[none].slice().sort()) : all;
+      const none = entry.values.findIndex((value) => saysNothing(value.value)), given = none >= 0 && counts[none] > 0 ? without(all, ascending(parts[none])) : all;
       for (let place = 0; place < parts.length; place++) {
       if (!told(place)) continue;
       const row = entry.values[place], part = parts[place];
       if (!apart(all, part, looked)) continue;
-      part.sort();
+      inOrder(part);
       const base = given;
       if (base !== all && !apart(base, part, looked)) continue;
       const compared = compareMedians(base, part);
@@ -2793,7 +2875,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
           if (all.length < 2 * DURATION_CASES) continue;
           const part = samples[direction].all();
           if (!apart(all, part, looked)) continue;
-          part.sort();
+          inOrder(part);
           const compared = compareMedians(all, part);
           if (compared) keep({ key, level: "event", step, direction, neighbour: null, onStep: true, label: `${key} “${value}” on “${name}”`, value, ...compared, row: stepRow(value, samples.cases) }, part);
         }
@@ -2831,6 +2913,47 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
 
 /** Other waits of a value named in its line. */
 const FURTHER_WAITS = 2;
+/** The waits of the cases with a value of a column at a step, before the step and after it. */
+interface WaitsOfValue { cases: number; before: Pick<Numbers, "length" | "all">; after: Pick<Numbers, "length" | "all">; }
+/** Round NL: the waits (NaN: none) at the events `ats`, by step, column and value, each in the order they are first met. */
+function* waitsByValue({ steps, width, columns }: EventCodes, ats: Int32Array, before: Float64Array, after: Float64Array): Slices<Map<number, Map<string, Map<string, WaitsOfValue>>>> {
+  const found: { step: number; key: string; first: number; values: Map<string, WaitsOfValue> }[] = [];
+  for (const [key, { codes, texts }] of columns) {
+    // A step with more values is not looked at (WAIT_STEP_VALUES): its waits are not gathered.
+    const size = texts.length + 1, places = new Map<number, number>(), of = new Int32Array(ats.length).fill(-1), cells: { step: number; code: number; cases: number; first: number }[] = [], ofStep = new Int32Array(width);
+    yield* inChunks(ats.length, (from, to) => { for (let visit = from; visit < to; visit++) {
+      const at = ats[visit], code = codes[at], step = steps[at];
+      if (!code || ofStep[step] > WAIT_STEP_VALUES) continue;
+      const cell = step * size + code;
+      let place = places.get(cell);
+      if (place === undefined) { places.set(cell, place = cells.length); cells.push({ step, code, cases: 0, first: visit }); ofStep[step]++; }
+      cells[place].cases++; of[visit] = place;
+    } });
+    const next = numbersOf(Int32Array, cells, () => 0);
+    let end = 0;
+    cells.forEach(({ cases }, place) => { next[place] = end; end += cases; });
+    const begin = next.slice(), visits = new Int32Array(end);
+    yield* inChunks(ats.length, (from, to) => { for (let visit = from; visit < to; visit++) if (of[visit] >= 0) visits[next[of[visit]]++] = visit; });
+    const waits = (list: Float64Array, place: number) => {
+      const own = visits.subarray(begin[place], next[place]);
+      let length = 0;
+      for (const visit of own) if (!Number.isNaN(list[visit])) length++;
+      return { length, all: () => { const all = new Float64Array(length); let at = 0; for (const visit of own) if (!Number.isNaN(list[visit])) all[at++] = list[visit]; return all; } };
+    };
+    const bySteps = new Map<number, Map<string, WaitsOfValue>>();
+    cells.forEach(({ step, code, cases, first }, place) => {
+      let values = bySteps.get(step);
+      if (!values) { bySteps.set(step, values = new Map()); found.push({ step, key, first, values }); }
+      values.set(texts[code - 1], { cases, before: waits(before, place), after: waits(after, place) });
+    });
+    yield;
+  }
+  // Those of one event in the order of the columns: the sort leaves them.
+  const byStep = new Map<number, Map<string, Map<string, WaitsOfValue>>>();
+  for (const { step, key, values } of found.sort((a, b) => a.first - b.first)) byStep.set(step, (byStep.get(step) ?? new Map<string, Map<string, WaitsOfValue>>()).set(key, values));
+  return byStep;
+}
+
 /**
  * Round LM-C116: the first `limit` values of `sorted`, each with the other places its cases wait longer (or shorter)
  * at: urgent samples are quicker at every step, and four lines that said so left room for one other finding.
@@ -2903,8 +3026,8 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (!sides || most < 0.9 * total) { kept.push(item); return; }
     if (sides.others.length === others && most === total) { kept.push({ ...item, neighbour: way }); return; }
     if (sides.others.length < DURATION_CASES) { kept.push(item); return; }
-    const all = new Float64Array(sides.part.length + sides.others.length), part = sides.part.all().sort();
-    all.set(part); all.set(sides.others.all(), part.length); all.sort();
+    const all = new Float64Array(sides.part.length + sides.others.length), part = inOrder(sides.part.all());
+    all.set(part); all.set(sides.others.all(), part.length); inOrder(all);
     const compared = apart(all, part) ? compareMedians(all, part) : null;
     if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(item.median - item.othersMedian)) kept.push({ ...item, ...compared, neighbour: way });
   });
@@ -3001,7 +3124,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   const timed: number[] = [];
   durations.forEach((value, index) => { if (value !== null) timed.push(index); });
   if (timed.length < 2 * DURATION_CASES) return [];
-  const all = numbersOf(Float64Array, timed, (index) => durations[index]!).sort();
+  const all = inOrder(numbersOf(Float64Array, timed, (index) => durations[index]!));
   // The (timed) cases through each step, and those taking it more than once, by position in `traces`.
   const through = new Map<number, number[]>(), again = new Map<number, number[]>();
   const seen = new Map<number, number>();
@@ -3021,7 +3144,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     const own = new Float64Array(members.length);
     let size = 0;
     for (const index of members) if (!without?.[index]) own[size++] = durations[index]!;
-    return own.subarray(0, size).slice().sort();
+    return ascending(own.subarray(0, size));
   };
   type Found = StepStandOut & { members: readonly number[]; base: readonly number[] | null };
   const found: Found[] = [];
@@ -3045,7 +3168,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   if (unfinished && found.some((item) => item.kind === "through")) {
     const ids = yield* unfinished();
     const cut = numbersOf(Uint8Array, traces, (trace) => ids.has(trace.case_id) ? 1 : 0), ended = timed.filter((index) => !cut[index]);
-    const endedAll = numbersOf(Float64Array, ended, (index) => durations[index]!).sort();
+    const endedAll = inOrder(numbersOf(Float64Array, ended, (index) => durations[index]!));
     const cutAmong = (members: readonly number[]) => members.reduce((sum, index) => sum + cut[index], 0), cutTimed = timed.length - ended.length;
     yield;
     const onlyUnfinished = (item: Found) => {

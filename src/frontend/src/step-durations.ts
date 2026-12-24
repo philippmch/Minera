@@ -11,6 +11,7 @@ import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./t
 import { caseSpan, eventTimes, namedMonthDate } from "./attribute-breakdown";
 import { caseLevelDate, plannedColumnName } from "./csv-column-guess";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
+import { ascending } from "./sorted";
 
 /** Where a log's step start times come from. */
 export type StartSource =
@@ -320,7 +321,7 @@ export interface StepTiming {
 const median = (values: number[]) => {
   if (!values.length) return NaN;
   // Round LM-C34: a typed array sorts numbers several times faster than a compared copy.
-  const sorted = Float64Array.from(values).sort();
+  const sorted = ascending(values);
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.5 * sorted.length) - 1))];
 };
 

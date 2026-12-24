@@ -16,6 +16,7 @@ import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
+import { tellColumnCounts, type ColumnCount } from "./event-codes";
 import { helpersFor } from "./finding-help";
 import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
 import { dataClock } from "./log-clock";
@@ -344,7 +345,7 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
 }
 
 /** GET /api/traces for the source of `data`, checked against its summary. */
-export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count">, signal?: AbortSignal, shape: TraceShape = "full"): Promise<Trace[]> {
+export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count"> & { event_attributes?: readonly ColumnCount[] }, signal?: AbortSignal, shape: TraceShape = "full"): Promise<Trace[]> {
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
   const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal });
@@ -385,6 +386,7 @@ export async function requestTraces(data: Pick<MineraExport, "source_id" | "trac
   }
   if (traces.length !== data.trace_count || events !== data.event_count)
     throw new Error("The backend's cases do not belong to this analysis. Open the log again.");
+  tellColumnCounts(traces, data.event_attributes);
   // The "traces" member is the body's last: keep its text for exact exports.
   const key = text?.indexOf(',"traces":') ?? -1;
   if (text && key >= 0 && text.endsWith("}")) rawTraces.set(traces, text.slice(key + 10, -1));
@@ -413,7 +415,7 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
     (traces) => {
       if (entry !== current) return;
       // Round NH: helper threads read the cases too, to find out what stands out in them beside the page. Not sooner: the list, which is waited for, came a second later beside them.
-      if (shape === "compact") helpersFor(traces, { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names }, dataClock(data, traces), controller.signal);
+      if (shape === "compact") helpersFor(traces, { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names, counts: data.event_attributes?.map(({ key, events, distinct_values }) => ({ key, events, distinct_values })) }, dataClock(data, traces), controller.signal);
       current.state = { status: "ready", traces };
       emit();
       // Stopped with the log; whoever asks sooner works them out then.
