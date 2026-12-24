@@ -693,7 +693,7 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, allCases = null, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
+export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, filterWords, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, allCases = null, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
   /** Round LM-C55: the filters applied now, and how to apply others (a search's Keep / Leave out as filters of its own). */
   appliedFilters?: FilterOptions | null;
@@ -725,6 +725,8 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   stoppedFiltered?: boolean;
   /** The cases of the log as opened, in a filtered view. */
   allCases?: number | null;
+  /** The filters in words. */
+  filterWords?: readonly string[];
   /** Round LM-C18: names the log as opened, so Cases by attribute compares a filtered view with it. */
   wholeId?: string;
   /** Round LM-C15: keep or leave out the cases of a value in "Cases by attribute". */
@@ -894,7 +896,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     {carried && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
     {endings && manyRounds === false && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} />}
-    {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filtered={logFiltered} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
+    {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={logFiltered} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">

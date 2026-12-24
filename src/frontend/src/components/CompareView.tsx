@@ -41,10 +41,12 @@ function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?
 }
 
 /** Round LM-C66: two groups of cases side by side: how long they take, where the difference comes from, what each does. */
-export function CompareView({ data, filtered, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther, onTogether }: {
+export function CompareView({ data, filtered, filterWords, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther, onTogether }: {
   data: MineraExport;
   /** The cases shown are a filtered part of the log. */
   filtered: boolean;
+  /** By which filters, in words. */
+  filterWords?: readonly string[];
   wholeId?: string;
   busy?: boolean;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
@@ -127,7 +129,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
       {state.since && <SincePanel since={state.since} busy={busy} onFilterCases={onFilterCases} />}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} byEnd={picked?.grouping.id === "end"} changes={state.stepChanges}
           duration={duration} working={state.schedule !== null} onPick={(id) => pickFrom({ a: id })} onPickOf={(by, id) => pickFrom({ by, a: id })} onPart={(day) => pickFrom({ by: "start", a: "since", b: "before", since: day })} />
-        : result ? <Findings compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
+        : result ? <Findings keptBy={byFilter ? filterWords : undefined} compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}
     </>
@@ -185,11 +187,11 @@ function JoinedNote({ names, joined, renamed, same, onSame }: {
   );
 }
 
-function Findings({ compared, rulesLeft, names, both, given, byDuration, byEnd, byStart, duration, working }: {
-  compared: Comparison; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byEnd: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
+function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration, byEnd, byStart, duration, working }: {
+  compared: Comparison; keptBy?: readonly string[]; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byEnd: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
 }) {
   const [a, b] = compared.groups, steps = compared.names, { ends } = compared;
-  const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd }), [compared, names, duration, given, byDuration, byEnd]);
+  const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy }), [compared, names, duration, given, byDuration, byEnd, keptBy]);
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds), spent = (seconds: number) => seconds < 1 ? "0" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0);
   const figures: [string, string, string][] = [

@@ -20,8 +20,9 @@ import { FILTER_NAMES } from "./case-groups";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
+import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
-import { slowHandsLines, slowOnlyThen, weekSentence, type WeekFinding } from "./week-times";
+import { slowHandsLines, slowOnlyThen, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
@@ -128,6 +129,8 @@ export interface ReportFindings {
   lateOutcomes?: readonly LateOutcome[];
   /** Round LM-C127: at which hours, on which weekdays or in which days of the month cases wait longer or go another way. */
   weekTimes?: readonly WeekFinding[];
+  /** Round LM-C157: the steps that keep cases waiting because many wait for them at once. */
+  queues?: readonly QueueFinding[];
   /** Events dated years away from all the others (`span` is the others'). */
   far?: FarDates | null;
   work: WorkOverTime | null;
@@ -268,7 +271,7 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
-const WEEK_PART = "When in the day, the week and the month";
+const WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[] }
 
@@ -344,17 +347,21 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (f.repeats && f.repeats.cases > 0) tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count || f.repeats.cases > 0.9 * data.trace_count ? { kind: "minor" } as const : {}) }, [
     { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}).`,
   ]);
-  const [wait] = f.waits;
+  const [wait] = f.waits, onDays = f.weekTimes?.find((item) => item.kind === "days");
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
-  if (wait && wait.share >= 0.02 && !evenTimes(f.waits)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
+  // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
+  if (wait && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   const [work] = f.stepDurations;
   // Round LM-C93: a step that mostly rests is no work.
   if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
   else if (work) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
+  // Round LM-C157: what holds the cases up there is the others in front of them. Where more come at some hours, those are named with it.
+  const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && when.to === queue.step;
+  if (queue) tell({ view: "timing", part: QUEUE_PART }, [...queueSentence(queue, activityNames, duration), ...(sameWait ? [` That is mostly ${windowWords(when.window)}.`] : [])]);
   // Round LM-C136: who keeps a step waiting longer than the others who do it.
-  const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0 }) => lost >= HOLDS_UP), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
+  const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0, step, people }) => lost >= HOLDS_UP && !(queue?.by && queue.step === step && people.some(({ name }) => name === queue.by!.trim().toLowerCase()))), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
   // Round LM-C156: slow in the evenings only is said so.
   const then = slow && slowOnlyThen(holding[0], f.weekTimes ?? []);
   if (then) tell({ view: "timing", part: WEEK_PART }, weekSentence(then, activityNames, duration));
@@ -389,8 +396,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (turned) { const [share, others] = outcomeShares(turned); tell({ view: "rules" }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   const [late] = f.lateOutcomes ?? [];
   if (late) tell({ view: "timing", part: "What long waits lead to" }, lateOutcomeSentence(late, activityNames));
-  const [when] = f.weekTimes ?? [];
-  if (when && when !== then) tell({ view: "timing", part: WEEK_PART }, weekSentence(when, activityNames, duration));
+  if (when && when !== then && !sameWait) tell({ view: "timing", part: WEEK_PART }, weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) tell(null, [
     step.kind === "again" ? "Cases with " : "Cases going ", { b: step.label },
@@ -419,9 +425,9 @@ const MOST_BESIDE = 3;
  * among them. What Compare and the report say of the cases shown beside the rest comes first now, where there is anything
  * to say; its first sentence names both sides.
  */
-function besideTheRest({ comparison, duration }: ReportFindings): SummaryItem[] {
+function besideTheRest({ comparison, duration, filters }: ReportFindings): SummaryItem[] {
   if (!comparison || comparison.names[0].words !== FILTER_NAMES[0].words) return [];
-  const { compared, names, given, byDuration, byEnd } = comparison, lines = comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd });
+  const { compared, names, given, byDuration, byEnd } = comparison, lines = comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy: filters });
   const [first] = lines, apart = compared.durationsApart || compared.meansApart || lines.length > 2 || lines.length === 2 && lines[1].length > 1;
   if (!apart || !first.some((run) => typeof run === "string" && run.includes(names[1].words))) return [];
   const shown = lines.slice(0, MOST_BESIDE);
@@ -550,6 +556,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
+  if (f.queues?.length) differences.push({ kind: "text", text: ["Some steps keep cases waiting because many wait for them at once:"] }, { kind: "list", items: f.queues.map((item) => [...queueSentence(item, data.activities.map((activity) => activity.name), duration), ` ${queueMostWords(item, f.clock)}`]) });
   if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some times of the day, the week or the month it goes otherwise:"] }, { kind: "list", items: f.weekTimes.map((item) => weekSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
   if (f.waitingLonger.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: f.waitingLonger.map((item) => [
@@ -637,7 +644,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   const hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
-    { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd }) },
+    { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, ...(names[0].words === FILTER_NAMES[0].words ? { keptBy: f.filters } : {}) }) },
     { kind: "table", columns: [{ header: "" }, ...heads], rows: [
       ["Cases", count(a.cases), count(b.cases)],
       ...(timed ? [["Half finish within", time(a.median), time(b.median)], ["Nine in ten finish within", time(a.p90), time(b.p90)], ["Average duration", time(a.mean), time(b.mean)]] : []),

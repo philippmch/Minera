@@ -25,14 +25,14 @@ const AFTER_THE_PAGE = 1000;
  * they wait) stood on Timing or in the report, for whoever went there. The first things of it are said at the top now,
  * each with the view that has its figures.
  */
-export function InShort({ data, traces, logSpan, allCases, filtered, wholeId, stoppedFiltered }: {
-  data: MineraExport; traces: readonly Trace[]; logSpan?: readonly [number, number] | null; allCases: number | null; filtered: boolean; wholeId?: string; stoppedFiltered: boolean;
+export function InShort({ data, traces, logSpan, allCases, filters = NONE, filtered, wholeId, stoppedFiltered }: {
+  data: MineraExport; traces: readonly Trace[]; logSpan?: readonly [number, number] | null; allCases: number | null; /** The filters in words. */ filters?: readonly string[]; filtered: boolean; wholeId?: string; stoppedFiltered: boolean;
 }) {
   const [open, setOpen] = useState(() => readStored(CLOSED_KEY) !== "1"), [asked, setAsked] = useState(false), [painted, setPainted] = useState(false);
   // The page first, then this.
   useEffect(() => { const timer = window.setTimeout(() => setPainted(true), data.event_count < SLICED_EVENTS ? 0 : AFTER_THE_PAGE); return () => window.clearTimeout(timer); }, [data.event_count]);
   const wanted = open && (asked || data.event_count <= AT_ONCE_EVENTS);
-  const { request, findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters: NONE, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, quietly: data.event_count > QUIET_EVENTS });
+  const { request, findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, quietly: data.event_count > QUIET_EVENTS });
   const [, setTargets] = useCaseTargets(shownLogName(data.dataset));
   const said = useMemo(() => findings && inShort(findings), [findings]);
   // Round NI: what a big log can say at once stands there while the rest is looked for. Filtered cases are told of beside the others first.

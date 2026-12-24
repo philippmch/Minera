@@ -414,8 +414,10 @@ const KINDS = 2;
 export function comparisonSentences(compared: Comparison, group: Pair<GroupName>, options: {
   duration: (seconds: number) => string; share: (part: number, whole: number) => string; given?: number | null; byDuration?: boolean;
   /** Round LM-C122: the first group is the cases of one end: how far they come, and what they never get to, is no news. */ byEnd?: boolean;
+  /** Round LM-C157: the filters the first group is kept by, in words. Where they name a step, one that all or none of these cases go through is what they were kept by ("0% of them go through “Question”" of approvals that came right after the entry); and so is an amount they name. */ keptBy?: readonly string[];
 }): ComparisonText[][] {
-  const { duration, share } = options, [a, b] = compared.groups, { names } = compared, out: ComparisonText[][] = [];
+  const { duration, share, keptBy = [] } = options, [a, b] = compared.groups, { names } = compared, out: ComparisonText[][] = [];
+  const byStep = keptBy.some((text) => names.some((name) => text.includes(`“${name}”`)));
   const first = upper(group[0].words), others = group[1].words;
   if (a.timed && b.timed && (a.max > 0 || b.max > 0)) {
     if (compared.durationsApart) out.push([`${first} typically take `, { b: duration(a.median) }, `, ${others} ${duration(b.median)}.`]);
@@ -453,7 +455,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     if (of && ofOthers) out.push([{ b: share(kept[0].met, of) }, ` of them ${targetDoes(target)} ${targetGoal(target)}, ${share(kept[1].met, ofOthers)} of ${others}${sharesApart(kept[0].met, of, kept[1].met, ofOthers) ? "" : ", no notable difference"}.`]);
   }
   out.push(...ruleLines(compared.rules, others));
-  if (compared.amount?.apart) {
+  if (compared.amount?.apart && !keptBy.some((text) => text.includes(compared.amount!.label))) {
     const [own, other] = compared.amount.groups;
     out.push([`${compared.amount.label} of a typical case: `, { b: amountText(own.median) }, `, ${amountText(other.median)} for ${others}.`]);
   }
@@ -488,7 +490,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   ]);
   // Every case that goes through the step ends with it, or with the one right after: said already.
   const endSaid = (step: StepShare) => ended.some((end) => { const own = compared.steps.find((item) => item.step === end.step); return own && (own === step || alike(own.cases, step.cases)) && alike(own.cases, end.cases); });
-  const never = (cases: Pair<number>, of: Pair<number>) => options.byEnd === true && (cases[0] <= 0.01 * of[0] || cases[1] <= 0.01 * of[1] || cases[0] >= 0.99 * of[0]);
+  const echoes = (cases: Pair<number>, of: Pair<number>) => byStep && (cases[0] === 0 || cases[0] === of[0]);
+  const never = (cases: Pair<number>, of: Pair<number>) => echoes(cases, of) || options.byEnd === true && (cases[0] <= 0.01 * of[0] || cases[1] <= 0.01 * of[1] || cases[0] >= 0.99 * of[0]);
   // Round LM-C150: whoever does not go through "Transfer in" goes through "Check-in": the other side of what was said.
   const instead = compared.steps.filter(({ step }) => theirs.has(step)).map(({ cases }): Pair<number> => [a.cases - cases[0], b.cases - cases[1]]);
   for (const step of compared.steps) {
@@ -504,7 +507,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     out.push([...line, `, ${share(first.cases[1], b.cases)} of ${others}.`]);
   }
   // Round LM-C111: and of those that come to a step, where they go on: a share of all cases also counts how many come so far.
-  const ways = toldNext(options.byEnd ? compared.next.filter(({ cases, of }) => !never(cases, of)) : compared.next, options.given, WAYS)
+  const ways = toldNext(options.byEnd || byStep ? compared.next.filter(({ cases, of }) => !never(cases, of)) : compared.next, options.given, WAYS)
     // Where nearly all come to the step, going on from it says what going through the next one said.
     .filter(({ to }) => !theirs.has(to))
     .filter(({ to, cases, of }) => !told.some((steps) => steps.some(({ step }) => step === to) && alike(steps[0].cases, cases)
@@ -525,7 +528,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     { b: share(steps[0].again[0], a.cases) }, ` of them do `, ...[...steps].sort((x, y) => inOrder(x.step, y.step)).flatMap(({ step }, place): ComparisonText[] => [...(place ? [" and "] : []), { b: `“${names[step]}”` }]), ` more than once, ${share(steps[0].again[1], b.cases)} of ${others}.`,
   ]);
   const [path] = compared.paths;
-  if (!told.length && !theirs.size && !again.length && !ways.length && !ended.length && !options.byEnd) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
+  if (!told.length && !theirs.size && !again.length && !ways.length && !ended.length && !options.byEnd && !(byStep && compared.steps.some((step) => step.notable && echoes(step.cases, [a.cases, b.cases])))) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
     ? `They go through the same steps about as often, but not in the same order.` : `They go through the same steps about as often as ${others}.`]);
   // "over 99%" and "under 1%" begin a sentence like any other word.
   return out.map(([run, ...rest]) => [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest]);

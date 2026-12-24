@@ -479,6 +479,7 @@ export default function App() {
   const [appliedFilters, setAppliedFilters] = useState<(FilterOptions & MinerOptions) | null>(null);
   // Round LM-C53: the open table's own names for its case, activity, time and resource columns, for the log's downloads.
   const sourceHeader = useCsvHeaderNames(source?.file, source?.options?.delimiter ?? source?.delimiter);
+  const filterWords = useMemo(() => filtersActive && appliedFilters ? describeFilters(appliedFilters) : [], [filtersActive, appliedFilters]);
   const exportNames = useMemo(() => logExportNames(sourceHeader, source?.options), [sourceHeader, source?.options]);
   // Round LM-C14: the filters of the log open before this one, offered on it.
   const [carriedFilters, setCarriedFilters] = useState<CarriedFilters | null>(null);
@@ -2536,7 +2537,7 @@ export default function App() {
     <>
       {shownTab === "log" && (
         <main className="layout-log">
-          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={filtersActive ? source?.totalCases ?? null : null}
+          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} filterWords={filterWords} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={filtersActive ? source?.totalCases ?? null : null}
             onKeepPeriod={source ? keepPeriod : undefined} onNearSpan={(nearSpan) => setSource((current) => current && current.nearSpan?.[0] !== nearSpan[0] ? { ...current, nearSpan } : current)}
             wholeId={wholeId}
             onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
@@ -2575,7 +2576,7 @@ export default function App() {
         <main className="layout-log">
           {/* Round LM-C65: the map as the Process map view draws it now. */}
           <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
-            viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filtersActive && appliedFilters ? describeFilters(appliedFilters) : []} allCases={filtersActive ? source?.totalCases ?? null : null}
+            viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={filtersActive ? source?.totalCases ?? null : null}
             logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={filtersActive} wholeId={wholeId} titleBefore={titleBefore} />
         </main>
       )}
@@ -2586,12 +2587,12 @@ export default function App() {
       )}
       {shownTab === "compare" && (
         <main className="layout-log">
-          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")}
+          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} filterWords={filterWords} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")}
             onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} onTogether={source ? openTogether : undefined} />
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
-        logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate}/>}
+        logSpan={source?.nearSpan ?? source?.span} filtered={filtersActive} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && models.status === "ready" && (
         <main className="layout-log">

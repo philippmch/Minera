@@ -24,6 +24,7 @@ import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
+import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
@@ -207,7 +208,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);
   let rest = byHelpers ? yield* others() : null;
-  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule, byHelpers ? byPeople : {});
+  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule, byHelpers ? byPeople : {}, Boolean(request.allCases));
   tell({ ...first, ...differences.found, complete: ["waits", "work", "differences"] });
   yield;
   rest ??= yield* others();
@@ -219,17 +220,18 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
 }
 
 /** What cases differ by, and what else (`further`) helper threads find meanwhile. */
-function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null, further: Partial<ReturnType<typeof peopleFindings>>) {
+function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null, further: Partial<ReturnType<typeof peopleFindings>>, /** Cases the filters leave out wait as well. */ filtered: boolean) {
   const measure = schedule?.measure ?? calendarSeconds;
   // Round NA: what the Event log found already.
   const find = {
     longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked),
     late: () => helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock),
     week: () => weekTimeSlices(cases, clock, measure, schedule !== null, asked),
+    queues: function* () { return filtered ? [] : yield* queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     ...further,
   };
-  const { longer, through, waits, steps, outcomes, late, week, people, hands } = yield* foundOf(find, asked);
-  return { found: { longer, byStep: through, waitingLonger: waits, stepsLonger: steps, outcomes, lateOutcomes: late, weekTimes: week }, further: { people, hands } };
+  const { longer, through, waits, steps, outcomes, late, week, queues, people, hands } = yield* foundOf(find, asked);
+  return { found: { longer, byStep: through, waitingLonger: waits, stepsLonger: steps, outcomes, lateOutcomes: late, weekTimes: week, queues }, further: { people, hands } };
 }
 
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
@@ -335,6 +337,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   if (sections.has("differences")) {
     if (findings.outcomes?.length) tables.push(outcomeStandOutTable(findings.outcomes, activities));
     if (findings.lateOutcomes?.length) tables.push(lateOutcomeTable(findings.lateOutcomes, activities));
+    if (findings.queues?.length) tables.push(queueTable(findings.queues, activities, working));
     if (findings.weekTimes?.length) tables.push(weekTable(findings.weekTimes, activities, findings.duration, working));
     if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));
     if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));
