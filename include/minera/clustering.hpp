@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -251,6 +252,10 @@ struct ProfileFeatureCache {
   std::mutex mutex;
   std::string key;
   std::shared_ptr<const ProfileClusteringFeatures> features;
+  // Round NF: takes the leftovers of reading a table, to free them when
+  // nobody waits for it (LogToFeaturesOptions::let_go): giving back the frame
+  // view of 864,295 events and the rows read of it took 1 of 3.5 seconds.
+  std::function<void(std::shared_ptr<void>)> let_go;
 };
 
 // The same answer, taking the feature table from `cache` where the options it

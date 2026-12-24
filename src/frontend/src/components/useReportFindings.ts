@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useCaseRules } from "../case-rules";
 import { useCaseTargets } from "../case-target";
 import { useCompareChoice } from "../compare-choice";
@@ -13,12 +13,12 @@ import type { MineraExport, Trace } from "../types";
 import { useWorkingHours } from "../working-hours";
 import { useAmountPicks } from "./AmountSelect";
 import { useComparison } from "./useComparison";
-import { useSliced } from "./useSliced";
+import { sameList, useSliced } from "./useSliced";
 
 /**
  * Everything the report says of the cases shown, for the report and (round LM-C135) for the few lines the Event log
  * opens with; `findings` is null until `ready` and worked out. Round ND: with `begins`, `first` holds what is known at
- * once (firstSections) before that.
+ * once (firstSections) before that, and from round NF on what further sections say as they are complete.
  */
 export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins = false }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; logSpan?: readonly [number, number] | null; filters: readonly string[]; allCases: number | null;
@@ -31,10 +31,11 @@ export function useReportFindings({ data, traces, ready, logSpan, filters, allCa
   // Round ND: the hours a log's cases keep are found a few seconds after it opens; where they do not count the work was begun again.
   const asked = [ready, data, traces, working.on && working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts, amountPicks];
   const first = useSliced(() => ready && begins ? firstFindingSlices(request) : known(null), [begins, ...asked], small);
-  const worked = useSliced(() => ready ? reportFindingSlices(request) : known(null), asked, small);
+  const [soFar, setSoFar] = useState<{ asked: readonly unknown[]; findings: ReportFindings } | null>(null);
+  const worked = useSliced(() => ready ? reportFindingSlices(request, begins ? (findings) => setSoFar({ asked, findings }) : undefined) : known(null), asked, small);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
   const { result, overview, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
   const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview } : null, [worked, pending, result, overview]);
-  return { request, first, findings };
+  return { request, first: soFar && sameList(soFar.asked, asked) ? soFar.findings : first, findings };
 }

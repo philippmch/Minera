@@ -13,9 +13,9 @@
 // committee that meets every other week, which no step of the log says: the ranges ended at 200,000 and at 300,000.
 import { pastRound, roundest } from "./number-bands";
 import type { AttributeBreakdown } from "./attribute-breakdown";
-import { inChunks, sharedSlices, type Slices } from "./slices";
-import { ranks } from "./stand-ins";
 import { eventInstants } from "./log-clock";
+import { inChunks, sharedSlices, type Slices } from "./slices";
+import { ascending, orderOf, ranks } from "./sorted";
 import type { Trace } from "./types";
 
 /** A step taken by the cases with `from` or more of a column (`above`), or by those with less. */
@@ -118,7 +118,7 @@ function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, a
   const cases = order.length, starts = new Float64Array(traces.length).fill(NaN);
   let first = Infinity, last = -Infinity;
   yield* inChunks(cases, (from, to) => { for (let at = from; at < to; at++) {
-    const start = Date.parse(traces[order[at]].events[0]?.timestamp ?? "");
+    const start = eventInstants(traces[order[at]].events)[0] ?? NaN;
     starts[order[at]] = start;
     if (start < first) first = start;
     if (start > last) last = start;
@@ -200,17 +200,17 @@ function* knownUntil(traces: readonly Trace[], order: Int32Array, starts: Float6
   const place = new Map(asked.map((step, at) => [step, at])), waited = asked.map((): number[] => []), seen = new Int32Array(asked.length).fill(-1);
   let last = -Infinity;
   yield* inChunks(order.length, (from, to) => { for (let at = from; at < to; at++) {
-    const index = order[at], { events } = traces[index], end = Date.parse(events.at(-1)?.timestamp ?? "");
+    const index = order[at], { events } = traces[index], times = eventInstants(events), end = times[times.length - 1] ?? NaN;
     if (end > last) last = end;
-    for (const { activity, timestamp } of events) {
-      const step = place.get(activity);
+    for (let one = 0; one < events.length; one++) {
+      const step = place.get(events[one].activity);
       if (step === undefined || seen[step] === index) continue;
       seen[step] = index;
-      const after = Date.parse(timestamp ?? "") - starts[index];
+      const after = times[one] - starts[index];
       if (after >= 0) waited[step].push(after);
     }
   } });
-  return waited.map((times) => times.length ? last - times.sort((a, b) => a - b)[Math.floor(THERE * (times.length - 1))] : Infinity);
+  return waited.map((times) => times.length ? last - ascending(times)[Math.floor(THERE * (times.length - 1))] : Infinity);
 }
 /** From one of the times to before another. */
 type Span = readonly [from: number, until: number];
@@ -338,7 +338,7 @@ export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<
   } });
   const cases = known.length, asked = through.flatMap((count, step) => count >= LIMIT_CASES * (1 - WITHOUT) && cases - count >= LIMIT_CASES * (1 - ELSEWHERE) ? [step] : []).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS);
   if (cases < 2 * LIMIT_CASES) return { limits: [], jump: null };
-  const order = Int32Array.from(known).sort((a, b) => values[a] - values[b]), read: Read = { values, from, did, whole: known.every((index) => Number.isInteger(values[index])) };
+  const order = orderOf(known.map((index) => values[index])).map((at) => known[at]), read: Read = { values, from, did, whole: known.every((index) => Number.isInteger(values[index])) };
   yield;
   const found = yield* limitsAmong(read, order, asked), left = asked.filter((step) => !found.some((limit) => limit.step === step));
   if (left.length) found.push(...yield* movedLimits(traces, read, order, left));

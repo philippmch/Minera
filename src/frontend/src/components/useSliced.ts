@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DependencyList } from "react
 import { useShownEndMarks } from "../end-marks";
 import { inSlices, SlicesStopped, wholly, type Slices } from "../slices";
 
-const sameList = (a: DependencyList, b: DependencyList) => a.length === b.length && a.every((item, index) => Object.is(item, b[index]));
+export const sameList = (a: DependencyList, b: DependencyList) => a.length === b.length && a.every((item, index) => Object.is(item, b[index]));
 
 /**
  * Round LM-C33: sliced work's answer for a component: at once while

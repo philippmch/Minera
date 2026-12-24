@@ -20,6 +20,7 @@ import { joinedPart, withRuns } from "./joined-parts";
 import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
+import { shareRanks } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
 import { originShares, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
@@ -80,12 +81,9 @@ function* rankSlices(values: readonly CaseValue[], until: Int32Array, which: Int
   const next = counts.slice(), places = new Int32Array(numbers.length);
   for (let at = 0; at < which.length; at++) places[next[which[at]]++] = at;
   for (let one = 0; one < values.length; one++) {
-    const own = places.subarray(counts[one], counts[one + 1]).sort((a, b) => numbers[a] - numbers[b]);
-    // Equal numbers share the middle of their ranks.
-    for (let from = 0, to = 0; from < own.length; from = to) {
-      while (to < own.length && numbers[own[to]] === numbers[own[from]]) to++;
-      for (let at = from; at < to; at++) ranks[own[at]] = (from + to) / 2 / own.length;
-    }
+    const own = places.subarray(counts[one], counts[one + 1]), mine = new Float64Array(own.length);
+    for (let at = 0; at < own.length; at++) mine[at] = numbers[own[at]];
+    shareRanks(mine).forEach((rank, at) => { ranks[own[at]] = rank; });
     yield;
   }
   return { values, until, which, numbers, ranks, grow };

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
@@ -62,6 +64,10 @@ struct LogToFeaturesOptions {
   // cases of Road Traffic Fines took 2.7 GB there, 80 MB as numbers (round
   // LT, case profiles).
   bool numbers_only = false;
+  // Round NF: takes what is left of the log's frame view once the features
+  // are read, to free it when nobody waits for it (0.3 s on 864,295 events).
+  // Without one it is freed before the call returns.
+  std::function<void(std::shared_ptr<void>)> let_go;
   bool enable_times_from_first_occurrence = false;
   bool enable_times_from_last_occurrence = false;
   bool enable_direct_paths_times_last_occ = false;

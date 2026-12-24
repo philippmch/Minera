@@ -7,7 +7,7 @@ import {csvDataRows, csvHeaderNames} from "./app-logic";
 import {logColumnRoles} from "./components/LogColumnsLine";
 import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
 import {fileWithDatesRead} from "./csv-date-order";
-import {fileWithReadableTimes, timeColumnRewrite} from "./csv-date-time";
+import {fileWithTimesRead, timeColumnRewrite} from "./csv-date-time";
 import {fileOldestFirst} from "./csv-newest-first";
 import {fileInTieOrder} from "./csv-row-order";
 import {fileWithStepMarks, fileWithStepsTogether, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether} from "./csv-step-marks";
@@ -73,7 +73,7 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
   const rows = csvDataRows(sample, file.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter));
   const rewrite = column ? timeColumnRewrite(rows, names.indexOf(column)) : null;
   if (column && rewrite) {
-    file = keepLeftOutColumns(file, await fileWithReadableTimes(file, delimiter, column, rewrite.convert));
+    file = keepLeftOutColumns(file, await fileWithTimesRead(file, delimiter, column, rewrite));
     if (!live()) return null;
   }
   const byName = logColumnRoles(names, options);

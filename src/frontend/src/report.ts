@@ -164,6 +164,8 @@ export interface ReportFindings {
   comparison?: ReportComparison | null;
   /** Round LM-C67: or every group side by side, as the Compare view shows them. */
   overview?: { value: GroupOverview; label: string } | null;
+  /** Round NF: while the rest is still worked out: the sections that are complete beside the first ones. */
+  complete?: readonly ReportSectionId[];
 }
 
 export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: number | null; byDuration: boolean; byEnd?: boolean; }
@@ -365,9 +367,9 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
 
 /** The sections that stand before everything is worked out (firstFindingSlices). */
 const FIRST_SECTIONS: ReadonlySet<ReportSectionId> = new Set(["summary", "map", "variants", "durations", "steps"]);
-/** Round ND: those sections, the summary with its figures but without what is still to be found. */
+/** Round ND: those sections and (round NF) the further ones complete by now, the summary with its figures but without what is still to be found. */
 export const firstSections = (f: ReportFindings): ReportSection[] =>
-  reportSections(f).filter(({ id }) => FIRST_SECTIONS.has(id)).map((section) => section.id === "summary" ? { ...section, blocks: section.blocks.filter(({ kind }) => kind === "figures") } : section);
+  reportSections(f).filter(({ id }) => FIRST_SECTIONS.has(id) || f.complete?.includes(id)).map((section) => section.id === "summary" ? { ...section, blocks: section.blocks.filter(({ kind }) => kind === "figures") } : section);
 
 /** The sections a log has something to say in, in the order of REPORT_SECTIONS. */
 export function reportSections(f: ReportFindings): ReportSection[] {

@@ -13,7 +13,8 @@
 import { CSV_ROLE_NAMES, csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, suggestCsvColumns } from "./app-logic";
 import { amountKind } from "./case-amounts";
 import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
-import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
+import { tableJob } from "./table-jobs";
+import { eachPieceBy, fileRewrittenBy } from "./table-work";
 
 const SIGN = "[-+\\u2212]";
 const CURRENCY = "(?:US|A|AU|C|CA|HK|NZ|S|R|MX)?\\$|[€£¥₹₩₽₺₪฿₴₫₦]|(?:USD|EUR|GBP|CHF|JPY|CNY|RMB|INR|AUD|CAD|NZD|SEK|NOK|DKK|PLN|CZK|HUF|RON|BGN|TRY|RUB|UAH|ILS|ZAR|BRL|MXN|ARS|CLP|COP|SGD|HKD|KRW|TWD|THB|MYR|IDR|PHP|VND|AED|SAR|QAR|EGP|NGN|KES)|kr\\.?|zł|Kč|Ft|Fr\\.|Rs\\.?";
@@ -330,6 +331,45 @@ export function withPlainAmounts(text: string, delimiter: string, columns: reado
   }).join("\n") + "\n";
 }
 
+const amountsJob = tableJob("amounts", ({ delimiter, columns }: { delimiter: string; columns: readonly AmountColumn[] }) => {
+  const plain = columns.map(plainOf);
+  return (piece) => withPlainAmounts(piece, delimiter, columns, plain);
+});
+
+/** Whether nothing further can make a column one of amounts. */
+const closed = (item: ColumnMarks) => item.bad && (!item.sides || item.sides.inner.bad);
+/** Round NF: what a piece says of each column, `text` those known to be text; `join` puts the pieces of a file together in their order. */
+const marksJob = tableJob("amount marks", ({ names, delimiter, sided, text }: { names: readonly string[]; delimiter: string; sided: ReadonlySet<number>; text: ReadonlySet<number> }) => {
+  const known = new Set(text);
+  readings = eachOnce(readingOf);
+  return (piece) => {
+    const { marks, examples } = seenMarks(names, undefined, sided), open = [...marks].filter(([index]) => !known.has(index)).sort(([a], [b]) => a - b), records = new CellRows(piece, delimiter, open.map(([index]) => index));
+    records.next();
+    while (records.next()) {
+      if (names.length > 1 && records.single) continue;
+      open.forEach(([index, item], at) => { const own = records.cell(at) ?? ""; see(item, own); keepExample(examples, index, own); });
+    }
+    for (const [index, item] of marks) { if (known.has(index)) item.bad = true; else if (closed(item)) known.add(index); }
+    return { marks, examples };
+  };
+});
+
+/** Adds what a later piece says of a column to what the ones before it said. */
+function join(marks: ColumnMarks, later: ColumnMarks): void {
+  for (const key of ["filled", "comma", "point", "either", "dressed", "grouped", "bare", "long", "threes"] as const) marks[key] += later[key];
+  for (const key of ["bad", "plainly", "part"] as const) marks[key] ||= later[key];
+  for (const unit of later.units) marks.units.add(unit);
+  for (const power of later.powers) marks.powers.add(power);
+  const sides = marks.sides, other = later.sides;
+  if (!sides || !other) return;
+  join(sides.inner, other.inner);
+  if (sides.family !== null && other.family !== null && sides.family !== other.family) sides.inner.bad = true;
+  if (sides.family === null) { sides.family = other.family; sides.words = other.words; }
+  else sides.words = [other.first ? other.words[0] : sides.words[0], other.second ? other.words[1] : sides.words[1]];
+  for (const key of ["first", "second", "bare", "nothing"] as const) sides[key] += other[key];
+  sides.large ||= other.large;
+}
+
 const amountsOf = new WeakMap<File, AmountColumn[]>();
 /** The columns of an opened file that were written as plain numbers. */
 export const readAmounts = (file: File | null | undefined): AmountColumn[] => (file && amountsOf.get(file)) ?? [];
@@ -347,19 +387,19 @@ export async function fileWithPlainAmounts(file: File, sample: string, truncated
   if (!likely.length) return null;
   // Every row decides, not the first ones: one "n. a. (see mail)" makes the column text. All columns are seen, for the
   // file's way to write decimals.
-  const { marks, examples } = seenMarks(names, undefined, new Set(likely.filter((column) => column.sides).map((column) => column.index)));
-  await forEachPieceOf(file, (text) => {
-    const open = [...marks].filter(([, item]) => !item.bad || item.sides && !item.sides.inner.bad).sort(([a], [b]) => a - b), records = new CellRows(text, delimiter, open.map(([index]) => index));
-    records.next();
-    while (records.next()) {
-      if (names.length > 1 && records.single) continue;
-      open.forEach(([index, item], at) => { const own = records.cell(at) ?? ""; see(item, own); keepExample(examples, index, own); });
-    }
+  const sided = new Set(likely.filter((column) => column.sides).map((column) => column.index)), { marks, examples } = seenMarks(names, undefined, sided);
+  // A column that is text on the first rows is none of the file's amounts.
+  for (const row of rows) if (names.length < 2 || row.length > 1) for (const [index, item] of marks) see(item, row[index] ?? "");
+  const text = new Set([...marks].filter(([, item]) => closed(item)).map(([index]) => index));
+  marks.clear();
+  await eachPieceBy(file, marksJob, { names, delimiter, sided, text }, (found) => {
+    for (const [index, item] of found.marks) { const before = marks.get(index); if (before) join(before, item); else marks.set(index, item); }
+    for (const [index, example] of found.examples) if (!examples.has(index)) examples.set(index, example);
   });
   readings = eachOnce(readingOf);
   const columns = decided(names, marks, delimiter, examples);
   if (!columns.length) return null;
-  const plain = columns.map(plainOf), written = await fileRewrittenInPieces(file, (text) => withPlainAmounts(text, delimiter, columns, plain));
+  const written = await fileRewrittenBy(file, amountsJob, { delimiter, columns });
   amountsOf.set(written, columns);
   return written;
 }

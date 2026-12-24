@@ -7,9 +7,11 @@
 // the other date columns, the order of the rows and the time the log then covers decide, and the log says how its dates
 // are read, with the other way one click away.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
-import { forEachPieceOf, fileRewrittenInPieces, withReadableTimes } from "./csv-date-time";
+import { forEachPieceOf, withReadableTimes } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
 import { looseTimeText } from "./loose-times";
+import { tableJob } from "./table-jobs";
+import { fileRewrittenBy } from "./table-work";
 
 const NUMERIC = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?![\d./-])(.*)$/;
 const DAY = 86_400_000;
@@ -147,15 +149,18 @@ const reading = new WeakMap<File, DateOrder & { certain: boolean; written: boole
 export const dateOrderOf = (file: File) => reading.get(file);
 export function keepDateOrder(from: File, to: File): void { const order = reading.get(from); if (order && !turnedRound.has(to)) reading.set(to, order); }
 
-const rewritten = (file: File, delimiter: string, columns: readonly string[], convert: (cell: string) => string | null) =>
-  fileRewrittenInPieces(file, (text) => columns.reduce((table, column) => withReadableTimes(table, delimiter, column, convert), text));
+/** `as`: the number that is the day, or "turned" for plain dates whose day and month change places. */
+const datesJob = tableJob("dates", ({ delimiter, columns, as }: { delimiter: string; columns: readonly string[]; as: "day" | "month" | "turned" }) => {
+  const convert = as === "turned" ? (cell: string) => /^\d{4}-(\d\d)-(\d\d)/.test(cell.trim()) ? cell.trim().replace(/^(\d{4})-(\d\d)-(\d\d)/, "$1-$3-$2") : null : (cell: string) => plainDate(cell, as === "day");
+  return (text) => columns.reduce((table, column) => withReadableTimes(table, delimiter, column, convert), text);
+});
 
 /** The file with its dates written so that every part of the app reads them in the right order; the file itself where nothing is to be done. */
 export async function fileWithDatesRead(file: File, delimiter: string, columns: { id?: string; time: string }): Promise<File> {
   const order = await datesOrder(file, delimiter, columns);
   if (!order) return file;
   if (!order.dayFirst) { reading.set(file, { ...order, written: false }); return file; }
-  const written = await rewritten(file, delimiter, order.columns, (cell) => plainDate(cell, true));
+  const written = await fileRewrittenBy(file, datesJob, { delimiter, columns: order.columns, as: "day" });
   reading.set(written, { ...order, written: true });
   return written;
 }
@@ -179,7 +184,7 @@ export function dateOrderText(file: File): string {
 /** The log with its dates read the other way round; `apart` is the file as picked, to go back to. */
 export async function fileWithDatesTurned(file: File, delimiter: string, apart: File): Promise<File> {
   const order = reading.get(file)!, turned = { ...order, dayFirst: !order.dayFirst };
-  const written = await rewritten(file, delimiter, order.columns, order.written ? (cell) => /^\d{4}-(\d\d)-(\d\d)/.test(cell.trim()) ? cell.trim().replace(/^(\d{4})-(\d\d)-(\d\d)/, "$1-$3-$2") : null : (cell) => plainDate(cell, turned.dayFirst));
+  const written = await fileRewrittenBy(file, datesJob, { delimiter, columns: order.columns, as: order.written ? "turned" : turned.dayFirst ? "day" : "month" });
   turnedRound.add(written);
   keepStepsTogether(written, { apart, text: readsText(turned), back: `Read the ${order.dayFirst ? "day" : "month"} first` });
   return written;

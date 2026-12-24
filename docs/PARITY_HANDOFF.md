@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–ND (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NF (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,72 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NF, the seventy-eighth usability round: large tables are read on several threads in
+the page, and a large log's report shows its sections as they are found (big
+logs/speed/memory line, beside LM-C139 to LM-C142). Backend and frontend.
+
+In the browser, old and new page in turns on four cores; the report is opened half a
+second after the log, and both pages have LM-C140 in them (with LM-C142 the whole report on
+the claims takes 24.9 and 22.4 s):
+
+| | before | now |
+|---|---|---|
+| claims in German (864,295 rows): columns shown | 3.9 s | 2.6 s |
+| the same: log open | 7.7 s | 6.4 s |
+| tickets, steps told in sentences (1,164,400): columns shown | 3.0 s | 2.2 s |
+| the same: log open | 7.0 s | 6.3 s |
+| report on the claims, "Where the time goes" | 23.5 s | 7.9 s |
+| the same, "What cases differ by" | 23.5 s | 17.5 s |
+| the same, whole | 23.5 s | 20.6 s |
+| report on the clicks (979,124), "Where the time goes" and whole | 12.6 s, 12.6 s | 4.2 s, 10.6 s |
+| Clustering of the claims, the server's answer | 3.4 s | 2.8 s |
+
+- A pass over a table (amounts, marks, dates, times, steps told in sentences) is a job
+  registered by name (`table-jobs.ts`): it gets a plan that can be copied and the pieces of
+  about 4 MB, and `table-work.ts` hands those to up to four workers (`table-worker.ts`) and
+  takes their answers in the order of the file. Files below 12 MB, two cores, a browser
+  that starts no worker and a worker that breaks are read on the page's own thread, as
+  before. What a worker loads must not need a `document` when it is imported
+  (`layout.ts` made a canvas then, and no worker ever started; a test loads them so).
+- The report's work says what is complete (`complete` of `ReportFindings`): first what
+  "Where the time goes" and "Work over time" need, then the differences, then the rest.
+  `reportFindingSlices(request, tell)` passes it on, also to a view that joins the work of
+  another. A section told so is the finished report's, word for word.
+- The findings read each case's value of a column once (`caseValues`), and Compare, the
+  changes, the outcomes and the turned orders share a column's groups and the groups of
+  each case (`columnGrouping`, `rememberedPlaces`). Long lists of numbers are put in order
+  by typed arrays (`sorted.ts`) instead of comparators.
+- The day a limit moved (LM-C127) is read on the log's clock like every other time; it was
+  read in the browser's time zone, hours off for times without a zone.
+- Clustering hands what is left of reading the cases (the frame view, the rows) to the
+  thread that frees memory after an answer (`let_go`); a second of its 3.4 went into that.
+- NE's reader did not compile on Windows (an internal error of MSVC at a lambda in a
+  lambda): the facts of a column of dates have a type of their own (b93e683).
+
+Same results: the report's text on four logs of 463,259 to 1,164,400 events, equal in
+every character to the old page's; 1,400 random tables in pieces of 300 characters, old
+and new passes, and both large files byte by byte; Clustering's answer; 12,048 random
+reads of the CSV reader before and after the Windows fix. Replay 2,673 unchanged, backend
+tests 895 of 895, vitest 13,385 of 13,385 with LM-C141 joined; after LM-C142 the reports of
+three logs again, the types and the 54 test files near the change (772 tests).
+
+Tests: `usability-nf.test.ts`, `minera_review_mm_tests` (the leftovers).
+Harness: `round-nf.tgz` (`rs.js` times each section of a report and keeps its text,
+`lines.js` profiles the page by line, `idle.js` says what the page does each second,
+`pk.js` profiles the way to the columns).
+
+Next round (NG): the report of 864,295 events still takes 15 s of work on the page's one
+thread after the cases have arrived (3 s) and been read (1.7 s, `warmTraceSlices`: the
+search index and the dotted chart's colours, 0.7 s of it, are only needed later). It is
+spread over 25 findings; the largest are the changes 2.3 s, the columns counted 2.7 s
+(`stepLimitSlices` 1.1), Compare's ends 1.5 s, the step durations 1.3 s
+(`reasonCollector`). A worker would need the cases a second time in memory; the flat cases
+(`FlatCases`, typed arrays) could be shared if the page were cross-origin isolated.
+Before a German table's columns show, 0.6 s goes to decoding it on the page's thread and
+0.3 s to finding the ends of the pieces. Clustering: 0.8 s for the frame view, 1.4 s for
+finding out which columns to read and reading them. NE's leads on the server (the upload
+copied once, its size check, performance) and ND's to NA's stand.
 
 Round NE, the seventy-seventh usability round: a big table is read in half the time, and
 what the report found is kept (big logs/speed/memory line, beside LM-C137 and LM-C138).

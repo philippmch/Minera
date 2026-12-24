@@ -1541,10 +1541,12 @@ void check_reference_profile_request(const EventLog& log, const ProfileClusterin
     throw std::invalid_argument("profile clustering: fewer traces than clusters");
 }
 
-ProfileClusteringFeatures read_profile_clustering_features(const EventLog& log,
-                                                           const ProfileClusteringOptions& options) {
+ProfileClusteringFeatures read_profile_clustering_features(
+    const EventLog& log, const ProfileClusteringOptions& options,
+    const std::function<void(std::shared_ptr<void>)>& let_go = {}) {
   auto feature_options = reference_profile_features(options);
   feature_options.numbers_only = true;
+  feature_options.let_go = let_go;
   auto features = log_to_features(log, feature_options);
   if (features.feature_names.size() > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");
@@ -1579,6 +1581,7 @@ ProfileClusteringFeatures read_profile_clustering_features(const EventLog& log,
   }
   result.rows = pack_feature_rows(rows);
   result.feature_names = std::move(features.feature_names);
+  if (let_go) let_go(std::make_shared<LogToFeaturesResult>(std::move(features)));
   return result;
 }
 
@@ -1680,7 +1683,7 @@ ProfileClusteringResult reference_profile_clustering_result(
     if (cache.features && cache.key == key) features = cache.features;
   }
   if (!features) {
-    features = std::make_shared<const ProfileClusteringFeatures>(read_profile_clustering_features(log, options));
+    features = std::make_shared<const ProfileClusteringFeatures>(read_profile_clustering_features(log, options, cache.let_go));
     const std::lock_guard<std::mutex> lock(cache.mutex);
     // A table past the bound is worked out again on each request.
     if (features->rows.bytes() <= ProfileFeatureCache::kMaxBytes) {

@@ -11,6 +11,8 @@ import {spanName} from "./csv-durations";
 import {looseTimeConverter, wallTime} from "./loose-times";
 import {keepText, textPieces} from "./file-text";
 import {nextTurn} from "./slices";
+import {tableJob} from "./table-jobs";
+import {fileRewrittenBy} from "./table-work";
 
 // Round LM-C58: SAP tables write a date as eight digits ("20250422", CDHDR's UDATE) and a time as six ("134338", UTIME).
 const COMPACT_DATE = /^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
@@ -239,6 +241,8 @@ export function withDateTimeColumn(text: string, delimiter: string, columns: Dat
   return rows.written();
 }
 
+const dateTimeJob = tableJob("date and time", ({delimiter, columns}: {delimiter: string; columns: DateTimeColumns}) => (text) => withDateTimeColumn(text, delimiter, columns));
+
 /** The cells of one column, "" where a row is too short. */
 function cellsOf(text: string, delimiter: string, column: number): string[] {
   const rows = new CellRows(text, delimiter, [column]), cells: string[] = [];
@@ -254,7 +258,7 @@ function cellsOf(text: string, delimiter: string, column: number): string[] {
  * megabytes past the browser's longest string.
  */
 export async function fileWithDateTimeColumn(file: File, delimiter: string, columns: DateTimeColumns): Promise<File> {
-  return fileRewrittenInPieces(file, (text) => withDateTimeColumn(text, delimiter, columns));
+  return fileRewrittenBy(file, dateTimeJob, {delimiter, columns});
 }
 
 /**
@@ -422,16 +426,28 @@ export function writtenTimeColumn(rows: readonly string[][], index: number): boo
  * CSV reader can read it (zone names, Unix times or, round LM-C11, Excel date
  * serials, Oracle-style or compact-digit times, round LM-C68: loosely written ones), else null.
  */
-export function timeColumnRewrite(rows: readonly string[][], index: number): {kind: "zone names" | "unix" | "excel" | "written" | "loose"; unit?: string; convert: (value: string) => string | null} | null {
-  if (zoneNamedColumn(rows, index)) return {kind: "zone names", convert: zonedTimeText};
+export function timeColumnRewrite(rows: readonly string[][], index: number): TimeReading & {convert: (value: string) => string | null} | null {
+  const read = (reading: TimeReading) => { const convert = timeConverter(reading); return convert && {...reading, convert}; };
+  if (zoneNamedColumn(rows, index)) return read({kind: "zone names"});
   // Before Unix times: "202404180816" also reads as milliseconds (in 2034).
-  if (writtenTimeColumn(rows, index)) return {kind: "written", convert: writtenTimeText};
+  if (writtenTimeColumn(rows, index)) return read({kind: "written"});
   const unit = unixTimeUnit(rows, index);
-  if (unit) return {kind: "unix", unit: unit.name, convert: (value) => unixTimeText(value, unit)};
-  if (excelSerialColumn(rows, index)) return {kind: "excel", convert: excelSerialText};
+  if (unit) return read({kind: "unix", unit: unit.name, ms: unit.ms});
+  if (excelSerialColumn(rows, index)) return read({kind: "excel"});
   // Round LM-C68: as people and browsers write them ("03/02/2025, 08:05", "03.02.2025 08:05 Uhr").
-  const loose = index < 0 ? null : looseTimeConverter(rows.map(row => (row[index] ?? "").trim()).filter(value => value !== ""));
-  return loose ? {kind: "loose", convert: loose} : null;
+  return index < 0 ? null : read({kind: "loose", sample: rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "")});
+}
+
+/** How a column's times are written. Round NF: as data, for the helpers that rewrite a large table; `sample` tells the order of loosely written dates. */
+export type TimeReading = {kind: "zone names" | "excel" | "written"; unit?: undefined} | {kind: "unix"; unit: string; ms: number} | {kind: "loose"; sample: readonly string[]; unit?: undefined};
+function timeConverter(reading: TimeReading): ((value: string) => string | null) | null {
+  switch (reading.kind) {
+    case "zone names": return zonedTimeText;
+    case "written": return writtenTimeText;
+    case "excel": return excelSerialText;
+    case "unix": return (value) => unixTimeText(value, reading);
+    case "loose": return looseTimeConverter(reading.sample);
+  }
 }
 
 /**
@@ -449,6 +465,14 @@ export const completeRecordsEnd = (text: string): number => lastRecordEnd(text);
 export async function fileWithReadableTimes(file: File, delimiter: string, column: string, convert: (value: string) => string | null): Promise<File> {
   return fileRewrittenInPieces(file, (text) => withReadableTimes(text, delimiter, column, convert));
 }
+
+const readableTimesJob = tableJob("readable times", ({delimiter, column, reading}: {delimiter: string; column: string; reading: TimeReading}) => {
+  const convert = timeConverter(reading)!;
+  return (text) => withReadableTimes(text, delimiter, column, convert);
+});
+/** Round NF: the same for times as `timeColumnRewrite` found them, with help for a large file. */
+export const fileWithTimesRead = (file: File, delimiter: string, column: string, {convert: _convert, ...reading}: TimeReading & {convert: unknown}): Promise<File> =>
+  fileRewrittenBy(file, readableTimesJob, {delimiter, column, reading: reading as TimeReading});
 
 /**
  * The file (read as UTF-8, or as Windows-1252 when it is not UTF-8) written
@@ -473,7 +497,7 @@ export async function fileRewrittenInPieces(file: File, rewrite: (text: string) 
 /**
  * Round LM-C58: each piece of a few megabytes of whole records of the file (read as UTF-8, or as Windows-1252 when
  * it is not UTF-8), the header line ahead of each, in order: for a pass that reads the whole file before it is
- * rewritten. Round LM-C107: `visit` ends the pass by answering false.
+ * rewritten. Round LM-C107: `visit` ends the pass by answering false. Round NF: it may take its time (table-work.ts).
  */
 export async function forEachPieceOf(file: File, visit: (text: string) => unknown): Promise<void> {
   // Round NE: what is left of a piece is kept behind the header line, so a piece is put together once, not twice.
@@ -486,12 +510,12 @@ export async function forEachPieceOf(file: File, visit: (text: string) => unknow
     // The header goes through once; later pieces are rows under it.
     const body = carry.slice(0, end);
     if (header === null) { header = `${csvRecords(body, false, 1)[0] ?? ""}\n`; above = header.length; }
-    if (visit(body) === false) return;
+    if (await visit(body) === false) return;
     carry = header + carry.slice(end);
     // A file in memory is read without a pause of its own: the page paints and answers between the pieces.
     await nextTurn();
   }
-  if (carry.length > above) visit(carry);
+  if (carry.length > above) await visit(carry);
 }
 
 /** The file with its zone-named times written with offsets. */

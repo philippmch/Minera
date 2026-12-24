@@ -86,9 +86,11 @@ const LABELLED_GAP = 16;
 /** Of more paths than this none is labelled. */
 const MOST_LABELLED = 80;
 
-const measureCtx = document.createElement("canvas").getContext("2d")!;
+// Round NF: made when it is first needed, as a helper thread (table-worker.ts) that loads this module has no document.
+let measureCtx: CanvasRenderingContext2D | undefined;
 
 function textWidth(text: string, font: string): number {
+  measureCtx ??= document.createElement("canvas").getContext("2d")!;
   measureCtx.font = font;
   return measureCtx.measureText(text).width;
 }

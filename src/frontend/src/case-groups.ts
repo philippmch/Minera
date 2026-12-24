@@ -322,8 +322,15 @@ export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: 
   return { id: "end", label: "How they end", column: false, groups, placesOf: (index, into) => { const place = running[index] === RUNNING ? open ? still : -1 : end[index] < 0 ? -1 : placed[end[index]]; if (place >= 0) into(place); } };
 }
 
+const resourceGroupings = new WeakMap<readonly Trace[], { grouping: Grouping | null }>();
 /** Cases by who worked on them. */
 function resourceGrouping(traces: readonly Trace[]): Grouping | null {
+  let known = resourceGroupings.get(traces);
+  if (!known) resourceGroupings.set(traces, known = { grouping: groupResources(traces) });
+  return known.grouping;
+}
+
+function groupResources(traces: readonly Trace[]): Grouping | null {
   const counts = new Map<string, number>();
   for (const trace of traces) {
     const own = new Set<string>();
@@ -334,17 +341,51 @@ function resourceGrouping(traces: readonly Trace[]): Grouping | null {
     .map(([name, cases]): CaseGroup => ({ id: name, cases, holds: (index) => traces[index].events.some((event) => event.resource === name),
       name: { short: name, words: `cases “${name}” worked on` } }));
   const placed = new Map(groups.map((group, place) => [group.id, place])), met = new Set<number>();
-  return groups.length ? { id: "resource", label: "Who worked on them", column: false, groups, placesOf: (index, into) => {
+  return groups.length ? { id: "resource", label: "Who worked on them", column: false, groups, placesOf: rememberedPlaces(traces.length, (index, into) => {
     met.clear();
     for (const { resource } of traces[index].events) { const place = resource ? placed.get(resource) : undefined; if (place !== undefined && !met.has(place)) { met.add(place); into(place); } }
-  } } : null;
+  }) } : null;
 }
 
 /** Values of a column whose groups are remembered (amounts differ in most cases). */
 const KNOWN_VALUES = 10_000;
 
-/** Cases by a column's values, ranges, periods or list items, and those without one. */
+/** Different sets of groups a case's are remembered among; a case of any further one is looked at again. */
+const KNOWN_SETS = 10_000;
+
+/**
+ * Round NF: `placesOf` that looks at each of the `size` cases once and remembers its groups: Compare, the changes, the
+ * outcomes and the turned orders each read every event of a large log again for every column.
+ */
+export function rememberedPlaces(size: number, placesOf: NonNullable<Grouping["placesOf"]>): NonNullable<Grouping["placesOf"]> {
+  const sets: number[][] = [], known = new Map<string, number>();
+  let of: Uint16Array | null = null, own: number[] = [];
+  const note = (place: number) => { own.push(place); };
+  return (index, into) => {
+    of ??= new Uint16Array(size);
+    // 0: not looked at yet.
+    let set = of[index];
+    if (!set) {
+      own = [];
+      placesOf(index, note);
+      const words = own.join(" "), found = known.get(words);
+      if (found === undefined && sets.length === KNOWN_SETS) { own.forEach(into); return; }
+      if (found === undefined) known.set(words, set = sets.push(own)); else set = found;
+      of[index] = set;
+    }
+    for (const place of sets[set - 1]) into(place);
+  };
+}
+
+const columnGroupings = new WeakMap<AttributeBreakdown, { traces: readonly Trace[]; grouping: Grouping | null }>();
+/** Cases by a column's values, ranges, periods or list items, and those without one. Round NF: the same for whoever asks. */
 export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdown): Grouping | null {
+  let known = columnGroupings.get(entry);
+  if (known?.traces !== traces) columnGroupings.set(entry, known = { traces, grouping: groupColumn(traces, entry) });
+  return known!.grouping;
+}
+
+function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Grouping | null {
   const { key, level } = entry;
   const rows = entry.values.filter((row) => row.cases < traces.length);
   const groups = rows.map((row): CaseGroup => {
@@ -365,7 +406,7 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
     }
     return places;
   };
-  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, placesOf: (index, into) => {
+  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, placesOf: rememberedPlaces(traces.length, (index, into) => {
     const trace = traces[index];
     if (level === "case") { const value = trace.attributes?.[key]; read(value).forEach(into); if (!value && none >= 0) into(none); return; }
     let last: string | null = null;
@@ -377,7 +418,7 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
       for (const place of read(value)) if (!met.has(place)) { met.add(place); into(place); }
     }
     if (last === null && none >= 0) into(none);
-  } } : null;
+  }) } : null;
 }
 
 export interface GroupingsAsked {

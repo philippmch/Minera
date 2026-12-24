@@ -1703,19 +1703,25 @@ LogToFeaturesResult log_to_features(const EventLog& source,
       source.dataframe_columns && source.dataframe_columns->csv_text);
   std::optional<EventLog> frame;
   // The frame view of a big log takes half a second to free on one thread:
-  // its traces are freed on up to four (round LT).
+  // its traces are freed on up to four (round LT), or later by whoever takes
+  // them (round NF).
   struct ReleaseFrame {
     std::optional<EventLog>& frame;
+    const std::function<void(std::shared_ptr<void>)>& let_go;
     ~ReleaseFrame() {
       if (!frame) return;
       try {
+        if (let_go) {
+          let_go(std::make_shared<EventLog>(std::move(*frame)));
+          return;
+        }
         detail::in_parallel_parts(frame->traces.size(), 4096, [this](std::size_t first, std::size_t last) {
           for (std::size_t i = first; i < last; ++i) frame->traces[i] = Trace{};
         });
       } catch (...) {
       }
     }
-  } release_frame{frame};
+  } release_frame{frame, options.let_go};
   if (source.dataframe_columns &&
       (options.variant != LogToFeaturesVariant::TEMPORAL || !options.grouper_freq.empty()))
     frame = dataframe_frame_event_log(source);

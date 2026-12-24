@@ -1798,6 +1798,8 @@ struct MineSizeEstimate;  // mine_limits.hpp
 
 struct LaterModels;  // mine_models.hpp
 
+void let_go_after_answer(std::shared_ptr<void> leftover) noexcept;
+
 struct MinedSession {
   std::uint64_t query_source_id=++g_query_source_sequence;
   // Round KD: whether the mine request named the key `activity` (the
@@ -1898,7 +1900,11 @@ struct MinedSession {
   std::shared_ptr<QueryDatabaseCache> query_database = std::make_shared<QueryDatabaseCache>();
   // Round MM: the Clustering view's feature table, kept for the next number
   // of groups. Shared by copies of the session, which keep its log.
-  std::shared_ptr<minera::ProfileFeatureCache> profile_features = std::make_shared<minera::ProfileFeatureCache>();
+  std::shared_ptr<minera::ProfileFeatureCache> profile_features = [] {
+    auto cache = std::make_shared<minera::ProfileFeatureCache>();
+    cache->let_go = [](std::shared_ptr<void> leftover) { let_go_after_answer(std::move(leftover)); };
+    return cache;
+  }();
 };
 
 const minera::EventLog& session_log(const MinedSession& session) {

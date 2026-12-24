@@ -1,0 +1,126 @@
+// Round NF: a table gone through by several threads.
+//
+// A pass over a table (its amounts written plainly, its texts read without their values, its times rewritten) takes a
+// piece of a few megabytes at a time and needs nothing but the piece and a plan. The page did one after another on its
+// own thread: 1.1 million tickets in sentences or a German export of 860,000 claims kept it busy for 2-4 s before the
+// columns were shown. Helpers (Web Workers, table-worker.ts) now take the pieces; the page cuts them and puts the
+// answers together in the file's order. Without helpers (a small file, two cores, a browser that refuses them) the same
+// functions run here, a piece at a time as before.
+import { forEachPieceOf } from "./csv-date-time";
+import { keepText } from "./file-text";
+import { markUtf8 } from "./opened-log-file";
+import { ownPart, type Answered, type Asked, type TableJob, type Written } from "./table-jobs";
+
+/** The part of a Worker used here. */
+export interface HelperThread {
+  postMessage(message: unknown): void;
+  terminate(): void;
+  onmessage: ((event: MessageEvent) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+  onmessageerror: ((event: MessageEvent) => void) | null;
+}
+
+/** A smaller file is done before a helper has started. */
+const FEWEST_BYTES = 12 << 20;
+/** More helpers wait for the page, which cuts the pieces. */
+const MOST_HELPERS = 4;
+/** How long helpers without work are kept: the passes over one table follow each other. */
+const IDLE_MS = 4_000;
+
+let start: (() => HelperThread) | null = null, cores = 1, fewest = FEWEST_BYTES;
+/** Set once by the page (main.tsx): how a helper is started. */
+export function useHelpers(starter: (() => HelperThread) | null, available = typeof navigator === "undefined" ? 1 : navigator.hardwareConcurrency ?? 1, fewestBytes = FEWEST_BYTES): void {
+  letGo();
+  start = starter;
+  cores = available;
+  fewest = fewestBytes;
+}
+
+interface Helper { thread: HelperThread; asked: Map<string, (answer: Answered["answer"]) => void> }
+let helpers: Helper[] = [], working = 0, passes = 0, idle: ReturnType<typeof setTimeout> | undefined;
+
+/** Ends the helpers; what they were asked is left to the page. */
+function letGo(): void {
+  clearTimeout(idle);
+  const ended = helpers;
+  helpers = [];
+  for (const { thread, asked } of ended) { thread.terminate(); for (const answer of asked.values()) answer(undefined); }
+}
+
+/** The helpers for a file, started where there are none; none for a small file or where they would only take turns with the page. */
+function hired(file: Blob): readonly Helper[] {
+  const count = Math.min(MOST_HELPERS, cores - 1);
+  if (!start || count < 2 || file.size < fewest) return [];
+  clearTimeout(idle);
+  try {
+    while (helpers.length < count) {
+      const thread = start(), helper: Helper = { thread, asked: new Map() };
+      thread.onmessage = ({ data }: MessageEvent) => {
+        const { pass, at, answer } = data as Answered, key = `${pass}/${at}`, take = helper.asked.get(key);
+        helper.asked.delete(key);
+        take?.(answer);
+      };
+      // It did not load, or ran out of memory: the page goes on alone, for this file and the next.
+      thread.onerror = thread.onmessageerror = (event: Event) => {
+        event.preventDefault();
+        console.warn("Large tables are read without helper threads:", (event as ErrorEvent).message ?? event.type);
+        start = null;
+        letGo();
+      };
+      helpers.push(helper);
+    }
+  } catch { start = null; letGo(); }
+  return helpers;
+}
+
+/** Hands every piece to `begin`'s job and the answers to `take`, in the file's order; `take` ends the pass by answering false. */
+async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, writes: boolean, take: (answer: { value: Answer } | Written, at: number) => unknown): Promise<void> {
+  let own: ((piece: string) => Answer) | undefined;
+  const here = (piece: string) => (own ??= job.begin(plan))(piece);
+  const crew = hired(file);
+  if (!crew.length) { let at = 0; await forEachPieceOf(file, (piece) => take({ value: here(piece) }, at++)); return; }
+  const pass = ++passes, asked: { piece: string; answer: Promise<Answered["answer"]> }[] = [];
+  let handed = 0, taken = 0, goes = true;
+  const ask = (at: number, piece: string) => new Promise<Answered["answer"]>((resolve) => {
+    // The one with the least to do; one let go in the meantime answers nothing.
+    const helper = crew.reduce((least, other) => other.asked.size < least.asked.size ? other : least);
+    if (!helpers.includes(helper)) { resolve(undefined); return; }
+    helper.asked.set(`${pass}/${at}`, resolve);
+    helper.thread.postMessage({ pass, at, piece, writes } satisfies Asked);
+  });
+  const takeNext = async () => {
+    const { piece, answer } = asked.shift()!, found = await answer;
+    goes = take(found as { value: Answer } | Written | undefined ?? { value: here(piece) }, taken++) !== false;
+  };
+  working++;
+  try {
+    for (const { thread } of crew) thread.postMessage({ pass, job: job.name, plan } satisfies Asked);
+    await forEachPieceOf(file, async (piece) => {
+      asked.push({ piece, answer: ask(handed++, piece) });
+      // Two pieces for each: one in hand and one waiting.
+      while (goes && asked.length >= crew.length * 2) await takeNext();
+      return goes;
+    });
+    while (goes && asked.length) await takeNext();
+  } finally {
+    for (const { thread } of helpers) thread.postMessage({ over: pass } satisfies Asked);
+    if (--working === 0) { clearTimeout(idle); idle = setTimeout(letGo, IDLE_MS); }
+  }
+}
+
+/** What `job` finds in each piece of the file, in order; `take` ends the pass by answering false. */
+export const eachPieceBy = <Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, take: (answer: Answer) => unknown): Promise<void> =>
+  answersOf(file, job, plan, false, (answer) => take((answer as { value: Answer }).value));
+
+/** The file as `job` writes each of its pieces; the header it writes is kept once (as fileRewrittenInPieces does). */
+export async function fileRewrittenBy<Plan>(file: File, job: TableJob<Plan, string>, plan: Plan, name = file.name): Promise<File> {
+  const parts: Blob[] = [], texts: string[] = [];
+  await answersOf(file, job, plan, true, (answer, at) => {
+    const text = "text" in answer ? answer.text : ownPart(answer.value, at === 0);
+    parts.push(new Blob(["bytes" in answer ? answer.bytes : text]));
+    texts.push(text);
+  });
+  const result = markUtf8(new File(parts, name, { type: file.type || "text/csv", lastModified: file.lastModified }));
+  keepText(result, texts);
+  return result;
+}

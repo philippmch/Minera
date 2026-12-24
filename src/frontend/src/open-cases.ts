@@ -34,6 +34,7 @@ import type { Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
 import { endSteps, shownEndMarks } from "./end-marks";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
+import { ascending } from "./sorted";
 
 /** The share of the times a case went on from a step (came to it) within that step's usual wait. */
 export const OPEN_WAIT_SHARE = 0.95;
@@ -111,11 +112,10 @@ export interface OpenCases {
   total: number;
 }
 
-const median = (values: number[]) => {
+const median = (values: readonly number[]) => {
   if (!values.length) return null;
-  values.sort((a, b) => a - b);
-  const middle = values.length >> 1;
-  return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+  const sorted = ascending(values), middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 
 /** The case's last (first) step with a readable time, as [activity, time]; [-1, NaN] when none has one. */

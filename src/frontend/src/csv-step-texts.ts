@@ -11,7 +11,9 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
-import { mergedSteps, stepOf } from "./program-log";
+import { mergedBy, stepOf, varyingSteps } from "./program-log";
+import { tableJob } from "./table-jobs";
+import { eachPieceBy, fileRewrittenBy } from "./table-work";
 
 const TEXT_NAME = /(?:^|[^a-z])(?:subject|summary|betreff|onderwerp|asunto|objet|oggetto|message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving)(?:$|[^a-z])/;
 const plain = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
@@ -51,8 +53,10 @@ export function recurringSteps(texts: readonly string[]): ((text: string) => str
 const REPLY = /^(?:(?:re|fwd?|aw|wg|antw|doorst|tr|rv|sv|vs)\s*(?:\[\d+\])?:\s*)+/i;
 
 /** Each text without its changing values, learned from `texts`; as it is where nothing would be left. */
-function stepsOf(texts: Iterable<string>): (text: string) => string {
-  const merged = mergedSteps([...texts].map((text) => stepOf(text.trim().replace(REPLY, ""))).filter(Boolean));
+const stepsOf = (texts: Iterable<string>): (text: string) => string => stepsBy(varyingAmong(texts));
+const varyingAmong = (texts: Iterable<string>) => varyingSteps([...texts].map((text) => stepOf(text.trim().replace(REPLY, ""))).filter(Boolean));
+function stepsBy(varying: ReadonlySet<string>): (text: string) => string {
+  const merged = mergedBy(varying);
   // The number a text begins with ("SHOP-224: fix typo") leaves nothing behind.
   return (text) => { const own = text.trim().replace(REPLY, "") || text.trim(), step = stepOf(own); return ((step && merged(step).step) || own).replace(/^…[\s:;,.\-–]*(?=\p{L}{2})/u, ""); };
 }
@@ -129,6 +133,37 @@ async function fileWithoutPersons(file: File, delimiter: string, names: readonly
   return written;
 }
 
+/** How many different texts of a column are looked at. */
+const MOST_TEXTS = 200_000;
+/** The different texts of a column, in the order they come. */
+const textsJob = tableJob("texts", ({ delimiter, index }: { delimiter: string; index: number }) => (piece) => {
+  const texts = new Set<string>(), records = new CellRows(piece, delimiter, [index]);
+  records.next();
+  while (texts.size < MOST_TEXTS && records.next()) texts.add((records.cell(0) ?? "").trim());
+  return [...texts];
+});
+
+/** How a column's texts are read: what changes in them, whether they are subjects of mails, and some that tell what they are about. */
+interface StepReading { varying: ReadonlySet<string>; mail: boolean; first: readonly string[] }
+function stepReader({ varying, mail, first }: StepReading) {
+  // "Order … received" of a mail about order 4711 is what was done with it.
+  const about = aboutTexts(first), told = stepsBy(varying);
+  return { about, steps: eachOnce(about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told) };
+}
+const stepColumnsJob = tableJob("step columns", ({ delimiter, index, column, aboutColumn, reading }: { delimiter: string; index: number; column: string; aboutColumn: string; reading: StepReading }) => {
+  const { about, steps } = stepReader(reading);
+  // Round NE: both of a text are looked up as one.
+  const added = eachOnce((said: string) => [said.trim() ? steps(said) : "", ...(about ? [about(said)] : [])]);
+  return (piece) => {
+    const records = new CellRows(piece, delimiter, [index]);
+    while (records.next()) {
+      if (records.index > 0 && records.single) records.keep();
+      else records.insert(records.index === 0 ? [column, ...(about ? [aboutColumn] : [])] : added(records.cell(0) ?? ""));
+    }
+    return records.written();
+  };
+});
+
 /** The table with a column of its texts' steps beside them, or null for one whose texts are steps as they are. */
 export async function fileWithStepTexts(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
@@ -139,16 +174,13 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   if (index < 0) { const naming = textsNaming(names, rows); return naming && await fileWithoutPersons(file, delimiter, names, naming); }
   // Every text decides what changes: a value may come back on the first rows only.
   const texts = new Set<string>();
-  await forEachPieceOf(file, (text) => {
-    const records = new CellRows(text, delimiter, [index]);
-    records.next();
-    while (texts.size < 200_000 && records.next()) texts.add((records.cell(0) ?? "").trim());
-    return texts.size < 200_000;
+  await eachPieceBy(file, textsJob, { delimiter, index }, (found) => {
+    for (const text of found) { if (texts.size >= MOST_TEXTS) break; texts.add(text); }
+    return texts.size < MOST_TEXTS;
   });
   texts.delete("");
-  // "Order … received" of a mail about order 4711 is what was done with it.
-  const named = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean)), about = named, told = stepsOf(texts), mail = REPLY_OF.test(plain(names[index]));
-  const steps = eachOnce(about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told), kinds = new Set([...texts].map(steps));
+  const reading: StepReading = { varying: varyingAmong(texts), mail: REPLY_OF.test(plain(names[index])), first: rows.map((row) => (row[index] ?? "").trim()).filter(Boolean) };
+  const { about, steps } = stepReader(reading), kinds = new Set([...texts].map(steps));
   if (kinds.size > Math.max(MOST_STEPS * 2, 2) || kinds.size * 3 > texts.size) return null;
   let column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
@@ -156,16 +188,7 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   for (let n = 2; names.includes(aboutColumn); n++) aboutColumn = `${names[index].trim()} (id ${n})`;
   const changed = [...texts].find((text) => steps(text) !== text);
   if (changed === undefined) return null;
-  // Round NE: both of a text are looked up as one.
-  const added = eachOnce((said: string) => [said.trim() ? steps(said) : "", ...(about ? [about(said)] : [])]);
-  const written = await fileRewrittenInPieces(file, (text) => {
-    const records = new CellRows(text, delimiter, [index]);
-    while (records.next()) {
-      if (records.index > 0 && records.single) records.keep();
-      else records.insert(records.index === 0 ? [column, ...(about ? [aboutColumn] : [])] : added(records.cell(0) ?? ""));
-    }
-    return records.written();
-  });
+  const written = await fileRewrittenBy(file, stepColumnsJob, { delimiter, index, column, aboutColumn, reading });
   read.set(written, { index, name: names[index].trim(), column, ...(about ? { about: aboutColumn } : {}), texts: texts.size, steps: kinds.size, example: [changed, steps(changed)] });
   return written;
 }

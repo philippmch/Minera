@@ -118,19 +118,30 @@ export function* firstFindingSlices(request: ReportRequest): Slices<ReportFindin
 }
 
 const found = sharedSlices<ReportFindings>();
+/** Round NF: what the work of `found` has come to so far, for whoever waits for it. */
+const soFar = new WeakMap<readonly Trace[], { by: readonly unknown[]; findings: ReportFindings }>();
 /**
  * Everything a report says of the cases. Round NE: worked out once for the Event log's "In short" and the report,
  * whoever asks first (12 s on 860,000 events): what one of them began the other goes on with, and coming back to the
  * report, or taking the other map, asks for nothing anew. The map and the filters' words are only passed on.
+ * Round NF: `tell` gets what is found so far each time further sections are complete (`complete` names them).
  */
-export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindings> {
+export function* reportFindingSlices(request: ReportRequest, tell?: (findings: ReportFindings) => void): Slices<ReportFindings> {
   const { data, traces, working, logSpan, allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, filters = [], map, mapNote } = request;
   // Whatever is worked out differently with another setting belongs here. The models that follow may bring steps of their own.
   const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, amountPicks(), shownEndMarks()];
-  return { ...yield* found(traces, by, () => findingSlices(request)), filters, map, mapNote };
+  const work = found(traces, by, () => findingSlices(request, (findings) => { soFar.set(traces, { by, findings }); }));
+  let told: ReportFindings | null = null;
+  for (;;) {
+    const step = work.next();
+    if (step.done) return { ...step.value, filters, map, mapNote };
+    const now = tell && soFar.get(traces);
+    if (now && now.findings !== told && now.by.length === by.length && now.by.every((item, index) => Object.is(item, by[index]))) { told = now.findings; tell!({ ...told, filters, map, mapNote }); }
+    yield;
+  }
 }
 
-function* findingSlices(request: ReportRequest): Slices<ReportFindings> {
+function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings) => void): Slices<ReportFindings> {
   const { data, traces } = request;
   const activities = data.activities.map((activity) => activity.name);
   const { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, buckets, bucketsPicture: durationsPicture } = yield* reportDurationSlices(request);
@@ -138,6 +149,33 @@ function* findingSlices(request: ReportRequest): Slices<ReportFindings> {
   const timing = source ? yield* stepTimingSlices(data, traces, source, ROWS, measure) : null;
   const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS);
   const waits = timing ? timing.waits : schedule ? yield* traceWaitSlices(data, traces, measure, ROWS) : waitingSteps(data, ROWS);
+  yield;
+  // Round NF: what a section needs is worked out together, the quick ones first, and told once it is complete.
+  const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
+  const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
+  const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
+  const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
+  const tied = yield* tiedUpSlices(cases.table, amount), spans = yield* stepSpansSlices(cases.table, measure);
+  const plan = amount && cases.table.amounts ? againstPlan(cases.table.amounts, amount) : null;
+  const far = yield* farDateSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, far?.within);
+  const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
+  const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
+    `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: `,
+    { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,
+  ] : null;
+  const first: ReportFindings = {
+    data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
+    workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
+    repeats: null, stepDurations: timing?.durations ?? [], stays, waits, spans, tied, worth, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, work, workNote,
+    ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
+    workPictures: work && work.buckets.length > 1 ? [
+      { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
+      { title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) },
+      ...(worth ? [{ title: `${amount!.label} of the cases started per ${work.period}`, picture: workPicture(work, "events", `${amount!.label} of the cases started per ${work.period}`, { values: worth.started, words: amountShort }) },
+        { title: `${amount!.label} of the cases in progress`, picture: workPicture(work, "open", `${amount!.label} of the cases in progress per ${work.period}`, { values: worth.open, words: amountShort }) }] : []),
+    ] : [],
+  };
+  tell({ ...first, complete: ["waits", "work"] });
   yield;
   // Start and complete events are one step, not a step done twice.
   const repeats = source?.kind === "lifecycle"
@@ -149,30 +187,20 @@ function* findingSlices(request: ReportRequest): Slices<ReportFindings> {
   // Round NA: what the Event log found already.
   const asked = { traces, breakdowns, activities, logSpan: request.logSpan, measure: schedule?.measure };
   const longer = yield* longerCaseSlices(asked), byStep = yield* longerThroughSlices(asked), waitingLonger = yield* longerWaitSlices(asked), stepsLonger = yield* longerStepSlices(asked);
-  const far = yield* farDateSlices(traces);
-  const work = yield* workOverTimeSlices(traces, undefined, clock, far?.within);
-  const people = data.resources?.resources.length ? yield* resourceWorkSlices(traces, activities) : null;
-  const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
-    `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: `,
-    { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,
-  ] : null;
-  const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const outcomes = yield* outcomeSlices(asked);
   const lateOutcomes = yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null);
   const weekTimes = yield* weekTimeSlices(cases, clock, measure, schedule !== null);
+  const differences = { longer, byStep, waitingLonger, stepsLonger, outcomes, lateOutcomes, weekTimes };
+  tell({ ...first, ...differences, complete: ["waits", "work", "differences"] });
+  yield;
+  const people = data.resources?.resources.length ? yield* resourceWorkSlices(traces, activities) : null;
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const ownDate = yield* ownDateSlices(cases, request.targets ?? [], measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
-  const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
   const marks = request.systemMarks ?? {}, everyone = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), named = systemsAmong(everyone, marks), outsiders = outsideAmong(everyone, marks), nobodyIs = marks[""] === true;
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const changes = yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, yield* aloneChangeSlices(systemWork, cases, clock, measure));
-  const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
-  const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
-  const standing = yield* standingSlices(cases.table, cases.running, cases.end, measure, amount), tied = yield* tiedUpSlices(cases.table, amount);
-  const spans = yield* stepSpansSlices(cases.table, measure);
-  const plan = amount && cases.table.amounts ? againstPlan(cases.table.amounts, amount) : null;
-  const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
+  const standing = yield* standingSlices(cases.table, cases.running, cases.end, measure, amount);
   const waitedFor = data.resources?.resources.length ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map(plainName), named.map(plainName)) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
@@ -185,22 +213,10 @@ function* findingSlices(request: ReportRequest): Slices<ReportFindings> {
     rules.push({ result, often: brokenMostOften(result, traces, cases.table), over: yield* brokenOverTimeSlices(result, cases.table, clock), latest: latest.map(({ index, what, at }) => ({ id: traces[index].case_id, what, when: Number.isNaN(at) ? "" : sentenceTime(clock, at, dateOnly) })) });
   }
   return {
-    data, clock, dateOnly, duration, fromStarts, rules, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing, tied, worth,
-    ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
-    workingHours: schedule ? workingHoursWords(request.working) : null,
-    span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
-    summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits, spans,
-    endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
-    longer, byStep, waitingLonger, stepsLonger, outcomes, lateOutcomes, weekTimes, work, resourceWork: people, resourceWaits: waitedFor, map: request.map, mapNote: request.mapNote,
-    bucketsPicture: durationsPicture,
-    workPictures: work && work.buckets.length > 1 ? [
-      { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
-      { title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) },
-      ...(worth ? [{ title: `${amount!.label} of the cases started per ${work.period}`, picture: workPicture(work, "events", `${amount!.label} of the cases started per ${work.period}`, { values: worth.started, words: amountShort }) },
-        { title: `${amount!.label} of the cases in progress`, picture: workPicture(work, "open", `${amount!.label} of the cases in progress per ${work.period}`, { values: worth.open, words: amountShort }) }] : []),
-    ] : [],
-    workNote,
+    ...first, ...differences, rules, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing,
+    repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
+    resourceWork: people, resourceWaits: waitedFor,
   };
 }
 

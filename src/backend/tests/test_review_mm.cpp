@@ -17,9 +17,11 @@
 
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace minera;
@@ -106,6 +108,29 @@ void an_option_of_the_table_reads_it_again() {
     });
     check(plain == kept && plain_error == kept_error, "options " + std::to_string(at) + ": the same answer or refusal");
   }
+}
+
+// Round NF: what is left of reading the table goes to whoever takes it, to be
+// freed later, also after the log and the cache are gone.
+void leftovers_are_handed_over() {
+  ProfileClusteringOptions options;
+  options.skip_identifiers = true;
+  ReferenceProfileClusteringOptions kmeans;
+  std::vector<std::shared_ptr<void>> leftovers;
+  {
+    const auto log = orders();
+    ProfileFeatureCache cache;
+    cache.let_go = [&](std::shared_ptr<void> leftover) { leftovers.push_back(std::move(leftover)); };
+    const auto kept = reference_profile_clustering_result(log, options, kmeans, cache);
+    check(profile_clustering_json(kept) == profile_clustering_json(reference_profile_clustering_result(log, options, kmeans)),
+          "the same answer with the leftovers handed over");
+    check(leftovers.size() == 2, "the log's frame and the rows read are handed over");
+    kmeans.cluster_count = 2;
+    (void)reference_profile_clustering_result(log, options, kmeans, cache);
+    check(leftovers.size() == 2, "a kept table leaves nothing");
+  }
+  for (const auto& leftover : leftovers) check(leftover != nullptr && leftover.use_count() == 1, "nobody else holds them");
+  leftovers.clear();
 }
 
 void bounds_hold_on_a_kept_table() {
@@ -203,6 +228,7 @@ void batches_read_their_own_columns() {
 int main() {
   another_number_of_groups_takes_the_table();
   an_option_of_the_table_reads_it_again();
+  leftovers_are_handed_over();
   bounds_hold_on_a_kept_table();
   batches_read_their_own_columns();
   if (failures) return 1;

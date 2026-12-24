@@ -6,16 +6,7 @@
 // column (one group, one quantity), little of its difference is left, while the other's stays among cases alike in it.
 
 import type { Slices } from "./slices";
-
-/** Each value's place in order; equal values share the middle of theirs. */
-export function ranks(values: ArrayLike<number>): Float64Array {
-  const order = Uint32Array.from({ length: values.length }, (_, index) => index).sort((a, b) => values[a] - values[b]), out = new Float64Array(values.length);
-  for (let from = 0, to = 0; from < order.length; from = to) {
-    while (to < order.length && values[order[to]] === values[order[from]]) to++;
-    for (let at = from; at < to; at++) out[order[at]] = (from + to - 1) / 2;
-  }
-  return out;
-}
+import { ranks } from "./sorted";
 
 /** One value that stands out, beside the others of the same times. */
 export interface Standing {

@@ -1,0 +1,39 @@
+// Round NF: what the helpers of table-work.ts do with a piece of a table, by name. Imports nothing, so that any module can name a job.
+
+/** What is done with each piece (whole records under the header line). `begin` is given the plan once; plan and answers can be sent to another thread. */
+export interface TableJob<Plan, Answer> { readonly name: string; readonly begin: (plan: Plan) => (piece: string) => Answer }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const jobs = new Map<string, TableJob<any, any>>();
+/** A job the helpers know by its name: its module must be imported by table-worker.ts. */
+export function tableJob<Plan, Answer>(name: string, begin: (plan: Plan) => (piece: string) => Answer): TableJob<Plan, Answer> {
+  const job = { name, begin };
+  jobs.set(name, job);
+  return job;
+}
+
+export type Asked = { pass: number; job: string; plan: unknown } | { pass: number; at: number; piece: string; writes: boolean } | { over: number };
+/** `text` and `bytes`: what a piece is written as, without the header but in the first one. No answer: the page does the piece itself. */
+export type Answered = { pass: number; at: number; answer?: { value: unknown } | { text: string; bytes: ArrayBuffer } };
+export type Written = Exclude<NonNullable<Answered["answer"]>, { value: unknown }>;
+
+/** A piece as it goes into the new file: the header line is written once. */
+export const ownPart = (written: string, first: boolean) => first ? written : written.slice(written.indexOf("\n") + 1);
+
+/** What a helper does with each message: `reply` sends an answer back, with the buffers it hands over. */
+export function helperAnswers(reply: (answer: Answered, handedOver: ArrayBuffer[]) => void): (asked: unknown) => void {
+  const passes = new Map<number, (piece: string) => unknown>(), encoder = new TextEncoder();
+  return (message) => {
+    const asked = message as Asked;
+    if ("over" in asked) { passes.delete(asked.over); return; }
+    // A job that cannot begin leaves its pieces to the page, which says what is wrong.
+    if ("job" in asked) { try { passes.set(asked.pass, jobs.get(asked.job)!.begin(asked.plan)); } catch { /* answered below */ } return; }
+    const { pass, at, piece, writes } = asked;
+    try {
+      const value = passes.get(pass)!(piece);
+      if (!writes) { reply({ pass, at, answer: { value } }, []); return; }
+      const text = ownPart(value as string, at === 0), bytes = encoder.encode(text).buffer as ArrayBuffer;
+      reply({ pass, at, answer: { text, bytes } }, [bytes]);
+    } catch { reply({ pass, at }, []); }
+  };
+}

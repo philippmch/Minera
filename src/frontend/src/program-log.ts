@@ -427,16 +427,21 @@ function caseNames(entries: readonly Entry[]): string[] {
 const MANY_WORDS = 20;
 /** The words of a step; a name of several ("Anna Berg") behind the first word is one. */
 const wordsOf = (step: string) => step.match(/(?<=\S )[\p{Lu}][\p{L}'.-]*(?: [\p{Lu}][\p{L}'.-]*)+|\S+/gu) ?? [];
+const keys = (step: string) => { const words = wordsOf(step); return words.length < 2 || words.length > 25 ? [] : words.map((_, index) => [...words.slice(0, index), VARIES, ...words.slice(index + 1)].join(" ")); };
 /**
  * Steps whose texts differ in one word (or name) only, by that word taken out; learned from the sample. `value`: the word,
  * where the text says it was done by it ("approved by Anna Berg").
  */
-export function mergedSteps(steps: Iterable<string>): (step: string) => { step: string; by?: string } {
+export const mergedSteps = (steps: Iterable<string>): (step: string) => { step: string; by?: string } => mergedBy(varyingSteps(steps));
+
+/** Round NF: what mergedSteps learns, as data for the helpers that read a large table: the steps with a word left out that many share. */
+export function varyingSteps(steps: Iterable<string>): ReadonlySet<string> {
   const at = new Map<string, Set<string>>();
-  const keys = (step: string) => { const words = wordsOf(step); return words.length < 2 || words.length > 25 ? [] : words.map((_, index) => [...words.slice(0, index), VARIES, ...words.slice(index + 1)].join(" ")); };
   for (const step of new Set(steps)) for (const key of keys(step)) { let words = at.get(key); if (!words) at.set(key, words = new Set()); words.add(step); }
   // "… received" is every step of a small log; two words must stay.
-  const many = new Set([...at].filter(([key, words]) => words.size >= MANY_WORDS && key.replace(/…/g, "").trim().includes(" ")).map(([key]) => key));
+  return new Set([...at].filter(([key, words]) => words.size >= MANY_WORDS && key.replace(/…/g, "").trim().includes(" ")).map(([key]) => key));
+}
+export function mergedBy(many: ReadonlySet<string>): (step: string) => { step: string; by?: string } {
   if (!many.size) return (step) => ({ step });
   const seen = new Map<string, { step: string; by?: string }>();
   return (step) => {

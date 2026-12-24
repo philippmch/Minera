@@ -7,6 +7,7 @@
 // those only that were still open for as long: a reminder goes to whoever has not answered yet (decided-cases.ts).
 import type { FlatCases } from "./flat-cases";
 import { inChunks, type Slices } from "./slices";
+import { ascending, orderOf } from "./sorted";
 
 /** A step, or doing it more than once, and the cases with (1) and without it (0) that can be held against each other; -1 for all others. */
 export interface EndStep {
@@ -58,28 +59,28 @@ export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, 
     const { step, again: twice } = items[place], from = follows[step], waits: number[] = [], opens: number[] = [];
     if (twice) continue;
     // How long each case stood at the step before it went on to this one, and those without it at each of their steps.
-    const taken = new Map<number, number[]>(), stood = new Map<number, { wait: number; end: number }[]>();
+    const taken = new Map<number, number[]>(), stood = new Map<number, { waits: number[]; ends: number[] }>();
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
       if (of[index] < 0) continue;
       const came = first(index, from), took = first(index, step);
       if (!Number.isNaN(came)) { if (Number.isNaN(took)) opens.push(decided[index] - came); else if (took >= came) waits.push(took - came); }
       for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) {
         const before = steps[at - 1], wait = ends[at] - ends[at - 1];
-        if (steps[at] === step && !Number.isNaN(took)) { const own = taken.get(before); if (own) own.push(wait); else taken.set(before, [wait]); break; }
-        if (Number.isNaN(took) && passes[place].has(before)) { const own = stood.get(before); if (own) own.push({ wait, end: of[index] }); else stood.set(before, [{ wait, end: of[index] }]); }
+        if (steps[at] === step && !Number.isNaN(took)) { const own = taken.get(before); if (Number.isNaN(wait)) break; if (own) own.push(wait); else taken.set(before, [wait]); break; }
+        if (Number.isNaN(took) && !Number.isNaN(wait) && passes[place].has(before)) { const own = stood.get(before); if (own) { own.waits.push(wait); own.ends.push(of[index]); } else stood.set(before, { waits: [wait], ends: [of[index]] }); }
       }
     } });
     if (waits.length < fewest || opens.length < fewest) continue;
-    waits.sort((a, b) => a - b);
-    const soonest = waits[Math.floor(SOONEST * waits.length)], shares = new Array<number>(width).fill(0);
+    const soonest = ascending(waits)[Math.floor(SOONEST * waits.length)], shares = new Array<number>(width).fill(0);
     least[place] = soonest;
     if (opens.filter((until) => until < soonest).length >= SAID * opens.length) waited[place] = soonest / 1000;
     let held = 0;
     for (const [before, own] of taken) {
-      const open = stood.get(before)?.sort((a, b) => b.wait - a.wait) ?? [], sums = new Array<number>(width).fill(0);
+      // The longest first.
+      const open = stood.get(before), order = open ? orderOf(open.waits).reverse() : [], sums = new Array<number>(width).fill(0);
       let at = 0;
-      for (const wait of own.sort((a, b) => b - a)) {
-        while (at < open.length && open[at].wait >= wait) sums[open[at++].end]++;
+      for (const wait of ascending(own).reverse()) {
+        while (at < order.length && open!.waits[order[at]] >= wait) sums[open!.ends[order[at++]]]++;
         if (at >= 5) { held++; for (let end = 0; end < width; end++) shares[end] += sums[end] / at; }
       }
     }
