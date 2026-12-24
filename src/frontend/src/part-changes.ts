@@ -37,12 +37,16 @@ export interface PartChange {
   reasons?: readonly (CaseTime & { gap: number })[];
   /** Round LM-C105: which other changes of the log it comes from. */
   origins?: readonly ChangeOrigin[];
+  /** Round LM-C140: its cases are told by a step they go through, not by what they are. */
+  ofStep?: true;
   /** Round LM-C114: who does the step now that most of the difference goes by before. */
   hands?: NewHands;
 }
 
 /** Standard errors a change must have: hundreds of parts are looked at. Parts told at most. */
 const ERRORS = 4.5, TOLD = 3;
+/** Of a step's change, how much there may be among the cases outside a column's part for it to lie in that part. */
+const STILL = 0.25;
 
 interface Sums { timed: number[]; sums: number[]; squares: number[]; still: number[]; all: number[]; }
 
@@ -73,8 +77,7 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
   let parts = [...all];
   const found: PartChange[] = [];
   while (found.length < TOLD && parts.length) {
-    let best: { change: PartChange; part: LogPart; weight: number } | null = null;
-    const again: LogPart[] = [], left = found.length ? yield* tally(null, told) : whole;
+    const again: LogPart[] = [], likely: { part: LogPart; own: Sums; rest: Sums; usable: number[]; start: number; gap: number; weight: number }[] = [], left = found.length ? yield* tally(null, told) : whole;
     for (const part of parts) {
       const own = yield* tally(part.cases, told), rest = without(left, own), usable = usableOf(own, rest);
       const pick = (values: readonly number[]) => usable.map((at) => values[at]), split = changePoint(pick(own.timed), pick(own.sums), pick(own.squares), ERRORS);
@@ -83,15 +86,16 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
       const start = usable[split.at], { gap, beside, weight, others } = held(own, rest, usable, start);
       if (Math.min(...others.cases) < FEWEST) continue;
       // The others changed less than half as much, and by less beyond chance.
-      if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < ERRORS || best && weight <= best.weight) continue;
-      // Among the cases left it is a finding of its own; it is told of all the part's cases, so it must hold for them: of the
-      // telephone claims from Brisbane "14 minutes on average" was said of the fifth left once those decided were told.
-      const ownAll = found.length ? yield* tally(part.cases, every) : own, restAll = found.length ? without(whole, ownAll) : rest, counted = found.length ? usableOf(ownAll, restAll) : usable;
-      const figures = held(ownAll, restAll, counted, start), [before, since] = figures.cases;
-      if (found.length && !(Math.sign(figures.gap) === Math.sign(gap) && Math.sign(gap) * figures.beside < 0.75 * Math.abs(figures.gap) && figures.weight >= ERRORS && Math.abs(figures.gap) >= Math.max(60, 0.1 * figures.mean[0]) && meansDiffer(figures.sums[0], figures.squares[0], before, figures.sums[1], figures.squares[1], since, ERRORS))) continue;
-      const row = periods.map((period, at) => ({ name: period.name.short, cases: ownAll.timed[at], mean: ownAll.timed[at] ? ownAll.sums[at] / ownAll.timed[at] : NaN, usable: counted.includes(at) }));
-      best = { part, change: { group: part.group, since: periods[start].name, from: periods[start].from ?? "", cases: figures.cases, mean: figures.mean, others: figures.others.mean, periods: row, at: start }, weight };
+      if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < ERRORS) continue;
+      likely.push({ part, own, rest, usable, start, gap, weight });
     }
+    likely.sort((a, b) => b.weight - a.weight);
+    let best: { change: PartChange; part: LogPart } | null = null;
+    for (const item of likely) {
+      const change = yield* changeOf(item);
+      if (change) { best = { part: item.part, change }; break; }
+    }
+    if (best?.change.ofStep) best = (yield* inColumn(best.part, best.change)) ?? best;
     if (!best) break;
     const { change, part } = best;
     found.push(change);
@@ -100,6 +104,45 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
     parts = again.filter((other) => other !== part);
   }
   return found;
+
+  function* changeOf({ part, own, rest, usable, start, gap }: { part: LogPart; own: Sums; rest: Sums; usable: number[]; start: number; gap: number }): Slices<PartChange | null> {
+    // Among the cases left it is a finding of its own; it is told of all the part's cases, so it must hold for them: of the
+    // telephone claims from Brisbane "14 minutes on average" was said of the fifth left once those decided were told.
+    const ownAll = found.length ? yield* tally(part.cases, every) : own, restAll = found.length ? without(whole, ownAll) : rest, counted = found.length ? usableOf(ownAll, restAll) : usable;
+    const figures = held(ownAll, restAll, counted, start), [before, since] = figures.cases;
+    if (found.length && !(Math.sign(figures.gap) === Math.sign(gap) && Math.sign(gap) * figures.beside < 0.75 * Math.abs(figures.gap) && figures.weight >= ERRORS && Math.abs(figures.gap) >= Math.max(60, 0.1 * figures.mean[0]) && meansDiffer(figures.sums[0], figures.squares[0], before, figures.sums[1], figures.squares[1], since, ERRORS))) return null;
+    const row = periods.map((period, at) => ({ name: period.name.short, cases: ownAll.timed[at], mean: ownAll.timed[at] ? ownAll.sums[at] / ownAll.timed[at] : NaN, usable: counted.includes(at) }));
+    return { group: part.group, since: periods[start].name, from: periods[start].from ?? "", cases: figures.cases, mean: figures.mean, others: figures.others.mean, periods: row, at: start, ...(part.by === "step" ? { ofStep: true as const } : {}) };
+  }
+
+  /**
+   * Round LM-C140: "cases going through “Parts received” take 3.6 days longer" where only the trains of one series wait
+   * longer for their parts: whoever waits for them goes through it, and which cases those are is the news. So the part of a
+   * column that all of a step's change lies in is told instead, by the same period.
+   */
+  function* inColumn(step: LogPart, change: PartChange): Slices<{ part: LogPart; change: PartChange } | null> {
+    const gap = change.mean[1] - change.mean[0], sideOf = new Int8Array(size).fill(-1);
+    for (const index of step.cases) if (of[index] >= 0 && change.periods[of[index]].usable) sideOf[index] = of[index] >= change.at ? 1 : 0;
+    const total = sidesOf(step.cases);
+    let best: { part: LogPart; change: PartChange } | null = null, clearest = ERRORS - 1;
+    for (const part of all) {
+      if (!part.column || part.cases.length < 2 * FEWEST) continue;
+      const own = sidesOf(part.cases), rest = { cases: total.cases.map((cases, side) => cases - own.cases[side]), sums: total.sums.map((sum, side) => sum - own.sums[side]) }, longer = ({ cases, sums }: { cases: number[]; sums: number[] }) => Math.sign(gap) * (sums[1] / cases[1] - sums[0] / cases[0]);
+      yield;
+      if (Math.min(...own.cases, ...rest.cases) < FEWEST || !(longer(rest) <= STILL * Math.abs(gap)) || !(longer(own) >= Math.abs(gap))) continue;
+      const counted = yield* tally(part.cases, every), others = without(whole, counted), usable = usableOf(counted, others), { weight } = held(counted, others, usable, change.at);
+      if (!(weight > clearest)) continue;
+      const told = yield* changeOf({ part, own: counted, rest: others, usable, start: change.at, gap });
+      if (told && Math.min(...told.cases) >= FEWEST) { clearest = weight; best = { part, change: told }; }
+    }
+    return best;
+
+    function sidesOf(members: Int32Array): { cases: number[]; sums: number[] } {
+      const cases = [0, 0], sums = [0, 0];
+      for (const index of members) if (sideOf[index] >= 0) { cases[sideOf[index]]++; sums[sideOf[index]] += seconds[index]; }
+      return { cases, sums };
+    }
+  }
 }
 
 /** Round LM-C104: a finding with the times between steps that make up most of it: "2 days more between “Send order” and “Goods receipt”". */

@@ -293,7 +293,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0 }) => lost >= HOLDS_UP), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
   if (slow) tell({ view: "resources" }, slow);
   // Round LM-C137: and after whose work something else follows, where that is ten points or more.
-  const next = f.resourceWaits?.next.find(({ people: [first], others }) => first.times / first.of - others.times / others.of >= 0.1);
+  const next = f.resourceWaits?.next.find(({ people: [first], others }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1);
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
   const value = mainDifference(f.longer), [step] = f.byStep;
   if (value) tell(null, [

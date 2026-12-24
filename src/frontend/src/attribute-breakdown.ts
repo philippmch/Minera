@@ -484,14 +484,14 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     // Round LM-C128: whole numbers of euros are as different from case to case as ids are; their name tells them.
     const idLike = numeric && !amountKind(entry.key) && (perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
-    let limits: readonly StepLimit[] = [];
+    let limits: readonly StepLimit[] = [], jump: number | null = null;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
     else if (numeric && !idLike && tallies.length > 12) {
       // On one step only, or for a filter's own column, the ranges stay those of all.
-      if (perCase && activity === undefined) limits = yield* stepLimitSlices(traces, entry);
-      const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set(limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from]))].sort((a, b) => a - b));
+      if (perCase && activity === undefined) ({ limits, jump } = yield* stepLimitSlices(traces, entry));
+      const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {

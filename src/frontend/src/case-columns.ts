@@ -30,6 +30,15 @@ const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wyn
 /** Round LM-C117: what came of a case is no kind of it: among the rejected ones nobody rejects more than another. */
 export const saysOutcome = (label: string): boolean => OUTCOME.test(label);
 
+/**
+ * Round LM-C140: the columns that say what kind of case each is: not what came of it, and not in whose hands it is
+ * ("Recruiter"): held against others with the same recruiter nobody has anyone beside them. `people`: in small letters.
+ */
+export function kindColumns(columns: CaseColumns | undefined, people: readonly string[]): CaseColumn[] {
+  const known = new Set(people);
+  return [...columns?.values() ?? []].filter(({ label, values }) => values.length > 1 && !saysOutcome(label) && 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length);
+}
+
 const plain = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 /**

@@ -123,7 +123,7 @@ describe("a limit that moved twice", () => {
       const time = start + next() * 700 * DAY, amount = Math.round(1000 + next() * 24_000), limit = [...moves].reverse().find(([day]) => time >= Date.parse(day))![1];
       return { case_id: String(index), attributes: { amount: String(amount) }, events: [0, ...(amount >= limit ? [1] : []), 2].map((activity, at) => ({ activity, timestamp: new Date(time + at * HOUR).toISOString() })) };
     }) as unknown as Trace[];
-    const [limit, ...others] = wholly(stepLimitSlices(traces, { key: "amount", level: "case" }));
+    const [limit, ...others] = wholly(stepLimitSlices(traces, { key: "amount", level: "case" })).limits;
     expect(others).toEqual([]);
     expect(limit).toMatchObject({ step: 1, above: true, from: 15_000, was: 10_000, first: { was: 5000 } });
     expect([limit.since!, limit.first!.since].map(movedWords)).toEqual(["May 2025", "September 2024"]);
@@ -142,7 +142,7 @@ describe("a step that came with its limit", () => {
       const time = start + next() * 360 * DAY, amount = Math.round(100 + next() * 6000);
       return { case_id: String(index), attributes: { amount: String(amount) }, events: [0, ...(amount >= 4000 && time >= Date.parse("2025-06-01") ? [1] : []), 2].map((activity, at) => ({ activity, timestamp: new Date(time + at * HOUR).toISOString() })) };
     }) as unknown as Trace[];
-    const found = wholly(stepLimitSlices(traces, { key: "amount", level: "case" }));
+    const found = wholly(stepLimitSlices(traces, { key: "amount", level: "case" })).limits;
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ step: 1, above: true, from: 4000 });
     expect(found[0].was).toBeUndefined();

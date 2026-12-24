@@ -4,6 +4,10 @@
 // Event log said "Amount of 500 or more: 23% of the 681 cases go through “Director approval”", a limit nobody has. Where
 // nearly every case from a number on goes through a step and hardly any below it (or the other way round), the ranges end
 // at that number, everywhere they are used, and the finding is told by it (outcomes.ts).
+//
+// Round LM-C140: and the number from which on it is taken more often. A shop cancels 30% of the orders over 80 and 3% of the
+// others: the ranges ended at 50, and the finding was "50 or more: 86% are delivered, 91% of the others". Where the share
+// jumps at a number, a range begins there; the finding itself is told as any other range's is.
 import { pastRound, roundest } from "./number-bands";
 import type { AttributeBreakdown } from "./attribute-breakdown";
 import { inChunks, type Slices } from "./slices";
@@ -206,8 +210,50 @@ function* knownUntil(traces: readonly Trace[], order: Int32Array, starts: Float6
 /** From one of the times to before another. */
 type Span = readonly [from: number, until: number];
 
-/** The limits of a column with one number a case, the ones that part most cases first. */
-export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">): Slices<StepLimit[]> {
+/** Numbers at which a jump is looked for, how sure it must be (in standard errors: every number and step is tried), and how wide. */
+const CUTS = 400, SURE = 6, JUMP = 0.1;
+/** The part of the smaller side's cases that is next to the number, and how much of the jump there must be among those: a share that climbs all the way has none. */
+const NEXT_TO = 0.4, THERE_TOO = 0.7;
+/** How much less sure (squared) a rounder number near the best may be. */
+const AS_GOOD = 4;
+
+/** The number at which the share of the cases that go through a step jumps most surely, or null. */
+function* jumpAmong({ values, from, did, whole }: Read, order: Int32Array, asked: readonly number[]): Slices<number | null> {
+  const cases = order.length, width = asked.length, place = new Map(asked.map((step, at) => [step, at])), cuts: number[] = [];
+  for (let one = 1, last = 0; one < CUTS; one++) {
+    // Where the next number begins, so that cases of one number stay together.
+    let cut = Math.max(last + 1, Math.floor(one / CUTS * cases));
+    while (cut < cases && values[order[cut]] === values[order[cut - 1]]) cut++;
+    if (cut >= cases) break;
+    cuts.push(last = cut);
+  }
+  // Of each step, its cases below each of those numbers.
+  const below = new Float64Array((cuts.length + 1) * width), running = new Float64Array(width);
+  let next = 0;
+  yield* inChunks(cases, (start, to) => { for (let at = start; at < to; at++) {
+    if (at === cuts[next]) below.set(running, next++ * width);
+    for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place.get(did[one]); if (step !== undefined) running[step]++; }
+  } });
+  below.set(running, cuts.length * width);
+  const angle = (held: number, of: number) => 2 * Math.asin(Math.sqrt(held / of)), all = [...cuts, cases];
+  let best: { step: number; at: number; sure: number } | null = null;
+  const sureness = (step: number, at: number) => { const cut = cuts[at], held = below[at * width + step], over = cases - cut; return cut < LIMIT_CASES || over < LIMIT_CASES ? 0 : Math.abs(angle(running[step] - held, over) - angle(held, cut)) * Math.sqrt(cut * over / cases); };
+  for (let step = 0; step < width; step++) for (let at = 0; at < cuts.length; at++) { const sure = sureness(step, at); if (sure > (best?.sure ?? SURE)) best = { step, at, sure }; }
+  if (!best) return null;
+  const { step, at, sure } = best, cut = cuts[at], share = (low: number, high: number) => ((high < 0 ? 0 : below[high * width + step]) - (low < 0 ? 0 : below[low * width + step])) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low]));
+  const jump = share(at, cuts.length) - share(-1, at), near = Math.max(LIMIT_CASES, NEXT_TO * Math.min(cut, cases - cut));
+  if (Math.abs(jump) < JUMP) return null;
+  const down = all.filter((other) => other <= cut - near).length - 1, up = all.findIndex((other) => other >= cut + near);
+  if ((share(at, up < 0 ? cuts.length : up) - share(down, at)) / jump < THERE_TOO) return null;
+  let low = at, high = at;
+  while (low > 0 && sureness(step, low - 1) ** 2 >= sure ** 2 - AS_GOOD) low--;
+  while (high < cuts.length - 1 && sureness(step, high + 1) ** 2 >= sure ** 2 - AS_GOOD) high++;
+  // Of a large log the numbers between two that were tried are as good.
+  return limitBetween(values[order[Math.max(low > 0 ? cuts[low - 1] : 0, cuts[low] - Math.ceil(cases / CUTS))]], values[order[cuts[high]]], whole);
+}
+
+/** The limits of a column with one number a case, the ones that part most cases first; and the number at which the share of another step jumps. */
+export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">): Slices<{ limits: StepLimit[]; jump: number | null }> {
   const size = traces.length, values = new Float64Array(size).fill(NaN), known: number[] = [], from = new Int32Array(size + 1), did: number[] = [], through: number[] = [], seen: number[] = [];
   yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
     const trace = traces[index];
@@ -221,12 +267,14 @@ export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<
     from[index + 1] = did.length;
   } });
   const cases = known.length, asked = through.flatMap((count, step) => count >= LIMIT_CASES * (1 - WITHOUT) && cases - count >= LIMIT_CASES * (1 - ELSEWHERE) ? [step] : []).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS);
-  if (cases < 2 * LIMIT_CASES || !asked.length) return [];
+  if (cases < 2 * LIMIT_CASES || !asked.length) return { limits: [], jump: null };
   const order = Int32Array.from(known).sort((a, b) => values[a] - values[b]), read: Read = { values, from, did, whole: known.every((index) => Number.isInteger(values[index])) };
   yield;
   const found = yield* limitsAmong(read, order, asked), left = asked.filter((step) => !found.some((limit) => limit.step === step));
   if (left.length) found.push(...yield* movedLimits(traces, read, order, left));
   found.sort((a, b) => b.parts - a.parts || through[b.step] - through[a.step]);
   const told = new Set<number>();
-  return found.filter(({ from }) => told.has(from) || told.size < MOST_LIMITS && told.add(from)).map(({ parts: _, ...limit }) => limit);
+  const limits = found.filter(({ from }) => told.has(from) || told.size < MOST_LIMITS && told.add(from)).map(({ parts: _, ...limit }) => limit);
+  // What is taken from a limit on differs at every number near it: a jump is looked for in a column without one.
+  return { limits, jump: limits.length ? null : yield* jumpAmong(read, order, asked) };
 }

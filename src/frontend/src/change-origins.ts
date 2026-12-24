@@ -77,7 +77,7 @@ const HARDLY = 0.05, NEARLY = 0.8;
  * more and the new step stood as two findings. What the times to and from such steps make up of the change is theirs.
  */
 function* newStepOrigin({ offsets, steps, names, ids }: LogCases["table"], sides: Int8Array, shares: readonly ShareChange[], group: CaseGroup | null, at: number, gap: number, reasons: readonly { from: number | null; to: number; gap: number }[]): Slices<ChangeOrigin[]> {
-  const asked = shares.filter((share) => share.deed.kind === "through" && !share.limit && (share.group?.id ?? null) === (group?.id ?? null) && share.group?.name.words === group?.name.words && Math.abs(share.at - at) <= 1);
+  const asked = shares.filter((share) => share.deed.kind === "through" && !share.limit && (!share.group || share.group.id === group?.id && share.group.name.words === group?.name.words) && Math.abs(share.at - at) <= 1);
   if (!asked.length || !reasons.length) return [];
   const cases = [0, 0], through = [new Int32Array(names.length), new Int32Array(names.length)], seen = new Int32Array(names.length).fill(-1);
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {

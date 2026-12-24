@@ -18815,6 +18815,27 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C140, the import/filter/statistics/export line after LM-C139: the amount from which on cases go wrong is found, the one person who decides otherwise is named, and a change is told by the kind of cases it lies in.
+Looked at as their owners would, with something planted in each: a food delivery, a county's small claims, a health insurer's prior approvals, a railway's overhauls, a town's grants (Dutch), a very small log; and exports of 33 programs not tried before. Frontend
+only, on LM-C139's 1b84dd0f, pushed on b93e683b.
+
+- **Where a share jumps** (`jumpAmong` in `step-limits.ts`): "33% of the cases with order_value of 80 or more end with “Order cancelled”, 3% of the others" instead of "50 or more: 86% are delivered, 91% of the others". A range begins at the roundest number
+  where the share of a step jumps; none where it climbs all the way (what lies next to the number must hold 70% of the jump) or where the column has a limit already. Six standard errors, as every number and step is tried.
+- **After whom a step comes next** (`hands-next.ts`): where the others are one person, that one is told: "“Approved” comes next less often where it is done by Dr. Okafor (41% of the times) than by the others (71%)" (`less`). Nobody is told for a step that only
+  comes sooner because another came before already (`notOnlySooner`: "Picked up" after a slow kitchen's "Food ready"). Who goes past a step the others take still is.
+- **Nobody is slow for the kind of work they do** (`resource-waits.ts`, `kindColumns` in `case-columns.ts`): held against others also within each column that says what kind of case it is. Two surgeons who only do orthopaedics are no longer named.
+- **What changed**: a change that lies in the cases of one kind is told of these ("cases with Series “440”") instead of those that go through a step (`inColumn` in `part-changes.ts`). A review put before a denial no longer reads "none go on to “Denied”": what
+  comes at all must have changed as well (`comeThere` in `onward-changes.ts`).
+- **A target** is asked for in minutes, hours or days, whichever the cases take (`usualUnit` in `case-target.ts`).
+- **Columns**: Limble's "Log Entry", Workfront's "Field Name", SentinelOne's "Analyst", Guesty's "Created At" and not "Check-In". Orders with "Order Date", "Order Time" and "Date Shipped" are read by their dates (`daysOfRows` in `csv-milestones.ts`); each was a
+  case of one step called by its customer. Of 463 older files only those four are guessed otherwise.
+
+Checks: `tests/usability-lmc140.test.ts` (18); full vitest, tsc, vite build. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness: `review-harness/round-lm-c140/round-lm-c140.tgz`.
+
+Next round (LM-C141): one theatre that starts late in the morning is not told in short; the court's one chamber with more second hearings since June neither (few cases); a jump in how long cases take at an amount (only steps are looked at); "elsewhere 11% and 11%"
+could be "no difference elsewhere"; ODK/SurveyCTO's "KEY" beside a household's id; Okta's actor by name instead of id; the same few lines on Resources; how cases end in the report beside a target; "Position (count)" beside "more than once"; ends of a target on
+the board; Coupa's approvers.
+
 Round LM-C139, the import/filter/statistics/export line after LM-C138: whose cases fail more often is told as a log opens, fewer cases that come to a step are no gain in speed, and nobody is called slow for coming in later or for longer work.
 Looked at as their owners would, with something planted in each: a landlord's repairs, a bank's customer checks, operating theatres, a web shop's returns (German), supplier invoices (French), a sales team's leads; and exports of 34 programs not tried
 before. Frontend only, on LM-C138's 018a50b6.

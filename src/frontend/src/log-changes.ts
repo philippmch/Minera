@@ -250,7 +250,9 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
     tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole);
   }
   for (const share of limitMoves(changes)) tell(true, shareChangeTold(share, names, duration));
-  for (const part of changes.parts) if (part !== main) tell(true, partTold(part));
+  // Round LM-C140: a review now stands before every denial, and those with one take longer: that denied cases do is the same change.
+  const stepNamed = ({ ofStep, origins }: PartChange) => Boolean(ofStep && origins?.length && origins.every(({ deed }) => all.some((share) => !share.group && share.deed === deed && share.takes)));
+  for (const part of changes.parts) if (part !== main && !stepNamed(part)) tell(true, partTold(part));
   for (const { told } of passedSpells(changes, names, duration)) tell(true, told);
   // The first two in short; "What changed" has them all.
   for (const change of furtherTimes(periods, changes).slice(0, 2)) tell(true, valueChangeTold(change, names, duration));

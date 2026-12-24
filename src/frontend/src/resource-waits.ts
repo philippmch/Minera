@@ -5,6 +5,7 @@
 // town hall for four weeks, with the grid operator for five, with one approver for three days and with the others for one.
 // So the time of each case is given, piece by piece, to whoever does the step the piece ends with.
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
+import { kindColumns } from "./case-columns";
 import type { ComparisonText } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import { handsNextSlices, type HandsNext } from "./hands-next";
@@ -97,32 +98,44 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
   // Round LM-C139: whoever loses leads after the proposal, where the others lose them after the first call, is not slower
   // than they are: held against each other are the times from the same step. Where the work's own start is known, a wait
   // is no wait where the operation itself takes longer.
+  // Round LM-C140: nor is a surgeon slow whose operations are all hips: held against each other are the cases of one kind,
+  // column by column. Where nobody else has that kind it is the kind that takes longer, and Cases by attribute says so.
   if (found.length) {
-    const { starts, offsets } = table, asked = new Map(found.map(({ step }) => [step, { from: new Map<number, Map<number, number[]>>(), work: new Map<number, number[]>() }]));
+    const { starts, offsets, columns } = table, kinds = kindColumns(columns, people.names);
+    interface Done { who: number[]; seconds: number[]; before: number[]; cases: number[]; work: Map<number, number[]>; }
+    const asked = new Map(found.map(({ step }): [number, Done] => [step, { who: [], seconds: [], before: [], cases: [], work: new Map() }]));
     let index = 0;
-    const put = (map: Map<number, number[]>, who: number, seconds: number) => { const list = map.get(who); if (list) list.push(seconds); else map.set(who, [seconds]); };
+    const put = (map: Map<number, number[]>, key: number, seconds: number) => { const list = map.get(key); if (list) list.push(seconds); else map.set(key, [seconds]); };
     yield* caseWaitPieces(table, running, measure, (at, seconds) => {
       const step = asked.get(steps[at]), who = people.of[at];
       if (!step || who < 0 || apart.has(people.names[who])) return;
       while (offsets[index + 1] <= at) index++;
-      const before = at > offsets[index] ? steps[at - 1] : -1;
-      let from = step.from.get(before);
-      if (!from) step.from.set(before, from = new Map());
-      put(from, who, seconds);
+      step.who.push(who); step.seconds.push(seconds); step.cases.push(index); step.before.push(at > offsets[index] ? steps[at - 1] : -1);
       if (starts && starts[at] < table.ends[at]) put(step.work, who, Math.max(0, measure(starts[at], table.ends[at])));
     });
     const typical = (lists: readonly number[][]) => middleOf(Float64Array.from(lists.flat()).sort());
     for (const { step, others, weight, people: told } of found) {
-      const { from, work } = asked.get(step)!, slower = new Set(told.map(({ who }) => who));
-      const rest = (of: ReadonlyMap<number, number[]>) => [...of].flatMap(([who, list]) => slower.has(who) ? [] : [list]);
-      const stays = told.filter((person) => {
-        let beside = 0;
-        for (const doers of from.values()) {
-          const own = doers.get(person.who), others = rest(doers);
-          if (own && others.reduce((sum, list) => sum + list.length, 0) >= BESIDE) beside += own.length * (typical([own]) - typical(others));
-        }
-        return beside >= STAYS * person.times * (person.typical - others);
-      });
+      const { who, seconds, before, cases, work } = asked.get(step)!, slower = new Set(told.map((person) => person.who));
+      const rest = (of: ReadonlyMap<number, number[]>) => [...of].flatMap(([doer, list]) => slower.has(doer) ? [] : [list]);
+      let stays = told;
+      const byKind: ((at: number) => number)[] = [(at) => before[at], ...kinds.map(({ of }) => (at: number) => of[cases[at]])];
+      for (const kindOf of byKind) {
+        if (!stays.length) break;
+        const strata = new Map<number, Map<number, number[]>>();
+        yield* inChunks(who.length, (from, to) => { for (let at = from; at < to; at++) {
+          let doers = strata.get(kindOf(at));
+          if (!doers) strata.set(kindOf(at), doers = new Map());
+          put(doers, who[at], seconds[at]);
+        } });
+        stays = stays.filter((person) => {
+          let beside = 0;
+          for (const doers of strata.values()) {
+            const own = doers.get(person.who), usual = own ? rest(doers) : [];
+            if (own && usual.reduce((sum, list) => sum + list.length, 0) >= BESIDE) beside += own.length * (typical([own]) - typical(usual));
+          }
+          return beside >= STAYS * person.times * (person.typical - others);
+        });
+      }
       yield;
       if (!stays.length) continue;
       const lost = stays.length === told.length ? weight : stays.reduce((sum, person) => sum + (person.typical - others) * person.times, 0);

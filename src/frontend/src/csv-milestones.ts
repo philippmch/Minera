@@ -257,6 +257,13 @@ export function dateStepColumns(names: readonly string[], rows: readonly string[
   return common >= 2 ? { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) } : null;
 }
 
+/**
+ * Round LM-C140: whether a table of one row per case is read by its days though one of them has its time in a column beside it.
+ * Orders with "Order Date", "Order Time" and "Date Shipped" were cases of one step each, called by the customer; the other
+ * dates have no time either.
+ */
+export const daysOfRows = ({ caseColumn, lines, dates }: MilestoneColumns, guessed: string | undefined): boolean => caseColumn !== null && caseColumn === guessed && !lines && dates.every((date) => !date.step || date.days);
+
 /** Dates a row has at least to be read as the way of one unit, one visit or one line of its case. */
 const ALONG = 4;
 /**

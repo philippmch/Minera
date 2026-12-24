@@ -426,7 +426,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   // Round LM-C69: nor one that names the case ("Task Name" beside "Task ID" and "Status" in a time-in-status export).
   // The case is the ID of the same name where no column is known as the case yet and its rows stand together.
   const idOf = (name: string) => columns.find(column => column.together && column.name !== name && /(^|[^a-z])(id|key|no|nr|number)$/i.test(column.name) && column.name.replace(/[^a-z]*(id|key|no|nr|number)$/i, "").toLowerCase() === name.replace(/[^a-z]*name$/i, "").toLowerCase());
-  const same = !history && known && neverMoves(rows, known.index, guess.caseColumn ? names.indexOf(guess.caseColumn) : idOf(known.name)?.index ?? -1) ? known : undefined;
+  let same = !history && known && neverMoves(rows, known.index, guess.caseColumn ? names.indexOf(guess.caseColumn) : idOf(known.name)?.index ?? -1) ? known : undefined;
   // Round LM-C92: nor one that tells only how it went, beside the place it happened at (a door's "Access Granted").
   const places = known && !same && !history && tellsResults(rows, known.index) ? columns.filter(column => column !== known && column.distinct > 1 && column.distinct <= column.filled * 0.5 && hinted(column.name, PLACE_WORD)) : [];
   if (same || places.length) delete guess.activityColumn;
@@ -487,6 +487,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       if (moving) guess.timestampColumn = moving.name;
     }
   }
+  // Round LM-C140: the same where the case is only known by now, as in a log sorted by time.
+  if (!same && !history && known && guess.activityColumn === known.name && guess.caseColumn && guess.caseColumn !== known.name && neverMoves(rows, known.index, names.indexOf(guess.caseColumn))) { same = known; delete guess.activityColumn; }
   if (places.length) guess.activityColumn = places.find(column => column.name !== guess.caseColumn)?.name ?? known!.name;
   // Round LM-C57: a change history's field column is the activity's first part (the picker joins its new values).
   guess.activityColumn ??= changeLogColumns(names, rows)?.field;
@@ -526,7 +528,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.
     // Round LM-C115: but few texts that change within the cases ("Status: Pending" beside the action "MODIFY") say more than one word for all rows.
-    const telling = (column: ColumnProfile) => !!same && same.distinct === 1 && caseIndex >= 0 && !person(column) && !perCase.has(column) && column.distinct <= Math.min(40, column.filled * 0.2);
+    // Round LM-C140: and the entries of a log ("Log Entry") beside the name of the job they are about ("Task Name", one for each case).
+    const named = (column: ColumnProfile) => [PLACE_WORD, MACHINE_WORD, THING_NAME, AMOUNT_NAME, TEAM_WORD].some(words => hinted(column.name, words)) || KIND_OF_CASE.test(folded(column.name).trim());
+    const telling = (column: ColumnProfile) => !!same && (same.distinct === 1 || !named(column)) && caseIndex >= 0 && !person(column) && !perCase.has(column) && column.distinct <= Math.min(40, column.filled * 0.2);
     guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2 && !telling(ordered[0])) ? same.name : kindCode(ordered[0])?.name ?? ordered[0]?.name ?? codes()?.name ?? notDates().find(column => !measures(rows, column.index, column.name))?.name;
   }
   // Round LM-C95: "Completed" on nearly every row says how it went, beside the kind of booking (PayPal's "Type").
@@ -539,7 +543,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
     // Round LM-C90: the person before their role or team ("Approver" beside "Approver Role").
     const group = (column: ColumnProfile) => Number(/(^|[^a-z])(role|rolle|group|gruppe|team|type|typ|department|email|e-mail|mail)$/i.test(column.name.trim()));
-    guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || group(a) - group(b) || a.index - b.index)[0]?.name
+    // Round LM-C140: and the analyst before the program on a computer that is called an agent ("Agent Name": "PC-12").
+    const reads = (column: ColumnProfile) => people.length > 1 && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean)) ? 1 : 0, reading = new Map(people.map(column => [column, reads(column)]));
+    guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || group(a) - group(b) || reading.get(b)! - reading.get(a)! || a.index - b.index)[0]?.name
       ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && (hinted(column.name, PERSON_NUMBER) || hinted(column.name, BADGE)))?.name;
     // Round LM-C73: in a table without column names, the texts that read as people ("Anna Schulz", "a.schulz@…").
     guess.resourceColumn ??= notDates().find(column => /^Column \d+$/.test(column.name) && column.distinct > 1 && column.distinct < column.filled &&

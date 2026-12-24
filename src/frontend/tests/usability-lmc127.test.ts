@@ -28,7 +28,7 @@ const orders = (count: number, board: (day: number, amount: number, at: number) 
   const day = at / count * 340, amount = cost(at), withdrawn = at % 20 === 7, steps = withdrawn ? [0] : board(day, amount, at) ? [0, 1, 2] : [0, 2];
   return { case_id: `PR-${at}`, attributes: { Amount: String(amount) }, events: steps.map((activity, place) => ({ activity, timestamp: new Date(START + day * DAY + place * HOUR).toISOString() })) };
 }) as unknown as Trace[];
-const limits = (traces: readonly Trace[]) => wholly(stepLimitSlices(traces, { key: "Amount", level: "case" }));
+const limits = (traces: readonly Trace[]) => wholly(stepLimitSlices(traces, { key: "Amount", level: "case" })).limits;
 
 describe("a limit that moved during the log", () => {
   it("is found with the one before and the day it moved, up and down, from it on and below it", () => {

@@ -38,7 +38,7 @@ import {fileCaseColumn, fileCasesText} from "../csv-file-cases";
 import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
-import {dateStepColumns, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
+import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
 import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
 import {stepPairs} from "../csv-step-pairs";
@@ -171,7 +171,8 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
     2 * rows.filter(row => (row[at] ?? "").trim() !== "").length >= rows.length && sampleStartColumn(names, rows, name, picked.caseColumn) === made) ?? made;
   // Round LM-C134: "StartTime" is a usual name for the time and "StopTime" is none, so steps with both opened without how long they took.
   const until = picked.timestampColumn === undefined || picked.timestampColumn === COMBINED_TIMESTAMP || milestoneColumns(names, rows)?.caseColumn ? null : sampleEndColumn(names, rows, picked.timestampColumn, picked.caseColumn);
-  if (until !== null && !plannedColumnName(until) && !Object.values(picked).includes(until) && 2 * rows.filter(row => (row[names.indexOf(until)] ?? "").trim() !== "").length >= rows.length) picked.timestampColumn = until;
+  // Round LM-C140: nor is a booking's "Check-In" the end of what was recorded as "Created At": it stays the same through each case.
+  if (until !== null && !(caseAt >= 0 && caseLevelDate(rows, caseAt, names.indexOf(until))) && !plannedColumnName(until) && !Object.values(picked).includes(until) && 2 * rows.filter(row => (row[names.indexOf(until)] ?? "").trim() !== "").length >= rows.length) picked.timestampColumn = until;
   // Round LM-C71: app analytics (Amplitude's "user_id" beside "device_id" and "session_id"): the user is the case, not who did it.
   if (picked.resourceColumn && picked.caseColumn && /^(?:device|session|anonymous)[ _]?id$/i.test(picked.caseColumn) && /^user[ _]?id$/i.test(picked.resourceColumn)) {
     const user = names.indexOf(picked.resourceColumn);
@@ -332,7 +333,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       // A table whose case repeats (an order's lines) offers its date columns as steps without picking them.
       const sheet = result ? milestoneColumns(result.names, rows) : null;
       // Round LM-C71: a sheet of times of day on one date is read time by time, not as one date and time joined.
-      const table = result ? (!dateTime || sheet?.dates.some(date => date.day) ? sheet : null) ?? (dateTime ? null : dateStepColumns(result.names, rows)) : null;
+      const table = result ? (!dateTime || sheet && daysOfRows(sheet, roles.caseColumn) || sheet?.dates.some(date => date.day) ? sheet : null) ?? (dateTime ? null : dateStepColumns(result.names, rows)) : null;
       setMilestones(table);
       setStepColumns(initialSteps ? [...initialSteps] : table ? table.dates.filter(date => date.step).map(date => date.name) : []);
       const inStatus = result && !dateTime ? statusTimes(result.names, rows) : null;

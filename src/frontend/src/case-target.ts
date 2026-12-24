@@ -59,6 +59,19 @@ export interface CaseTarget {
 }
 
 export const NO_TARGET: TargetSetting = { amount: "", unit: "days" };
+/** Round LM-C140: the unit to set a target in: minutes where a case typically takes less than two hours, hours below two days. */
+export function usualUnit({ offsets, ends, starts }: FlatCases): TargetUnit {
+  const spans: number[] = [];
+  for (let index = 0; index + 1 < offsets.length; index++) {
+    const from = offsets[index], to = offsets[index + 1];
+    if (from === to) continue;
+    const begun = starts?.[from] ?? NaN, span = ends[to - 1] - (Number.isNaN(begun) ? ends[from] : begun);
+    if (span > 0) spans.push(span);
+  }
+  if (!spans.length) return NO_TARGET.unit;
+  const typical = Float64Array.from(spans).sort()[Math.floor(spans.length / 2)] / 3_600_000;
+  return typical < 2 ? "minutes" : typical < 48 ? "hours" : "days";
+}
 const NO_TARGETS: readonly TargetSetting[] = [NO_TARGET];
 /** Targets a log can have. */
 export const MOST_TARGETS = 6;

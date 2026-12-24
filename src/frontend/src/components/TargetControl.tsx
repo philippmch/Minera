@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { CaseColumn, CaseColumns } from "../case-columns";
 import { stepOfDate } from "../case-dates";
-import { columnLabel, MOST_TARGETS, NO_TARGET, TARGET_UNITS, targetAmount, withDueTarget, type TargetSetting, type TargetUnit, type TimeLimit } from "../case-target";
+import { columnLabel, MOST_TARGETS, NO_TARGET, TARGET_UNITS, targetAmount, usualUnit, withDueTarget, type TargetSetting, type TargetUnit, type TimeLimit } from "../case-target";
 import type { FlatCases } from "../flat-cases";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -58,7 +58,10 @@ export function TargetControl({ settings, onChange, working, steps, columns, tab
       {(wrong(setting) || Object.values(setting.own ?? {}).some(wrong)) && <small className="business-hours-note timing-working-error" role="alert">Write the time as a number, such as 5 or 1.5.</small>}
     </>;
   };
-  const [whole] = settings;
+  // Round LM-C140: an order is delivered within half an hour, and the field asked for days. As long as nothing is set the
+  // unit is the one the cases are told in.
+  const [picked, setPicked] = useState(false), usual = useMemo(() => table ? usualUnit(table) : NO_TARGET.unit, [table]);
+  const whole = !picked && settings[0].amount === "" && !settings[0].by && settings[0].unit === NO_TARGET.unit ? { ...settings[0], unit: usual } : settings[0];
   // The log's deadlines no target is set by yet: the first is offered by its name.
   const dates = [...table?.dates ?? []], offered = dates.find(([id, { named }]) => named && !settings.some((setting) => setting.due === id));
   const dueRow = (setting: TargetSetting, place: number) => {
@@ -77,7 +80,7 @@ export function TargetControl({ settings, onChange, working, steps, columns, tab
   return <div className="target-controls">
     <div className="timing-working-hours target-control">
       <label htmlFor="case-target">Cases should finish within</label>
-      <LimitFields id="case-target" limit={whole} working={working} of="for the whole case" placeholder="no target" onChange={(limit) => change(0, { ...whole, ...limit })} />
+      <LimitFields id="case-target" limit={whole} working={working} of="for the whole case" placeholder="no target" onChange={(limit) => { setPicked(true); change(0, { ...whole, ...limit }); }} />
       {(whole.amount !== "" || whole.by) && byField(whole, 0)}
       {(whole.amount !== "" || whole.by) && <button type="button" className="link-button" onClick={() => change(0, { ...NO_TARGET, unit: whole.unit })}>No target</button>}
       {below(whole, 0)}

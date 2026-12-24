@@ -20,6 +20,8 @@ const MOST_STEPS = 100, TOLD = 2;
 const ERRORS = 4.5, LOOKED_AT = 4;
 /** Of the cases that do both steps, the share that comes to the later one first from which on the two run beside each other. */
 const EITHER_WAY = 0.1;
+/** Of a change in what comes next, the part that must be one in what comes at all. */
+const STAYS = 0.5;
 
 interface Way { after: number; step: number; }
 
@@ -87,7 +89,28 @@ export function* onwardChangeSlices({ table: { names, offsets, steps, ids }, run
     }, parts, when, 1, ERRORS);
     found.push(...change);
   }
-  return found.filter((change) => !told.some((other) => says(other, change))).sort((a, b) => clear(b) - clear(a)).filter((change, at, sorted) => sorted.findIndex(({ deed }) => (deed as Way).step === (change.deed as Way).step) === at).slice(0, TOLD);
+  const kept: ShareChange[] = [];
+  for (const change of found) if (!told.some((other) => says(other, change)) && (yield* comeThere(change))) kept.push(change);
+  return kept.sort((a, b) => clear(b) - clear(a)).filter((change, at, sorted) => sorted.findIndex(({ deed }) => (deed as Way).step === (change.deed as Way).step) === at).slice(0, TOLD);
+
+  /**
+   * Round LM-C140: whether more, or fewer, of them come to the step at all from there on. With a second opinion put in
+   * front of every denial none goes on to the denial any more, and as many are denied as before.
+   */
+  function* comeThere({ deed, group, at, periods, cases, held }: ShareChange): Slices<boolean> {
+    const { after, step } = deed as Way, all = [0, 0], come = [0, 0];
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      const period = when.of[index];
+      if (period < 0 || !periods[period].usable || running[index] === RUNNING || group && !group.holds(index)) continue;
+      let event = offsets[index], side = period < at ? 0 : 1;
+      while (event < offsets[index + 1] && steps[event] !== after) event++;
+      if (event === offsets[index + 1]) continue;
+      all[side]++;
+      for (event++; event < offsets[index + 1]; event++) if (steps[event] === step) { come[side]++; break; }
+    } });
+    const gap = held[1] / cases[1] - held[0] / cases[0];
+    return all[0] > 0 && all[1] > 0 && (come[1] / all[1] - come[0] / all[0]) / gap >= STAYS;
+  }
 }
 
 /** Whether a finding told already is about one of the two steps, at about the same time. */

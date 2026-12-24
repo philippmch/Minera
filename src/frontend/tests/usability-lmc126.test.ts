@@ -30,7 +30,7 @@ const claims = (count: number, amount: (at: number) => number, steps: (at: numbe
 })) as unknown as Trace[];
 const cost = (at: number) => Number((20 * Math.exp(5 * chance(at, 1))).toFixed(2));
 const director = (from: (amount: number) => boolean) => (at: number, amount: number) => at % 25 === 0 ? [SUBMITTED, WITHDRAWN] : [SUBMITTED, MANAGER, ...from(amount) ? [DIRECTOR] : [], PAID];
-const limitsOf = (traces: readonly Trace[]) => wholly(stepLimitSlices(traces, { key: "Amount", level: "case" }));
+const limitsOf = (traces: readonly Trace[]) => wholly(stepLimitSlices(traces, { key: "Amount", level: "case" })).limits;
 const outcomes = (traces: Trace[]) => wholly(outcomeStandOutSlices(traces, wholly(logCasesSlices(traces, NAMES)), attributeBreakdowns(traces)));
 
 describe("the number a step is for", () => {
