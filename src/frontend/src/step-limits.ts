@@ -11,6 +11,7 @@
 //
 // Round LM-C141: and the number from which on a step is waited for longer. A bank decides on loans of 250,000 or more in a
 // committee that meets every other week, which no step of the log says: the ranges ended at 200,000 and at 300,000.
+import { comesAfterSlices } from "./comes-after";
 import { pastRound, roundest } from "./number-bands";
 import type { AttributeBreakdown } from "./attribute-breakdown";
 import { eventInstants } from "./log-clock";
@@ -276,6 +277,19 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[]): Sl
   return jumpAt(read, order, cuts, at, (at) => sureness(step, at));
 }
 
+/** Round LM-C145: the same among the cases that come to the step before one that comes only after it: the wagons with a crack are scrapped from 26 years on. */
+function* jumpAfter(read: Read, order: Int32Array | readonly number[], asked: readonly number[]): Slices<Jump | null> {
+  const { from, did } = read, gates = yield* comesAfterSlices(from, did, order, did.reduce((most, step) => Math.max(most, step + 1), 0));
+  let best: Jump | null = null;
+  for (const step of asked) {
+    const [gate = -1] = gates[step];
+    if (gate < 0) continue;
+    const there = Int32Array.from(Array.from(order).filter((index) => { for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === gate) return true; return false; })), jump = there.length < 2 * LIMIT_CASES ? null : yield* jumpAmong(read, there, [step]);
+    if (jump && jump.sure > (best?.sure ?? 0)) best = jump;
+  }
+  return best;
+}
+
 /** How far apart the waits on both sides of a number are at least, in standard deviations of their places in order. */
 const WAITS_APART = 0.5;
 /** Each case's first wait for each step, as its place among all the waits for that step (mean 0, standard deviation 1). */
@@ -352,5 +366,6 @@ export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<
   // What is taken from a limit on differs at every number near it: a jump is looked for in a column without one.
   if (limits.length) return { limits, jump: null };
   const share = asked.length ? yield* jumpAmong(read, order, asked) : null, wait = yield* waitJump(traces, read, order);
-  return { limits, jump: (wait && wait.sure > (share?.sure ?? 0) ? wait : share)?.at ?? null };
+  const jump = wait && wait.sure > (share?.sure ?? 0) ? wait : share;
+  return { limits, jump: (jump ?? (yield* jumpAfter(read, order, asked)))?.at ?? null };
 }

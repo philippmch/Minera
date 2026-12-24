@@ -455,9 +455,26 @@ async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   return tidy ? keepLeftOutColumns(opened, tidy) : opened;
 }
 
+/**
+ * Round LM-C145: the ending a file without one would have ("queue_log" of a telephone system, "orders" or "export.2025-03"
+ * of a nightly job), told by how it begins; null for one that has an ending, or is nothing Minera reads.
+ */
+export async function missingEnding(file: File): Promise<string | null> {
+  if (/\.[a-z][\w-]{0,9}$/i.test(file.name)) return null;
+  const bytes = new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer());
+  if (isSqliteHead(bytes)) return ".sqlite";
+  if (isWorkbookBytes(bytes)) return ".xlsx";
+  const start = new TextDecoder("latin1").decode(bytes).replace(/^(?:ï»¿)?\s+|^ï»¿/, ""), wide = bytes[0] === 0xff && bytes[1] === 0xfe || bytes[0] === 0xfe && bytes[1] === 0xff;
+  if (start.includes("\0") && !wide) return null;
+  if (/^[{[]\s*["{[]/.test(start)) return ".json";
+  return !start.startsWith("<") ? ".txt" : /<log\b/.test(start) ? ".xes" : /^<(?:!doctype\s+html|html)\b/i.test(start) ? ".html" : ".xml";
+}
+
 async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   const unsupported = unsupportedLogFileMessage(file.name);
   if (unsupported) throw new Error(unsupported);
+  const ending = isProgramLogName(file.name) || isHl7Name(file.name) || isMailName(file.name) || isCalendarName(file.name) ? null : await missingEnding(file);
+  if (ending) return convertedLogFile(keepEncodingPick(file, new File([file], `${file.name}${ending}`, { lastModified: file.lastModified })), signal);
   // Round LM-C26: a zip archive opens the log inside (parts of one export as one log).
   if (isZipName(file.name)) {
     const files = await archiveLogFiles(file, signal);

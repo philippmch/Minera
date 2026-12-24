@@ -11,7 +11,7 @@ import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlic
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
 import { whereLongerWords } from "../where-longer";
-import { furtherStep, furtherValues, moreOften, movedLimit, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
+import { furtherStep, furtherValues, moreOften, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useSliced } from "./useSliced";
 import { formatDuration, type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
@@ -168,7 +168,10 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const setStep = (value: number | null) => { remembered.step = value; setStepState(value); };
   // Round LM-C36: until one is picked, the first column that splits the cases (Road Traffic Fines opened on
   // "dismissal", one value in every case).
-  const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns.find((item) => item.distinct > 1 && item.values.length > 1) ?? breakdowns.find((item) => !sameInEveryCase(item, traces.length)) ?? breakdowns[0];
+  // Round LM-C145: the one the first line above the table is about, once that is known. Of a big log it takes seconds, and
+  // the table would change under whoever reads it.
+  const first = events < 3 * SLICED_EVENTS ? outcomes?.[0] ?? longer?.[0] : undefined;
+  const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns.find((item) => item.key === first?.key && item.level === first.level) ?? breakdowns.find((item) => item.distinct > 1 && item.values.length > 1) ?? breakdowns.find((item) => !sameInEveryCase(item, traces.length)) ?? breakdowns[0];
   // Round LM-C134: columns that say the same of every case ("Billable: Yes", "Currency: EUR") led the list of
   // columns in exports where the others hold ids and texts: told in one line, the one picked still among the columns.
   const [sameAll, setSameAll] = useState(false);
@@ -398,7 +401,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                   <button type="button" className="link-button" title={`Show ${item.key}`}
                     onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{item.label}</button>
                   {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
-                  {": "}{movedLimit(item)[0]}<strong>{share}</strong> of the {count(item.cases)} cases {outcomeDeed(item, activities)}, {others} of the {count(item.others)} others{movedLimit(item)[1]}{" "}
+                  {": "}{movedLimit(item)[0]}<strong>{share}</strong> of the {count(outcomeCounts(item).cases)} cases{outcomeAmong(item, activities)} {outcomeDeed(item, activities)}, {others} of the {count(outcomeCounts(item).others)} others{movedLimit(item)[1]}{" "}
                   {!item.limit && !item.moved && <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}
                   {item.within && <span className="attribute-breakdown-also">{`. ${whereWords(item)}`}</span>}
                   {standOutKeep(item, null)}

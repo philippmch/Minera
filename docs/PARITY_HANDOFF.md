@@ -18881,6 +18881,26 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C145, the import/filter/statistics/export line after LM-C144: where cases come to a step only after another one that not all of them take, what differs is told of the cases that come to that one; files without an ending open.
+Looked at as their owners would, with something planted in five of six: a telephone company's cancellations (German), a railway's wagon inspections, lifts, a foundation's grants (JSON), a blood bank (Excel), a bakery (nothing planted), beside LM-C144's subscriptions; and exports of 28
+programs. Frontend only, on LM-C144's 2a4d81ff.
+
+- **What comes after a step only some take** (`comes-after.ts`, `after` in `outcomes.ts`): "63% of the cases with Plan “Yearly” that come to “payment_failed” go on to “cancelled”, 12% of the others", where all cases were counted before (13% and 4%) and nothing was said where few come to that step. A step
+  counts as coming only after another where 95% of its cases were there before and at most 70% of all cases take that one. Where the other way out stood out first ("95% go through “Renewed”"), the step they part at is told instead. The Excel sheet says which cases are counted.
+- **From a number on** (`jumpAfter` in `step-limits.ts`): "70% of the cases with Age (years) of 26 or more that come to “Crack found” go on to “Scrapped”, 18% of the others".
+- **How sure**: of 200 random logs with nothing in them 4 say anything (6 before) and none of a step after another; of 100 with something planted 93 tell it (89 with the step). Findings that all cases say nothing of have to be one standard error surer (`SURER`) and are two at most.
+- **"The others"** no longer hold the values named on the same line: "91% with “DSL 100”, 31% of the others; also with “DSL 50” (91%)" is "none of the others". What follows from another line of the column is left out (`follows`), and "In short" leaves out steps that are only ever for some cases (`forSomeOnly`)
+  unless the case ends there.
+- **Cases by attribute** opens on the column its first line is about (of logs up to three times `SLICED_EVENTS`; later the table would move under the reader).
+- **Files without an ending** (`missingEnding` in `opened-log-file.ts`): "queue_log", "orders.2025-03" and an extensionless Excel or JSON file are known by how they begin; they were refused by name.
+- **Columns**: Asterisk's linkedid is the case; Dynamics 365's "Work type" is the step, not the "Location"; Request Tracker's "Type" is the step where many rows change no field; 处理时间, 完成时间 and the like are when a step was over; "Creator" and SAP's ERLNAM are people. Of 265 older files none is guessed otherwise.
+
+Checks: `tests/usability-lmc145.test.ts` (14); full vitest (13,436), tsc, vite build; the logs walked in the browser, the report looked at as Word and Excel. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness: `review-harness/round-lm-c145/round-lm-c145.tgz`.
+
+Next round (LM-C146): "In short" picks one outcome only, though a second as strong may be there; the chance finding on a small log ("Corso “Lettere”", segreteria.xlsx); endings nobody knows (".edi", ".001") are still refused where the text inside is a table; UiPath's "Robot" is nobody. Still open from before: "Of the
+cases still undecided more than 7 days after" where the end comes weeks later; a theatre whose first operation starts late; a change since April that is mostly one centre's since November; how cases end in the report beside a target; the same few lines on Resources; "Position (count)" beside
+"more than once"; ends of a target on the board; Coupa's approvers.
+
 Round LM-C144, the import/filter/statistics/export line after LM-C143: a wait that is long at some hours or on some days is told with whom, also where steps go on side by side and in logs of office hours, and case times stand in finer bands.
 Looked at as their owners would, with something planted in five of six: a drug maker's batches, an ambulance service, a bank's mortgages, an Italian university office (Excel), subscriptions (JSON), a gardener (nothing planted); and exports of 28 programs. Frontend only, on LM-C143's 0b21d600.
 

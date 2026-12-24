@@ -19,7 +19,7 @@ import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { weekSentence, type WeekFinding } from "./week-times";
-import { furtherStep, furtherValues, movedLimit, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
+import { forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { isMadeUp } from "./made-up-day";
@@ -272,7 +272,13 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) tell(null, [`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
-  const board = f.overview?.value.board, activityNames = data.activities.map((activity) => activity.name), news = f.changes ? changesInBrief(f.periods, f.changes, activityNames, duration) : [];
+  const activityNames = data.activities.map((activity) => activity.name), news = f.changes ? changesInBrief(f.periods, f.changes, activityNames, duration) : [];
+  // Round LM-C139: not what the news says already ("more cases with Trade “Damp” go through “Survey”").
+  const newly = news.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
+  // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
+  const outcome = f.outcomes?.find((item) => { const { limit, before, label, step } = item; return (!limit && !forSomeOnly(item) || endsThere(data, step)) && before === undefined && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); });
+  // Round LM-C145: how much more often the cases that come to a step end so says more than how much more often all of them do.
+  const all = f.overview?.value.board, board = all && outcome?.after ? { ...all, told: all.told.filter(([value, end]) => all.values[value].words !== `cases with ${outcome.label}` || all.ends[end].step !== outcome.step) } : all;
   if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames));
   tell(CHANGED, ...news.filter(({ first }) => first).map(({ text }) => text));
   const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration) : null;
@@ -308,21 +314,17 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C137: and after whose work something else follows, where that is ten points or more.
   const next = f.resourceWaits?.next.find(({ people: [first], others }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1);
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
-  // Round LM-C139: not what the news says already ("more cases with Trade “Damp” go through “Survey”").
-  const newly = news.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   const value = mainDifference(f.longer), [step] = f.byStep;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
   if (value) tell(apart(value) >= FAR_LONGER && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: "longer" } : null, [
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
-  // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
-  const outcome = f.outcomes?.find(({ limit, before, label, step }) => (!limit || endsThere(data, step)) && before === undefined && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)));
-  const farApart = outcome ? Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) : 0;
+  const { held, cases: asked, othersHeld, others: rest } = outcome ? outcomeCounts(outcome) : { held: 0, cases: 1, othersHeld: 0, others: 1 }, farApart = Math.abs(held / asked - othersHeld / rest);
   if (outcome && !(board && toldOfEnds(board, outcome.label)) && farApart >= 0.1) {
     const [share, others] = outcomeShares(outcome);
     // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
-    tell({ view: "log", kind: farApart >= FAR_APART ? "plain" : "here" }, [`${share} of the cases with `, { b: outcome.label }, ` ${outcomeDeed(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
+    tell({ view: "log", kind: farApart >= FAR_APART ? "plain" : "here" }, [`${share} of the cases with `, { b: outcome.label }, `${outcomeAmong(outcome, activityNames)} ${outcomeDeed(outcome, activityNames)}, ${others} of the others${furtherValues(outcome)}${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
   }
   // Round LM-C138: and whose cases take two steps the other way round.
   const turned = f.outcomes?.find(({ before }) => before !== undefined);
@@ -463,7 +465,8 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   }) });
   if (outcomes.length) differences.push({ kind: "text", text: [`Cases go notably more or less often through some steps${outcomes.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with (those still running are not counted):`] }, { kind: "list", items: outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
-    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} ${outcomeDeed(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
+    const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
+    return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some hours or on some weekdays it goes otherwise:"] }, { kind: "list", items: f.weekTimes.map((item) => weekSentence(item, data.activities.map((activity) => activity.name), duration)) });

@@ -109,9 +109,10 @@ const STEP_PERSON = /(?:task|step|event|action|aktion|activity|status|stage)[ _-
 export const stepNamed = (name: string) => !hinted(name, STEP_PERSON) && (hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP) || hinted(name, MILESTONE_WORD));
 const MILESTONE_WORD = /(^|[^a-z])(?:milestone|meilenstein|jalon|hito|mijlpaal)([^a-z]|$)/;
 /** Round LM-C139: "Retourennr.", "Sendungsnr" as well as "Retourennummer": beside a "Vorgang", which says the step there, it was no id. */
+/** Round LM-C145: "linkedid" of Asterisk's call events, which all legs of a call share. */
 /** Round LM-C143: "URN", the unique reference number of British offices. */
 /** Round LM-C118: "N° retour", "Nº pedido", "№ заказа", "Numéro de colis". Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
-const CASE_HINT = /case|^pidm$|(?:execution|correlation)id$|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
+const CASE_HINT = /case|^pidm$|(?:execution|correlation|linked)id$|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
 /** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
@@ -129,7 +130,7 @@ const PLACE_NUMBER = /(^|[^a-z])(?:line|linie|row|zeile|pos|position|step|schrit
 const IN_CHARGE = /^(?:charge[e]? d|gestionnaire d|responsable d|gestor[a]? d|responsabile d)/;
 const whichCase = (name: string) => caseNamed(name) && !KIND_OF_CASE.test(folded(name).trim()) && !(hinted(name, EVENT_KIND) && hinted(name, KIND_CODE)) && !hinted(name, PERSON_NUMBER) && !hinted(name, PLACE_NUMBER) && !IN_CHARGE.test(folded(name).trim());
 /** Round LM-C112: where an event lies (Front's "inbox" beside its "type") is no step where another text could be. */
-const LIES_IN = /^(?:inbox|mailbox|posteingang|channel|kanal|queue|warteschlange)$/;
+const LIES_IN = /^(?:inbox|mailbox|posteingang|channel|kanal|queue|warteschlange|location|bin|lagerplatz|lagerort)$/;
 /** Round LM-C88: what a process is about, by its plain name ("patient", "Which request is this about?"): the case where no column is named as an id. */
 const SUBJECT_HINT = /(^|[^a-z])(deal|opportunity|permit|parcel|patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|lot|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|matter|tail[ _-]?num|serial|sn|(?:bag|baggage|luggage|asset)[ _-]?tag|pnr|record[ _-]?locator|[mh]?awb|(?:air[ _-]?)?waybill|consignment)([^a-z]|$)/;
 /** Round LM-C118: and in other languages, where it is the whole name ("Commande", not "Date de commande" or "Motif du retour"). */
@@ -181,7 +182,7 @@ const STEP_WORD = /(^|[^a-z])(aktion|andamento|movimentacao|tramitacao|(?:proces
 /** Round LM-C137: how far the work is, or whether it is done, where a column called "Bearbeitung" says that. */
 const WORK_STATE = /^\W*(ja|nein|offen|neu|laufend|lauft|aktiv|begonnen|gestartet|beendet|abgeschlossen|erledigt|fertig|wartet|wartend|zuruckgestellt|storniert|abgebrochen|manuell|automatisch|in (bearbeitung|arbeit|prufung)|nicht .*)\W*$/;
 /** Round LM-C69: and who did it. Round LM-C114: "Quittiert von", "Ändrad av", a "Rep Name". Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". Round LM-C113: "Ausgeführt von", "Freigegeben von". Round LM-C115: "Referent", vTiger's "Whodid", "Кем изменено". */
-const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer|referent|whodid|usr?nam)([^a-z]|$)|кем (?:изменен|создан|выполнен|обработан)|(^|[^a-z])(door|durch|par|av|af)$|(^|[^a-z])(?:sales[ _-]?)?rep(?:[ _-]?name)?$|(^|[^a-z])(?!kopiert|importiert|exportiert)[a-z]+iert von$|(^|[^a-z])(?!verschoben|umgezogen)(ge|be|er|ver|ent|an|auf|aus|ab|durch|ein|frei|fertig|uber|unter|vor|zu)[a-z]+(t|en) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|виконавець|користувач|відповідальн|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|کارشناس|کاربر|مسئول|操作人|操作员|操作員|操作者|作業者|更新者|処理者|登録者|承認者|修改人|更新人|审批人|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
+const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer|referent|whodid|creator|usr?nam|erlnam)([^a-z]|$)|кем (?:изменен|создан|выполнен|обработан)|(^|[^a-z])(door|durch|par|av|af)$|(^|[^a-z])(?:sales[ _-]?)?rep(?:[ _-]?name)?$|(^|[^a-z])(?!kopiert|importiert|exportiert)[a-z]+iert von$|(^|[^a-z])(?!verschoben|umgezogen)(ge|be|er|ver|ent|an|auf|aus|ab|durch|ein|frei|fertig|uber|unter|vor|zu)[a-z]+(t|en) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|виконавець|користувач|відповідальн|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|کارشناس|کاربر|مسئول|操作人|操作员|操作員|操作者|作業者|更新者|処理者|登録者|承認者|修改人|更新人|审批人|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
 /** Round LM-C118: "Opérateur", "Saisi par", "Chargé de clientèle", "Atendido por", "Addetto", "Erfasser", "Disponent". */
 const PERSON_CALLED = /(^|[^a-z])(?:operateur|operatrice|operador[a]?|intervenant[e]?|conseiller|conseillere|vendeur|vendeuse|preparateur|preparatrice|collaborateur|collaboratrice|acteur|redacteur|redactrice|controleur|charge[e]? (?:de|d'|du)|vendedor[a]?|encargad[oa]|tramitador[a]?|colaborador[a]?|addett[oa]|utente|bearbetare|utforare|medarbeider|betjent|erfasser|ersteller|disponent|verkaufer|prufer|referente|gestor[a]?)([^a-z]|$)|(^|[^a-z])[a-z]+(?:ad|id)[oa] por$|(^|[^a-z])[a-z]+(?:at|it|ut)[oa] da$/;
 /** Round LM-C117: in more languages ("Wykonał", "Spracoval", "Izvršio", "Realizado por", "Eseguito da", "Yapan", "Végezte"). */
@@ -208,17 +209,19 @@ const TIME_HINT = /^clock$|time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoc
 // Round LM-C95: when a row was last changed ("Last Modified" of Salesforce's opportunity history, beside "Close Date").
 const CHANGED_HINT = /(^|[^a-z])(modified|changed|edited|geandert|modifie|modificado|modificato|gewijzigd)([^a-z]|$)/;
 // Round LM-C101: a ship's "ATA" and "ATD", when it did arrive and depart, beside "ETA" and "ETD", when it was to.
+// Round LM-C145: "处理时间", when an office's step was dealt with, beside "接收时间", when it came in.
 // Round LM-C111: "Closed date" of a task beside "Received date".
-const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet)([^a-z]|$)|end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|abfahrt|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)/;
+const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet)([^a-z]|$)|end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|abfahrt|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)|(?:处理|办理|審批|审批|完成|结束|結束)(?:时间|時間|日期)|(?:完了|終了|処理)(?:日時|時刻|日)/;
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
 // Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights.
 const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
+// Round LM-C145: a warehouse's "Work type" beside the "Location" it was done at (Dynamics 365).
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
 // Round LM-C71: a warehouse's "TRAN_TYPE" and "TRAN_DESC", a conversation's "part_type".
 // Round LM-C134: "Vorgangscode", "Bewegungsschlüssel": an office's or a laboratory's steps in numbers.
-const EVENT_KIND = /(^|[^a-z])(?:milestone|op|operation|stage|phase|step)[ _-]?(?:code|cd|desc|descr|description|name|nm|txt)$|(?:vorgangs?|schritt|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter)[ _-]?(type|kind|name|code|desc|description)$/;
+const EVENT_KIND = /(^|[^a-z])(?:milestone|op|operation|stage|phase|step)[ _-]?(?:code|cd|desc|descr|description|name|nm|txt)$|(?:vorgangs?|schritt|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter)[ _-]?(type|kind|name|code|desc|description)$|^work[ _-]?type$/;
 /** A number that says of which kind a row is ("PostHistoryTypeId", "status_id"). */
 const KIND_CODE = /(^|[^a-z])milestone[ _-]?(?:code|cd)$|(?:vorgangs?|schritt|status|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(type|kind|status|state|stage|step|event|action|activity|operation)([ _-]?(id|code|no|nr))?$/;
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
@@ -444,7 +447,12 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (guess.activityColumn && rowCodes(rows, names.indexOf(guess.activityColumn)) &&
     texts().some(column => surelyStep(column.name) && column.distinct > 1 && column.distinct <= column.filled * 0.5 && column.numbers < column.filled * 0.5)) delete guess.activityColumn;
   const known = columns.find(column => column.name === guess.activityColumn);
-  const history = known && neverMoves(rows, known.index) || !guess.activityColumn ? changeLogColumns(names, rows) : null;
+  const changes = changeLogColumns(names, rows);
+  let history = known && neverMoves(rows, known.index) || !guess.activityColumn ? changes : null;
+  // Round LM-C145: where many rows name no field ("Create" and "Correspond" of Request Tracker's transactions) the kind of
+  // each row says what was done.
+  const kindsSay = !!changes && columns[names.indexOf(changes.field)].filled < rows.length * 0.8 && columns.some(({name, filled, distinct}) => name !== changes.field && filled === rows.length && distinct > 1 && distinct <= Math.min(40, rows.length * 0.3) && KIND_NAME.test(folded(name).trim()));
+  if (kindsSay) history = null;
   if (history) guess.activityColumn = history.field;
   // Round LM-C68: a step column by its name that says the same in every row ("Action": "updateCard", beside "List
   // After") is no step where another column could be.
@@ -516,7 +524,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (!same && !history && known && guess.activityColumn === known.name && guess.caseColumn && guess.caseColumn !== known.name && neverMoves(rows, known.index, names.indexOf(guess.caseColumn))) { same = known; delete guess.activityColumn; }
   if (places.length) guess.activityColumn = places.find(column => column.name !== guess.caseColumn)?.name ?? known!.name;
   // Round LM-C57: a change history's field column is the activity's first part (the picker joins its new values).
-  guess.activityColumn ??= changeLogColumns(names, rows)?.field;
+  if (!kindsSay) guess.activityColumn ??= changes?.field;
   if (!guess.activityColumn) {
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
     const labels = notDates().filter(column => column.name !== marks?.name && (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name) && !rows.every(row => UUID.test((row[column.index] ?? "").trim() || "-") || !(row[column.index] ?? "").trim()));
@@ -532,7 +540,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C108: what an event came with is not called for it ("event_properties.Subject" beside "metric.name").
     const own = (name: string) => name.replace(/^event[_ ]?(?:properties|params|data|attributes|details)\./i, "");
     const chat = names.some(name => SPOKEN.test(folded(name).trim()));
-    const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
+    const became = (column: ColumnProfile) => !kindsSay && hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
     const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : chat && SPEAKER.test(folded(column.name).trim()) && column.distinct <= 8 ? 1.4 : person(column) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : LIES_IN.test(folded(column.name).trim()) ? -0.5 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
