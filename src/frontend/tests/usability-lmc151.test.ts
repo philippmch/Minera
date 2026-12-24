@@ -96,7 +96,9 @@ describe("round LM-C151: whose cases wait longest, in the log's first lines", ()
   it("take the wait that holds most of the time, if it is a twentieth of it and half as long again", () => {
     const wait = (label: string, cases: number, median: number, othersMedian: number) => ({ label, cases, median, othersMedian }) as never, summary = { mean: 100, count: 100 } as never;
     expect(longestHeld({ summary, waitingLonger: [wait("a", 20, 60, 20), wait("b", 40, 70, 20)] })).toMatchObject({ label: "b" });
-    expect(longestHeld({ summary, waitingLonger: [wait("a", 10, 60, 20)] })).toBeUndefined();
+    expect(longestHeld({ summary, waitingLonger: [wait("a", 20, 40, 20)] })).toBeUndefined();
+    // Round LM-C155: three times as long, from three hundredths on.
+    expect(longestHeld({ summary, waitingLonger: [wait("a", 7, 60, 20)] })).toBeUndefined();
     expect(longestHeld({ summary, waitingLonger: [wait("a", 50, 60, 45)] })).toBeUndefined();
   });
 });

@@ -20,6 +20,7 @@ import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
+import { withSameWorkSlices } from "./same-work";
 import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -71,7 +72,7 @@ function* underNewNames(cases: LogCases): Slices<LogCases> {
 function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[], cutAtStart: readonly string[], amount: ChosenAmount | null, periods: GroupOverview | null, alone: ShareChange | null): Slices<LogChanges> {
   const cases = yield* underNewNames(given), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return NONE;
-  const parts = yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length);
+  const parts = yield* withSameWorkSlices(yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length), cases.table, when.of, when.periods.length);
   // Of what a case does its columns are asked: a step or a person stands for what is done there itself.
   const columns = parts.filter((part) => part.column);
   // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.

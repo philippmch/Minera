@@ -8,12 +8,13 @@
 // whose records have the same fields. Their records become one file of JSON
 // Lines, which then opens as any other.
 import { eachFileACase, fileCaseName, fileColumnName } from "./csv-file-cases";
-import { heldVersionsSlices, itemVersionsSlices } from "./export-versions";
+import { heldVersionsSlices, itemVersionsSlices, readVersions, type ItemVersions, type ReadPart } from "./export-versions";
+import { textPieces } from "./file-text";
 import { runsOfFiles } from "./json-runs";
 import { rowHash } from "./row-hash";
 import { gunzipFile } from "./opened-log-file";
 import { flattenRecord, isJsonRecordsName, otherDocument, recordOf } from "./json-table";
-import { inSlices } from "./slices";
+import { inSlices, nextTurn } from "./slices";
 import { isKnownXml, xmlDocumentSlices, XML_LIMIT, xmlText } from "./xml-records";
 import { isSlackMessage, slackRecords } from "./json-chats";
 
@@ -33,7 +34,7 @@ export const pathOf = (file: File): string => paths.get(file) ?? file.name;
 /** What one file holds: `lines` is a file of JSON Lines too large to be held, read by its beginning only. */
 interface Part { file: File; items: Json[]; lines?: File; list: boolean; keys: Set<string>; document?: JsonObject; }
 
-/** JSON Lines above this size are put together unread. */
+/** JSON Lines above this size are not held, but read record by record (round LM-C155; they were put together unread, a case in two of them counting twice). */
 const HELD_LINES = 16 << 20;
 /** Records looked at to tell a file's fields. */
 const SAMPLE = 20;
@@ -79,7 +80,9 @@ async function readPart(given: File, signal?: AbortSignal): Promise<{ file: File
     try { const value = await inSlices(xmlDocumentSlices(await xmlText(file)), signal); return value === null ? null : { file: given, value }; } catch (cause) { if (signal?.aborted) throw cause; return null; }
   }
   if (/\.(jsonl|ndjson)$/i.test(file.name) && file.size > HELD_LINES) {
-    const head = await file.slice(0, 1 << 20).text(), items = linesOf(head.slice(0, head.lastIndexOf("\n")));
+    let head = await file.slice(0, 1 << 20).text();
+    if (!head.includes("\n")) head = await file.slice(0, HELD_LINES).text();
+    const items = linesOf(head.slice(0, head.lastIndexOf("\n")));
     return items && { file: given, items, lines: file, list: true, keys: fieldsOf(items) };
   }
   const text = (await file.text()).replace(/^\uFEFF/, "").trim();
@@ -119,17 +122,78 @@ function alike(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return shared >= 0.7 * Math.min(a.size, b.size) && shared >= 0.4 * Math.max(a.size, b.size);
 }
 
-/** Round LM-C154: which records of each file a later one has as they are by then: a ticket with its history, a step of one, or a ticket with its dates. */
-async function laterRecords(parts: readonly (readonly Json[])[], lists: boolean, signal?: AbortSignal): Promise<{ drop: Array<Set<number>>; cases: number } | null> {
-  const whole = await inSlices(itemVersionsSlices(parts), signal);
-  if (whole || !lists) return whole;
+/** Round LM-C155: each record of a file of JSON Lines, a piece of the file at a time, until `visit` answers false. */
+async function eachLine(file: File, visit: (line: string) => unknown, signal?: AbortSignal): Promise<void> {
+  let carry = "", since = performance.now();
+  const take = async (lines: readonly string[]): Promise<boolean> => {
+    for (const [at, raw] of lines.entries()) {
+      const line = raw.trim();
+      if (line && visit(line) === false) return false;
+      if (at % 64 === 63 && performance.now() - since > 24) { await nextTurn(); signal?.throwIfAborted(); since = performance.now(); }
+    }
+    return true;
+  };
+  for await (const value of textPieces(file)) {
+    signal?.throwIfAborted();
+    const end = value.lastIndexOf("\n");
+    if (end < 0) { carry += value; continue; }
+    const lines = (carry + value.slice(0, end)).split("\n");
+    carry = value.slice(end + 1);
+    if (!await take(lines)) return;
+  }
+  await take([carry]);
+}
+/** Its records, a line that is none (an export cut short) passed over. */
+const lineRecord = (line: string): Json | undefined => { try { return JSON.parse(line) as Json; } catch { return undefined; } };
+
+/** The parts of an export some of which are too large to be held: each case as the latest file has it, a record in two files once. */
+async function joinedLines(parts: readonly Part[], signal?: AbortSignal): Promise<{ out: BlobPart[]; records: number[]; duplicates: number; versions: number }> {
+  const eachOf = (part: Part) => async (visit: (item: Json, text: () => string, row: number) => unknown): Promise<void> => {
+    let row = 0;
+    if (part.lines) return eachLine(part.lines, (line) => { const item = lineRecord(line); return item === undefined ? undefined : visit(item, () => JSON.stringify(item), row++); }, signal);
+    for (const item of part.items) if (visit(item, () => JSON.stringify(item), row++) === false) return;
+  };
+  const { names, samples } = recordColumns(parts.map(({ items }) => items));
+  // A text is as the record has it; the rest (numbers, records within the record) as a table would have them.
+  const cell = (item: Json, column: number): string => { const record = recordOf(item) ?? {}, value = record[names[column]]; return typeof value === "string" && value[0] !== "/" ? value : flattenRecord(record).get(names[column]) ?? ""; };
+  const later = await readVersions(parts.map((part, index): ReadPart => ({ names, rows: samples[index], each: eachOf(part), cell })), parts[0].items[0], signal);
+  const out: BlobPart[] = [], seen = new Set<number>(), records: number[] = [];
+  let duplicates = 0;
+  for (const [index, part] of parts.entries()) {
+    const own: number[] = [];
+    let text: string[] = [], size = 0, all = 0;
+    await eachOf(part)((_, written, row) => {
+      all++;
+      if (later?.drop[index].has(row)) return;
+      const line = written(), hash = rowHash(line);
+      if (seen.has(hash)) { duplicates++; return; }
+      own.push(hash); text.push(line, "\n"); size += line.length;
+      if (size > 1 << 22) { out.push(new Blob([text.join("")])); text = []; size = 0; }
+    });
+    for (const hash of own) seen.add(hash);
+    out.push(new Blob([text.join("")]));
+    records.push(all);
+  }
+  return { out, records, duplicates, versions: later?.cases ?? 0 };
+}
+
+/** The records of several files as rows under the names they have between them. */
+function recordColumns(parts: readonly (readonly Json[])[]): { names: string[]; rowOf: (item: Json) => string[]; samples: string[][][] } {
   const columns = new Map<string, number>(), rowOf = (item: Json): string[] => {
     const row: string[] = [];
     for (const [name, text] of flattenRecord(recordOf(item) ?? {})) { let at = columns.get(name); if (at === undefined) columns.set(name, at = columns.size); row[at] = text; }
     return row;
   };
-  const samples = parts.map((items) => items.slice(0, 200).map(rowOf)), names = [...columns.keys()], wide = (row: readonly string[]) => Array.from(names, (_, at) => row[at] ?? "");
-  return inSlices(heldVersionsSlices(parts.map((items, part) => ({ names, rows: samples[part].map(wide), size: items.length, cells: (row) => rowOf(items[row]), whole: (row) => JSON.stringify(items[row]) }))), signal);
+  const first = parts.map((items) => items.slice(0, 200).map(rowOf)), names = [...columns.keys()], wide = (row: readonly string[]) => Array.from(names, (_, at) => row[at] ?? "");
+  return { names, rowOf, samples: first.map((rows) => rows.map(wide)) };
+}
+
+/** Round LM-C154: which records of each file a later one has as they are by then: a ticket with its history, a step of one, or a ticket with its dates. */
+async function laterRecords(parts: readonly (readonly Json[])[], lists: boolean, signal?: AbortSignal): Promise<ItemVersions | null> {
+  const whole = await inSlices(itemVersionsSlices(parts), signal);
+  if (whole || !lists) return whole;
+  const { names, rowOf, samples } = recordColumns(parts);
+  return inSlices(heldVersionsSlices(parts.map((items, part) => ({ names, rows: samples[part], size: items.length, cells: (row) => rowOf(items[row]), whole: (row) => JSON.stringify(items[row]) }))), signal);
 }
 
 /**
@@ -181,7 +245,11 @@ export async function joinedJsonParts(files: readonly File[], name: string, all:
   if (all && left.length) return null;
   const out: BlobPart[] = [], seen = new Set<number>(), used: JsonParts["used"] = [];
   let duplicates = 0;
-  const later = chosen.some((part) => part.lines) ? null : await laterRecords(chosen.map((part) => part.items), chosen[0].list, signal), versions = later ? { versions: later.cases } : {};
+  if (chosen.some((part) => part.lines)) {
+    const joined = await joinedLines(chosen, signal);
+    return { file: new File(joined.out, `${name}.jsonl`, { type: "application/json" }), used: [...chosen.map((part, index) => ({ file: part.file, records: joined.records[index] })), ...empty.map((file) => ({ file, records: 0 }))], left, duplicates: joined.duplicates, ...(joined.versions ? { versions: joined.versions } : {}) };
+  }
+  const later = await laterRecords(chosen.map((part) => part.items), chosen[0].list, signal), versions = later ? { versions: later.cases } : {};
   // Lists beside the records (an API's page with its users) describe them: they are kept, all in one document.
   const sideKeys = [...new Set(chosen.flatMap(({ document }) => document ? Object.entries(document).filter(([, value]) => Array.isArray(value) && value.length && value.every(isObject)).map(([key]) => key) : []))];
   if (sideKeys.length > 1) {
@@ -193,12 +261,11 @@ export async function joinedJsonParts(files: readonly File[], name: string, all:
     }
     return { file: new File([JSON.stringify(whole)], `${name}.json`, { type: "application/json" }), used: chosen.map((part) => ({ file: part.file, records: part.items.length })), left, duplicates: 0, ...versions };
   }
-  const table = !chosen[0].list || chosen.some((part) => part.lines) ? null : flatRows(chosen);
+  const table = !chosen[0].list ? null : flatRows(chosen);
   const fileColumn = table && eachFileACase(table.names, table.files) ? fileColumnName(table.names) : undefined;
   if (fileColumn !== undefined) return { file: new File(chosen.flatMap((part) => part.items.map((item) => `${JSON.stringify({ [fileColumn]: fileCaseName(part.file.name), ...item as JsonObject })}\n`)), `${name}.jsonl`, { type: "application/json" }),
     used: [...chosen.map((part) => ({ file: part.file, records: part.items.length })), ...empty.map((file) => ({ file, records: 0 }))], left, duplicates: 0, fileColumn };
   for (const [index, part] of chosen.entries()) {
-    if (part.lines) { out.push(part.lines, "\n"); used.push({ file: part.file, records: 0 }); continue; }
     // A record sent twice, or on two pages, counts once; a file's own repeated records are its data.
     const own: number[] = [], text: string[] = [];
     for (const [row, item] of part.items.entries()) {

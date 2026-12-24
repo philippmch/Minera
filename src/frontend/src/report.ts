@@ -218,10 +218,12 @@ export function mainDifference(items: readonly DurationStandOut[]): DurationStan
 
 /** Of all the time the cases take, what the longer wait of those with a value must hold for the log to open with it; and how many times as long as the others' it is. */
 const WAIT_LOST = 0.05, WAIT_LONGER = 1.5;
+/** Round LM-C155: and where it is that many times as long, a smaller part: a site that takes three times as long as the others to look at returns held 4% of the time, and was not told. */
+const FAR_LOST = 0.03, FAR_WAIT = 2.5;
 /** Round LM-C151: the value whose cases lose most time by waiting longer at one place than the others, where that is much. */
 export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "waitingLonger" | "summary">): WaitStandOut | undefined {
   const all = summary ? summary.mean * summary.count : 0, lost = (item: WaitStandOut) => item.cases * (item.median - item.othersMedian);
-  return waitingLonger.filter((item) => lost(item) >= WAIT_LOST * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
+  return waitingLonger.filter((item) => lost(item) >= (item.median >= FAR_WAIT * item.othersMedian ? FAR_LOST : WAIT_LOST) * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
     .reduce<WaitStandOut | undefined>((best, item) => best && lost(best) >= lost(item) ? best : item, undefined);
 }
 

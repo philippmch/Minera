@@ -12,6 +12,7 @@ import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, enoughFor, errorsOfFew, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
+import { withSameWorkSlices } from "./same-work";
 import { goneWithout, originTimes, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
 import { caseTimesWalk } from "./step-spans";
@@ -84,7 +85,7 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
       if (!split || !enoughFor(split.cases, split.mean)) continue;
       again.push(part);
       const start = usable[split.at], { gap, beside, weight, others } = held(own, rest, usable, start);
-      if (Math.min(...others.cases) < FEWEST) continue;
+      if (Math.min(...others.cases) < FEWEST || part.sameWork?.(start) === false) continue;
       // The others changed less than half as much, and by less beyond chance.
       if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < errorsOfFew(ERRORS, Math.min(...split.cases))) continue;
       likely.push({ part, own, rest, usable, start, gap, weight });
@@ -177,7 +178,7 @@ export function* timeGapSlices(table: LogCases["table"], members: Int32Array, si
 /** The same, of every part of a log: its columns' values, the steps cases go through and the people who work on them. */
 export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<PartChange[]> {
   const when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
-  return when ? yield* partChangeSlices(cases, yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length), when) : [];
+  return when ? yield* partChangeSlices(cases, yield* withSameWorkSlices(yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length), cases.table, when.of, when.periods.length), when) : [];
 }
 
 export const partChangeSentence = (change: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] => inFull(partChangeTold(change, duration, names));

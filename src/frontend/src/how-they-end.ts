@@ -68,6 +68,9 @@ const SAME_KIND = 5, BESIDE = 0.5;
 /** Five points or more, and a quarter more or fewer of those that end so, or do not. */
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
+/** Round LM-C155: of the cases that come to a step, the share that must end there for it to be an end, and not a place where some stop. */
+const AN_END = 0.5;
+
 /** The cases of a group (of `places` in its grouping): how many are over, still run, and end each way. */
 interface Row { group: CaseGroup; places: readonly number[]; over: number; open: number; ways: readonly number[] }
 /** Ranges beside each other whose cases end each way within so much of each other are one. */
@@ -96,6 +99,17 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     grouping.placesOf!(index, (place) => { of[index] = place; });
     if (of[index] >= 0) { all[of[index]]++; over++; }
   } });
+  // Round LM-C155: the ends that are only where some cases stop, on a step most go on from.
+  const came = new Float64Array(table.names.length), met = new Int32Array(table.names.length);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index] >= 0) for (let at = table.offsets[index]; at < table.offsets[index + 1]; at++) if (met[table.steps[at]] !== index + 1) { met[table.steps[at]] = index + 1; came[table.steps[at]]++; } });
+  const stops = groups.map(({ given }, end) => given === undefined || all[end] < AN_END * came[given]);
+  // Applicants with a brother at the school need no visit, so those of them that come to nothing stop at the papers and the
+  // others' at the visit: "21% of them end with “Documents complete”, none of the others" says where, not that more of them
+  // do. Told only where at least half of it is left with all the places taken together.
+  const onlyElsewhere = ({ cases, over, others }: Pick<EndValue, "cases" | "over" | "others">, end: number) => {
+    const gap = (at: number) => cases[at] / over - others.cases[at] / others.over;
+    return stops[end] && Math.sign(gap(end)) * stops.reduce((sum, stop, at) => stop ? sum + gap(at) : sum, 0) < 0.5 * Math.abs(gap(end));
+  };
   // How the cases of each group of another grouping end.
   const crossed = function* (item: Grouping): Slices<{ over: Float64Array; open: Float64Array; coming: Float64Array; cases: Float64Array; group: Int16Array; several: number }> {
     const count = item.groups.length, found = { over: new Float64Array(count), open: new Float64Array(count), coming: new Float64Array(count), cases: new Float64Array(count * width), group: new Int16Array(size).fill(-1), several: 0 };
@@ -191,7 +205,7 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     // Once a value, and once a column and end: that the others end so less often follows from it. Beside those of its column,
     // or of this end, that are told another must stand out among the rest: whoever is not moving house is kept as a customer
     // more often, and whoever pays little less often, as all that is cheap is ADSL.
-    if (!kept[value].way && each[end] === TOLD_EACH || told.some(([other, way]) => other === value || way === end && kept[other].by === kept[value].by) || kept[value].months(end)) continue;
+    if (!kept[value].way && each[end] === TOLD_EACH || told.some(([other, way]) => other === value || way === end && kept[other].by === kept[value].by) || onlyElsewhere(kept[value], end) || kept[value].months(end)) continue;
     const { by, side } = kept[value], beside = told.filter(([other, way]) => way === end || kept[other].by === by).map(([other]) => kept[other]);
     if (beside.length) {
       const cases = [0, 0], held = [0, 0];

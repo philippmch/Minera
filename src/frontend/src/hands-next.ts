@@ -16,6 +16,10 @@
 //
 // Round LM-C142: and what comes later on. A quarter of the changes one manager approved had to be rolled back, 5% of the
 // others': between the approval and that they are scheduled and carried out, so nothing was said of the approvals.
+//
+// Round LM-C155: and after whose work it comes less often. Of four agents one passes 4% of the tickets on to the engineers,
+// the others 22% each: "more often with Marco (23%) than with the others (15%)" was told, as only more was looked for, and
+// the one it is about was among the others. Nobody is held against those told of already.
 import { kindColumns, NO_VALUE } from "./case-columns";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
@@ -89,7 +93,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     found.push({ doer, then, times, of: count });
   }
   const rightAfter: Walk = (visit) => each((index, step, who, then) => visit(index, step, who, then < 0 ? [] : [then]));
-  if (!found.length) return yield* laterSlices(new Set());
+  if (!found.length) return yield* laterSlices([]);
   const kept = yield* onSameCases(yield* notOnlySooner(yield* notTurned(found)), rightAfter, all, ways);
   const groups = new Map<number, Found[]>();
   for (const item of kept) { const key = item.doer % width * width + item.then; groups.set(key, [...groups.get(key) ?? [], item]); }
@@ -110,17 +114,17 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   // What a person's cases do more often after one step they do less often otherwise. Round LM-C137: "one clerk sends 35% back,
   // the others 6%" and "two of the others go on in 95%, the rest of them in 80%" are the same: the wider one is told of each step.
   const widest = new Map<number, HandsNext & { weight: number }>(), most = new Map<number, number>();
-  const apartBy = ({ people: doers, others }: HandsNext) => Math.abs(doers.reduce((total, { times }) => total + times, 0) / doers.reduce((total, doer) => total + doer.of, 0) - others.times / others.of);
   for (const { step, weight } of told) most.set(step, Math.max(most.get(step) ?? 0, weight));
   for (const item of told) if (item.weight >= 0.5 * most.get(item.step)! && (!widest.has(item.step) || apartBy(item) > apartBy(widest.get(item.step)!))) widest.set(item.step, item);
   const nextTold = [...widest.values()].sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ weight: _, ...item }): HandsNext => item);
-  return [...nextTold, ...yield* laterSlices(new Set(nextTold.flatMap((item) => item.people.map(({ name }) => name))), new Set(nextTold.map(({ then }) => then)))];
+  return yield* laterSlices(nextTold);
 
   /**
    * Round LM-C142: after whose work a step comes later on more often than after the others', whatever lies between. Not of
-   * those told of already (`told`), nor of a step told already: each person once, each step once, by what lies furthest apart.
+   * those told of already (`before`), nor of a step told already: each person once, each step once, by what lies furthest apart.
+   * Round LM-C155: or less often; that is told instead of what was found before where it is the wider one of the same two steps.
    */
-  function* laterSlices(told: ReadonlySet<string>, thens: ReadonlySet<number> = new Set()): Slices<HandsNext[]> {
+  function* laterSlices(before: readonly HandsNext[]): Slices<HandsNext[]> {
     // Each step a finished case comes to, by who did it first, with the step before it and all that come after.
     const seen = new Int32Array(width), stamp = new Int32Array(width), after: number[] = [];
     const walk: Walk = function* (visit) {
@@ -143,27 +147,50 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
       every[step]++; done.set(doer, (done.get(doer) ?? 0) + 1);
       for (const then of later) { reach[step * width + then]++; const key = then * size + doer; came.set(key, (came.get(key) ?? 0) + 1); }
     });
-    const errors = errorsAmong(Math.max(1, came.size)), likely: Found[] = [], mixed = new Map<number, boolean>();
+    const errors = errorsAmong(Math.max(1, 2 * came.size)), likely: Found[] = [], mixed = new Map<number, boolean>();
     /** Whether the two steps run beside each other: where `then` comes first as well, more of it later says only that it came later. */
     const eitherWay = (step: number, then: number) => { const key = step * width + then; if (!mixed.has(key)) mixed.set(key, then !== step && reach[then * width + step] >= EITHER_WAY * (reach[key] + reach[then * width + step]) && !comesBack(step, then)); return mixed.get(key)!; };
-    for (const [key, times] of came) {
+    const none = [...done].filter(([, count]) => count >= FEWEST).flatMap(([doer]) => names.map((_, then) => then * size + doer)).filter((key) => !came.has(key) && reach[key % size % width * width + Math.floor(key / size)] > 0);
+    for (const [key, times] of [...came, ...none.map((key) => [key, 0] as const)]) {
       const doer = key % size, then = Math.floor(key / size), step = doer % width, count = done.get(doer)!, rest = every[step] - count, others = reach[step * width + then] - times;
-      if (thens.has(then) || told.has(people!.names[Math.floor(doer / width)]) || count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) || !sharesApart(times, count, others, rest, errors) || eitherWay(step, then)) continue;
+      if (count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) && !wide(others / rest, times / count) || !sharesApart(times, count, others, rest, errors) || eitherWay(step, then)) continue;
       likely.push({ doer, then, times, of: count });
     }
-    if (!likely.length) return [];
+    if (!likely.length) return [...before];
     yield;
     const stays = (yield* onSameCases(likely, walk, every, reach)).map((item) => { const step = item.doer % width, others = { times: reach[step * width + item.then] - item.times, of: every[step] - item.of }; return { ...item, others, apart: item.times / item.of - others.times / others.of }; });
     // What most cases do comes less often where something else does more often: the rarer step is the news.
-    const rarity = ({ doer, then }: Found) => reach[doer % width * width + then] / every[doer % width] <= 0.5 ? 0 : 1, out: HandsNext[] = [], one = new Set<string>(), once = new Set<number>();
-    for (const { doer, then, times, of: count, others } of stays.sort((a, b) => rarity(a) - rarity(b) || b.apart - a.apart || b.of - a.of)) {
-      const name = people!.names[Math.floor(doer / width)];
+    const rarity = ({ doer, then }: Found) => reach[doer % width * width + then] / every[doer % width] <= 0.5 ? 0 : 1, out: HandsNext[] = [];
+    const kept = before.filter((item) => item.less || !stays.some((other) => other.apart < 0 && other.doer % width === item.step && other.then === item.then && -other.apart >= apartBy(item)));
+    const one = new Set(kept.flatMap((item) => item.people.map(({ name }) => name))), once = new Set(kept.map(({ then }) => then));
+    stays.sort((a, b) => rarity(a) - rarity(b) || Math.abs(b.apart) - Math.abs(a.apart) || b.of - a.of);
+    const namedOf = ({ doer }: Found) => people!.names[Math.floor(doer / width)];
+    for (const first of stays) {
       if (out.length === LATER_TOLD) break;
-      if (one.has(name) || once.has(then)) continue;
-      one.add(name); once.add(then);
-      out.push({ later: true, step: doer % width, then, people: [{ name, times, of: count }], others });
+      if (one.has(namedOf(first)) || once.has(first.then)) continue;
+      // Held against the rest without those told of: beside the one who hardly ever does, the usual looks like much.
+      const { times, of: count } = first, step = first.doer % width, others = withoutNamed(first);
+      const share = times / count, theirs = others.times / others.of;
+      if (others.of < FEWEST || Math.sign(share - theirs) !== Math.sign(first.apart) || !wide(share, theirs) && !wide(theirs, share) || !sharesApart(times, count, others.times, others.of, errors)) continue;
+      // Of steps that follow each other in the same cases ("Escalated", "Fix delivered") the one more cases come to: the others come of it.
+      tell(stays.filter((item) => item.doer === first.doer && !once.has(item.then) && rarity(item) === rarity(first) && Math.sign(item.apart) === Math.sign(first.apart) && Math.abs(item.apart) >= 0.8 * Math.abs(first.apart)).reduce((best, item) => sooner(item.then, best.then, step) ? item : best, first));
     }
-    return out;
+    /** Whether more cases come to the one step than to the other after `step`, or as many and to it first. */
+    function sooner(one: number, other: number, step: number): boolean {
+      const [ofOne, ofOther] = [one, other].map((then) => reach[step * width + then]);
+      return ofOne !== ofOther ? ofOne > ofOther : reach[one * width + other] > reach[other * width + one];
+    }
+    function withoutNamed({ doer: own, then, others }: (typeof stays)[number]): { times: number; of: number } {
+      const left = { ...others };
+      for (let who = 0; who < people!.names.length; who++) if (staff[who] && one.has(people!.names[who])) { const doer = who * width + own % width; left.of -= done.get(doer) ?? 0; left.times -= came.get(then * size + doer) ?? 0; }
+      return left;
+    }
+    function tell(item: (typeof stays)[number]): void {
+      const { doer, then, times, of: count, apart } = item, others = withoutNamed(item);
+      one.add(people!.names[Math.floor(doer / width)]); once.add(then);
+      out.push({ ...(apart < 0 ? { less: true as const } : {}), later: true, step: doer % width, then, people: [{ name: people!.names[Math.floor(doer / width)], times, of: count }], others });
+    }
+    return [...kept, ...out];
   }
 
   /** Whether the cases that go from `step` right on to `then` mostly come to `step` once more ("Resolved", "Reopened", "Resolved"). */
@@ -300,14 +327,17 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
           compared += mine; did += doing; expected += mine * othersDoing / rest;
           beyond += doing - mine * sum / both; spread += mine * rest * sum * (both - sum) / (both * both * (both - 1));
         }
-        const others = (went[step * width + then] - one * times) / (every[step] - one * count);
+        const others = (went[step * width + then] - one * times) / (every[step] - one * count), sign = Math.sign(times / count - others);
         // A manager who alone sees the engineers' applications has nobody beside them there: nothing can be said.
-        return compared >= BESIDE * count && beyond >= SURE * Math.sqrt(spread) && (did - expected) / compared >= LEFT * (times / count - others);
+        return compared >= BESIDE * count && sign * beyond >= SURE * Math.sqrt(spread) && sign * (did - expected) / compared >= LEFT * Math.abs(times / count - others);
       });
     }
     return left;
   }
 }
+
+/** How far apart the shares of a finding are. */
+const apartBy = ({ people: doers, others }: HandsNext) => Math.abs(doers.reduce((total, { times }) => total + times, 0) / doers.reduce((total, doer) => total + doer.of, 0) - others.times / others.of);
 
 /** Calls `visit` with each step a case comes to, who did it, what comes after it and which step came before. */
 type Walk = (visit: (index: number, step: number, who: number, thens: readonly number[], before?: number) => void) => Slices<void>;

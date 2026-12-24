@@ -68,7 +68,9 @@ function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, l
 }
 
 /** Some of a log's cases, by their places in it; `by` is the grouping it is a group of ("event:Plant"). */
-export interface LogPart { group: CaseGroup; by: string; column: boolean; cases: Int32Array; }
+export interface LogPart { group: CaseGroup; by: string; column: boolean; cases: Int32Array;
+  /** Round LM-C155: of a person or team, whether its work was the same before period `at` as since then (same-work.ts). */
+  sameWork?: (at: number) => boolean; }
 
 /** The parts large enough to have changed. */
 export function* logPartSlices(groupings: readonly Grouping[], size: number): Slices<LogPart[]> {

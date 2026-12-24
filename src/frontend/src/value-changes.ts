@@ -178,6 +178,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
         // As for durations: the others changed less than half as much, and by less beyond chance.
         if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < errors) continue;
       }
+      if (part?.sameWork?.(since[0]) === false) continue;
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;
       const middle = middles(one, part?.cases ?? null, null, [before, since]);
       if (tells(values[one], middle) && enoughFor(point.cases, middle) && Math.abs(middle[1] - middle[0]) >= least) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest });
