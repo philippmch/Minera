@@ -1,0 +1,96 @@
+// Round NH: what a helper thread of finding-help.ts does: it reads the log's cases as the page does, and works out what it
+// is asked by the page's own functions.
+import { attributeBreakdownSlices, columnsSent, columnsToSend, takeColumns, type SentColumns } from "./attribute-breakdown";
+import { calendarSeconds } from "./calendar-seconds";
+import { amountsOfLogSlices, chosenAmount, type AmountPick } from "./case-amounts";
+import { repeatsEventSlices } from "./csv-doubled-rows";
+import { snapshotSlices } from "./csv-snapshots";
+import { unorderedStepsSlices } from "./csv-usual-order";
+import { setEndMarks, showEndMarksOf, shownEndMarks } from "./end-marks";
+import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog } from "./finding-help";
+import { casesOfLogSlices } from "./flat-cases";
+import { lateOutcomeSlices } from "./late-outcomes";
+import { logClock, sameClock, type LogClock } from "./log-clock";
+import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
+import { casePeriodSlices } from "./log-parts";
+import { burstSlices } from "./log-pauses";
+import { requestTraces } from "./mine-traces";
+import { logCasesSlices } from "./over-time";
+import { lookCountSlices } from "./row-looks";
+import { wholly, type Slices } from "./slices";
+import { findStartSource } from "./step-durations";
+import type { Trace } from "./types";
+import { weekTimeSlices } from "./week-times";
+import { workingSchedule, type WorkingSchedule } from "./working-hours";
+
+interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; }
+
+/** The columns with the picked amount added up for each value, as the Event log shows them: whoever does not ask for it is told the same of the cases. */
+function* columnsOf({ asked: { traces, activities, measure }, picks }: Prepared) { return yield* attributeBreakdownSlices(traces, { measure, amounts: chosenAmount(yield* amountsOfLogSlices(traces, activities), picks)?.values }); }
+function* byColumns<T>(prepared: Prepared, find: (asked: FindingsAsked) => Slices<T>): Slices<T> { return yield* find({ ...prepared.asked, breakdowns: yield* columnsOf(prepared) }); }
+const casesOf = ({ asked: { traces, activities, logSpan } }: Prepared) => logCasesSlices(traces, activities, logSpan?.[1] ?? null);
+
+const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
+  * cases({ asked: { traces, activities } }) { yield* casesOfLogSlices(traces, activities); return null; },
+  * columns(prepared) { return columnsToSend(yield* columnsOf(prepared)); },
+  longer: (prepared) => byColumns(prepared, longerCaseSlices),
+  waits: (prepared) => byColumns(prepared, longerWaitSlices),
+  outcomes: (prepared) => byColumns(prepared, outcomeSlices),
+  through: ({ asked }) => longerThroughSlices({ ...asked, breakdowns: [] }),
+  steps: ({ asked }) => longerStepSlices({ ...asked, breakdowns: [] }),
+  * week(prepared) { return yield* weekTimeSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule !== null); },
+  * late(prepared) {
+    const cases = yield* casesOf(prepared), measure = prepared.asked.measure ?? calendarSeconds;
+    return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, prepared.clock, measure, cases.later), measure, prepared.schedule?.dayHours ?? null);
+  },
+  snapshots: ({ asked: { traces } }) => snapshotSlices(traces),
+  repeats: ({ asked: { traces } }) => repeatsEventSlices(traces),
+  looks: ({ asked: { traces } }) => lookCountSlices(traces),
+  unordered: ({ asked: { traces } }) => unorderedStepsSlices(traces),
+  bursts: ({ asked: { traces } }) => burstSlices(traces, findStartSource(traces)),
+};
+
+function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks }: FindingSettings): Prepared {
+  // The clock the cases themselves give, where it is the same: what is found by it then answers every question.
+  const own = logClock(traces), clock = sameClock(own, given) ? own : given, schedule = hours && workingSchedule(hours, clock);
+  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks };
+}
+
+/** Reads a log's cases as the page does. */
+async function read({ names, run_id, ...log }: HelpedLog): Promise<Trace[]> {
+  const traces = await requestTraces({ ...log, activities: new Array(names.length), trace_summary: { run_id } as never }, undefined, "compact");
+  logClock(traces);
+  return traces;
+}
+
+const MARKS = "helped";
+/** What a helper does with each message, one after another; `reply` sends an answer back. */
+export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = read): (asked: unknown) => void {
+  let traces: Promise<Trace[] | null> = Promise.resolve(null), turn: Promise<void> = Promise.resolve();
+  const given = new Map<number, FindingSettings>(), prepared = new Map<number, Prepared>();
+  const ready = (cases: readonly Trace[], settings: number) => {
+    const are = given.get(settings)!;
+    if (are.endMarks.join("\u0000") !== shownEndMarks().join("\u0000")) setEndMarks(MARKS, are.endMarks);
+    let made = prepared.get(settings);
+    if (!made) prepared.set(settings, made = prepare(cases, are));
+    return made;
+  };
+  showEndMarksOf(MARKS);
+  const answer = async (asked: HelpAsked) => {
+    if ("log" in asked) {
+      traces = readLog(asked.log).catch(() => null);
+      if (!await traces) reply({ ask: -1 });
+      return;
+    }
+    const cases = await traces;
+    if (!cases) return;
+    if ("are" in asked) given.set(asked.settings, asked.are);
+    else if ("columns" in asked) takeColumns(cases, columnsSent(asked.columns as SentColumns), ready(cases, asked.settings).asked.measure!);
+    else {
+      let value: unknown;
+      // What goes wrong here goes wrong on the page too, which says it.
+      try { value = wholly(jobs[asked.job](ready(cases, asked.settings))); reply({ ask: asked.ask, answer: { value } }); } catch { reply({ ask: asked.ask }); }
+    }
+  };
+  return (message) => { turn = turn.then(() => answer(message as HelpAsked)); };
+}

@@ -152,6 +152,10 @@ export function clockFromRuns(runs: readonly (readonly [number | null, number])[
   return { starts, offsets, label, utc: false };
 }
 
+/** Whether two clocks show every time alike. */
+export const sameClock = (a: LogClock, b: LogClock): boolean =>
+  a === b || a.utc === b.utc && a.label === b.label && a.starts.length === b.starts.length && a.starts.every((start, at) => start === b.starts[at] && a.offsets[at] === b.offsets[at]);
+
 const summaryClocks = new WeakMap<object, LogClock>();
 
 /**

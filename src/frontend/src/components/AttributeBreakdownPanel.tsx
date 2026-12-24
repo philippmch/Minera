@@ -7,6 +7,7 @@ import {
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
+import { askAhead } from "../finding-help";
 import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
@@ -112,6 +113,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const lists = filtered && wholeId !== undefined && wholeLog.id === wholeId ? wholeLog.counts?.lists : undefined;
   // Round LM-C94: what the cases are worth, added up for each value.
   const amounts = useSliced(() => amountsOfLogSlices(traces, activities), [traces, activities], small), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
+  // Round NH: a big log's helper threads begin with what is found out below while its amounts are read.
+  useEffect(() => { askAhead({ traces, activities, logSpan, measure }); }, [traces, activities, logSpan, measure]);
   const counted = useSliced(function* () { return amounts && (yield* attributeBreakdownSlices(traces, { measure, lists, amounts: worths })); }, [traces, measure, lists, amounts, worths], small);
   const worth = useMemo(() => worths && amountFigures(worths), [worths]);
   const wholeAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined;
@@ -138,7 +141,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   useEffect(() => {
     if (!countsWhole || counted === null || (wholeLog.id === wholeId && wholeLog.source === traces)) return;
     const stop = new AbortController();
-    const handle = window.setTimeout(() => inSlices(wholeLogCountSlices(traces, counted), stop.signal).then((counts) => {
+    const handle = window.setTimeout(() => inSlices(wholeLogCountSlices(traces, counted), stop.signal, undefined, "last").then((counts) => {
       if (wholeLog.id === wholeId && wholeLog.source === traces) return;
       wholeLog.counts = counts; wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities;
     }, (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; }), 200);

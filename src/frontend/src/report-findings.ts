@@ -2,22 +2,23 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { shownEndMarks } from "./end-marks";
-import { attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, type SpanMeasure } from "./attribute-breakdown";
+import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, type SpanMeasure } from "./attribute-breakdown";
 import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
-import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts } from "./case-amounts";
+import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts, type ChosenAmount } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
 import { ruleResultSlices, type CaseRule } from "./case-rules";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseTargets, countTarget, MISSED, MOST_TARGETS, NO_TARGET, targetByValue, targetColumns, targetLateness, withDueTarget, type TargetSetting } from "./case-target";
+import { askAhead, helped, nextFinding } from "./finding-help";
 import { stepOfDate } from "./case-dates";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
 import { computeLayout, edgeKey, type GraphLayout } from "./layout";
-import { dataClock, logSpan, sentenceTime } from "./log-clock";
+import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices } from "./log-findings";
-import { caseEndingSlices, caseEndWords } from "./open-cases";
+import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
+import { caseEndingSlices, caseEndWords, type CaseEndings } from "./open-cases";
 import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { weekTable, weekTimeSlices } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
@@ -42,7 +43,7 @@ import { stepStays, stepStaySlices, stepStayTable } from "./step-stays";
 import { aloneChangeSlices, outsideAmong, plainName, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
 import { calendarSeconds, caseDurations, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
-import { pathWaits, workingSchedule, type WorkingNow } from "./working-hours";
+import { pathWaits, workingSchedule, type WorkingNow, type WorkingSchedule } from "./working-hours";
 import { workLabel, workOverTimeSlices } from "./work-over-time";
 
 export interface ReportRequest {
@@ -137,7 +138,7 @@ export function* reportFindingSlices(request: ReportRequest, tell?: (findings: R
     if (step.done) return { ...step.value, filters, map, mapNote };
     const now = tell && soFar.get(traces);
     if (now && now.findings !== told && now.by.length === by.length && now.by.every((item, index) => Object.is(item, by[index]))) { told = now.findings; tell!({ ...told, filters, map, mapNote }); }
-    yield;
+    yield step.value;
   }
 }
 
@@ -183,16 +184,47 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
   yield;
   const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure);
-  const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
-  // Round NA: what the Event log found already.
-  const asked = { traces, breakdowns, activities, logSpan: request.logSpan, measure: schedule?.measure };
-  const longer = yield* longerCaseSlices(asked), byStep = yield* longerThroughSlices(asked), waitingLonger = yield* longerWaitSlices(asked), stepsLonger = yield* longerStepSlices(asked);
-  const outcomes = yield* outcomeSlices(asked);
-  const lateOutcomes = yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null);
-  const weekTimes = yield* weekTimeSlices(cases, clock, measure, schedule !== null);
-  const differences = { longer, byStep, waitingLonger, stepsLonger, outcomes, lateOutcomes, weekTimes };
+  const asked = { traces, activities, logSpan: request.logSpan, measure: schedule?.measure };
+  // Round NH: helper threads begin with the differences now, if there are any; the page then does the rest first.
+  const byHelpers = askAhead(asked), breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
+  const others = () => restSlices(request, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });
+  let rest = byHelpers ? yield* others() : null;
+  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule);
   tell({ ...first, ...differences, complete: ["waits", "work", "differences"] });
   yield;
+  rest ??= yield* others();
+  return {
+    ...first, ...differences, ...rest,
+    repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
+  };
+}
+
+/** What cases differ by. */
+function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null) {
+  const measure = schedule?.measure ?? calendarSeconds;
+  // Round NA: what the Event log found already.
+  const find = {
+    longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked),
+    late: () => helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock),
+    week: () => weekTimeSlices(cases, clock, measure, schedule !== null, asked),
+  };
+  type Found = { [job in keyof typeof find]: (typeof find)[job] extends () => Slices<infer T> ? T : never };
+  const found: Partial<Record<keyof Found, unknown>> = {}, left = Object.keys(find) as (keyof Found)[];
+  // Round NH: what helper threads have not begun is done here first, then taken from them what they found.
+  while (left.length) {
+    const job = nextFinding(left, asked);
+    left.splice(left.indexOf(job), 1);
+    found[job] = yield* find[job]() as Slices<unknown>;
+  }
+  const { longer, through, waits, steps, outcomes, late, week } = found as Found;
+  return { longer, byStep: through, waitingLonger: waits, stepsLonger: steps, outcomes, lateOutcomes: late, weekTimes: week };
+}
+
+/** Who did it, what is due, what changed since when, and the rules. */
+function* restSlices(request: ReportRequest, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly }: {
+  cases: LogCases; breakdowns: readonly AttributeBreakdown[]; amount: ChosenAmount | null; endings: CaseEndings; clock: LogClock; schedule: WorkingSchedule | null; measure: Measure; dateOnly: boolean;
+}) {
+  const { data, traces } = request, activities = data.activities.map((activity) => activity.name);
   const people = data.resources?.resources.length ? yield* resourceWorkSlices(traces, activities) : null;
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const ownDate = yield* ownDateSlices(cases, request.targets ?? [], measure);
@@ -213,9 +245,8 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     rules.push({ result, often: brokenMostOften(result, traces, cases.table), over: yield* brokenOverTimeSlices(result, cases.table, clock), latest: latest.map(({ index, what, at }) => ({ id: traces[index].case_id, what, when: Number.isNaN(at) ? "" : sentenceTime(clock, at, dateOnly) })) });
   }
   return {
-    ...first, ...differences, rules, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing,
-    repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
     resourceWork: people, resourceWaits: waitedFor,
   };
 }

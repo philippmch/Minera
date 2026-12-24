@@ -13,6 +13,7 @@ import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
 import { casesOfLogSlices } from "./flat-cases";
 import { stepPairSlices } from "./step-spans";
+import { helpedColumns } from "./finding-help";
 import { lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
@@ -147,7 +148,7 @@ export interface BreakdownOptions {
   key?: string;
   /** Round LM-C16: event columns count only the events of this activity (index into the log's activities). */
   activity?: number;
-  /** Round LM-C94: what each case is worth (NaN: not known), added up for each value. */
+  /** Round LM-C94: what each case is worth (NaN: not known), added up for each value: the amount picked (chosenAmount). */
   amounts?: ArrayLike<number> | null;
   /** Round LM-C21: durations and waits in working hours (default: on the calendar). */
   measure?: SpanMeasure;
@@ -376,6 +377,22 @@ const usualOf = new WeakMap<readonly Trace[], Map<SpanMeasure, readonly Attribut
 /** Round NA: the columns the findings of a log are worked out from (log-findings.ts): the same for every view and whichever amount is added up, unless the log's lists are read in another way. */
 export const findingColumns = (traces: readonly Trace[], counted: readonly AttributeBreakdown[], measure: SpanMeasure = calendar): readonly AttributeBreakdown[] =>
   { const usual = usualOf.get(traces)?.get(measure); return usual && usual.length === counted.length && usual.every((entry, index) => sameColumn(entry, counted[index])) ? usual : counted; };
+/** Round NH: whether a helper thread, which counts them itself, finds things out by these same columns. */
+export const areUsualColumns = (traces: readonly Trace[], columns: readonly AttributeBreakdown[], measure: SpanMeasure = calendar): boolean => { const usual = usualOf.get(traces)?.get(measure); return usual !== undefined && usual.length === columns.length && usual.every((entry, index) => entry === columns[index]); };
+/** Round NH: columns as one thread hands them to another: with how long the cases of each value took, which longer cases are found by. */
+export interface SentColumns { columns: readonly AttributeBreakdown[]; durations: readonly (Float64Array | undefined)[]; }
+const rowsOf = (columns: readonly AttributeBreakdown[]) => columns.flatMap(({ values }) => values);
+export const columnsToSend = (columns: readonly AttributeBreakdown[]): SentColumns => ({ columns, durations: rowsOf(columns).map((row) => rowDurations.get(row)) });
+export function columnsSent({ columns, durations }: SentColumns): AttributeBreakdown[] {
+  rowsOf(columns).forEach((row, at) => { const own = durations[at]; if (own) rowDurations.set(row, own); });
+  return [...columns];
+}
+/** Round NH: the columns as another thread counted them. */
+export function takeColumns(traces: readonly Trace[], columns: readonly AttributeBreakdown[], measure: SpanMeasure): void {
+  const usual = usualOf.get(traces) ?? new Map<SpanMeasure, readonly AttributeBreakdown[]>();
+  if (!usual.has(measure)) usual.set(measure, columns);
+  usualOf.set(traces, usual);
+}
 const sameColumn = (a: AttributeBreakdown, b: AttributeBreakdown) => a === b || a.key === b.key && a.level === b.level && a.list?.separator === b.list?.separator;
 
 /** Round LM-C33: `attributeBreakdowns` in slices; round MV: every column of a log is counted once for the views that ask. */
@@ -385,10 +402,13 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   let usual = usualOf.get(traces);
   const known = lists || amounts ? undefined : usual?.get(measure);
   if (known) return [...known];
-  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, lists ?? null], () => countedSlices(traces, options));
+  // Round NH: by a helper thread where the log has any (finding-help.ts).
+  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, lists ?? null], () => lists ? countedSlices(traces, options) : helpedColumns(traces, measure, columnsSent, () => countedSlices(traces, options)));
   if (!lists) {
     if (!usual) usualOf.set(traces, usual = new Map());
     if (!usual.has(measure)) usual.set(measure, counted);
+    // Round NH: two views that counted them at the same time go on with the same ones.
+    if (!amounts) return [...usual.get(measure)!];
   }
   return [...counted];
 }

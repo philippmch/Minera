@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { useFindingHelpers } from "./finding-help";
 import { installScrollableFocus } from "./scrollable-focus";
 import { useHelpers } from "./table-work";
 import "./styles.css";
@@ -9,6 +10,8 @@ import "./shell.css";
 
 installScrollableFocus();
 useHelpers(typeof Worker === "undefined" ? null : () => new Worker(new URL("./table-worker.ts", import.meta.url), { type: "module" }));
+useFindingHelpers(typeof Worker === "undefined" ? null : () => new Worker(new URL("./finding-worker.ts", import.meta.url), { type: "module" }),
+  { cores: navigator.hardwareConcurrency ?? 1, memory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory });
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

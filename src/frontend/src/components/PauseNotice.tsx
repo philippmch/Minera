@@ -3,6 +3,7 @@ import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { EACH_DAY, newCaseText, PAUSES } from "../csv-visits";
 import { burstSlices, casesKeptWhole, keepCasesWhole, pauseCounts, type PauseCounts } from "../log-pauses";
+import { helpedByCases } from "../finding-help";
 import { SLICED_EVENTS } from "../slices";
 import { findStartSource } from "../step-durations";
 import { useSliced } from "./useSliced";
@@ -45,7 +46,7 @@ export function PauseSelect({ data, pause, of, filtered = false, onApply }: {
 export function BurstsNotice({ data, of, log, onApply }: { data: MineraExport; /** The case column of a table. */ of?: string; log: string; onApply: (pause: number) => void }) {
   const [kept, setKept] = useState(() => casesKeptWhole(log)), [chosen, setChosen] = useState<number | null>(null);
   const traces = loadedTraces(useTraces(data, !kept)), start = useMemo(() => findStartSource(traces), [traces]);
-  const found = useSliced(() => burstSlices(traces, start), [traces, start], data.event_count <= SLICED_EVENTS);
+  const found = useSliced(() => helpedByCases("bursts", traces, () => burstSlices(traces, start)), [traces, start], data.event_count <= SLICED_EVENTS);
   if (kept || !found) return null;
   const pause = chosen ?? found.pause;
   return (

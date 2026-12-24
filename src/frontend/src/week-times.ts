@@ -15,6 +15,7 @@
 // be over first: of two fuel companies one came late in the mornings, and the wait for it was cut into pieces by the
 // cleaners, the caterers and the baggage. And most logs are of offices and laboratories that close: there nothing was
 // looked at that lasts over a night or a weekend. Such times are now counted in the log's own working hours, and told so.
+import { helped, type HelpWanted } from "./finding-help";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { parseBusinessHours, workingSeconds } from "./business-hours";
 import { NO_VALUE, saysOutcome } from "./case-columns";
@@ -136,9 +137,9 @@ const median = (values: Float64Array) => quantile(values.sort(), 0.5);
 const mean = (values: Float64Array) => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 const weekTimesOf = sharedSlices<WeekFinding[]>();
-/** `working`: `measure` counts working hours only. Round NA: found once a log for Timing and the report (nobody may change it). */
-export const weekTimeSlices = ({ table, running }: Pick<LogCases, "table" | "running">, clock: LogClock, measure: SpanMeasure, working = false): Slices<WeekFinding[]> =>
-  weekTimesOf(table, [running, clock, measure, working], () => findWeekTimes(table, running, clock, measure, working));
+/** `working`: `measure` counts working hours only. Round NA: found once a log for Timing and the report (nobody may change it). Round NH: `wanted`: by a helper thread of the log, where it has one. */
+export const weekTimeSlices = ({ table, running }: Pick<LogCases, "table" | "running">, clock: LogClock, measure: SpanMeasure, working = false, wanted?: HelpWanted): Slices<WeekFinding[]> =>
+  weekTimesOf(table, [running, clock, measure, working], () => { const own = () => findWeekTimes(table, running, clock, measure, working); return wanted ? helped("week", wanted, own, clock) : own(); });
 
 function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: LogClock, measure: SpanMeasure, working: boolean): Slices<WeekFinding[]> {
   const units = weekUnits(table, clock), { names, offsets, steps, ends, starts, columns, people } = table, size = table.ids.length, width = names.length;

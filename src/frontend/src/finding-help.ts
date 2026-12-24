@@ -1,0 +1,294 @@
+// Round NH: findings of a big log worked out by helper threads beside the page.
+//
+// What stands out in a log ("In short", Cases by attribute, the report) takes about 20 s of one thread on 940,000 events,
+// and all of it was the page's. Two helpers (Web Workers, finding-worker.ts) now read the same cases from the server
+// once the page has them, and work out the findings that are plain data: which cases take longer, wait longer, come
+// to another end, and at which hours. The page does the rest meanwhile and takes the answers when it comes to them.
+// A finding keeps its one function (log-findings.ts and others): `helped` only says who runs it. Without helpers (a
+// small log, few cores, little memory, a file opened with its cases in it, a thread that breaks) the page does it all.
+import { amountPicks, type AmountPick } from "./case-amounts";
+import { logClock, sameClock, type LogClock } from "./log-clock";
+import { shownEndMarks } from "./end-marks";
+import { calendarSeconds } from "./calendar-seconds";
+import { neededNow, type Slices } from "./slices";
+import type { HelperThread } from "./table-work";
+import type { Measure } from "./timing-overview";
+import type { Trace } from "./types";
+import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./working-hours";
+
+/** What the notices above the Event log look for (each notice's own function): it depends on the cases alone. */
+export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts";
+/** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts and late-outcomes.ts. */
+export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "steps" | "week" | "late" | CasesJob;
+
+/** What a finding depends on besides the cases, as it can be sent. */
+export interface FindingSettings {
+  names: readonly string[];
+  logSpan: readonly [number, number] | null;
+  /** The working hours durations count, on the log's clock; null for the calendar. */
+  hours: WorkingNow | null;
+  clock: LogClock;
+  endMarks: readonly string[];
+  /** What was picked to add up for each value of a column. */
+  picks: readonly AmountPick[];
+}
+/** The log a helper reads: what GET /api/traces is asked with and checked against. */
+export interface HelpedLog { source_id: string; run_id: string; trace_count: number; event_count: number; names: readonly string[]; }
+
+export type HelpAsked =
+  | { log: HelpedLog }
+  | { settings: number; are: FindingSettings }
+  | { ask: number; job: FindingJob; settings: number }
+  /** The columns another thread counted for these settings. */
+  | { settings: number; columns: unknown };
+/** `ask` -1: the cases could not be read. No answer: the page does it. */
+export interface HelpAnswered { ask: number; answer?: { value: unknown } }
+
+/** A smaller log is done before the helpers have read it; of a larger one they would hold too much. */
+const FEWEST_EVENTS = 150_000, MOST_EVENTS = 2_000_000;
+/** Each holds the cases once more, and with its work 700 MB for a million events: one for a larger log, and none on a machine of less memory (GB, where the browser says). */
+const HELPERS = 2, EVENTS_FOR_TWO = 1_000_000, FEWEST_CORES = 4, LEAST_MEMORY = 8;
+/** Helpers with nothing to do let go of their cases after this (ms). */
+const IDLE_MS = 8_000;
+/** And are done, as far as anyone can tell, after this. */
+const SOON_MS = 1_000;
+
+let start: (() => HelperThread) | null = null, fewest = FEWEST_EVENTS;
+/** Set once by the page (main.tsx): how a helper is started, and whether this machine has room for them. */
+export function useFindingHelpers(starter: (() => HelperThread) | null, { cores, memory = LEAST_MEMORY, fewestEvents = FEWEST_EVENTS }: { cores: number; memory?: number; fewestEvents?: number }): void {
+  crew?.letGo();
+  start = cores >= FEWEST_CORES && memory >= LEAST_MEMORY ? starter : null;
+  fewest = fewestEvents;
+}
+
+/** One finding asked for: `over` settles once it is answered or given up. */
+interface Ask { job: FindingJob; settings: number; answer: { value: unknown } | null; settled: boolean; over: Promise<void>; settle: (answer: { value: unknown } | null) => void; }
+interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | null; told: Set<number>; columns: Set<number>; }
+
+const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts"];
+/** What each helper does first; one without work takes the other's. */
+const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "steps", "week", "through", "late", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", "through", "late"]];
+const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
+/** What begins at once, and what goes by the columns and begins once they are counted. */
+const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late"], AFTER_COLUMNS: readonly FindingJob[] = ["outcomes", "longer", "waits"];
+
+/** The helpers of one log. */
+class Crew {
+  private helpers: Helper[] = [];
+  private waiting: Ask[] = [];
+  private asks = new Map<string, Ask>();
+  private known: { key: string; are: FindingSettings; columns: unknown }[] = [];
+  private idle: ReturnType<typeof setTimeout> | undefined;
+  private count = 0;
+  private broken = false;
+  private ends: (() => void)[] = [];
+
+  constructor(readonly log: HelpedLog) {}
+
+  /** Starts the helpers, which begin to read the cases. */
+  hire(): boolean {
+    if (this.broken || !start) return false;
+    try {
+      while (this.helpers.length < (this.log.event_count > EVENTS_FOR_TWO ? 1 : HELPERS)) {
+        const thread = start(), helper: Helper = { thread, doing: null, told: new Set(), columns: new Set() };
+        thread.onmessage = ({ data }: MessageEvent) => this.take(helper, data as HelpAnswered);
+        thread.onerror = thread.onmessageerror = (event: Event) => { event.preventDefault(); this.fail((event as ErrorEvent).message ?? event.type); };
+        this.helpers.push(helper);
+        thread.postMessage({ log: this.log } satisfies HelpAsked);
+      }
+    } catch (error) { this.fail(String(error)); return false; }
+    this.rest();
+    return true;
+  }
+
+  /** The number of these settings: helpers are told them once. */
+  private settingsOf(are: FindingSettings): number {
+    const key = JSON.stringify([are.names, are.logSpan, are.hours, are.endMarks, are.picks]);
+    const place = this.known.findIndex((other) => other.key === key && sameClock(other.are.clock, are.clock));
+    return place >= 0 ? place : this.known.push({ key, are, columns: undefined }) - 1;
+  }
+
+  /** The finding as asked before, or put in line now; null without helpers. `hires`: starts them again for it. */
+  ask(job: FindingJob, are: FindingSettings, hires = false): Ask | null {
+    const settings = this.settingsOf(are), key = `${settings}/${job}`, known = this.asks.get(key);
+    if (known) return known;
+    if (!(hires ? this.hire() : this.helpers.length)) return null;
+    let resolve!: () => void;
+    const over = new Promise<void>((done) => { resolve = done; });
+    const ask: Ask = { job, settings, answer: null, settled: false, over, settle: (answer) => { if (ask.settled) return; ask.answer = answer; ask.settled = true; resolve(); } };
+    this.asks.set(key, ask);
+    this.waiting.push(ask);
+    // Handed out once all that is asked for together is known.
+    queueMicrotask(() => this.next());
+    return ask;
+  }
+
+  /** Takes a finding back that no helper has begun; whether there was one. */
+  takeBack(job: FindingJob, are: FindingSettings): boolean {
+    const settings = this.settingsOf(are), ask = this.waiting.find((other) => other.job === job && other.settings === settings);
+    if (!ask) return false;
+    this.waiting = this.waiting.filter((other) => other !== ask);
+    ask.settle(null);
+    return true;
+  }
+
+  /** A finding of the cases alone: it is asked for with the first settings there are. */
+  askByCases(job: CasesJob): Ask | null { return this.known.length ? this.ask(job, this.known[0].are) : null; }
+
+  private drop(ask: Ask): void {
+    this.waiting = this.waiting.filter((other) => other !== ask);
+    for (const [key, other] of this.asks) if (other === ask) this.asks.delete(key);
+    ask.settle(null);
+  }
+
+  /** The first settings whose columns are those of these ones: they go by how time is counted and what is added up. */
+  private columnsBy(settings: number): number {
+    const { are } = this.known[settings], by = countedAlike(are);
+    return this.known.findIndex((other) => countedAlike(other.are) === by && sameClock(other.are.clock, are.clock));
+  }
+
+  /** The columns of a log (its values with the picked amount), by a helper that is there; null where the log was not asked about in this way. */
+  columns(hours: WorkingNow | null, clock: LogClock, picks: readonly AmountPick[]): Ask | null {
+    const by = countedAlike({ hours, picks }), settings = this.known.findIndex(({ are }) => countedAlike(are) === by && sameClock(are.clock, clock));
+    return settings < 0 ? null : this.ask("columns", this.known[settings].are);
+  }
+
+  /** The columns are counted: what is found by them, for each question asked so far, can be. */
+  private counted(settings: number, columns: unknown): void {
+    this.known[settings].columns ??= columns;
+    this.ahead.forEach((own) => { if (this.columnsBy(own) === settings) this.byColumns(own); });
+  }
+  private byColumns(settings: number): void { for (const job of AFTER_COLUMNS) this.ask(job, this.known[settings].are); }
+  /** The questions the views have asked, by their settings. */
+  private ahead = new Set<number>();
+
+  /** Asks for all there is to find; whether anybody finds it. */
+  askAll(are: FindingSettings): boolean {
+    const settings = this.settingsOf(are), columns = this.columnsBy(settings);
+    this.ahead.add(settings);
+    // With other settings than before, what nobody has begun with those is not asked for any more.
+    for (const old of this.waiting.filter((other) => other.settings !== settings && other.settings !== columns && !BY_CASES.includes(other.job))) this.drop(old);
+    const asked = AHEAD.map((job) => this.ask(job, are, true));
+    if (this.ask("columns", this.known[columns].are)?.answer) this.byColumns(settings);
+    return asked.some((ask) => ask !== null);
+  }
+
+  private next(): void {
+    this.helpers.forEach((helper, place) => {
+      if (helper.doing || !this.waiting.length) return;
+      const ask = FIRST[place].map((job) => this.waiting.find((other) => other.job === job)).find((found) => found) ?? this.waiting[this.waiting.length - 1];
+      this.waiting = this.waiting.filter((other) => other !== ask);
+      const number = this.count++, { are } = this.known[ask.settings], counted = this.columnsBy(ask.settings), { columns } = this.known[counted];
+      if (!helper.told.has(ask.settings)) { helper.told.add(ask.settings); helper.thread.postMessage({ settings: ask.settings, are } satisfies HelpAsked); }
+      if (columns !== undefined && AFTER_COLUMNS.includes(ask.job) && !helper.columns.has(counted)) { helper.columns.add(counted); helper.thread.postMessage({ settings: ask.settings, columns } satisfies HelpAsked); }
+      helper.doing = { number, ask };
+      helper.thread.postMessage({ ask: number, job: ask.job, settings: ask.settings } satisfies HelpAsked);
+    });
+    this.rest();
+  }
+
+  private take(helper: Helper, { ask: number, answer }: HelpAnswered): void {
+    if (number < 0) { this.fail("the cases could not be read"); return; }
+    if (helper.doing?.number !== number) return;
+    const { ask } = helper.doing;
+    helper.doing = null;
+    if (ask.job === "columns" && answer) { helper.columns.add(ask.settings); this.counted(ask.settings, answer.value); }
+    ask.settle(answer ?? null);
+    this.next();
+  }
+
+  private resting = () => !this.waiting.length && this.helpers.every(({ doing }) => !doing);
+  /** Lets the helpers go once they have had nothing to do for a while; what they answered is kept. */
+  private rest(): void {
+    clearTimeout(this.idle);
+    if (this.helpers.length && this.resting()) this.idle = setTimeout(() => { this.over(); this.idle = setTimeout(() => this.letGo(), IDLE_MS - SOON_MS); }, SOON_MS);
+  }
+  private over(): void { const ends = this.ends; this.ends = []; for (const end of ends) end(); }
+  /** Once the helpers have had nothing to do for a moment, or are gone; null where they are gone already. */
+  done(): Promise<void> | null { return this.helpers.length ? new Promise((resolve) => { this.ends.push(resolve); }) : null; }
+
+  private fail(why: string): void {
+    if (!this.broken) console.warn("What stands out is worked out without helper threads:", why);
+    this.broken = true;
+    this.letGo();
+  }
+
+  /** Ends the helpers; what they have not answered is left to the page. */
+  letGo(): void {
+    clearTimeout(this.idle);
+    const ended = this.helpers, left = [...this.waiting, ...ended.flatMap(({ doing }) => doing ? [doing.ask] : [])];
+    this.helpers = [];
+    for (const { thread } of ended) thread.terminate();
+    for (const ask of left) this.drop(ask);
+    this.over();
+  }
+}
+
+/** One log at a time: another one's helpers are let go. */
+let crew: Crew | null = null;
+const crews = new WeakMap<readonly Trace[], Crew>();
+
+/** Starts helpers for a log whose cases the page has just read, where it is worth it; they are let go with `signal`. */
+export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogClock, signal: AbortSignal): void {
+  if (!start || log.event_count < fewest || log.event_count > MOST_EVENTS) return;
+  crew?.letGo();
+  const own = crew = new Crew(log), setting = workingHours(), hours = workingSchedule(setting, clock);
+  if (!own.hire()) return;
+  crews.set(traces, own);
+  signal.addEventListener("abort", () => own.letGo(), { once: true });
+  // What every view of the cases begins with.
+  const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks() };
+  for (const job of ["cases", "columns"] as const) own.ask(job, first);
+}
+
+/** The part of a finding's question that is sent. */
+export interface HelpWanted { traces: readonly Trace[]; activities: readonly string[]; logSpan?: readonly [number, number] | null; measure?: Measure; }
+
+/** How a measure counts time, as it is sent; null where nobody can send it. */
+const countedBy = (traces: readonly Trace[], measure: Measure) => measure === calendarSeconds ? { setting: null, clock: logClock(traces) } : measuredBy(measure) ?? null;
+
+/** The settings of a question, or null where its time is counted by a function nobody can send. */
+function settingsFor({ traces, activities, logSpan, measure = calendarSeconds }: HelpWanted): FindingSettings | null {
+  const by = countedBy(traces, measure);
+  return by && { names: activities, logSpan: logSpan ?? null, hours: by.setting, clock: by.clock, endMarks: shownEndMarks(), picks: amountPicks() };
+}
+
+/** Lets the helpers of a log, if it has any, begin with all they can find: whether they do. */
+export function askAhead(wanted: HelpWanted): boolean {
+  const own = crews.get(wanted.traces), settings = own && settingsFor(wanted);
+  return settings ? own.askAll(settings) : false;
+}
+
+/** The helpers' work on the log opened last, while there is some: the models of a log are worked out after it (App.tsx). */
+export const helpersDone = (): Promise<void> | null => crew?.done() ?? null;
+
+/** Which of these findings the page had best see to next: one that no helper has begun, which it then does itself, else the first. */
+export function nextFinding<T extends FindingJob>(jobs: readonly T[], wanted: HelpWanted): T {
+  const own = crews.get(wanted.traces), settings = own && settingsFor(wanted);
+  return (settings && jobs.find((job) => own.takeBack(job, settings))) ?? jobs[0];
+}
+
+/** The answer to a question asked, once it is there; undefined where the page finds it itself. */
+function* answerOf<T>(ask: Ask | null): Slices<T | undefined> {
+  while (ask && !ask.settled && !neededNow()) yield ask.over;
+  return ask?.answer?.value as T | undefined;
+}
+
+/** The columns of a log by value (attributeBreakdownSlices), with the amount picked added up for each, counted by a helper where the log has one (`read`: as it sends them), else by `own`. */
+export function* helpedColumns<T, Sent>(traces: readonly Trace[], measure: Measure, read: (sent: Sent) => T, own: () => Slices<T>): Slices<T> {
+  const by = neededNow() ? null : countedBy(traces, measure), sent = by && (yield* answerOf<Sent>(crews.get(traces)?.columns(by.setting, by.clock, amountPicks()) ?? null));
+  return sent ? read(sent) : yield* own();
+}
+
+/** A finding by a helper of the log, where it has one, else (or where the answer is needed at once) by `own`. `clock`: the one it is read on, where the log can be read on another. */
+export function* helped<T>(job: FindingJob, wanted: HelpWanted, own: () => Slices<T>, clock?: LogClock): Slices<T> {
+  const helpers = neededNow() ? undefined : crews.get(wanted.traces), settings = helpers && settingsFor(wanted);
+  return (settings && (!clock || sameClock(clock, settings.clock)) ? yield* answerOf<T>(helpers.ask(job, settings)) : undefined) ?? (yield* own());
+}
+
+/** What a notice looks for in the cases, by a helper of the log, where it has one, else by `own`. */
+export function* helpedByCases<T>(job: CasesJob, traces: readonly Trace[], own: () => Slices<T>): Slices<T> {
+  const ask = neededNow() ? null : crews.get(traces)?.askByCases(job) ?? null, answer = yield* answerOf<T>(ask);
+  // Nothing to say is an answer too.
+  return ask?.answer ? answer as T : yield* own();
+}

@@ -16,7 +16,9 @@ import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
+import { helpersFor } from "./finding-help";
 import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
+import { dataClock } from "./log-clock";
 import { warmLaterSlices, warmTraceSlices } from "./warm-traces";
 import { isMineraTrace, type MineraExport, type Trace, type TraceSummary } from "./types";
 
@@ -295,7 +297,7 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
 }
 
 /** GET /api/traces for the source of `data`, checked against its summary. */
-export async function requestTraces(data: MineraExport, signal?: AbortSignal, shape: TraceShape = "full"): Promise<Trace[]> {
+export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count">, signal?: AbortSignal, shape: TraceShape = "full"): Promise<Trace[]> {
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
   const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal });
@@ -363,10 +365,12 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
   }).then(
     (traces) => {
       if (entry !== current) return;
+      // Round NH: helper threads read the cases too, to find out what stands out in them beside the page. Not sooner: the list, which is waited for, came a second later beside them.
+      if (shape === "compact") helpersFor(traces, { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names }, dataClock(data, traces), controller.signal);
       current.state = { status: "ready", traces };
       emit();
       // Stopped with the log; whoever asks sooner works them out then.
-      if (large) inSlices(warmLaterSlices(traces, names), controller.signal, undefined, true).catch((cause: unknown) => { if (!(cause instanceof SlicesStopped)) throw cause; });
+      if (large) inSlices(warmLaterSlices(traces, names), controller.signal, undefined, "last").catch((cause: unknown) => { if (!(cause instanceof SlicesStopped)) throw cause; });
     },
     (cause: unknown) => {
       if (entry !== current || controller.signal.aborted) return;

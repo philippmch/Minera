@@ -11,15 +11,22 @@
  * answer as before, for tests and for a Keep that needs it now), `inSlices`
  * runs it for a few milliseconds at a time.
  */
-export type Slices<T> = Generator<void, T, void>;
+export type Slices<T> = Generator<void | Promise<unknown>, T, void>;
 
+/** How many `wholly` are under way, one within another. */
+let whole = 0;
+/** Round NH: whether the answer is needed now: work done by a helper thread (finding-help.ts) is not waited for then. */
+export const neededNow = (): boolean => whole > 0;
 
 /** Runs sliced work to its end at once. */
 export function wholly<T>(work: Slices<T>): T {
-  for (;;) {
-    const step = work.next();
-    if (step.done) return step.value;
-  }
+  whole++;
+  try {
+    for (;;) {
+      const step = work.next();
+      if (step.done) return step.value;
+    }
+  } finally { whole--; }
 }
 
 /**
@@ -44,31 +51,52 @@ export function nextTurn(): Promise<void> {
   });
 }
 
-/** Sliced work somebody waits for that is under way now. */
-let waitedFor = 0;
+/** Sliced work under way now: what somebody waits for, and what comes after that. */
+let waitedFor = 0, quiet = 0;
 /** How often work nobody waits for looks whether it may go on (ms). */
 const QUIET_PAUSE = 50;
+
+/** Whether sliced work gives way to other work: to what somebody waits for, or ("last") to all else. */
+export type Quietly = boolean | "last";
 
 /**
  * Runs sliced work about `budget` milliseconds at a time, giving the browser a
  * turn in between; rejects with `SlicesStopped` once `signal` is aborted.
  * Round NG: `quietly` for what nobody waits for yet: it rests while other sliced work is under way.
+ * Round NH: "last" for what may never be asked for: it rests while quiet work is under way too.
+ * Work that offers a promise is waited for (a helper thread does it): the page is free, and quiet work goes on.
  */
-export async function inSlices<T>(work: Slices<T>, signal?: AbortSignal, budget = 24, quietly = false): Promise<T> {
+export async function inSlices<T>(work: Slices<T>, signal?: AbortSignal, budget = 24, quietly: Quietly = false): Promise<T> {
   let started = startedTogether();
-  if (!quietly) waitedFor++;
+  const begin = () => { if (!quietly) waitedFor++; else if (quietly !== "last") quiet++; }, rest = () => { if (!quietly) waitedFor--; else if (quietly !== "last") quiet--; };
+  const mustRest = () => Boolean(quietly) && (waitedFor > 0 || quietly === "last" && quiet > 0);
+  begin();
   try {
     for (;;) {
-      if (performance.now() - started >= budget || quietly && waitedFor > 0) {
+      if (performance.now() - started >= budget || mustRest()) {
         await nextTurn();
-        while (quietly && waitedFor > 0 && !signal?.aborted) await new Promise((resolve) => setTimeout(resolve, QUIET_PAUSE));
+        while (mustRest() && !signal?.aborted) await new Promise((resolve) => setTimeout(resolve, QUIET_PAUSE));
         started = performance.now();
       }
       if (signal?.aborted) throw new SlicesStopped();
       const step = work.next();
       if (step.done) return step.value;
+      if (step.value) {
+        rest();
+        try { await untilStopped(step.value, signal); } finally { begin(); }
+        started = performance.now();
+      }
     }
-  } finally { if (!quietly) waitedFor--; }
+  } finally { rest(); }
+}
+
+/** Waits for `work`, but no longer than until `signal` is aborted. */
+function untilStopped(work: Promise<unknown>, signal?: AbortSignal): Promise<unknown> {
+  if (!signal) return work;
+  let stop!: () => void;
+  const stopped = new Promise<void>((resolve) => { stop = resolve; });
+  signal.addEventListener("abort", stop, { once: true });
+  return Promise.race([work, stopped]).finally(() => signal.removeEventListener("abort", stop));
 }
 
 let together: number | null = null;
@@ -136,9 +164,9 @@ export function sharedSlices<T>(): (log: object, by: readonly unknown[], make: (
     let shared = all.find((other) => other.by.length === by.length && other.by.every((item, index) => Object.is(item, by[index])));
     if (!shared) logs.set(log, [shared = { by, work: make(), answer: null }, ...all].slice(0, SHARED_ANSWERS));
     while (!shared.answer) {
-      let step: IteratorResult<void, T>;
+      let step: IteratorResult<void | Promise<unknown>, T>;
       try { step = shared.work.next(); } catch (error) { logs.set(log, logs.get(log)!.filter((other) => other !== shared)); throw error; }
-      if (step.done) shared.answer = { value: step.value }; else yield;
+      if (step.done) shared.answer = { value: step.value }; else yield step.value;
     }
     return shared.answer.value;
   };

@@ -146,6 +146,7 @@ import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
 import { BehaviorAnalysis } from "./components/BehaviorAnalysis";
+import { helpersDone } from "./finding-help";
 import { comingTraces, loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
 import type { Trace } from "./types";
 import { networkTieText, type NetworkTieCases } from "./social-network-options";
@@ -320,6 +321,9 @@ function carriedSetup(log: string, columns: readonly string[], steps: readonly s
   if (!found) { const [other] = logsLike(like, log); return other === undefined ? null : {from: other, filters: {}, setup: {targets: [], compare: null}}; }
   return found && {from: found.log, filters: found.filters ?? {}, setup: {targets: targets(found.log), rules: rules(found.log), compare: found.compare}};
 }
+
+/** What the models of a big log wait for: its cases, and round NH: what stands out in them, unless a view shows the models. */
+const modelsAfter = (data: MineraExport): Promise<void> | null => comingTraces(data)?.then(() => helpersDone() ?? undefined) ?? null;
 
 export default function App() {
   const [exactInspection,setExactInspection] = useState<ExactFilterRun|null>(null);
@@ -1598,7 +1602,7 @@ export default function App() {
   // starts them over once the display fonts are available, so node boxes are sized
   // against the real text metrics.
   // Round NC: a big log opens before its models; what shows them waits for them.
-  const models = useModels(data, sourceAvailable && !mining, comingTraces);
+  const models = useModels(data, sourceAvailable && !mining, modelsAfter);
   const layouts = useMemo(
     () => (data ? modelLayouts(data) : null),
     [data, fontsReady],

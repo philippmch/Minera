@@ -11,6 +11,7 @@ import { LateOutcomes } from "./LateOutcomes";
 import { WeekTimes } from "./WeekTimes";
 import { lateOutcomeSlices, lateOutcomeTable } from "../late-outcomes";
 import { weekCountTableSlices, weekTable, weekTimeSlices, weekUnits } from "../week-times";
+import { helped } from "../finding-help";
 import { casePeriodSlices } from "../log-parts";
 import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
 import { caseEndingSlices, caseEndWordSlices } from "../open-cases";
@@ -123,12 +124,13 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C115: and since when more of them go through without staff, by the same names and marks as on Resources.
   const [marks] = useSystemMarks(shownLogName(data.dataset)), { systems, outsiders } = useMemo(() => { const all = (data.resources?.resources ?? []).map((resource) => resource.name); return { systems: systemsAmong(all, marks), outsiders: outsideAmong(all, marks) }; }, [data.resources, marks]);
   const alone = function* (cases: LogCases) { return systems.length || marks[""] ? yield* aloneChangeSlices(yield* systemWorkSlices(cases, systems, marks[""] === true, clock, measure, outsiders), cases, clock, measure) : null; };
+  const wanted = { traces, activities: activityNames, logSpan, measure: schedule?.measure };
   const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases)) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   // Round LM-C118: and what comes of the cases that waited long.
-  const lateOutcomes = useSliced(function* () { return cases ? yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null) : null; }, [cases, clock, measure, schedule], small);
+  const lateOutcomes = useSliced(() => cases ? helped("late", wanted, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock) : known(null), [cases, clock, measure, schedule], small);
   // Round LM-C127: and at which hours and on which weekdays.
-  const weekTimes = useSliced(() => cases ? weekTimeSlices(cases, clock, measure, schedule !== null) : known(null), [cases, clock, measure, schedule], small);
+  const weekTimes = useSliced(() => cases ? weekTimeSlices(cases, clock, measure, schedule !== null, wanted) : known(null), [cases, clock, measure, schedule], small);
   const firstStep = data.activities.find((activity) => activity.start_count >= 0.95 * data.trace_count)?.name ?? null;
   const spanTarget = (from: string, to: string, limit?: TimeLimit) => { const next = withSpanTarget(targetSettings, from, to, limit); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).

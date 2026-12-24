@@ -107,8 +107,12 @@ export function workingSchedule(setting: WorkingNow, clock: LogClock): WorkingSc
   if (known?.text === setting.text && known.daysOff === setting.daysOff) return known.schedule;
   const schedule = { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time), setting.daysOff), dayHours: scheduleDayHours(parsed.slots) };
   schedules.set(clock, { text: setting.text, daysOff: setting.daysOff, schedule });
+  countedBy.set(schedule.measure, { setting: { on: true, text: setting.text, ...(setting.daysOff ? { daysOff: setting.daysOff } : {}) }, clock });
   return schedule;
 }
+const countedBy = new WeakMap<Measure, { setting: WorkingNow; clock: LogClock }>();
+/** Round NH: the setting and the clock a schedule's measure counts by, for a helper thread, which cannot be handed the function. */
+export const measuredBy = (measure: Measure): { setting: WorkingNow; clock: LogClock } | undefined => countedBy.get(measure);
 const schedules = new WeakMap<LogClock, { text: string; daysOff: WorkingNow["daysOff"]; schedule: WorkingSchedule }>();
 
 /**

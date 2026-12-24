@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NG (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NH (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,64 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NH, the eightieth usability round: what stands out in a big log is found out beside the
+page (big logs/speed/memory line, beside LM-C146 and LM-C147). Frontend only.
+
+In the browser, old (with LM-C146) and new in turns on four cores, from the file to what is
+named:
+
+| | before | now |
+|---|---|---|
+| claims (943,141 events): "In short" | 31.1 and 29.6 s | 19.2 and 19.0 s |
+| clicks (979,124): "In short" | 15.3 s | 10.7 s |
+| hospital (555,693): "In short" | 10.5 s | 7.6 s |
+| claims: whole report, opened half a second after the log | 18.2 s | 13.7 s |
+| claims: cases listed | 5.5 and 5.9 s | 5.9 and 5.6 s |
+
+- Two helper threads (`finding-worker.ts`, started in `main.tsx`) read the cases from the
+  server once the page has them, and work out the findings that are plain data: the columns,
+  whose cases take longer, wait longer or end otherwise, slow steps, hours and weekdays, what
+  comes of late cases, and what five of the notices above the Event log look for. They run the
+  page's own functions (`finding-jobs.ts`); `helped(job, wanted, own)` in `finding-help.ts`
+  only says who runs one. The page does the rest meanwhile, then what no helper has begun
+  (`nextFinding`), and takes the answers last.
+- Without helpers the page does it all as before: fewer than four cores, less than 8 GB (where
+  the browser says), fewer than 150,000 or more than 2,000,000 events, a thread that breaks,
+  an answer needed at once (`wholly`), time counted by a function nobody can send.
+- Sliced work can wait for a promise: `yield` one in `Slices`, and `inSlices` waits without
+  holding quiet work up. `inSlices(..., "last")` rests while quiet work is under way too (the
+  search texts, the whole log's counts).
+- A big log's models (`/api/mine-models`) wait until the helpers are done, and are asked for at
+  once where a view shows them (`ModelsPending`): 2.6 s on the claims.
+- Memory: a helper holds the cases once more. On the claims the page's processes held up to
+  3.1 GB for some seconds instead of 1.6; helpers are let go 8 s after their last answer. A
+  log of more than 1,000,000 events gets one helper: 1,293,141 events peak at 2.4 GB instead
+  of 2.1, "In short" 21 s after the cases instead of 30.
+
+What is sent is copied, so whatever hangs on an object by a WeakMap stays behind: how long the
+cases of each value took (`rowDurations`) goes along with the columns (`columnsToSend`,
+`columnsSent`). Without it no value was said to have longer cases, wherever another thread than
+the one that counted looked for them. The tests run the report with helpers that give up at
+each of the first questions, which is what found it. A new finding by helpers needs a job in
+`finding-jobs.ts` whose answer has no functions in it (groups of cases have `holds`).
+
+Same results: Event log, Timing and the whole report of the three logs equal in every character
+to the old page's, the hospital log in working hours too, and the claims' report opened right
+after the log. Full vitest with LM-C146: 13,481 of 13,482, the one left being this round's own
+test, changed while the run was on; it passed after. After LM-C147 the types and 2,246 tests in
+180 files near the change.
+
+Tests: `usability-nh.test.ts`. Harness: `round-nh.tgz` (`ab.sh` old and new in turns, `eq.sh`
+compares every text, `walk.js` uses a big log at once and says the browser's memory, `filt.js`
+filters while the helpers work, `cov.sh` tries when to start them).
+
+Next (NI): on the claims the page's thread is busy from the cases to "In short" with the board of
+how cases end (`endBoardSlices`, 2 s), what changed (`logChangeSlices`, 2.7 s; its groups have
+functions, and a helper took 7 s for it, having none of what the page knows by then) and the
+views' own figures; the helpers begin 4 s late, reading the cases. Handing them the cases as flat
+arrays instead of the server's text would save both that and most of their memory. NE's server
+leads (upload copied once, size check, performance) stand.
 
 Round NG, the seventy-ninth usability round: a big log's cases reach the page in a third of
 the text, and "In short" is worked out by itself on big logs (big logs/speed/memory line,

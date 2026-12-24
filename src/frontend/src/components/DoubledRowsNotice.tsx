@@ -3,6 +3,7 @@ import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { doubledRows, repeatsEventSlices, worthSaying } from "../csv-doubled-rows";
 import { areStepLines, stepLines, type StepLines, type StepRoles } from "../csv-step-lines";
+import { helpedByCases } from "../finding-help";
 import { SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 
@@ -11,7 +12,7 @@ import { useSliced } from "./useSliced";
  * it has a row for each amount or item of a step, which one click reads as one event (`lines`: the log's columns, or null).
  */
 export function DoubledRowsNotice({ data, file, lines, onApply, onTogether }: { data: MineraExport; file: File; lines: { delimiter: string; roles: StepRoles } | null; onApply: () => void; onTogether: () => void }) {
-  const traces = loadedTraces(useTraces(data, true)), repeats = useSliced(() => repeatsEventSlices(traces), [traces], data.event_count < SLICED_EVENTS);
+  const traces = loadedTraces(useTraces(data, true)), repeats = useSliced(() => helpedByCases("repeats", traces, () => repeatsEventSlices(traces)), [traces], data.event_count < SLICED_EVENTS);
   const [found, setFound] = useState<{ again: number; rows: number } | null>(null), [several, setSeveral] = useState<StepLines | null>(null);
   const columns = lines && JSON.stringify(lines);
   useEffect(() => {

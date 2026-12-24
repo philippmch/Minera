@@ -3,9 +3,10 @@
 // comes of them), and each took half a minute's work on 860,000 events: a report opened from the Event log began it all
 // again.
 
-import { durationStandOutSlices, logStartSource, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type DurationStandOut, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
+import { areUsualColumns, durationStandOutSlices, logStartSource, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type DurationStandOut, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { shownEndMarks } from "./end-marks";
+import { helped, type FindingJob } from "./finding-help";
 import { caseEndingSlices, runningIds, unfinishedIds } from "./open-cases";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { logCasesSlices } from "./over-time";
@@ -33,27 +34,30 @@ const TOLD = 5;
 const keyOf = ({ breakdowns, activities, logSpan, measure }: FindingsAsked) => [activities.join("\u0000"), logSpan?.[0], logSpan?.[1], measure ?? calendarSeconds, shownEndMarks(), ...breakdowns];
 const endingsOf = ({ traces, activities, logSpan, measure }: FindingsAsked) => caseEndingSlices(traces, activities, logSpan ?? null, measure);
 
+/** Round NH: by a helper thread, where the log has one and it goes by the same columns (`own` where that does not matter). */
+const byHelper = <T>(job: FindingJob, asked: FindingsAsked, own: () => Slices<T>, anyColumns = false): Slices<T> => anyColumns || areUsualColumns(asked.traces, asked.breakdowns, asked.measure) ? helped(job, asked, own) : own();
+
 const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>();
 
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
-  () => durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }));
+  () => byHelper("longer", asked, () => durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); })));
 
 /** The steps that go with longer or shorter cases. */
 export const longerThroughSlices = (asked: FindingsAsked): Slices<StepStandOut[]> => through(asked.traces, keyOf({ ...asked, breakdowns: [] }),
-  () => stepStandOutSlices(asked.traces, asked.activities, TOLD, asked.measure, function* () { return unfinishedIds(yield* endingsOf(asked)); }));
+  () => byHelper("through", asked, () => stepStandOutSlices(asked.traces, asked.activities, TOLD, asked.measure, function* () { return unfinishedIds(yield* endingsOf(asked)); }), true));
 
 /** What comes of the cases with a value. */
 export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> => comes(asked.traces, keyOf({ ...asked, measure: undefined }),
-  function* () {
+  () => byHelper("outcomes", asked, function* () {
     const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), turned = yield* turnedOrderSlices(asked.traces, cases, asked.breakdowns), found = yield* outcomeStandOutSlices(asked.traces, cases, asked.breakdowns);
     // The limits first, then whose cases take steps the other way round, then what else they come to.
     return turned.length ? [...found.filter(({ limit }) => limit), ...turned, ...found.filter(({ limit }) => !limit)] : found;
-  });
+  }));
 
 /** The values whose cases wait longer or shorter at a step. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }),
-  () => waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure));
+  () => byHelper("waits", asked, () => waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure)));
 
 /** Whether all but the times a finding is told of are of the one who is slow at some hours or days: of two robots, the other one is the quicker. */
 const othersOf = ({ cases: [inside, outside] }: WeekFinding, { name, others }: StepDurationStandOut["reason"]) => name === "org:resource" && Math.abs(inside + outside - others) <= 0.02 * others;
@@ -62,11 +66,11 @@ const othersOf = ({ cases: [inside, outside] }: WeekFinding, { name, others }: S
  * The values with which a step itself takes longer or shorter; none where the log does not say when steps start. Round LM-C143:
  * a robot that is slow at weekends only read "7.3 minutes, its other times 6.2" as if it always were: `when` says it.
  */
-export const longerStepSlices = (asked: FindingsAsked): Slices<StepDurationStandOut[]> => steps(asked.traces, keyOf({ ...asked, breakdowns: [] }), function* () {
+export const longerStepSlices = (asked: FindingsAsked): Slices<StepDurationStandOut[]> => steps(asked.traces, keyOf({ ...asked, breakdowns: [] }), () => byHelper("steps", asked, function* () {
   const source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
   if (!source) return [];
   const found = yield* stepDurationStandOutSlices(asked.traces, asked.activities, source, measure, TOLD);
   if (!found.some(({ reason }) => reason.kind === "value")) return found;
   const week = yield* weekTimeSlices(yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), logClock(asked.traces), measure, measure !== calendarSeconds);
   return found.map((item) => { const when = week.find((other) => other.kind === "work" && other.step === item.step && other.by && (other.by.name === item.reason.value || othersOf(other, item.reason))); return when?.kind === "work" ? { ...item, when } : item; });
-});
+}, true));
