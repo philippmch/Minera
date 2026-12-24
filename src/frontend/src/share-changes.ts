@@ -10,6 +10,7 @@
 import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
 import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, type TargetResult } from "./case-target";
+import { looksLikeDate } from "./csv-column-guess";
 import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { A_FEW, FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
@@ -410,6 +411,8 @@ export function* kindDeedSlices({ table, running }: Pick<LogCases, "table" | "ru
     const lasts = own.reduce((total, cases) => total + (cases > 0 && cases >= part.cases.length / count / 4 ? 1 : 0), 0);
     byColumn.set(part.by, [...byColumn.get(part.by) ?? [], { part, lasts }]);
   }
+  // Nor do dates: the day of the export on each of its rows is another one in the next.
+  for (const [by, values] of byColumn) if (values.every(({ part }) => looksLikeDate(part.group.id))) begins.add(by);
   const kept = [...byColumn].filter(([by]) => !begins.has(by)).map(([, values]) => values).filter((values) => {
     const all = values.reduce((total, { part }) => total + part.cases.length, 0), passing = values.reduce((total, { part, lasts }) => total + (lasts <= PASSING * count ? part.cases.length : 0), 0);
     return passing < 0.5 * all;

@@ -113,6 +113,10 @@ describe("round LM-C153: what one of the exports has alone", () => {
     expect(kinds(orders((index, late) => late ? index % 2 ? "Web" : "Phone" : undefined))).toEqual([]);
     expect(kinds(orders((index, late) => index % 10 < (late ? 7 : 2) ? "Web" : "Phone"))).not.toEqual([]);
   });
+  it("does not take the day of each export for a kind of case", () => {
+    expect(kinds(orders((_, late) => late ? "2025-10-01 06:00:00" : "2025-07-01 06:00:00"))).toEqual([]);
+    expect(kinds(orders((index, late) => index % 10 < (late ? 9 : 2) ? "2025-10-01 06:00:00" : "2025-07-01 06:00:00"))).toEqual([]);
+  });
   it("says what the cases carried over do to the typical duration", () => {
     // Forty slow cases from before, and three hundred of two days since.
     const first = Float64Array.from({ length: 340 }, (_, index) => index < 40 ? START - (40 - index) * DAY : START + index * 6 * 3_600_000), days = Float64Array.from({ length: 340 }, (_, index) => index < 40 ? 45 : 2 + index % 2);
