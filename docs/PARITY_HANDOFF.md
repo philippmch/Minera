@@ -18748,6 +18748,29 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C138, the import/filter/statistics/export line after LM-C137: a limit that came during the log is told, so is where the cases that come to a step go on to since when, and whose cases do two steps the other way round.
+Looked at as their owners would, with something planted in each: an emergency department, job applications, a university's purchase orders, fibre installations, a journal's reviews, an airline's refunds (German); and exports of 32
+programs not tried before (Duck Creek, Katana, Asana's stories, Harness, Vercel, ...). Frontend only, on LM-C137's 50fbf82.
+
+- **Two steps the other way round** (`turned-orders.ts`, in the list of what cases come to): "25% of the cases with Department “Physics” do “Order sent” before “Approved”, none of the others." On the Event log, in short, in the report and in
+  Excel. Two steps at one moment have no order. After whose work something else follows (`notTurned` in `hands-next.ts`) no longer names the buyers whose orders the goods follow on, only because others order before the approval.
+  The Rules view offers "“Order sent” only after “Approved”" up to one case in ten where the approval comes later, not where it never comes (refused cases).
+- **A limit that came during the log** (`limit-changes.ts`, `step-limits.ts`): "Since October 2025 “Vergabeausschuss” is for cases with Auftragswert of 50,000 or more. Hardly a case went through it before." Cases too young to have come to the step
+  are not held against it (`knownUntil`).
+- **Where cases go on to** (`onward-changes.ts`): "Since Nov 2025 43% of the cases that come to “Offer sent” go on to “Offer declined”, 16% before." Of all applications that is 4% instead of 1%, too little for `share-changes.ts`.
+- **Where a change lies** (`whereOf` in `share-changes.ts`): "That is among the cases with Region “West” alone: 82% of them, 38% before." The same said the other way round of the two columns is dropped.
+- **Three to five times or more** beside "more than once", and a wait for a step that is only done more or less often since then is no slower one (`apartFromCounts` in `log-changes.ts`).
+- **Columns**: "TransactionDate" goes with "TransactionType" before "EffectiveDate", an "Operator" before the bench called "Resource", "created_by.name" is a person and "resource_subtype" none, "endTs" before "startTs". None of 407 older files is guessed otherwise.
+- How cases end leaves out an end of under 1% of them, but for the first two. Links within a text have the accent colour instead of the browser's blue.
+
+By chance (random logs): two turned orders in 2,355 logs, no onward change and no limit in 626.
+
+Checks: `tests/usability-lmc138.test.ts`; full vitest, tsc, vite build. No C++ change, so no native tests or fixture replay. Harness: `review-harness/round-lm-c138/round-lm-c138.tgz`.
+
+Next round (LM-C139): a limit just past a round number reads "600.01 or more" where "over 600" is meant; who refuses more is told in short, whose visits fail more ("NetFix 27%, the others 13%") only further down the Event log; reviews asked of two people
+instead of three are not told where only one settled month follows; Amadeus' dates ("03MAR25") and Vercel's columns of epochs as steps are not read; the same few lines on Resources; how cases end in the report beside a target;
+"Position (count)" beside "more than once"; ends of a target on the board; Coupa's approvers.
+
 Round LM-C137, the import/filter/statistics/export line after LM-C136: a change is told with the step it comes from even where all cases take it, nobody is called slow for what a night adds, and what a robot does is told as its doing.
 Looked at as their owners would, with something planted in each: an IT desk (a new approval for one category since December 2025, a robot whose tickets are opened again), a clinic (MRI later at one site), loans, a factory's orders (more
 corrective ones in one hall), a German town's tenders, a laboratory (automatic validation that is questioned more), a manufacturer's warranty claims (a phone call dropped), the logs of LM-C135 and LM-C136 beside main, and receipt.csv, reviewing.csv and

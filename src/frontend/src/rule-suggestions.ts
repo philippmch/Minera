@@ -112,7 +112,7 @@ function apart(found: Found[], most: number, taken: readonly Found[] = []): Foun
 
 /** A step that nearly always comes before another. */
 function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, whole }: Steps): Slices<Found[]> {
-  const width = ids.length, both = new Int32Array(width * width), withB = new Int32Array(width);
+  const width = ids.length, both = new Int32Array(width * width), later = new Int32Array(width * width), withB = new Int32Array(width);
   yield* inChunks(cases.length, (from, to) => {
     for (let index = from; index < to; index++) {
       if (!whole[index]) continue;
@@ -121,15 +121,17 @@ function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, who
         const at = first[row + b];
         if (Number.isNaN(at)) continue;
         withB[b]++;
-        for (let a = 0; a < width; a++) if (first[row + a] <= at) both[a * width + b]++;
+        for (let a = 0; a < width; a++) if (first[row + a] <= at) both[a * width + b]++; else if (first[row + a] > at) later[a * width + b]++;
       }
     }
   });
   const pairs: { a: number; b: number; weight: number }[] = [];
   for (let a = 0; a < width; a++) for (let b = 0; b < width; b++) {
     const broken = withB[b] - both[a * width + b];
-    if (a === b || withB[b] < FEWEST_CASES || broken < 1 || broken > EXCEPTIONS * withB[b]) continue;
     const [first, second] = [names[ids[a]], names[ids[b]]], checked = APPROVAL.test(first), paid = PAYMENT.test(second);
+    // Round LM-C138: what goes out or is paid before it is approved is looked for even where it is one case in twelve. Where
+    // the approval never comes, the cases were refused more likely.
+    if (a === b || withB[b] < FEWEST_CASES || broken < 1 || broken > (checked && (paid || FINAL.test(second)) && later[a * width + b] >= 0.8 * broken ? 2 : 1) * EXCEPTIONS * withB[b]) continue;
     pairs.push({ a, b, weight: (checked ? 4 : 0) + (paid ? 3 : FINAL.test(second) ? 2 : 0) + place[b] + place[a] / 2 });
   }
   const found: Found[] = [];

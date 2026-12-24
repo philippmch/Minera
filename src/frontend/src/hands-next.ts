@@ -75,7 +75,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     found.push({ doer, then, times, of: count });
   }
   if (!found.length) return [];
-  const kept = yield* onSameCases(found);
+  const kept = yield* onSameCases(yield* notTurned(found));
   const groups = new Map<number, Found[]>();
   for (const item of kept) { const key = item.doer % width * width + item.then; groups.set(key, [...groups.get(key) ?? [], item]); }
   const told: (HandsNext & { weight: number })[] = [];
@@ -120,6 +120,40 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
       if (b < a) firstThen++;
     }
     return both > 0 && firstThen < EITHER_WAY * both;
+  }
+
+  /**
+   * Round LM-C138: without those that only differ as the others do two steps the other way round. The requesters who order
+   * before the approval go on from the order to the approval, the buyers to the goods: that says nothing of the buyers' orders.
+   */
+  function* notTurned(found: readonly Found[]): Slices<Found[]> {
+    const wanted = new Set(found.map(({ doer }) => doer % width)), first = new Int32Array(width), earlier = new Float64Array(width * width), late = new Float64Array(width * width);
+    yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
+      first.fill(-1);
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) if (first[steps[at]] < 0) first[steps[at]] = at;
+      for (const step of wanted) if (first[step] >= 0) for (let other = 0; other < width; other++) if (first[other] >= 0) earlier[step * width + other] += first[other] < first[step] ? 1 : -1;
+    } });
+    // What each goes on to that most cases come to before the step, and this one has not yet.
+    const byDoer = new Map<number, number>();
+    yield* each((index, step, who, then) => {
+      if (then < 0 || who < 0 || !staff[who] || !wanted.has(step) || earlier[step * width + then] <= 0) return;
+      for (let at = offsets[index]; steps[at] !== step; at++) if (steps[at] === then) return;
+      late[step * width + then]++;
+      const doer = (who * width + step) * width + then;
+      byDoer.set(doer, (byDoer.get(doer) ?? 0) + 1);
+    });
+    return found.filter(({ doer, then, times, of: count }) => {
+      const step = doer % width, mine = byStaff(doer) ? 1 : 0, elsewhere = all[step] - mine * count - (ways[step * width + then] - mine * times);
+      let turned = 0;
+      const own = byDoer.get(doer * width + then) ?? 0;
+      for (let other = 0; other < width; other++) {
+        const ownOther = byDoer.get(doer * width + other) ?? 0;
+        // Who orders before the approval has the second approval behind it now and then as well.
+        if (own >= 0.5 * times && ownOther > own) return false;
+        if (other !== then) turned += late[step * width + other] - mine * ownOther;
+      }
+      return turned < 0.5 * elsewhere;
+    });
   }
 
   /** Those whose difference stands on the same kind of cases, by whatever column these are told apart. */

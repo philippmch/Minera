@@ -115,19 +115,20 @@ function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, a
     if (start > last) last = start;
   } });
   if (!(last > first)) return [];
+  const knownTo = yield* knownUntil(traces, order, starts, asked);
   // Cases by when they began and by number, all and those through each step.
-  const timeOf = (index: number) => Math.min(TIMES - 1, Math.floor((starts[index] - first) / (last - first) * TIMES)), partOf = new Int32Array(cases), cells = TIMES * PARTS, all = new Float64Array(cells), held = asked.map(() => new Float64Array(cells)), place = new Map(asked.map((step, at) => [step, at]));
+  const timeOf = (index: number) => Math.min(TIMES - 1, Math.floor((starts[index] - first) / (last - first) * TIMES)), partOf = new Int32Array(cases), cells = TIMES * PARTS, all = asked.map(() => new Float64Array(cells)), held = asked.map(() => new Float64Array(cells)), place = new Map(asked.map((step, at) => [step, at]));
   // Cases of one number are in one range.
   for (let at = 0; at < cases; at++) partOf[at] = at > 0 && read.values[order[at]] === read.values[order[at - 1]] ? partOf[at - 1] : Math.floor(at / cases * PARTS);
   yield* inChunks(cases, (from, to) => { for (let at = from; at < to; at++) {
     const index = order[at];
     if (Number.isNaN(starts[index])) continue;
     const cell = timeOf(index) * PARTS + partOf[at];
-    all[cell]++;
-    for (let one = read.from[index]; one < read.from[index + 1]; one++) { const step = place.get(read.did[one]); if (step !== undefined) held[step][cell]++; }
+    for (let step = 0; step < asked.length; step++) if (starts[index] <= knownTo[step]) all[step][cell]++;
+    for (let one = read.from[index]; one < read.from[index + 1]; one++) { const step = place.get(read.did[one]); if (step !== undefined) { held[step][cell]++; if (starts[index] > knownTo[step]) all[step][cell]++; } }
   } });
   /** The fewest cases on the wrong side of a limit among those that began in a part of the time up to each time (`forward`), or from it on. */
-  const fewest = (own: Float64Array, above: boolean, [first, until]: Span, forward: boolean) => {
+  const fewest = (own: Float64Array, all: Float64Array, above: boolean, [first, until]: Span, forward: boolean) => {
     const does = new Float64Array(PARTS), not = new Float64Array(PARTS), out = new Float64Array(TIMES + 1).fill(Infinity);
     for (let step = 0; step < until - first; step++) {
       const time = forward ? first + step : until - 1 - step;
@@ -140,8 +141,8 @@ function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, a
     return out;
   };
   /** Where the time parts best into one limit and another. */
-  const parted = (own: Float64Array, above: boolean, span: Span) => {
-    const before = fewest(own, above, span, true), after = fewest(own, above, span, false);
+  const parted = (own: Float64Array, all: Float64Array, above: boolean, span: Span) => {
+    const before = fewest(own, all, above, span, true), after = fewest(own, all, above, span, false);
     let cut = span[0] + 1;
     for (let time = cut; time < span[1]; time++) if (before[time] + after[time] < before[cut] + after[cut]) cut = time;
     return { once: before[span[1]], cut, wrong: before[cut] + after[cut] };
@@ -149,27 +150,27 @@ function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, a
   const found: Found[] = [];
   for (const [at, step] of asked.entries()) for (const above of [true, false]) {
     yield;
-    const whole = parted(held[at], above, [0, TIMES]);
+    const whole = parted(held[at], all[at], above, [0, TIMES]);
     if (whole.once - whole.wrong < BETWEEN) continue;
-    const limitOf = function* ([from, until]: Span) { return (yield* limitsAmong(read, order.filter((index) => { const time = timeOf(index); return time >= from && time < until; }), [step], MOVING)).find((limit) => limit.above === above); };
-    /** A step nobody takes yet: its limit is beyond every number. */
-    const unknown = ([from, until]: Span): Found | undefined => { let cases = 0, own = 0; for (let cell = from * PARTS; cell < until * PARTS; cell++) { cases += all[cell]; own += held[at][cell]; } return cases >= LIMIT_CASES && own <= ELSEWHERE * cases ? { step, above, from: above ? Infinity : -Infinity, parts: cases } : undefined; };
+    const does = (index: number) => { for (let one = read.from[index]; one < read.from[index + 1]; one++) if (read.did[one] === step) return true; return false; }, known = order.filter((index) => starts[index] <= knownTo[at] || does(index));
+    const limitOf = function* ([from, until]: Span) { return (yield* limitsAmong(read, known.filter((index) => { const time = timeOf(index); return time >= from && time < until; }), [step], MOVING)).find((limit) => limit.above === above); };
+    /** A step nobody takes yet: its limit is beyond every number. Those that began before it came and got to it later are few. */
+    const unknown = ([from, until]: Span): Found | undefined => { let cases = 0, own = 0; for (let cell = from * PARTS; cell < until * PARTS; cell++) { cases += all[at][cell]; own += held[at][cell]; } return cases >= LIMIT_CASES && own <= MOVING * cases ? { step, above, from: above ? Infinity : -Infinity, parts: cases } : undefined; };
     // Round LM-C128: from 5,000 on, then 10,000, then 15,000: the half that has no limit of its own has two.
     const spans: Span[] = [[0, whole.cut], [whole.cut, TIMES]], limits = [(yield* limitOf(spans[0])) ?? unknown(spans[0]), yield* limitOf(spans[1])];
     let { wrong } = whole;
     if (!limits[0] !== !limits[1]) {
       const place = limits[0] ? 1 : 0, half = spans[place];
       if (half[1] - half[0] < 2) continue;
-      const again = parted(held[at], above, half), halves: Span[] = [[half[0], again.cut], [again.cut, half[1]]];
+      const again = parted(held[at], all[at], above, half), halves: Span[] = [[half[0], again.cut], [again.cut, half[1]]];
       wrong -= again.once - again.wrong;
       spans.splice(place, 1, ...halves); limits.splice(place, 1, (yield* limitOf(halves[0])) ?? (place ? undefined : unknown(halves[0])), yield* limitOf(halves[1]));
     }
     // Two limits explain what one does not: half of what is on the wrong side of it.
     if (wrong > 0.5 * whole.once || !limits.every((limit): limit is Found => limit !== undefined)) continue;
     // Those between two limits did it before and do not since, or the other way round: they say when.
-    const does = (index: number) => { for (let one = read.from[index]; one < read.from[index + 1]; one++) if (read.did[one] === step) return true; return false; };
     const moved = limits.slice(1).map((now, place) => {
-      const was = limits[place], low = Math.min(was.from, now.from), high = Math.max(was.from, now.from), then = above === was.from < now.from, between = order.filter((index) => { const time = timeOf(index); return read.values[index] >= low && read.values[index] < high && time >= spans[place][0] && time < spans[place + 1][1]; }).sort((a, b) => starts[a] - starts[b]);
+      const was = limits[place], low = Math.min(was.from, now.from), high = Math.max(was.from, now.from), then = above === was.from < now.from, between = known.filter((index) => { const time = timeOf(index); return read.values[index] >= low && read.values[index] < high && time >= spans[place][0] && time < spans[place + 1][1]; }).sort((a, b) => starts[a] - starts[b]);
       let off = between.reduce((sum, index) => sum + Number(does(index) === then), 0), least = off, cut = 0;
       between.forEach((index, at) => { off += does(index) === then ? -1 : 1; if (off < least) { least = off; cut = at + 1; } });
       return cut < BETWEEN || between.length - cut < BETWEEN || least > WITHOUT * between.length ? NaN : starts[between[cut]];
@@ -179,6 +180,28 @@ function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, a
     found.push({ ...last, parts: Math.min(...limits.map(({ parts }) => parts)), ...(Number.isFinite(before.from) ? { was: before.from } : {}), since, ...(first && Number.isFinite(first.from) ? { first: { was: first.from, since: sinceBefore } } : {}) });
   }
   return found;
+}
+/** Of the cases that go through a step, how many are there after the time it is waited for. */
+const THERE = 0.95;
+/**
+ * Round LM-C138: until when a case must have begun for the lack of a step to say something. Of the tenders of the last six
+ * weeks hardly one had got as far as the committee: they stood on the wrong side of its limit, and it was not found.
+ */
+function* knownUntil(traces: readonly Trace[], order: Int32Array, starts: Float64Array, asked: readonly number[]): Slices<number[]> {
+  const place = new Map(asked.map((step, at) => [step, at])), waited = asked.map((): number[] => []), seen = new Int32Array(asked.length).fill(-1);
+  let last = -Infinity;
+  yield* inChunks(order.length, (from, to) => { for (let at = from; at < to; at++) {
+    const index = order[at], { events } = traces[index], end = Date.parse(events.at(-1)?.timestamp ?? "");
+    if (end > last) last = end;
+    for (const { activity, timestamp } of events) {
+      const step = place.get(activity);
+      if (step === undefined || seen[step] === index) continue;
+      seen[step] = index;
+      const after = Date.parse(timestamp ?? "") - starts[index];
+      if (after >= 0) waited[step].push(after);
+    }
+  } });
+  return waited.map((times) => times.length ? last - times.sort((a, b) => a - b)[Math.floor(THERE * (times.length - 1))] : Infinity);
 }
 /** From one of the times to before another. */
 type Span = readonly [from: number, until: number];

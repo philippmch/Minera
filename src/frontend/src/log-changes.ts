@@ -17,10 +17,11 @@ import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
+import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
 import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
-import { sharedSlices, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { amongCases } from "./share-words";
 import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
@@ -45,7 +46,9 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
   /** Round LM-C115: two steps that changed places. */
   order?: readonly ShareChange[];
   /** Round LM-C123: the steps more or fewer cases go no further than. */
-  ends?: readonly ShareChange[]; }
+  ends?: readonly ShareChange[];
+  /** Round LM-C138: where more or fewer of the cases that come to a step go on from it. */
+  onward?: readonly ShareChange[]; }
 
 const NONE: LogChanges = { parts: [], steps: [], targets: [], times: [], amounts: [], kinds: [], whole: [] };
 
@@ -85,6 +88,10 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
     amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
   }, cases, when, periods, results, { amounts, measure, ranges: new Set([...columns, ...told.map(({ part }) => part)].filter(ofAmount).map(({ group }) => group)) }), traces, cases, when, periods);
+  // Round LM-C138: asked last, of the steps nothing is told of yet.
+  const onward = joinedShares(yield* onwardChangeSlices(cases, columns, when, [...steps, ...order, ...ends]), columns);
+  if (onward.length) found.onward = onward;
+  if (found.times.length) found.times = yield* apartFromCounts(found.times, cases.table, when);
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
@@ -95,6 +102,27 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
 }
+
+/**
+ * Round LM-C138: two reviews are asked for instead of three, and the first of them comes later, as the first of two does:
+ * nobody takes longer. A wait for a step that is done so much more or less often since then is not told where it is only that.
+ */
+function* apartFromCounts(times: readonly ValueChange[], { offsets, steps }: LogCases["table"], { of }: CasePeriods): Slices<ValueChange[]> {
+  const kept: ValueChange[] = [];
+  for (const change of times) {
+    const { value, group, at, median } = change, cases = [0, 0], done = [0, 0];
+    if (value.kind === "time") yield* inChunks(of.length, (from, to) => { for (let index = from; index < to; index++) {
+      if (of[index] < 0 || group && !group.holds(index)) continue;
+      let own = 0;
+      for (let event = offsets[index]; event < offsets[index + 1]; event++) if (steps[event] === value.to) own++;
+      if (own) { cases[Number(of[index] >= at)]++; done[Number(of[index] >= at)] += own; }
+    } });
+    const [before, since] = done.map((own, side) => own / Math.max(1, cases[side]));
+    if (Math.max(before, since) < MORE_OFTEN * Math.min(before, since) || since > before === median[1] > median[0]) kept.push(change);
+  }
+  return kept;
+}
+const MORE_OFTEN = 1.25;
 
 /** From this part of a slow spell on, what cases did then is all there is to it. */
 const ALL_OF_IT = 0.75;
@@ -229,7 +257,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
 export const limitMoves = ({ steps }: LogChanges): readonly ShareChange[] => steps.filter(({ limit }) => limit);
 
 /** The other findings told as a share of the cases, in the order they are told: which cases come, what they keep and what they do. */
-export const shareChanges = ({ kinds, targets, steps, alone, order, ends }: LogChanges): readonly ShareChange[] => [...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...ends ?? [], ...steps.filter(({ limit }) => !limit)];
+export const shareChanges = ({ kinds, targets, steps, alone, order, ends, onward }: LogChanges): readonly ShareChange[] => [...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...ends ?? [], ...onward ?? [], ...steps.filter(({ limit }) => !limit)];
 
 /** Round LM-C104: the changed times that the cases' own longer or shorter durations do not name already. */
 export function furtherTimes(periods: GroupOverview | null | undefined, { parts, times }: LogChanges): readonly ValueChange[] {
@@ -241,7 +269,7 @@ export function furtherTimes(periods: GroupOverview | null | undefined, { parts,
 }
 
 export const anyChange = (periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined): boolean =>
-  Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.busy?.length ?? 0) + (changes.passed?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
+  Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.busy?.length ?? 0) + (changes.passed?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + (changes.onward?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);
 
 /** One finding in the workbook: its figures before and since, and by period. */
 interface FindingRow { text: string; from: string | null; cases: readonly [number, number]; figure: "average" | "typical" | "share" | "amount" | "count"; values: readonly [number, number]; periods: readonly { name: string; cases: number; value: number; counted: boolean }[]; }

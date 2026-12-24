@@ -37,6 +37,8 @@ export interface OutcomeStandOut {
   /** "Source “Employee referral”". */
   label: string;
   step: number;
+  /** Round LM-C138: told is not that they go through `step` but that they do it before this one, of those that do both (turned-orders.ts). */
+  before?: number;
   /** Cases with the value that no longer run, and those of them that go through the step. */
   cases: number;
   held: number;
@@ -343,7 +345,7 @@ function limitRow({ values }: AttributeBreakdown, from: number, above: boolean):
 }
 
 const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: number }) => { const value = column.entry.values[row]; return value.band ? bandWords(value.label) : value.period ? `in ${value.label}` : `“${value.label}”`; };
-const labelOf = (item: { column: { entry: AttributeBreakdown }; row: number }) => `${item.column.entry.key} ${valueOf(item)}`;
+export const labelOf = (item: { column: { entry: AttributeBreakdown }; row: number }) => `${item.column.entry.key} ${valueOf(item)}`;
 
 /** "; also with “Enterprise” (66%) and “Public” (61%)", or nothing. */
 export const furtherValues = ({ more = [] }: OutcomeStandOut): string => more.map(({ label, held, cases }, at) => `${at === 0 ? `; also ${label.startsWith("in ") ? "" : "with "}` : at === more.length - 1 ? " and " : ", "}${label} (${shareText(held, cases)})`).join("");
@@ -358,6 +360,8 @@ export const whereWords = ({ within }: OutcomeStandOut): string => within ? `Abo
 
 /** "“Hired”", with the step that decided it where there is one. */
 export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[]) => twinWords(activities, item.step, item.twin);
+/** "go through “Hired”"; "do “Order sent” before “Approved”". */
+export const outcomeDeed = (item: OutcomeStandOut, activities: readonly string[]) => item.before === undefined ? `go through ${outcomeSteps(item, activities)}` : `do “${activities[item.step]}” before “${activities[item.before]}”`;
 /** "24% go through “Hired”", and "6%" of the others. */
 export const outcomeShares = (item: OutcomeStandOut): readonly [string, string] => [shareText(item.held, item.cases), shareOfCases(item.othersHeld, item.others)];
 const beforeLimit = ({ was }: NonNullable<OutcomeStandOut["moved"]>) => was === null ? "no case did" : `the limit was ${was}`;
@@ -371,6 +375,6 @@ export function outcomeStandOutTable(items: readonly OutcomeStandOut[], activiti
     columns: [{ header: "Value" }, { header: "Step" }, { header: "Cases with it, not running", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" },
       { header: "Other cases, not running", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" }, { header: "More or less often" }, { header: "Where" }],
     rows: items.flatMap((item) => [item, ...(item.more ?? []).map((other): OutcomeStandOut => ({ ...item, also: undefined, within: undefined, row: other.row, label: `${item.key} ${other.label}`, cases: other.cases, held: other.held, others: item.others + item.cases - other.cases, othersHeld: item.othersHeld + item.held - other.held })),
-      ...(item.further ? [{ ...item, step: item.further.step, twin: item.further.twin, held: item.further.held, othersHeld: item.further.othersHeld, within: undefined }] : [])]).map((item) => [`${item.label}${item.also ? ` (also ${item.also.join(", ")})` : ""}`, outcomeSteps(item, activities).replace(/^“|”$/g, "").replace("” and “", ", "), item.cases, item.held, item.held / item.cases, item.others, item.othersHeld, item.othersHeld / item.others, moreOften(item) ? "more" : "less", item.moved ? `Since ${item.moved.since}; before that ${beforeLimit(item.moved)}` : whereWords(item)]),
+      ...(item.further ? [{ ...item, step: item.further.step, twin: item.further.twin, held: item.further.held, othersHeld: item.further.othersHeld, within: undefined }] : [])]).map((item) => [`${item.label}${item.also ? ` (also ${item.also.join(", ")})` : ""}`, (item.before === undefined ? outcomeSteps(item, activities) : `${activities[item.step]} before ${activities[item.before]}`).replace(/^“|”$/g, "").replace("” and “", ", "), item.cases, item.held, item.held / item.cases, item.others, item.othersHeld, item.othersHeld / item.others, moreOften(item) ? "more" : "less", item.moved ? `Since ${item.moved.since}; before that ${beforeLimit(item.moved)}` : whereWords(item)]),
   };
 }

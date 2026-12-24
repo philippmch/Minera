@@ -35,7 +35,7 @@ export function joinedParts(found: readonly { change: PartChange; part: LogPart 
  */
 export function joinedShares(found: readonly ShareChange[], all: readonly LogPart[]): ShareChange[] {
   const out: ShareChange[] = [], partOf = ({ group }: ShareChange) => all.find((part) => part.group === group), sum = (a: readonly [number, number], b: readonly [number, number], sign = 1) => [a[0] + sign * b[0], a[1] + sign * b[1]] as const;
-  const sameDeed = ({ deed: a }: ShareChange, { deed: b }: ShareChange) => a.kind === "target" ? b.kind === "target" && a.target === b.target : (a.kind === "through" || a.kind === "again" || a.kind === "ends") && a.kind === b.kind && a.step === (b as { step: number }).step;
+  const sameDeed = ({ deed: a }: ShareChange, { deed: b }: ShareChange) => a.kind === "target" ? b.kind === "target" && a.target === b.target : (a.kind === "through" || a.kind === "again" || a.kind === "ends") && a.kind === b.kind && a.step === (b as { step: number }).step && (a.kind !== "again" || a.times === (b as { times?: number }).times);
   const gap = ({ cases, held }: ShareChange) => held[1] / cases[1] - held[0] / cases[0];
   // Joined ones are parts themselves: a third range beside two is one with them.
   const parts = new Map<ShareChange, LogPart>();

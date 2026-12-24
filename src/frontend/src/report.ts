@@ -19,7 +19,7 @@ import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { weekSentence, type WeekFinding } from "./week-times";
-import { furtherStep, furtherValues, movedLimit, outcomeShares, outcomeSteps, whereWords, type OutcomeStandOut } from "./outcomes";
+import { furtherStep, furtherValues, movedLimit, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { isMadeUp } from "./made-up-day";
@@ -300,11 +300,14 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
-  const outcome = f.outcomes?.find(({ limit }) => !limit);
+  const outcome = f.outcomes?.find(({ limit, before }) => !limit && before === undefined);
   if (outcome && !(board && toldOfEnds(board, outcome.label)) && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
     const [share, others] = outcomeShares(outcome);
-    tell(null, [`${share} of the cases with `, { b: outcome.label }, ` go through ${outcomeSteps(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
+    tell(null, [`${share} of the cases with `, { b: outcome.label }, ` ${outcomeDeed(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
   }
+  // Round LM-C138: and whose cases take two steps the other way round.
+  const turned = f.outcomes?.find(({ before }) => before !== undefined);
+  if (turned) { const [share, others] = outcomeShares(turned); tell({ view: "rules" }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   const [late] = f.lateOutcomes ?? [];
   if (late) tell({ view: "timing", part: "What long waits lead to" }, lateOutcomeSentence(late, activityNames));
   const [when] = f.weekTimes ?? [];
@@ -436,11 +439,11 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = f.outcomes?.filter(({ limit }) => !limit) ?? [];
   if (limits.length) differences.push({ kind: "text", text: [`${limits.length === 1 ? "One step is" : "Some steps are"} for some cases only, by a number they carry:`] }, { kind: "list", items: limits.map((item) => {
     const [share, others] = outcomeShares(item);
-    return [{ b: item.label }, `: ${movedLimit(item)[0]}${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${movedLimit(item)[1]}.`];
+    return [{ b: item.label }, `: ${movedLimit(item)[0]}${share} of the ${counted(item.cases, "case")} ${outcomeDeed(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${movedLimit(item)[1]}.`];
   }) });
-  if (outcomes.length) differences.push({ kind: "text", text: ["Cases go notably more or less often through some steps with (those still running are not counted):"] }, { kind: "list", items: outcomes.map((item) => {
+  if (outcomes.length) differences.push({ kind: "text", text: [`Cases go notably more or less often through some steps${outcomes.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with (those still running are not counted):`] }, { kind: "list", items: outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
-    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} go through ${outcomeSteps(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
+    return [{ b: item.label }, `: ${share} of the ${counted(item.cases, "case")} ${outcomeDeed(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some hours or on some weekdays it goes otherwise:"] }, { kind: "list", items: f.weekTimes.map((item) => weekSentence(item, data.activities.map((activity) => activity.name), duration)) });

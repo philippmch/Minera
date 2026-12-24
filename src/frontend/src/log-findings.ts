@@ -10,6 +10,7 @@ import { caseEndingSlices, runningIds, unfinishedIds } from "./open-cases";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { logCasesSlices } from "./over-time";
 import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
+import { turnedOrderSlices } from "./turned-orders";
 import { sharedSlices, type Slices } from "./slices";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
@@ -42,7 +43,11 @@ export const longerThroughSlices = (asked: FindingsAsked): Slices<StepStandOut[]
 
 /** What comes of the cases with a value. */
 export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> => comes(asked.traces, keyOf({ ...asked, measure: undefined }),
-  function* () { return yield* outcomeStandOutSlices(asked.traces, yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.breakdowns); });
+  function* () {
+    const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), turned = yield* turnedOrderSlices(asked.traces, cases, asked.breakdowns), found = yield* outcomeStandOutSlices(asked.traces, cases, asked.breakdowns);
+    // The limits first, then whose cases take steps the other way round, then what else they come to.
+    return turned.length ? [...found.filter(({ limit }) => limit), ...turned, ...found.filter(({ limit }) => !limit)] : found;
+  });
 
 /** The values whose cases wait longer or shorter at a step. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }),

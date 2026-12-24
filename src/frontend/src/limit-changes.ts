@@ -18,11 +18,15 @@ import type { ValueChange } from "./value-changes";
 /** Limits told of at most. */
 const TOLD = 2;
 
-/** The limits that moved during the log, each with how many of the cases go through its step before and since. */
+/**
+ * The limits that moved during the log, each with how many of the cases go through its step before and since.
+ * Round LM-C138: and those that came: since November whatever is worth 50,000 or more goes to a committee nobody went to
+ * before. That was told as "91% of the cases with Procedure “Open” go through it", of the column that says nearly the same.
+ */
 export function* limitChangeSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], { periods, of, recent }: CasePeriods): Slices<ShareChange[]> {
   // The period a day lies in, by the first days of all of them.
   const periodOf = (day: number) => periods.reduce((last, { from }, place) => from && Date.parse(from) <= day + 7 * 86_400_000 ? place : last, 0);
-  const { offsets, steps } = table, found: ShareChange[] = [], moved = breakdowns.flatMap(({ key, limits = [] }) => limits.flatMap((limit) => limit.since === undefined || limit.was === undefined ? [] : [{ ...limit, key, was: limit.was, since: limit.since }]));
+  const { offsets, steps } = table, found: ShareChange[] = [], moved = breakdowns.flatMap(({ key, limits = [] }) => limits.flatMap((limit) => limit.since === undefined ? [] : [{ ...limit, key, since: limit.since }]));
   for (const { key, step, from, above, was, since, first } of moved) {
     if (found.length === TOLD || found.some(({ deed }) => deed.kind === "through" && deed.step === step)) continue;
     const all = periods.map(() => 0), open = periods.map(() => 0), held = periods.map(() => 0), day = movedMonth(since) ?? since;
@@ -44,17 +48,17 @@ export function* limitChangeSlices(traces: readonly Trace[], { table, running }:
     found.push({
       deed: { kind: "through", step }, group: null, since: periods[at].name, from: periods[at].from ?? "", cases, held: sides((period) => held[period]), others: null, instead: null, at, behind: new Int32Array(0),
       periods: periods.map((period, place) => ({ name: period.name.short, cases: all[place] - open[place], held: held[place], usable: usable[place] })),
-      limit: { key, range: range(from), since: movedWords(since), before: `${range(was)}${first ? ` from ${movedWords(first.since)} on, and ${range(first.was)} until then` : ""}`,
-        moves: [{ low: Math.min(from, was), high: Math.max(from, was), at, since: null }, ...(first ? [{ low: Math.min(was, first.was), high: Math.max(was, first.was), at: periodOf(first.since), since: movedWords(first.since) }] : [])] },
+      limit: { key, range: range(from), since: movedWords(since), before: was === undefined ? null : `${range(was)}${first ? ` from ${movedWords(first.since)} on, and ${range(first.was)} until then` : ""}`,
+        moves: [was === undefined ? { low: above ? from : -Infinity, high: above ? Infinity : from, at, since: null } : { low: Math.min(from, was), high: Math.max(from, was), at, since: null }, ...(first && was !== undefined ? [{ low: Math.min(was, first.was), high: Math.max(was, first.was), at: periodOf(first.since), since: movedWords(first.since) }] : [])] },
     });
   }
   return found;
 }
 
-/** Whether a change says no more than that a limit moved: fewer cases go through its step, or those between the two limits do not. */
+/** Whether a change says no more than that a limit moved: fewer cases go through its step, or those between the two limits do not. Of a step that came with its limit whoever goes through it does for that. */
 export const ofLimit = (change: ShareChange, limits: readonly ShareChange[]): boolean => {
-  const { deed, group } = change;
-  return (deed.kind === "through" || deed.kind === "again") && limits.some((other) => other.deed.kind === "through" && other.deed.step === deed.step && (!group || group.name.words.startsWith(`cases with ${other.limit!.key} `)));
+  const { deed, group, at } = change;
+  return (deed.kind === "through" || deed.kind === "again") && limits.some((other) => other.deed.kind === "through" && other.deed.step === deed.step && (!group || group.name.words.startsWith(`cases with ${other.limit!.key} `) || other.limit!.before === null && Math.abs(other.at - at) <= 1));
 };
 
 /**

@@ -48,6 +48,8 @@ export interface EndBoard {
   tooLong: OpenTooLong | null;
 }
 
+/** Round LM-C138: the one case that stopped somewhere is no way to end worth a word, but for the first two. */
+const FEW_ENDS = 0.01;
 /** Values in the table, sentences about them, and about one end, at most. */
 const VALUES = 12, TOLD = 4, TOLD_EACH = 2;
 /** Round LM-C124: steps in the table, and sentences about them. */
@@ -213,8 +215,8 @@ const quoted = (name: string) => `“${name}”`, share = (cases: number, over: 
 
 /** What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often. */
 export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong }: EndBoard, names: readonly string[]): ComparisonText[][] {
-  const named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).slice(0, 4), out: ComparisonText[][] = [];
-  if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, cases }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && named.length === ends.length ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}end with ${quoted(name)}` : ` with ${quoted(name)}`]), "."]);
+  const named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).filter(({ cases }, at) => at < 2 || cases >= FEW_ENDS * all.over).slice(0, 4), out: ComparisonText[][] = [];
+  if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, cases }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}end with ${quoted(name)}` : ` with ${quoted(name)}`]), "."]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end] of told) {
     const { words, over, cases, others, way } = values[value];

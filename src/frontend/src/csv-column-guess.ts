@@ -216,13 +216,15 @@ const BADGE = /^pernr$|(^|[^a-z])badge([ _-]?(id|no|nr|num|number))?$/;
 const GIVEN_TO = /^assign(?:ed(?:[ _-]?to)?|ee)$/, DONE_BY = /^(?:completed|done|performed|finished|executed|signed[ _-]?off|erledigt|ausgefuhrt)[ _-]?(?:by|von|durch)$/;
 /** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). */
 const DOER_HINT = /(^|[^a-z])by$|(^|[^a-z])(?:approver|reviewer|processor|examiner)([^a-z]|$)|edby(id)?$|perform|actor|author|updater/;
+/** "transaction" of "TransactionType" and of "Transaction Date". */
+const stem = (name: string): string => folded(name).replace(/[ _-]?(?:type|kind|name|code|desc|description|date|time|timestamp|datetime|at|on)$/, "");
 /** Whether a column name says it holds a plan ("Planned Start", "Due date", "Soll-Beginn"), not what happened. */
 export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
 /** Round LM-C117: what did happen beside its plan ("Ist-Lieferung" beside "Lieferdatum", "Actual Delivery" beside "Delivery Date"). */
 const ACTUAL_HINT = /^(?!.*(?:start|begin|departure|inizio|debut|anfang)).*(^|[^a-z])(actual|ist|tatsachlich\w*|effective|effettiv[ao]|reell?e?|real)([^a-z]|$)/;
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
 // Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
-const RESOURCE_HINT = /(^|[^a-z])(sender|absender|speaker|who|person|member|recruiter|adjuster|assessor|inspector|examiner|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])(sender|absender|speaker|who|person|member|recruiter|adjuster|assessor|inspector|examiner|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Round LM-C98: roles without the columns that are empty on nearly every row, whatever their names say (Toggl's "Task",
@@ -358,7 +360,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const dates = dated = free().filter(column => column.dates >= column.filled * 0.8);
     // Round LM-C83: a date few rows have (the end of the epic an issue may belong to) is not when the rows happened.
     const often = Math.max(0, ...dates.map(column => column.filled)) * 0.2;
-    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) ||
+    // Round LM-C138: "TransactionDate" goes with "TransactionType" ("EffectiveDate" beside it is from when the policy holds).
+    const kinds = names.filter(name => hinted(name, EVENT_KIND)).map(name => stem(name)), ofKind = ({name}: ColumnProfile) => Number(kinds.includes(stem(name)));
+    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) || ofKind(b) - ofKind(a) ||
       Number(hinted(b.name, ACTUAL_HINT)) - Number(hinted(a.name, ACTUAL_HINT)) ||
       Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, CHANGED_HINT)) - Number(hinted(a.name, CHANGED_HINT)) ||
@@ -366,7 +370,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C67: a day beside the moment itself ("event_date" and "event_timestamp" in microseconds, Google
     // Analytics' export): the moment.
     const moments = free().filter(column => hinted(column.name, TIME_HINT) && !hinted(column.name, PLANNED_HINT) && unixTimeUnit(rows, column.index) !== null && writtenTimeColumn(rows, column.index) === false);
-    const moment = moments[0];
+    // Round LM-C138: "endTs" before "startTs", as of written times.
+    const moment = moments.find(column => hinted(column.name, END_HINT)) ?? moments[0];
     const day = ordered[0] && rows.every(row => !/\d:\d\d/.test(row[ordered[0].index] ?? ""));
     guess.timestampColumn = moment && (!ordered[0] || day) ? moment.name : ordered[0]?.name;
     // Round LM-C101: "visit_end_datetime" beside "visit_end_date" (OMOP's tables of a hospital's data) says the hour as well.
@@ -745,6 +750,11 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
   const {caseColumn, resourceColumn} = roles, caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn), who = resourceColumn === undefined ? -1 : names.indexOf(resourceColumn);
   const done = who < 0 || !GIVEN_TO.test(folded(resourceColumn!).trim()) ? -1 : names.findIndex(name => DONE_BY.test(folded(name).trim()));
   if (done >= 0 && !Object.values(roles).includes(names[done]) && rows.filter(row => (row[done] ?? "").trim()).length >= rows.length * 0.5) return names[done];
+  // Round LM-C138: the "Resource" of a workshop's plan is a bench or a machine, and who works at it the "Operator" beside it.
+  if (who >= 0 && /^resource$/.test(folded(resourceColumn!).trim())) {
+    const texts = (index: number) => rows.map(row => (row[index] ?? "").trim()).filter(Boolean), hand = names.findIndex(name => /^(?:operator|worker|employee|technician)(?:[ _]?name)?$/.test(folded(name).trim()));
+    if (hand >= 0 && !Object.values(roles).includes(names[hand]) && !peopleValues(texts(who)) && texts(hand).length >= rows.length * 0.5 && peopleValues(texts(hand))) return names[hand];
+  }
   if (caseIndex < 0 || who < 0 || !caseLevelDate(rows, caseIndex, who)) return null;
   const used = new Set(Object.values(roles));
   return names.find((name, index) => {

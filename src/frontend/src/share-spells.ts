@@ -11,7 +11,7 @@ import { errorsAmong } from "./chance";
 import { meansDiffer, sharesApart, type ComparisonText, type Told } from "./compare";
 import { UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
-import { deedSlices, endDeedSlices, kindDeedSlices, less, stepDeedSlices, tallySlices, wide, type CaseDeed, type Deeds, type Tally } from "./share-changes";
+import { againWords, deedSlices, endDeedSlices, kindDeedSlices, less, stepDeedSlices, tallySlices, wide, type CaseDeed, type Deeds, type Tally } from "./share-changes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { clearestRun, joinedYears, over, passes, runsOf, whenWords, type Figures, type Run } from "./spells";
@@ -147,7 +147,7 @@ const quoted = (step: number, names: readonly string[]) => `“${names[step] ?? 
 function didWords(deed: CaseDeed, names: readonly string[]): string {
   if (deed.kind === "of") return `were ${deed.group.name.words.replace(/^cases /, "ones ")}`;
   const step = "step" in deed ? quoted(deed.step, names) : "?";
-  return deed.kind === "again" ? `did ${step} more than once` : deed.kind === "ends" ? `went no further than ${step}` : `went through ${step}`;
+  return deed.kind === "again" ? `did ${step} ${againWords(deed)}` : deed.kind === "ends" ? `went no further than ${step}` : `went through ${step}`;
 }
 
 /** "30% of the cases started in Mar 2025 went through “Opened again”, 6% of those before and after. They took 1.2 days longer: …" */
@@ -165,5 +165,5 @@ export function shareSpellTold({ deed, group, when, cases, held, others, takes, 
 export function shareSpellCases({ deed, group, when, cases, held }: ShareSpell, names: readonly string[]): string {
   const more = held[1] / cases[1] > held[0] / cases[0], step = "step" in deed ? quoted(deed.step, names) : "";
   if (deed.kind === "of") return `${more ? "" : "cases other than "}${deed.group.name.words} started in ${when}`;
-  return `${group?.name.words ?? "cases"} started in ${when} ${more ? "" : "not "}${deed.kind === "again" ? `doing ${step} more than once` : deed.kind === "ends" ? `ending with ${step}` : `going through ${step}`}`;
+  return `${group?.name.words ?? "cases"} started in ${when} ${more ? "" : "not "}${deed.kind === "again" ? `doing ${step} ${againWords(deed)}` : deed.kind === "ends" ? `ending with ${step}` : `going through ${step}`}`;
 }
