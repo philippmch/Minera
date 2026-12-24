@@ -2164,6 +2164,8 @@ function mineFields(fileName: string, options: MineOptions & MineResponseOptions
   if (keptId) fields.push(["kept_upload", keptId]);
   else if (!hasExactFilters(options) && options.miningInputFormat !== "table") fields.push(["keep_upload", "true"]);
   if (dropsUnreadableTimes(fileName, options)) fields.push(["csv_drop_unreadable_times", "true"]);
+  // Round LM-C150: the order "0000004711" and the step "0100" stay as the file writes them (the reference reads numbers: "4711").
+  if (dropsUnreadableTimes(fileName, options) && !/\.xes(\.gz)?$/i.test(fileName)) fields.push(["csv_ids_as_written", "true"]);
   return fields;
 }
 

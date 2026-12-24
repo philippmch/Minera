@@ -139,12 +139,26 @@ export const EXCEL_EVENT_LIMIT = 1_048_575;
 const PLAIN_NUMBER = /^-?(?:0|[1-9]\d{0,14})(?:\.\d{1,10})?$/;
 const FULL_TIME = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?\s*(?:Z|[+-]\d\d:?\d\d)?$/i;
 /**
+ * Round LM-C150: the columns with an id that begins with a zero ("01067"): all their cells are text. Of the ZIP codes the
+ * ones without a zero were numbers, and Excel sorted, filtered and looked up the two apart.
+ */
+export function zeroLedKeys(traces: readonly Trace[]): Set<string> {
+  const keys = new Set<string>();
+  const look = (attributes: Readonly<Record<string, string | null | undefined>> | undefined) => {
+    for (const key in attributes) { const value = attributes[key]; if (value && value.length > 1 && value.charCodeAt(0) === 48 && !keys.has(key) && /^\d+$/.test(value)) keys.add(key); }
+  };
+  for (const trace of traces) { look(trace.attributes); for (const event of trace.events) look(event.attributes); }
+  return keys;
+}
+
+/**
  * An attribute as a sheet cell: amounts as numbers (not ids with leading
  * zeros or 16 digits and more, which Excel would round), full date-times as
  * dates on their own clock, the rest as text.
  */
-export function attributeCell(value: string | null | undefined): SheetCell {
+export function attributeCell(value: string | null | undefined, asText = false): SheetCell {
   if (value === null || value === undefined || value === "") return null;
+  if (asText) return value;
   if (PLAIN_NUMBER.test(value)) return Number(value);
   if (FULL_TIME.test(value.trim())) {
     const wall = wallClockMs(value);
@@ -160,10 +174,10 @@ export function attributeCell(value: string | null | undefined): SheetCell {
  */
 export function logSheet(traces: readonly Trace[], activityNames: readonly string[], names?: LogColumnNames | null): SheetTable {
   const { resource, lifecycle, eventKeys, caseKeys, header } = logColumns(traces, names);
-  const start = startCells(traces);
+  const start = startCells(traces), ids = zeroLedKeys(traces);
   function* rows(): Generator<SheetCell[]> {
     for (const trace of traces) {
-      const caseCells = caseKeys.map((key) => attributeCell(trace.attributes?.[key]));
+      const caseCells = caseKeys.map((key) => attributeCell(trace.attributes?.[key], ids.has(key)));
       for (const event of trace.events) {
         const wall = wallClockMs(event.timestamp);
         const row: SheetCell[] = [trace.case_id, activityNames[event.activity] ?? "", wall !== null ? { date: wall } : event.timestamp || null];
@@ -171,7 +185,7 @@ export function logSheet(traces: readonly Trace[], activityNames: readonly strin
         if (lifecycle) row.push(event.lifecycle ?? null);
         for (const key of eventKeys) {
           const value = event.attributes?.[key];
-          row.push(attributeCell(value && key === start?.key ? start.text(value) : value));
+          row.push(attributeCell(value && key === start?.key ? start.text(value) : value, ids.has(key)));
         }
         row.push(...caseCells);
         yield row;

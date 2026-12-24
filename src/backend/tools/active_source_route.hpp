@@ -373,6 +373,8 @@ std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legac
   // Whether the read left out rows (CSV, round LM-C5) or events (XES, round
   // LM-C6) without a readable time (csv_untimed_rows.hpp) changes what it holds.
   flag(minera::csv_drop_unreadable_times());
+  // So does keeping case ids and activities as written (round LM-C150).
+  flag(minera::csv_ids_as_written());
   if (xes) {
     const auto& x = params.xes;
     key += std::to_string(static_cast<int>(x.variant));

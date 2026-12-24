@@ -488,8 +488,10 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Every case that goes through the step ends with it, or with the one right after: said already.
   const endSaid = (step: StepShare) => ended.some((end) => { const own = compared.steps.find((item) => item.step === end.step); return own && (own === step || alike(own.cases, step.cases)) && alike(own.cases, end.cases); });
   const never = (cases: Pair<number>, of: Pair<number>) => options.byEnd === true && (cases[0] <= 0.01 * of[0] || cases[1] <= 0.01 * of[1] || cases[0] >= 0.99 * of[0]);
+  // Round LM-C150: whoever does not go through "Transfer in" goes through "Check-in": the other side of what was said.
+  const instead = compared.steps.filter(({ step }) => theirs.has(step)).map(({ cases }): Pair<number> => [a.cases - cases[0], b.cases - cases[1]]);
   for (const step of compared.steps) {
-    if (!step.notable || step.step === options.given || theirs.has(step.step) || endSaid(step) || never(step.cases, [a.cases, b.cases])) continue;
+    if (!step.notable || step.step === options.given || theirs.has(step.step) || instead.some((rest) => alike(rest, step.cases)) || endSaid(step) || never(step.cases, [a.cases, b.cases])) continue;
     const same = told.find(([first]) => alike(first.cases, step.cases));
     if (same) same.push(step); else if (told.length < STEPS) told.push([step]);
   }

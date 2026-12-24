@@ -235,6 +235,8 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1), qu
 /** What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often. */
 export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong }: EndBoard, names: readonly string[]): ComparisonText[][] {
   const named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).filter(({ cases }, at) => at < 2 || cases >= FEW_ENDS * all.over).slice(0, 4), out: ComparisonText[][] = [];
+  // Round LM-C150: 87.5% and 12.5% are "88% and 12%", not "88% and 13%".
+  if (named.length === 2 && named[0].cases + named[1].cases === all.over) named[1].cases -= 1e-6;
   if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, cases }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}end with ${quoted(name)}` : ` with ${quoted(name)}`]), "."]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end] of told) {

@@ -1400,6 +1400,15 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_lmc56_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lmc56_tests COMMAND minera_review_lmc56_tests)
 
+  # Round LM-C150: case ids and activities as the file writes them (csv_ids_as_written.hpp).
+  add_executable(minera_review_lmc150_tests
+    src/backend/tests/test_review_lmc150.cpp
+  )
+  target_link_libraries(minera_review_lmc150_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc150_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc150_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc150_tests COMMAND minera_review_lmc150_tests)
+
   add_executable(minera_review_lu_tests
     src/backend/tests/test_review_lu.cpp
   )
@@ -4279,6 +4288,15 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_lmc148_tests minera_server)
     add_test(NAME minera_server_review_lmc148_tests
              COMMAND minera_server_review_lmc148_tests $<TARGET_FILE:minera_server>)
+    # Round LM-C150: case ids and activities as the file writes them.
+    add_executable(minera_server_review_lmc150_tests
+      src/backend/tests/test_server_review_lmc150.cpp)
+    target_include_directories(minera_server_review_lmc150_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_lmc150_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_lmc150_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_lmc150_tests minera_server)
+    add_test(NAME minera_server_review_lmc150_tests
+             COMMAND minera_server_review_lmc150_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_review_nc_tests
       src/backend/tests/test_server_review_nc.cpp)
     target_include_directories(minera_server_review_nc_tests PRIVATE third_party)

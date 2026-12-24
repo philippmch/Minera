@@ -90,7 +90,9 @@ describe("round LM-C100: cases by when they started in a short log", () => {
   const MONDAY = Date.parse("2025-03-03T09:15:00Z");
 
   it("takes a day's hours, two weeks' days and a month's weeks", () => {
-    expect(names([0, 0.5, 1, 3].map((hour) => MONDAY + hour * HOUR))).toEqual([["09:00", 2], ["10:00", 1], ["12:00", 1]]);
+    expect(names([0, 0.5, 1, 7].map((hour) => MONDAY + hour * HOUR))).toEqual([["09:00", 2], ["10:00", 1], ["16:00", 1]]);
+    // Round LM-C150: half hours up to five hours.
+    expect(names([0, 0.5, 1, 3].map((hour) => MONDAY + hour * HOUR))).toEqual([["09:00", 1], ["09:30", 1], ["10:00", 1], ["12:00", 1]]);
     expect(names([0, 1, 1, 8].map((day) => MONDAY + day * DAY))).toEqual([["Mon 3 Mar", 1], ["Tue 4 Mar", 2], ["Tue 11 Mar", 1]]);
     // Round LM-C149: days up to four weeks and weeks up to four months, the weeks and months of those to pick beside them.
     const wholes = (days: readonly number[]) => grouping(days.map((day) => MONDAY + day * DAY))!.groups.filter((group) => group.whole).map((group) => [group.name.short, group.cases]);

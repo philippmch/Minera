@@ -34,6 +34,7 @@
 #include <utility>
 #include <vector>
 
+#include "minera/csv_ids_as_written.hpp"
 #include "minera/filtering_common.hpp"
 #include "minera/timestamp.hpp"
 
@@ -51,6 +52,14 @@ CsvUntimedRowsScope::~CsvUntimedRowsScope() { g_csv_untimed_rows = previous_; }
 CsvUntimedRowsScope* active_csv_untimed_rows_scope() { return g_csv_untimed_rows; }
 bool csv_drop_unreadable_times() { return g_csv_untimed_rows && g_csv_untimed_rows->drop_unreadable_; }
 CsvUntimedRows* csv_untimed_rows_record() { return g_csv_untimed_rows ? &g_csv_untimed_rows->rows_ : nullptr; }
+
+namespace {
+thread_local bool g_csv_ids_as_written = false;
+}  // namespace
+
+CsvIdsAsWrittenScope::CsvIdsAsWrittenScope() : previous_(g_csv_ids_as_written) { g_csv_ids_as_written = true; }
+CsvIdsAsWrittenScope::~CsvIdsAsWrittenScope() { g_csv_ids_as_written = previous_; }
+bool csv_ids_as_written() { return g_csv_ids_as_written; }
 
 namespace {
 
@@ -2748,6 +2757,44 @@ struct ColumnFacts {
   }
 };
 
+// A column of ids as text (round LM-C150, csv_ids_as_written.hpp); nullopt for
+// a cell read_csv reads as NA (`values` marks those it does not).
+std::vector<std::optional<std::string>> written_ids(std::vector<std::string>&& cells, const std::vector<char>& values) {
+  // Beside "1.1" and "1.10" a "1.0" is a name of its own, not the number 1.
+  const bool fractions = std::ranges::any_of(cells, [](const std::string& cell) {
+    const auto dot = cell.find('.');
+    return dot != std::string::npos && cell.find_first_not_of("0 \t", dot + 1) != std::string::npos;
+  });
+  // The whole number a cell writes, without its leading zeros and ".0"; empty
+  // for any other text.
+  const auto whole_number = [&](std::string_view text) -> std::string_view {
+    const auto digits_end = std::min(text.find_first_not_of("0123456789"), text.size());
+    if (digits_end == 0) return {};
+    if (digits_end < text.size() &&
+        (fractions || text[digits_end] != '.' || text.find_first_not_of('0', digits_end + 1) != std::string_view::npos))
+      return {};
+    text = text.substr(0, digits_end);
+    return text.substr(std::min(text.find_first_not_of('0'), text.size() - 1));
+  };
+  // The spelling of each number: without a fraction, then the longest.
+  std::unordered_map<std::string, std::string> spelling;
+  std::vector<std::optional<std::string>> texts(cells.size());
+  for (std::size_t i = 0; i < cells.size(); ++i) {
+    if (!values[i] && is_reference_na_token(cells[i])) continue;
+    const auto text = trimmed_view(cells[i]);
+    if (const auto number = whole_number(text); !number.empty()) {
+      const auto written = text.substr(0, text.find('.'));
+      auto& kept = spelling[std::string(number)];
+      if (written.size() > kept.size()) kept = written;
+    }
+    texts[i] = std::string(text);
+  }
+  for (auto& text : texts)
+    if (text)
+      if (const auto number = whole_number(*text); !number.empty()) text = spelling.find(std::string(number))->second;
+  return texts;
+}
+
 // Calls part(t, begin, end) for `threads` parts of [0, count) in order, each
 // on a thread of its own (the first on this one). bounds(t) is where part t
 // begins. The first part's error is thrown once all are done.
@@ -3395,6 +3442,7 @@ CsvEventData import_csv_event_data_impl(
     for (const auto index : case_attribute_indices) decimal_column(index, true);
   }
   if (reference_batch) {
+    const bool ids_as_written = csv_ids_as_written();
     const auto type_first_class = [&](const ColumnFacts& facts, const std::vector<char>& padded_na,
                                       std::string Event::* text, ReferenceCsvColumnKind& kind, bool& ints,
                                       bool& kept_literal,
@@ -3410,6 +3458,11 @@ CsvEventData import_csv_event_data_impl(
         cells.push_back(row.event.*text);
         return true;
       });
+      if (ids_as_written) {
+        kind = ReferenceCsvColumnKind::kText;
+        texts = written_ids(std::move(cells), padded_na);
+        return;
+      }
       // A column read_csv keeps as its text (values above int64 beside a
       // negative or NA cell) is str, not Python ints.
       bool literal = false;

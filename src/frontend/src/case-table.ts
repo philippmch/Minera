@@ -12,7 +12,7 @@ import { caseSpan, eventTimes } from "./attribute-breakdown";
 import type { StartSource } from "./step-durations";
 import { timeLike, type LogClock } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetColumn, type SheetTable } from "./sheet-export";
-import { attributeCell } from "./log-csv";
+import { attributeCell, zeroLedKeys } from "./log-csv";
 import { amountCell } from "./amount-text";
 
 export type CaseEnding = "end" | "start" | "stopped";
@@ -128,7 +128,7 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
   const skip = new Set<string>(startSource?.kind === "column" ? [startSource.key] : []);
   const ownKeys = caseKeys(traces);
   for (const key of ownKeys) skip.add(key);
-  const eventKeys = perCaseEventKeys(traces, skip);
+  const eventKeys = perCaseEventKeys(traces, skip), ids = zeroLedKeys(traces);
   const hasResource = traces.some((trace) => trace.events.some((event) => event.resource));
   const hasEndings = !!endings && endings.size > 0;
   // Round LM-C54: the steps asked for that the log has, each with its first time and the hours from the case's start.
@@ -191,8 +191,8 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
       }
       if (hasEndings) { const ending = endings!.get(trace.case_id); row.push(ending ? CASE_ENDING_TEXT[ending] : null); }
       if (options.amount) row.push(amountCell(options.amount.of.get(trace) ?? NaN));
-      for (const key of ownKeys) row.push(attributeCell(trace.attributes?.[key]));
-      for (const key of eventKeys) row.push(attributeCell(firstValue(trace, key)));
+      for (const key of ownKeys) row.push(attributeCell(trace.attributes?.[key], ids.has(key)));
+      for (const key of eventKeys) row.push(attributeCell(firstValue(trace, key), ids.has(key)));
       yield allKept ? row : row.filter((_, index) => kept[index]);
     }
   }

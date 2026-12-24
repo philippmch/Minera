@@ -163,6 +163,8 @@ export const resourceWaitSlices = (cases: Pick<LogCases, "table" | "running">, m
 
 /** Shares of the time a resource must have to be named, the first one and the next. */
 const FIRST = 0.15, NEXT = 0.1, NAMED = 3;
+/** Round LM-C150: four people with a quarter of the time each hold nothing up: the first must have this many times the share of the average one. */
+const ABOVE_ALL = 1.25;
 /** The part of the time spent waiting for someone that must go by before one of their steps for that one to be named. */
 const MOST = 0.5;
 const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.flatMap((part, at) => at ? [at === parts.length - 1 ? " and " : ", ", ...part] : part);
@@ -170,7 +172,7 @@ const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.f
 /** "Of the time cases take, 24% goes by waiting for Mairie (typically 26 days each time), 21% for Client (10 days) and 17% for Enedis (31 days)." Null where the time is spread over many. */
 export function longestWaitedSentence(waits: ResourceWaits, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null {
   const all = resources.flatMap((name) => { const wait = waits.of.get(name.trim().toLowerCase()); return wait ? [{ name, wait, share: wait.sum / waits.total }] : []; }).sort((a, b) => b.share - a.share);
-  if (all.length < 3 || all[0].share < FIRST) return null;
+  if (all.length < 3 || all[0].share < Math.max(FIRST, ABOVE_ALL * all.reduce((sum, { share }) => sum + share, 0) / all.length)) return null;
   // A batch user that matches invoices at night and pays them when they are due: the wait is the one for the payment.
   const long = ({ steps, sum, typical }: ResourceWait, each: string) => { const [top] = steps, one = steps.length > 1 && top.sum >= MOST * sum && duration(top.typical) !== duration(typical); return `(${one ? `before “${names[top.step]}” ` : ""}${each && "typically "}${duration(one ? top.typical : typical)}${each})`; };
   const [first, ...rest] = all.filter(({ share }) => share >= NEXT).slice(0, NAMED), share = (value: number) => shareText(value * waits.total, waits.total);

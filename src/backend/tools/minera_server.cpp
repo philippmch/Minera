@@ -202,6 +202,7 @@
 #include "minera/time_analysis_workbench_json.hpp"
 #include "minera/structural_inputs_json.hpp"
 #include "minera/genetic_matrix_conversion.hpp"
+#include "minera/csv_ids_as_written.hpp"
 #include "minera/csv_untimed_rows.hpp"
 #include "../footprints/conformance_log_model.hpp"
 #include "../footprints/conformance_log_extensive.hpp"
@@ -7580,6 +7581,16 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     }();
     std::optional<minera::CsvUntimedRowsScope> untimed_rows;
     if (drop_unreadable_times) untimed_rows.emplace(true);
+    // Round LM-C150: the app keeps the order "0000004711" and the step "0100"
+    // as the file writes them (pm4py reads numbers; the default keeps that).
+    const bool ids_as_written = active_source_supplied(request, "csv_ids_as_written") && [&] {
+      const auto value = active_source_field(request, "csv_ids_as_written");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("csv_ids_as_written expects true or false");
+      return value == "true";
+    }();
+    std::optional<minera::CsvIdsAsWrittenScope> written_ids;
+    if (ids_as_written) written_ids.emplace();
     // Round MN: the log is one this server wrote and still has; the "log"
     // part then carries its file name alone.
     const auto kept_id = audit_fields && active_source_supplied(request, "kept_upload")
