@@ -146,6 +146,25 @@ const MOST_OPEN = 0.5;
 /** Whether more of the one group still run, so that how the others ended says little yet. */
 export const endedEarly = (running: Pair<number>, cases: Pair<number>): boolean => Math.abs(running[0] / cases[0] - running[1] / cases[1]) > EARLY;
 
+/**
+ * Round LM-C159: whether half of the one group still runs, and fewer of the other: what their cases have taken so far does not
+ * compare. The 219 that wait for a survey "finished within 16 hours", and the wait none of them is through with was "13 days less".
+ */
+export const mostlyOpen = ({ ends: { running }, groups: [a, b] }: Pick<Comparison, "ends" | "groups">): boolean => endedEarly(running, [a.cases, b.cases]) && Math.max(running[0] / a.cases, running[1] / b.cases) >= MOST_OPEN;
+
+/** How long the cases of each take, a row a figure: of those that mostly still run, how long they have taken so far. */
+export function durationFigures(compared: Pick<Comparison, "ends" | "groups">, shown: (seconds: number) => string): [string, string, string][] {
+  const [a, b] = compared.groups;
+  return mostlyOpen(compared) ? [["Typically taken so far", shown(a.median), shown(b.median)]]
+    : [["Half finish within", shown(a.median), shown(b.median)], ["Nine in ten finish within", shown(a.p90), shown(b.p90)], ["Average duration", shown(a.mean), shown(b.mean)]];
+}
+
+/** Of cases that mostly still run: the times both have been through often enough, the widest difference between two typical ones first. */
+export const timesEach = ({ times }: Pick<Comparison, "times">): TimeShare[] => {
+  const gap = ({ median: [a, b] }: TimeShare) => Math.abs(a - b);
+  return times.filter(({ times: [a, b], median }) => Math.min(a, b) >= FEWEST && Math.max(...median) >= 1).sort((a, b) => gap(b) - gap(a));
+};
+
 /** Round LM-C122: picked by the step they end with, how they end is no finding. */
 const byEnd = (by: string | null) => by === "end";
 
@@ -422,7 +441,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const byStep = keptBy.some((text) => names.some((name) => text.includes(`“${name}”`)));
   const first = upper(group[0].words), others = group[1].words;
   // Round LM-C158: "the cases shown typically take 16 hours, the others 23.8 days" was told of the 219 that wait longest of all, as none of them is through.
-  const { ends } = compared, open = endedEarly(ends.running, [a.cases, b.cases]) && Math.max(ends.running[0] / a.cases, ends.running[1] / b.cases) >= MOST_OPEN;
+  const { ends } = compared, open = mostlyOpen(compared);
   if (open) out.push([{ b: share(ends.running[0], a.cases) }, ` of ${group[0].words} probably still run, ${share(ends.running[1], b.cases)} of ${others}: how long they have taken so far does not compare.`]);
   else if (a.timed && b.timed && (a.max > 0 || b.max > 0)) {
     if (compared.durationsApart) out.push([`${first} typically take `, { b: duration(a.median) }, `, ${others} ${duration(b.median)}.`]);
@@ -470,9 +489,11 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const kinds: KindShare[] = [], shared = new Set(compared.kinds.filter(({ cases }) => cases[0] > 0 && cases[1] > 0).map(({ id }) => id));
   const has = (side: 0 | 1) => new Set(compared.kinds.filter(({ cases }) => cases[side] > 0).map(({ id }) => id)), one = has(0), two = has(1);
   const parts = (id: string) => !shared.has(id) && one.has(id) && two.has(id);
+  // Round LM-C159: nor "100% of them are cases with CompanyCode “2000”" of the cases with “Paid” and CompanyCode “2000”.
+  const picked = ({ label, cases, of }: KindShare) => (cases[0] === 0 || cases[0] === of[0]) && keptBy.some((text) => text.includes(`${label} “`));
   for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
     const { cases, of } = kind;
-    if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id)) continue;
+    if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id) || picked(kind)) continue;
     if (!kinds.some((other) => other.id === kind.id || other.cases[0] === cases[0] && other.cases[1] === cases[1])) kinds.push(kind);
   }
   // Round LM-C133: with the steps only these go through, which need no sentence of their own then.
@@ -573,20 +594,21 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
   // Two groups of one name (a value of two columns) still head columns of their own.
   const [one, two] = group[0].short === group[1].short ? [group[0].short, `${group[1].short} (2)`] : [group[0].short, group[1].short];
   const row = (label: string, of: (figures: GroupFigures) => number | null) => [label, of(a), of(b)];
+  const open = mostlyOpen(compared), soFar = open ? " so far" : "";
   return [
     { name: "Comparison", columns: [{ header: "" }, { header: one, kind: "number" }, { header: two, kind: "number" }], rows: [
       row("Cases", (f) => f.cases), row("Steps per case", (f) => f.steps),
-      row(`Typical duration (${unit})`, (f) => hours(f.median)), row(`Average duration (${unit})`, (f) => hours(f.mean)),
-      row(`Nine in ten finish within (${unit})`, (f) => hours(f.p90)), row(`Longest case (${unit})`, (f) => hours(f.max)),
+      row(`Typical duration${soFar} (${unit})`, (f) => hours(f.median)), row(`Average duration${soFar} (${unit})`, (f) => hours(f.mean)),
+      ...(open ? [["Probably still running", ...compared.ends.running]] : [row(`Nine in ten finish within (${unit})`, (f) => hours(f.p90))]), row(`Longest case${soFar} (${unit})`, (f) => hours(f.max)),
       row("Cases doing a step more than once", (f) => f.repeating), row("Different paths", (f) => f.paths),
       ...compared.targets.flatMap(({ target, kept }) => [[targetHead(target), kept[0].met, kept[1].met], [targetLateHead(target), kept[0].missed, kept[1].missed]]),
       ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((figures) => amountCell(of(figures)))]) : []),
     ] },
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" },
-      { header: `Average case, ${one} (${unit})`, kind: "hours" }, { header: `Average case, ${two} (${unit})`, kind: "hours" }, { header: `Difference (${unit})`, kind: "hours" }, { header: "Beyond chance" },
+      ...(open ? [] : [{ header: `Average case, ${one} (${unit})`, kind: "hours" as const }, { header: `Average case, ${two} (${unit})`, kind: "hours" as const }, { header: `Difference (${unit})`, kind: "hours" as const }, { header: "Beyond chance" }]),
       { header: `Typical, ${one} (${unit})`, kind: "hours" }, { header: `Typical, ${two} (${unit})`, kind: "hours" }, { header: `Times, ${one}`, kind: "count" }, { header: `Times, ${two}`, kind: "count" }],
-      rows: compared.times.map((time) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], hours(time.perCase[0]), hours(time.perCase[1]), hours(time.perCase[0] - time.perCase[1]),
-        time.notable ? "yes" : "no", hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
+      rows: compared.times.map((time) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], ...(open ? [] : [hours(time.perCase[0]), hours(time.perCase[1]), hours(time.perCase[0] - time.perCase[1]), time.notable ? "yes" : "no"]),
+        hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
     ...(compared.kinds.length ? [{ name: "Kinds of cases", columns: [{ header: "Column" }, { header: "Value" }, { header: `Cases, ${one}`, kind: "count" as const }, { header: `Cases, ${two}`, kind: "count" as const }, { header: `Share, ${one}`, kind: "percent" as const }, { header: `Share, ${two}`, kind: "percent" as const }, { header: "Beyond chance" }],
       rows: compared.kinds.map(({ label, value, cases, of, notable }) => [label, value, cases[0], cases[1], cases[0] / of[0], cases[1] / of[1], notable ? "yes" : "no"]) }] : []),
     ...(compared.hands.length ? [{ name: "Who does the steps", columns: [{ header: "Step" }, { header: "Who" }, ...[one, two].flatMap((name) => [{ header: `Cases with the step, ${name}`, kind: "count" as const }, { header: `Done by them, ${name}`, kind: "count" as const }, { header: `Share, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],

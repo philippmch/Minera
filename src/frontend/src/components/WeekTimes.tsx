@@ -4,7 +4,7 @@ import type { LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
 import { known } from "../slices";
-import { evenWeek, FEW_TIMES, weekCasesWords, weekCountSlices, WEEKDAYS, weekLengthSlices, weekSentence, weekShades, weekUnits, type WeekFinding } from "../week-times";
+import { evenWeek, FEW_TIMES, weekCasesWords, weekCountSlices, WEEKDAYS, weekLengthSlices, weekSentence, weekShades, weekUnits, whoseWords, type WeekFinding } from "../week-times";
 import { daysOffWords } from "../work-calendar";
 import { useWorkCalendar } from "../working-hours";
 import { useSliced } from "./useSliced";
@@ -29,7 +29,7 @@ export function WeekTimes({ items, cases, names, clock, duration, measure, worki
   if (!items.length && !week && !daysOff.length) return null;
   return <div className="what-changed week-times">
     <h3>When in the day, the week and the month</h3>
-    {items.length > 0 && <><ul>{items.map((item) => <li key={`${item.kind}:${"step" in item ? `${item.step}:${"by" in item ? item.by!.name : ""}` : "to" in item ? `${item.from}:${item.to}:${item.by?.name ?? ""}` : ""}:${item.window.unit}`}><p>
+    {items.length > 0 && <><ul>{items.map((item) => <li key={`${item.kind}:${"step" in item ? item.step : "to" in item ? `${item.from}:${item.to}` : ""}:${item.kind === "wait" || item.kind === "work" || item.kind === "days" ? whoseWords(item) : ""}:${item.window.unit}`}><p>
       {weekSentence(item, names, duration).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
       {onFilterCases && item.ids.length > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${weekCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => ids[index]), true, weekCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}
     </p></li>)}</ul>

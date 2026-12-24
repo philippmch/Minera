@@ -8,7 +8,7 @@ import { type Trace } from "./types";
 import { wallClockMs, type SheetCell, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { logStartSource } from "./attribute-breakdown";
-import { logClock, timeLike } from "./log-clock";
+import { logClock, logClockSlices, severalZones, timeLike, timestampOffset } from "./log-clock";
 import { parseStartTime } from "./step-durations";
 
 /**
@@ -165,13 +165,14 @@ function* zeroLedSlices(traces: readonly Trace[], keys: Set<string>): Slices<voi
 /**
  * An attribute as a sheet cell: amounts as numbers (not ids with leading
  * zeros or 16 digits and more, which Excel would round), full date-times as
- * dates on their own clock, the rest as text.
+ * dates on their own clock, the rest as text; `zones`: a time with an offset
+ * as text too (see logSheetSlices).
  */
-export function attributeCell(value: string | null | undefined, asText = false): SheetCell {
+export function attributeCell(value: string | null | undefined, asText = false, zones = false): SheetCell {
   if (value === null || value === undefined || value === "") return null;
   if (asText) return value;
   if (PLAIN_NUMBER.test(value)) return Number(value);
-  if (FULL_TIME.test(value.trim())) {
+  if (FULL_TIME.test(value.trim()) && !(zones && timestampOffset(value) !== null)) {
     const wall = wallClockMs(value);
     if (wall !== null) return { date: wall };
   }
@@ -190,29 +191,33 @@ export function logSheet(traces: readonly Trace[], activityNames: readonly strin
 /** Different texts of a column whose cells are kept (round NM): most columns have few, read as numbers or dates again on every event. */
 const KEPT_CELLS = 4_000;
 /** A column's texts as cells. */
-function cellsOf(asText: boolean, written?: (raw: string) => string): (value: string | null | undefined) => SheetCell {
+function cellsOf(asText: boolean, zones: boolean, written?: (raw: string) => string): (value: string | null | undefined) => SheetCell {
   const known = new Map<string, SheetCell>();
   return (value) => {
     if (value === null || value === undefined || value === "") return null;
     let cell = known.get(value);
     if (cell !== undefined) return cell;
-    cell = attributeCell(written ? written(value) : value, asText);
+    cell = attributeCell(written ? written(value) : value, asText, zones);
     if (known.size < KEPT_CELLS) known.set(value, cell);
     return cell;
   };
 }
 
-/** The sheet as sliced work: what is looked up before its first row takes a second on a million events. */
+/**
+ * The sheet as sliced work: what is looked up before its first row takes a second on a million events.
+ * Round LM-C159: Excel's dates have no time zone. Parcels scanned in Leipzig, Memphis and Osaka, each on its own clock, came back from
+ * the workbook with 8.8 hours of a flight that took 19: the times of such a log are written with their offset, as text, as the CSV has them.
+ */
 export function* logSheetSlices(traces: readonly Trace[], activityNames: readonly string[], names?: LogColumnNames | null): Slices<SheetTable> {
   const { resource, lifecycle, eventKeys, caseKeys, header } = yield* logColumnSlices(traces, names);
-  const start = startCells(traces), ids = new Set<string>();
+  const start = startCells(traces), ids = new Set<string>(), zones = severalZones(yield* logClockSlices(traces));
   yield* zeroLedSlices(traces, ids);
-  const ofEvent = eventKeys.map((key) => cellsOf(ids.has(key), key === start?.key ? start.text : undefined)), ofCase = caseKeys.map((key) => cellsOf(ids.has(key)));
+  const ofEvent = eventKeys.map((key) => cellsOf(ids.has(key), zones, key === start?.key ? start.text : undefined)), ofCase = caseKeys.map((key) => cellsOf(ids.has(key), zones));
   function* rows(): Generator<SheetCell[]> {
     for (const trace of traces) {
       const caseCells = caseKeys.map((key, k) => ofCase[k](trace.attributes?.[key]));
       for (const event of trace.events) {
-        const wall = wallClockMs(event.timestamp);
+        const wall = zones && timestampOffset(event.timestamp ?? "") !== null ? null : wallClockMs(event.timestamp);
         const row: SheetCell[] = [trace.case_id, activityNames[event.activity] ?? "", wall !== null ? { date: wall } : event.timestamp || null];
         if (resource) row.push(event.resource ?? null);
         if (lifecycle) row.push(event.lifecycle ?? null);

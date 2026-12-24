@@ -22,9 +22,9 @@ import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { numbersOf } from "./number-list";
-import { OPEN_WAIT_SHARE } from "./open-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
+import { OPEN_WAIT_SHARE, stillUsualSlices, usualWait } from "./usual-waits";
 import type { WorkingSchedule } from "./working-hours";
 import { ascending, inOrder } from "./sorted";
 
@@ -380,7 +380,8 @@ export function targetByValue({ target, met, took }: TargetResult, columns: Case
 /**
  * 1 for each case probably still running when its log ends (`end`, ms; null: the table's last time): its last step is
  * one most cases go on from, and it came less than that step's usual wait before the end. Round LM-C69: 2 (STOPPED) where
- * it came longer before the end: such a case goes on no more, or waits far longer than others do.
+ * it came longer before the end: such a case goes on no more, or waits far longer than others do (round LM-C159: than those of
+ * its kind do, see usual-waits.ts).
  */
 export function runningCaseSlices(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
   // Round NA: worked out once for the views that ask for it.
@@ -392,11 +393,17 @@ function* markRunning(table: FlatCases, end: number | null = null): Slices<Uint8
   const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
   for (let step = 0; step < count; step++) {
     if (!ending[step] || usual[step] || !waits[step].length) continue;
-    const sorted = ascending(waits[step]);
-    within[step] = sorted[Math.min(sorted.length - 1, Math.floor(OPEN_WAIT_SHARE * sorted.length))];
+    within[step] = usualWait(waits[step]);
     yield;
   }
-  for (let index = 0; index < size; index++) if (lastStep[index] >= 0 && !Number.isNaN(within[lastStep[index]])) running[index] = logEnd - lastTime[index] <= within[lastStep[index]] ? RUNNING : STOPPED;
+  const stopped: { index: number; step: number; waited: number }[] = [];
+  for (let index = 0; index < size; index++) {
+    const step = lastStep[index], waited = logEnd - lastTime[index];
+    if (step < 0 || Number.isNaN(within[step])) continue;
+    running[index] = waited <= within[step] ? RUNNING : STOPPED;
+    if (running[index] === STOPPED) stopped.push({ index, step, waited });
+  }
+  for (const index of yield* stillUsualSlices(table, stopped)) running[index] = RUNNING;
   return running;
 }
 

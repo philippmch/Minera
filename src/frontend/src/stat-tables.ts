@@ -6,6 +6,7 @@ import type { ResourceWork } from "./resource-work";
 import type { ResourceWaits } from "./resource-waits";
 import type { DurationStats, MineraExport, Trace } from "./types";
 import { cumulativeCoverage } from "./variant-insights";
+import { eventInstants } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetTable } from "./sheet-export";
 import { inChunks, wholly, type Slices } from "./slices";
 import type { CaseDuration, WaitingStep } from "./timing-overview";
@@ -154,12 +155,15 @@ function* caseSpanSlices(traces: readonly Trace[], source?: StartSource | null):
   const spans = new Map<string, [number, number]>();
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
     const trace = traces[index];
-    let first = Infinity, last = -Infinity, firstAt = -1;
+    // Round LM-C159: first and last by when they were, not by the clocks of two places ("09:30-05:00" is after "14:00+02:00").
+    let first = NaN, last = NaN, firstAt = -1, from = Infinity, to = -Infinity;
+    const instants = eventInstants(trace.events);
     trace.events.forEach((event, index) => {
       const wall = wallClockMs(event.timestamp);
       if (wall === null) return;
-      if (wall < first) { first = wall; firstAt = index; }
-      if (wall > last) last = wall;
+      const time = Number.isNaN(instants[index]) ? wall : instants[index];
+      if (time < from) { from = time; first = wall; firstAt = index; }
+      if (time > to) { to = time; last = wall; }
     });
     if (!Number.isFinite(first)) continue;
     if (source?.kind === "column") {

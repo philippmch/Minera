@@ -503,6 +503,7 @@ An opened log shows the raw events first; the views are:
 - **Event log** — the imported cases with their event sequences, timestamps,
   and case attributes, filterable by case id; **Download the log** saves it as
   CSV, Excel or XES, a row per event, exactly as mined (filters included),
+  with the time zones where a log has several,
 - **Timeline** — a dotted chart (one row per case ordered by start
   instant, one dot per event colored by activity) exposing arrival patterns,
   batching, and drift at a glance, and the **performance spectrum**: choose

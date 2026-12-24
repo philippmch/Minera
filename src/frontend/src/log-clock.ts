@@ -224,6 +224,18 @@ export function clockFromRuns(runs: readonly (readonly [number | null, number])[
   return { starts, offsets, label, utc: false };
 }
 
+/**
+ * Round LM-C159: whether the log is written on the clocks of several places at once ("+02:00" in Leipzig, "-05:00" in Memphis),
+ * not on one that goes from winter to summer time: its wall-clock times alone then do not say how long anything took.
+ */
+export function severalZones(clock: LogClock): boolean {
+  const { starts, offsets } = clock;
+  if (offsets.length < 2) return false;
+  if (Math.max(...new Set(offsets)) - Math.min(...new Set(offsets)) > 60) return true;
+  // One place changes its clock twice a year.
+  return offsets.length - 1 > 2 * Math.ceil((starts[starts.length - 1] - starts[1]) / 31_557_600_000) + 2;
+}
+
 /** Whether two clocks show every time alike. */
 export const sameClock = (a: LogClock, b: LogClock): boolean =>
   a === b || a.utc === b.utc && a.label === b.label && a.starts.length === b.starts.length && a.starts.every((start, at) => start === b.starts[at] && a.offsets[at] === b.offsets[at]);

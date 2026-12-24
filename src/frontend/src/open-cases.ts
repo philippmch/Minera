@@ -28,6 +28,7 @@
 // an analysis that only these names.
 
 import { farDateSlices, isNear } from "./far-dates";
+import { casesOfLogSlices } from "./flat-cases";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import { lateEntrySlices } from "./late-entries";
 import { numbersOf } from "./number-list";
@@ -36,9 +37,7 @@ import { calendarSeconds } from "./calendar-seconds";
 import { endSteps, shownEndMarks } from "./end-marks";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
-
-/** The share of the times a case went on from a step (came to it) within that step's usual wait. */
-export const OPEN_WAIT_SHARE = 0.95;
+import { stillUsualSlices, usualWait } from "./usual-waits";
 
 export interface CutStep {
   /** The step's index in the log's activities. */
@@ -128,11 +127,6 @@ function edgeStep(trace: Trace, at: Float64Array, last: boolean): [number, numbe
   }
   return index < 0 ? [-1, NaN] : [trace.events[index].activity, time];
 }
-
-const percentile = (values: number[]) => {
-  const sorted = ascending(values);
-  return sorted[Math.min(sorted.length - 1, Math.floor(OPEN_WAIT_SHARE * sorted.length))];
-};
 
 /**
  * The cases the log's time frame cuts short, or null when there are none (or
@@ -234,30 +228,30 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const lastOnes = endSteps(activities, ending, withStep);
   // The cases stopping early (at the end side only), gathered beside those cut short.
   const early: number[] = [], earlyCount = new Uint32Array(steps);
-  let earlyWithin: Float64Array | null = null;
-  const side = (edges: Array<[number, number]>, counts: Uint32Array, are: Uint8Array, waits: number[][], distance: (time: number) => number, at: number, last: boolean): CutSide | null => {
-    // The wait within which 95 % of the cases going on from (coming to) a step do so, for the steps most cases go on from (come to).
-    const within = new Float64Array(steps).fill(NaN);
-    for (let step = 0; step < steps; step++)
-      if (counts[step] && !are[step] && waits[step].length) within[step] = percentile(waits[step]);
+  // The wait within which 95 % of the cases going on from (coming to) a step do so, for the steps most cases go on from (come to).
+  const usualWaits = (counts: Uint32Array, are: Uint8Array, waits: number[][]) => numbersOf(Float64Array, steps, (_, step) => counts[step] && !are[step] && waits[step].length ? usualWait(waits[step]) : NaN);
+  /** `still`: those longer there than that, as cases of their kind are. */
+  const side = (edges: Array<[number, number]>, counts: Uint32Array, are: Uint8Array, waits: number[][], within: Float64Array, distance: (time: number) => number, at: number, last: boolean, still?: ReadonlySet<number>): CutSide | null => {
     const ids: string[] = [], count = new Uint32Array(steps);
     for (let c = 0; c < traces.length; c++) {
       const [step, time] = edges[c];
       if (step < 0 || step >= steps || Number.isNaN(within[step])) continue;
-      if (distance(time) <= within[step]) { ids.push(traces[c].case_id); count[step]++; }
+      if (distance(time) <= within[step] || still?.has(c)) { ids.push(traces[c].case_id); count[step]++; }
       else if (last) { early.push(c); earlyCount[step]++; }
     }
-    if (last) earlyWithin = within;
     if (!ids.length) return null;
     return { ids, steps: stepsOf(count, waits, within), at, usual: usualSteps(counts, are) };
   };
   yield;
-  const atEnd = side(lasts, ending, lastOnes, after, (time) => end - time, end, true);
+  const earlyWithin = usualWaits(ending, lastOnes, after), long: { index: number; step: number; waited: number }[] = [];
+  lasts.forEach(([step, time], index) => { if (step >= 0 && step < steps && end - time > earlyWithin[step]) long.push({ index, step, waited: end - time }); });
+  const still = long.length ? yield* stillUsualSlices(yield* casesOfLogSlices(traces, activities), long) : undefined;
+  const atEnd = side(lasts, ending, lastOnes, after, earlyWithin, (time) => end - time, end, true, still);
   yield;
-  const atStart = side(firsts, starting, beginSteps, before, (time) => time - start, start, false);
+  const atStart = side(firsts, starting, beginSteps, before, usualWaits(starting, beginSteps, before), (time) => time - start, start, false);
   yield;
   const length = measure ?? calendarSeconds;
-  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin!), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases) : null;
+  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases) : null;
   yield;
   if (!atEnd && !atStart) return { open: null, stopped };
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);

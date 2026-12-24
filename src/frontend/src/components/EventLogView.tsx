@@ -16,7 +16,7 @@ import { useChosenAmount } from "./AmountSelect";
 import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { gapsBefore, sameThroughout } from "../case-events";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { clockDay, dataClock, sentenceTime, timeLike, type LogClock } from "../log-clock";
+import { clockDay, dataClock, logClock, sentenceTime, severalZones, timeLike, type LogClock } from "../log-clock";
 import { caseSpanSlices, dayWords } from "../case-groups";
 import { carriedOverSlices } from "../carried-over";
 import { calendarSeconds } from "../calendar-seconds";
@@ -382,7 +382,7 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events, nam
       .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };
   const title = tooMany ? `An Excel sheet holds ${EXCEL_EVENT_LIMIT.toLocaleString("en-US")} rows and this log has ${events.toLocaleString("en-US")} events: download it as CSV or XES instead.`
-    : ready ? "One row per event, as the CSV: times as dates on the log's own clock, amounts as numbers, ids as text" : "The cases are still loading";
+    : ready ? `One row per event, as the CSV: times ${severalZones(logClock(traces)) ? "with their time zone, as text (Excel's dates have none)" : "as dates on the log's own clock"}, amounts as numbers, ids as text` : "The cases are still loading";
   return (
     <span className="pnml-export">
       <button className="btn-ghost" onClick={download} disabled={!ready || busy || tooMany} aria-label={busy ? undefined : "Download log as Excel"} title={title}>
