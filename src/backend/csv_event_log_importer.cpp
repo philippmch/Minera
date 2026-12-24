@@ -2649,6 +2649,23 @@ class RepeatedCells {
   std::uint32_t hits_ = 0;
 };
 
+// What the cells of a part of a column of dates say of all of them. A type of
+// its own out here: MSVC stopped with an internal error at a struct (and
+// a pointer to its members) inside the generic lambda that types a column.
+struct DateFacts {
+  bool day_only = false, month_only = false, nanoseconds = false, outside = false;
+};
+DateFacts joined_date_facts(const std::vector<DateFacts>& parts) {
+  DateFacts all;
+  for (const DateFacts& part : parts) {
+    all.day_only = all.day_only || part.day_only;
+    all.month_only = all.month_only || part.month_only;
+    all.nanoseconds = all.nanoseconds || part.nanoseconds;
+    all.outside = all.outside || part.outside;
+  }
+  return all;
+}
+
 // What the cells of one column say about its type, taken as its rows are read
 // (round NE: the columns were copied out and typed one after another
 // afterwards, a third of the reading). A cell read_csv takes as missing is not
@@ -3484,14 +3501,9 @@ CsvEventData import_csv_event_data_impl(
         return first && reference_mixed_timestamp(*first).has_value();
       };
       if (!reads(false) && !reads(true)) return;
-      struct Dates {
-        bool day_only = false, month_only = false, nanoseconds = false, outside = false;
-      };
-      std::vector<Dates> parts(pending.threads());
-      const auto each_part = [&](const auto& part) {
-        run_parts(pending.threads(), [&](std::size_t t) { return pending.begin_of(t); }, part);
-      };
-      each_part([&](std::size_t t, std::size_t begin, std::size_t end) {
+      std::vector<DateFacts> parts(pending.threads());
+      const auto begin_of = [&](std::size_t t) { return pending.begin_of(t); };
+      run_parts(pending.threads(), begin_of, [&](std::size_t t, std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end && !parts[t].month_only; ++i)
           if (const auto* cell = cell_at(pending[i])) switch (numeric_date_order_evidence(*cell)) {
               case DateOrderEvidence::kDayFirst: parts[t].day_only = true; break;
@@ -3499,13 +3511,11 @@ CsvEventData import_csv_event_data_impl(
               case DateOrderEvidence::kNone: break;
             }
       });
-      const auto any = [&](bool Dates::* what) {
-        return std::any_of(parts.begin(), parts.end(), [&](const Dates& part) { return part.*what; });
-      };
       // Whether the present cells show only the day-first order.
-      const bool day_first = any(&Dates::day_only) && !any(&Dates::month_only);
+      const DateFacts order = joined_date_facts(parts);
+      const bool day_first = order.day_only && !order.month_only;
       std::atomic<bool> all{true};
-      each_part([&](std::size_t t, std::size_t begin, std::size_t end) {
+      run_parts(pending.threads(), begin_of, [&](std::size_t t, std::size_t begin, std::size_t end) {
         const ScopedDayFirstDates day_first_dates(day_first);
         for (std::size_t i = begin; i < end && all.load(std::memory_order_relaxed); ++i) {
           const auto* cell = cell_at(pending[i]);
@@ -3519,9 +3529,10 @@ CsvEventData import_csv_event_data_impl(
           parts[t].outside = parts[t].outside || parsed->outside_nanosecond_range;
         }
       });
-      if (!all || (any(&Dates::nanoseconds) && any(&Dates::outside))) return;
+      const DateFacts seen = joined_date_facts(parts);
+      if (!all || (seen.nanoseconds && seen.outside)) return;
       column.type = DataFrameColumnType::kDate;
-      column.nanoseconds = any(&Dates::nanoseconds);
+      column.nanoseconds = seen.nanoseconds;
       column.day_first = day_first;
     };
     // A column's type and what else its facts say; `literal` for one kept as
