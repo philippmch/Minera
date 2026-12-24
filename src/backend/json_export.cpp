@@ -2505,6 +2505,10 @@ struct AttributeKeyStats {
   detail::CountedTexts value_counts;
 };
 
+// No value counted yet. Not a constant of the function that uses it: MSVC does
+// not see one in the default of a struct declared inside a lambda.
+constexpr auto kNoCountedValue = static_cast<std::size_t>(-1);
+
 // Writes one aggregated attribute field (including its leading separator):
 // per key (alphabetical), how many carriers have it — "events" or "cases" —
 // and its values by frequency (attribute_stats_entry). The listed values are
@@ -2573,10 +2577,9 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
       // Round MW: events mostly list the same keys in the same places, often
       // with the value of the event before: each place remembers both.
       using KeyEntry = std::pair<const std::string, AttributeKeyStats>;
-      constexpr auto kNone = static_cast<std::size_t>(-1);
       struct Place {
         KeyEntry* key = nullptr;
-        std::size_t value = kNone;
+        std::size_t value = kNoCountedValue;
       };
       detail::KeyPlaces<KeyEntry*> known;
       const auto entry_of = [&](const std::string& key) -> KeyEntry* {
@@ -2600,10 +2603,10 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
             }
             auto* key = known.at(at++, attribute.key, entry_of);
             if (!key) continue;
-            if (key != place.key) place = {key, kNone};
+            if (key != place.key) place = {key, kNoCountedValue};
             auto& stats = key->second;
             ++stats.carriers;
-            if (place.value == kNone || attribute.value != stats.value_counts.entries()[place.value].text)
+            if (place.value == kNoCountedValue || attribute.value != stats.value_counts.entries()[place.value].text)
               place.value = stats.value_counts.at(attribute.value);
             stats.value_counts.count(place.value);
           }
