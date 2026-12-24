@@ -1,4 +1,5 @@
 import { keptUpload } from "./kept-uploads";
+import { onPageLogGone, showPageLog } from "./page-log";
 import { readiedTable, readyTableAhead } from "./readied-table";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, dittosText, filledDownColumns, filledDownText} from "./csv-filled-down";
@@ -24,7 +25,7 @@ import {fileWithStepTexts, stepTexts, stepTextsText} from "./csv-step-texts";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithStepsDown, stepsAcrossText} from "./csv-across";
 import {openEndsText} from "./csv-open-ends";
-import {fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
+import {fileWithNamesApart, fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
 import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
@@ -141,7 +142,7 @@ import { DottedChartView } from "./components/DottedChart";
 import { WorkOverTimeView, type WorkSplitRequest } from "./components/WorkOverTime";
 import { MapWorkNote, useWorkOnMap } from "./components/MapWorkFocus";
 import type { MapFocusRequest, MapWho } from "./work-on-map";
-import { OpenCaseContext, ShowCaseOnChartContext, type CaseRequest, type ChartCaseRequest, type OpenCase, type ShowCaseOnChart } from "./components/CaseLink";
+import { CaseLead, OpenCaseContext, ShowCaseOnChartContext, type CaseRequest, type ChartCaseRequest, type OpenCase, type ShowCaseOnChart } from "./components/CaseLink";
 import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
@@ -230,6 +231,7 @@ import { RowLooksNotice } from "./components/RowLooksNotice";
 import { fileWithoutLook, HIDDEN, STRUCK } from "./row-looks";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileWithStepLinesTogether } from "./csv-step-lines";
+import { xesWithCaseNames } from "./xes-text";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
 import { xesWithPauses } from "./log-pauses";
@@ -831,6 +833,9 @@ export default function App() {
         : narrowing ? narrowed = await narrowedLogFile(picked, narrowing.delimiter, narrowing.keep, narrowing.estimate, {...xesOptions, xesActivityAttribute, ...narrowing.options} as Record<string, unknown>)
         : written ? picked : await openableLogFile(picked, controller.signal);
       if (!accepts()) return;
+      // Round LM-C148: cases without a name get one.
+      if (!sampling && !narrowing && !written) file = opened = await xesWithCaseNames(file) ?? file;
+      if (!accepts()) return;
       // Round LM-C81: an XES log's own words for a step's start and end ("started", "completed").
       if (!sampling && !narrowing && !written) file = opened = await xesWithStepWords(file);
       if (!accepts()) return;
@@ -926,6 +931,14 @@ export default function App() {
       if (!accepts()) return;
       if (repeated) {
         file = opened = keepLeftOutColumns(file, repeated.file);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
+      // Round LM-C148: and what is left of one name, or has none, gets one of its own, so that each column can be picked.
+      const apartNames = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, fileWithNamesApart, sample, file.size > 1 << 16);
+      if (!accepts()) return;
+      if (apartNames) {
+        file = opened = keepLeftOutColumns(file, apartNames);
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
@@ -1052,7 +1065,7 @@ export default function App() {
         const columns = restored ? null : header ? csvHeaderNames(header, usedDelimiter ?? ",") : analysis ? attributeNames(analysis) : null;
         if (!accepts()) return;
         const chosen = chosenColumns(miningOptions, joinedFileChoice(picked));
-        liveSource.current = descriptor.source_id;
+        liveSource.current = descriptor.source_id; showPageLog(descriptor.source_id, analysis?.trace_summary?.run_id);
         setLiveSourceId(descriptor.source_id);
         clearSourceCaches();
         setSource({
@@ -1439,7 +1452,7 @@ export default function App() {
         if (result === null || !accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const descriptor = miningSourceDescriptor(original.file, original.sha256, options, result), analysis = activeDatasetAnalysis(result);
-        liveSource.current = descriptor.source_id; setLiveSourceId(descriptor.source_id);
+        liveSource.current = descriptor.source_id; setLiveSourceId(descriptor.source_id); showPageLog(descriptor.source_id, analysis?.trace_summary?.run_id);
         setSource({...original, ...descriptor}); setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setFiltersActive(hasActiveFilters(filters) || hasActiveMinerOptions(filters)); setAppliedFilters(filters); setCarriedFilters(null);
         // Round LM-C109: the rules and targets set on a step follow its new name, as the filters do.
@@ -1476,6 +1489,22 @@ export default function App() {
       .catch((cause: Error) => {if (sourceGate.current.accepts(ticket, controller.signal)) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else if (sourceRequest.current?.controller === controller) failSourceLoad(sourceRequest.current); setError(`Could not filter ${original.file.name}: ${cause.message}`);}})
       .finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; setMining(false);}});
   };
+  // Round LM-C148: a log the server let go (it was started again, or large logs were opened in other tabs) is opened
+  // again as it was, once the page is looked at. Two tabs that keep pushing each other out are left alone.
+  const reopened = useRef(0), goneLog = useRef<() => void>(() => {});
+  goneLog.current = () => {
+    if (!source || !data || mining || document.visibilityState === "hidden" || Date.now() - reopened.current < 30_000) return;
+    reopened.current = Date.now();
+    applyFilters(appliedFilters ?? {});
+    setMiningLabel(`Opening ${shownLogName(source.file.name)} again: the server had let it go…`);
+  };
+  useEffect(() => {
+    let waiting = false;
+    const look = () => { if (waiting && document.visibilityState !== "hidden") { waiting = false; goneLog.current(); } };
+    onPageLogGone(() => { waiting = true; look(); });
+    document.addEventListener("visibilitychange", look);
+    return () => { onPageLogGone(null); document.removeEventListener("visibilitychange", look); };
+  }, []);
   // Round LM-C72: one filter taken off, or the last change undone or done again.
   const putFilters = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters, step); };
   const ownHistory = filterHistory.log === historyLog ? filterHistory : NO_HISTORY;
@@ -1946,8 +1975,10 @@ export default function App() {
         <ErrorBoundary scope="view" resetKey={routeTarget}>
           <OpenCaseContext.Provider value={openCase}>
             <ShowCaseOnChartContext.Provider value={showOnChart}>
-              {header}
-              {content}
+              <CaseLead data={data}>
+                {header}
+                {content}
+              </CaseLead>
             </ShowCaseOnChartContext.Provider>
           </OpenCaseContext.Provider>
         </ErrorBoundary>

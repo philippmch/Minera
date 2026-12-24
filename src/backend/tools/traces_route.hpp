@@ -58,7 +58,7 @@ void handle_traces(const httplib::Request& request, httplib::Response& response)
     if (!request.has_param("run_id"))
       throw std::invalid_argument("run_id is required for /api/traces");
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no mined log; mine a log first"), "application/json");

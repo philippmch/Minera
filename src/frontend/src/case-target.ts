@@ -26,8 +26,8 @@ import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import type { WorkingSchedule } from "./working-hours";
 
-export type TargetUnit = "minutes" | "hours" | "days";
-export const TARGET_UNITS: readonly TargetUnit[] = ["minutes", "hours", "days"];
+export type TargetUnit = "seconds" | "minutes" | "hours" | "days";
+export const TARGET_UNITS: readonly TargetUnit[] = ["seconds", "minutes", "hours", "days"];
 
 /** As typed; an empty amount is no target. */
 export interface TimeLimit { amount: string; unit: TargetUnit; }
@@ -59,7 +59,7 @@ export interface CaseTarget {
 }
 
 export const NO_TARGET: TargetSetting = { amount: "", unit: "days" };
-/** Round LM-C140: the unit to set a target in: minutes where a case typically takes less than two hours, hours below two days. */
+/** Round LM-C140: the unit to set a target in: seconds where a case typically takes less than two minutes, minutes below two hours, hours below two days. */
 export function usualUnit({ offsets, ends, starts }: FlatCases): TargetUnit {
   const spans: number[] = [];
   for (let index = 0; index + 1 < offsets.length; index++) {
@@ -70,7 +70,7 @@ export function usualUnit({ offsets, ends, starts }: FlatCases): TargetUnit {
   }
   if (!spans.length) return NO_TARGET.unit;
   const typical = Float64Array.from(spans).sort()[Math.floor(spans.length / 2)] / 3_600_000;
-  return typical < 2 ? "minutes" : typical < 48 ? "hours" : "days";
+  return typical < 1 / 30 ? "seconds" : typical < 2 ? "minutes" : typical < 48 ? "hours" : "days";
 }
 const NO_TARGETS: readonly TargetSetting[] = [NO_TARGET];
 /** Targets a log can have. */
@@ -184,8 +184,8 @@ type DayHours = Pick<WorkingSchedule, "dayHours"> | null;
 function limitOf({ amount: text, unit }: TimeLimit, schedule: DayHours): { seconds: number; words: string } | null {
   const amount = targetAmount(text);
   if (amount === null) return null;
-  const size = unit === "minutes" ? 60 : unit === "hours" ? 3600 : 3600 * (schedule ? schedule.dayHours : 24);
-  return { seconds: amount * size, words: `${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${schedule ? "working " : ""}${amount === 1 ? unit.slice(0, -1) : unit}` };
+  const size = unit === "seconds" ? 1 : unit === "minutes" ? 60 : unit === "hours" ? 3600 : 3600 * (schedule ? schedule.dayHours : 24);
+  return { seconds: amount * size, words: `${amount.toLocaleString("en-US", { maximumFractionDigits: unit === "seconds" ? 3 : 2 })} ${schedule ? "working " : ""}${amount === 1 ? unit.slice(0, -1) : unit}` };
 }
 
 /** The name of a column from its id ("event:Priority"). */

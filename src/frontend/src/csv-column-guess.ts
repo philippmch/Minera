@@ -560,7 +560,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C133: so is a text whose name says nothing of a step (a warehouse's "TO_LOCN" beside "TRAN_TYPE" 300).
     const kindCode = (best: ColumnProfile | undefined) => best && (eachItsOwn(best) && score(best) < 2 || score(best) <= 1 && notDates().some(column => column.numbers > column.filled * 0.5 && hinted(column.name, EVENT_KIND) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)))) ? notDates().find(column => column.numbers > column.filled * 0.5 && column.distinct > 1 && column.distinct <= Math.min(60, column.filled * 0.2) && hinted(column.name, KIND_CODE) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))) : undefined;
     // Round LM-C146: so is one that never changes within its case ("Partner" beside the "Document Type" 850, 855, 856 of an exchange).
-    const kindWithin = (best: ColumnProfile | undefined) => best && perCase.has(best) && score(best) < 2 ? notDates().find(column => column.numbers > column.filled * 0.5 && column.filled >= rows.length * 0.9 && column.distinct > 1 && column.distinct <= Math.min(40, column.filled * 0.3) && KIND_OF_CASE.test(folded(column.name).trim()) && !hinted(column.name, AMOUNT_NAME) && !caseLevelDate(rows, caseIndex, column.index)) : undefined;
+    // Round LM-C148: and beside any text whose name says nothing of a step ("Plant" beside the "Status" 100, 200, 300 of an order).
+    const kindWithin = (best: ColumnProfile | undefined) => best && (perCase.has(best) ? score(best) < 2 : score(best) <= 1 && !stepNamed(best.name)) ? notDates().find(column => column.numbers > column.filled * 0.5 && column.filled >= rows.length * 0.9 && column.distinct > 1 && column.distinct <= Math.min(40, column.filled * 0.3) && (KIND_OF_CASE.test(folded(column.name).trim()) || hinted(column.name, KIND_CODE)) && !hinted(column.name, AMOUNT_NAME) && !caseLevelDate(rows, caseIndex, column.index)) : undefined;
     const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.
@@ -796,6 +797,14 @@ export function caseLevelDate(rows: readonly string[][], caseIndex: number, inde
     seen.set(key, seen.get(key)! + 1);
   }
   return [...seen.values()].filter(count => count >= 2).length >= 2;
+}
+
+/** Round LM-C148: the other column of the same name ("Date (2)" beside "Date", as namesApart calls it) where only that one changes within the cases, else the column itself. */
+export function twinWithinCases(names: readonly string[], rows: readonly string[][], name: string, caseIndex: number): string {
+  const at = names.indexOf(name);
+  if (at < 0 || !caseLevelDate(rows, caseIndex, at)) return name;
+  const filled = (index: number) => rows.filter(row => (row[index] ?? "").trim() !== "").length;
+  return names.find((other, index) => other.startsWith(`${name} (`) && /^ \(\d+\)$/.test(other.slice(name.length)) && 2 * filled(index) >= filled(at) && !caseLevelDate(rows, caseIndex, index)) ?? name;
 }
 
 // The XES lifecycle transitions, and the plain words exports use for the start and end of a step.

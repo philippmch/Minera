@@ -10,14 +10,19 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { fileRewrittenInPieces } from "./csv-date-time";
 
 const MARKS = ["?", "\\n", "(null)", "[null]", "<null>"];
-const isMark = (value: string) => MARKS.includes(value.trim().toLowerCase());
+/** Round LM-C148: people and reports write a dash where there is nothing to say; "-" was who most of the steps were done by, and a value of every column. */
+const DASHES = ["-", "--", "---", "–", "—"];
+const isMark = (value: string) => MARKS.includes(value.trim().toLowerCase()) || DASHES.includes(value.trim());
+/** Whether a dash is a sign in one of the columns ("+" and "-" of a test, a credit and a debit). */
+const signs = (rows: readonly (readonly string[])[], mark: string) => Array.from({ length: Math.max(0, ...rows.map((row) => row.length)) }, (_, at) => new Set(rows.map((row) => (row[at] ?? "").trim())))
+  .some((values) => values.has(mark) && [...values].some((value) => value && value !== mark) && [...values].every((value) => /^[^\p{L}\p{N}]?$/u.test(value) || value === mark));
 
 /** The mark a table writes for a value not known, where at least a row in twenty has one; null for none. */
 export function unknownMark(rows: readonly (readonly string[])[]): string | null {
   const counts = new Map<string, number>();
   for (const row of rows) for (const mark of new Set(row.map((value) => value.trim()).filter(isMark))) counts.set(mark, (counts.get(mark) ?? 0) + 1);
   const [mark, count] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
-  return count >= Math.max(2, rows.length * 0.05) ? mark : null;
+  return count >= Math.max(2, rows.length * 0.05) && !(mark !== null && DASHES.includes(mark) && signs(rows, mark)) ? mark : null;
 }
 
 const CLOCK = "(?:[T ](?:00:00|12:00(?::00)? ?AM|23:59)(?::(?:00|59)(?:[.,]\\d+)?)?(?: ?(?:Z|UTC|GMT|[+-]\\d\\d:?\\d\\d))?)";
@@ -34,8 +39,8 @@ export function keepUnknownMarks(from: File, to: File): void { const found = rea
 /** The table with those cells empty, or null for one without them. */
 export async function fileWithoutUnknownMarks(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
-  const lower = sample.toLowerCase(), dated = HAS_NO_DATE.test(sample);
-  if (!header || !dated && !MARKS.some((mark) => lower.includes(mark))) return null;
+  const lower = sample.toLowerCase(), dashed = /(?:^|[,;\t|"])[ \t]*[-–—]{1,3}[ \t]*(?:$|[,;\t|"])/m.test(sample), dated = HAS_NO_DATE.test(sample);
+  if (!header || !dated && !dashed && !MARKS.some((mark) => lower.includes(mark))) return null;
   const rows = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, rows) ?? ",";
   const mark = unknownMark(rows.map((row) => csvHeaderNames(row, delimiter)));
   // A date is looked for in the whole sample, as one job in hundreds may still run.

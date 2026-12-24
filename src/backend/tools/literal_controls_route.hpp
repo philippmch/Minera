@@ -46,7 +46,7 @@ bool handle_literal_controls_request(const httplib::Request& request,
   else if(is_ilp)applicable={"ilp_options_json"};
   else applicable={"dfg_precision_options_json"};
   std::shared_ptr<const MinedSession> session;
-  {std::lock_guard<std::mutex> lock(g_session_mutex);session=g_session;}
+  {std::lock_guard<std::mutex> lock(g_session_mutex);session=open_log_locked();}
   const auto dfg_bytes=is_precision?ocel_request_body(request,"dfg"):std::string{};
   const auto dfg_original=is_precision?original(request.has_file("dfg")?request.get_file_value("dfg").filename:"dfg",dfg_bytes):std::string("null");
   std::optional<LogToTargetResult> target_result;
@@ -125,7 +125,7 @@ bool handle_literal_controls_request(const httplib::Request& request,
     member_paths+="]}";
   }
   controls+=']';member_paths+=']';
-  bool current=false;if(session){std::lock_guard<std::mutex> lock(g_session_mutex);current=g_session==session;}
+  bool current=false;if(session){std::lock_guard<std::mutex> lock(g_session_mutex);current=open_log_locked()==session;}
   const auto source_kind=session&&is_precision&&session->active_source?static_cast<std::int32_t>(session->active_source->selected_kind()):0;
   const char* source_name=source_kind==0?"log":source_kind==1?"stream":source_kind==2?"dataframe":source_kind==3?"lazyframe":nullptr;
   const auto source=session?"{\"source_id\":"+q(std::to_string(session->query_source_id))+",\"dataset\":"+q(session->dataset)+

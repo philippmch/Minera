@@ -582,6 +582,12 @@ export function useHasTimestamps(data: MineraExport | null): boolean {
   return state.status === "ready" ? hasPlottableEvent(state.traces) : traceFacts(data).hasTimestamps;
 }
 
+/** Round LM-C148: the cases of `data` once a view has loaded them, without asking for them. */
+export function useLoadedTraces(data: MineraExport | null): Trace[] {
+  const state = useSyncExternalStore(subscribe, () => data ? traceLoad(data) : UNAVAILABLE, () => data ? traceLoad(data) : UNAVAILABLE);
+  return loadedTraces(state);
+}
+
 export function traceFacts(data: MineraExport): TraceFacts {
   // A summary saved in a file still describes its cases; the views then say
   // they were not saved (traceLoad answers "unavailable").

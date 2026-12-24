@@ -1841,6 +1841,9 @@ struct MinedSession {
   std::shared_ptr<const LaterModels> later_models;
   bool models_pending = false;
   std::string mining_request_id;
+  // Round LM-C148: mined by a page of the app, which names the log it shows
+  // with its requests (page_logs.hpp).
+  bool mined_by_page = false;
   std::string paired_csv_import_error;
   minera::EventLog log;
   // Exact selector/regrouping/order projection used to discover the inductive
@@ -3217,6 +3220,8 @@ const minera::PetriNet& select_cached_or_process_tree_net(
 std::shared_ptr<const MinedSession> g_session;
 std::mutex g_session_mutex;
 
+#include "page_logs.hpp"
+
 // Round MN: a file this server wrote for the app to open next (the cases of a
 // group), so the app names it in /api/mine instead of compressing and sending
 // back what it just received. Held until a log is mined; the session mined
@@ -3246,6 +3251,9 @@ std::shared_ptr<const std::string> kept_upload_bytes(const std::string& id) {
     std::lock_guard<std::mutex> lock(g_session_mutex);
     if (g_kept_upload.bytes && g_kept_upload.id == id) return g_kept_upload.bytes;
     if (g_session && !g_session->kept_upload_id.empty() && g_session->kept_upload_id == id) session = g_session;
+    // Round LM-C148: or one another page shows.
+    for (const auto& log : g_page_logs)
+      if (!session && !log->kept_upload_id.empty() && log->kept_upload_id == id) session = log;
   }
   // A re-mine reuses the read these bytes belong to, which stays anyway.
   if (session && session->active_source && session->import_source &&
@@ -6111,9 +6119,25 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
     std::lock_guard<std::mutex> lock(g_session_mutex);
     held = ticket->previous;
   }
-  if (!held) return 0;
-  const auto bytes = held_session_bytes(*held);
   const auto budget = mine_memory_budget();
+  // The logs of other pages first (page_logs.hpp).
+  std::uint64_t page_bytes = 0;
+  std::vector<std::shared_ptr<const MinedSession>> page_logs;
+  {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    page_bytes = page_logs_bytes_locked();
+    const auto all = page_bytes + (held ? held_session_bytes(*held) : 0);
+    if (page_bytes && estimate.known && estimate.bytes_for(estimate.events) > (budget > all ? budget - all : 0)) {
+      page_logs.swap(g_page_logs);
+      page_bytes = 0;
+    }
+  }
+  if (!page_logs.empty()) {
+    page_logs.clear();
+    minera_release_free_memory();
+  }
+  if (!held) return page_bytes;
+  const auto bytes = held_session_bytes(*held) + page_bytes;
   if (!estimate.known || estimate.bytes_for(estimate.events) <= (budget > bytes ? budget - bytes : 0)) return bytes;
   if (ticket->ahead) throw std::invalid_argument("there is no room for this log beside the one that is open");
   std::shared_ptr<const ClusteringAnalysis> held_clustering;
@@ -10367,7 +10391,7 @@ void handle_dfg_discovery(const httplib::Request& request,
                           httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no mined log; mine a log first"), "application/json"); return; }
     if (!request.has_param("source_id") || request.get_param_value("source_id") != std::to_string(session->query_source_id))
       throw std::invalid_argument("the source log changed; refresh the DFG discovery source");
@@ -10898,7 +10922,7 @@ void handle_behavior_analysis(const httplib::Request& request,
                               httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no mined log; mine a log first"), "application/json"); return; }
     if (!request.has_param("source_id") || request.get_param_value("source_id") != std::to_string(session->query_source_id))
       throw std::invalid_argument("the source log changed; refresh the behavior source");
@@ -11245,7 +11269,7 @@ void handle_timing_discovery(const httplib::Request& request,
                              httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no mined log; mine a log first"), "application/json"); return; }
     if (!request.has_param("source_id") || request.get_param_value("source_id") != std::to_string(session->query_source_id))
       throw std::invalid_argument("the source log changed; refresh the timing source");
@@ -11391,7 +11415,7 @@ void handle_graph_discovery(const httplib::Request& request,
                             httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no mined log; mine a log first"), "application/json"); return; }
     if (!request.has_param("source_id") || request.get_param_value("source_id") != std::to_string(session->query_source_id))
       throw std::invalid_argument("the source log changed; refresh the graph discovery source");
@@ -11555,7 +11579,7 @@ void handle_constraint_discovery(const httplib::Request& request,
                                  httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no mined log; mine a log first"), "application/json"); return; }
     if (!request.has_param("source_id") || request.get_param_value("source_id") != std::to_string(session->query_source_id))
       throw std::invalid_argument("the source log changed; refresh the constraint source");
@@ -12052,7 +12076,7 @@ void handle_workflow_discovery(const httplib::Request& request,
                                httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no mined log; mine a log first"), "application/json");
@@ -12276,7 +12300,7 @@ void handle_ilp_mine(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -12329,7 +12353,7 @@ void handle_genetic_request(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -12502,7 +12526,7 @@ std::string preparation_json(const MinedSession& session, std::string result,
   }
   body += "]}";
   std::lock_guard<std::mutex> lock(g_session_mutex);
-  if (!g_session || g_session->query_source_id != session.query_source_id)
+  if (!held_log_locked(session.query_source_id))
     throw std::invalid_argument("the source log changed during preparation; run again");
   return body;
 }
@@ -12513,7 +12537,7 @@ void handle_log_conversion(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -12640,7 +12664,7 @@ void handle_organizational_sna(const httplib::Request& request,
                                httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -12700,7 +12724,7 @@ std::string organizational_response(const httplib::Request& request,
                                    std::string payload, bool include_source) {
   if (request.has_param("source_id")) {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    if (!g_session || g_session->query_source_id != session.query_source_id)
+    if (!held_log_locked(session.query_source_id))
       throw std::invalid_argument("the source log changed during organizational analysis; refresh and run again");
   }
   if (!include_source) return payload;
@@ -12716,7 +12740,7 @@ std::string organizational_response(const httplib::Request& request,
 void handle_network_analysis(const httplib::Request& request, httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no cached log; run /api/mine first"), "application/json"); return; }
     static const std::set<std::string> allowed = {
       "network_analysis_variant", "network_analysis_sorting_attribute", "network_analysis_timestamp_attribute",
@@ -12739,7 +12763,7 @@ void handle_link_analysis(const httplib::Request& request,
                           httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -12774,7 +12798,7 @@ void handle_link_analysis(const httplib::Request& request,
       payload += ",\"source_id\":" + minera::embedding_runtime::detail::escape_json(
           std::to_string(session->query_source_id)) + '}';
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      if (!g_session || g_session->query_source_id != session->query_source_id)
+      if (!held_log_locked(session->query_source_id))
         throw std::invalid_argument("the source log changed during link analysis; run again");
     }
     response.set_content(payload, "application/json");
@@ -12787,7 +12811,7 @@ void handle_link_analysis(const httplib::Request& request,
 void handle_roles(const httplib::Request& request, httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no cached log; run /api/mine first"), "application/json"); return; }
     static const std::set<std::string> allowed = {"roles_variant", "roles_activity_attribute", "roles_resource_attribute", "roles_threshold", "roles_max_resources", "roles_max_activities", "source_id", "include_source"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown roles parameter: " + key); }
@@ -12803,7 +12827,7 @@ void handle_roles(const httplib::Request& request, httplib::Response& response) 
 void handle_resource_profiles(const httplib::Request& request, httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no cached log; run /api/mine first"), "application/json"); return; }
     static const std::set<std::string> allowed = {"resource_profiles_metric", "resource_profiles_activity_attribute", "resource_profiles_resource_attribute", "resource_profiles_timestamp_attribute", "resource_profiles_start_timestamp_attribute", "resource_profiles_case_id_attribute", "resource_profiles_t1", "resource_profiles_t2", "resource_profiles_resource", "resource_profiles_activity", "resource_profiles_resource2", "resource_profiles_max_resources", "resource_profiles_max_rows", "source_id", "include_source"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown resource profile parameter: " + key); }
@@ -12930,7 +12954,7 @@ void handle_llm_complete(const httplib::Request& request, httplib::Response& res
 }
 
 std::shared_ptr<const MinedSession> query_session(const httplib::Request& request){
-  std::shared_ptr<const MinedSession> session;{std::lock_guard<std::mutex> lock(g_session_mutex);session=g_session;}
+  std::shared_ptr<const MinedSession> session;{std::lock_guard<std::mutex> lock(g_session_mutex);session=open_log_locked();}
   if(!session)throw std::invalid_argument("no cached log; open a CSV or XES log first");
   if(request.has_param("source_id")&&request.get_param_value("source_id")!=std::to_string(session->query_source_id))throw std::invalid_argument("the source log changed; refresh the query workspace");
   return session;
@@ -13059,7 +13083,7 @@ void handle_llm_context(const httplib::Request& request,httplib::Response& respo
 void handle_local_diagnostics(const httplib::Request& request, httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no cached log; run /api/mine first"), "application/json"); return; }
     static const std::set<std::string> allowed = {"local_diagnostics_group_attribute", "local_diagnostics_resource_attribute", "local_diagnostics_activity_attribute", "local_diagnostics_groups", "local_diagnostics_groups_json", "local_diagnostics_max_groups", "local_diagnostics_max_resources", "local_diagnostics_max_rows", "source_id", "include_source"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown local diagnostics parameter: " + key); }
@@ -13132,7 +13156,7 @@ std::string clustering_analysis_json(std::shared_ptr<ClusteringAnalysis> analysi
   }
   body += "]}";
   std::lock_guard<std::mutex> lock(g_session_mutex);
-  if (!g_session || g_session->query_source_id != analysis->source->query_source_id)
+  if (!held_log_locked(analysis->source->query_source_id))
     throw std::invalid_argument("the source log changed during clustering; run again");
   g_clustering_analysis = std::move(analysis);
   return body;
@@ -13162,8 +13186,9 @@ void handle_clustering_export(const httplib::Request& request,
       analysis = g_clustering_analysis;
       if (!analysis || analysis->id != request.get_param_value("analysis_id"))
         throw std::invalid_argument("the clustering analysis was replaced; run clustering again");
-      if (!g_session || request.get_param_value("source_id") != std::to_string(g_session->query_source_id) ||
-          g_session->query_source_id != analysis->source->query_source_id)
+      const auto open = open_log_locked();
+      if (!open || request.get_param_value("source_id") != std::to_string(open->query_source_id) ||
+          open->query_source_id != analysis->source->query_source_id)
         throw std::invalid_argument("the source log changed; run clustering again");
     }
     const auto selection = request.get_param_value("selection");
@@ -13238,7 +13263,7 @@ void handle_clustering_export(const httplib::Request& request,
 void handle_clustering(const httplib::Request& request, httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status=409; response.set_content(error_json("no cached log; run /api/mine first"),"application/json"); return; }
     static const std::set<std::string> allowed={"clustering_trace_attribute","clustering_activity_attribute","clustering_variant","clustering_alpha","clustering_percent","clustering_max_groups","clustering_max_output_nodes","source_id","include_cases"};
     for (const auto& [k,v] : request.params) { (void)v; if(!allowed.contains(k)) throw std::invalid_argument("unknown clustering parameter: "+k); }
@@ -13262,7 +13287,7 @@ void handle_profile_clustering(const httplib::Request& request,
                                httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13338,7 +13363,7 @@ void handle_chaotic_activities(const httplib::Request& request,
                                httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13399,7 +13424,7 @@ void handle_passed_time(const httplib::Request& request,
                         httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13448,7 +13473,7 @@ void handle_service_time(const httplib::Request& request,
                          httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13508,7 +13533,7 @@ void handle_rework(const httplib::Request& request,
                    httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13553,7 +13578,7 @@ void handle_cycle_time(const httplib::Request& request,
                        httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13613,7 +13638,7 @@ void handle_case_arrival(const httplib::Request& request,
                          httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13661,7 +13686,7 @@ void handle_case_statistics(const httplib::Request& request,
                             httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13709,7 +13734,7 @@ void handle_attribute_statistics(const httplib::Request& request,
                                  httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13754,7 +13779,7 @@ void handle_attribute_distribution(const httplib::Request& request,
                                    httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13799,7 +13824,7 @@ void handle_attribute_kde(const httplib::Request& request,
                           httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13847,7 +13872,7 @@ void handle_boundary_activities(const httplib::Request& request,
                                 httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -13895,7 +13920,7 @@ void handle_variant_statistics(const httplib::Request& request,
                                httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -14013,7 +14038,7 @@ void handle_trace_variant_query(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -14062,7 +14087,7 @@ void handle_pripel(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -15750,7 +15775,7 @@ void handle_check_model(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;  // nothing mined yet this run
@@ -15869,8 +15894,7 @@ void handle_check_model(const httplib::Request& request,
       // Only publish if no re-mine replaced the session in the meantime. An
       // unpublished import is refused either way: its id never reaches the
       // server's session, so reporting success would mislead the caller.
-      if (g_session == session) {
-        g_session = std::move(next_session);
+      if (replace_log_locked(session, std::move(next_session))) {
         // A mining ticket still holding the replaced session as "published"
         // can no longer roll anything back meaningfully; drop its copies so
         // the old session is freed rather than retained beside the new one.
@@ -15906,7 +15930,7 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;  // nothing mined yet this run
@@ -16146,7 +16170,7 @@ void handle_concept_drift(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -16415,7 +16439,7 @@ std::string transformation_json(const MinedSession& session,
   } else body += "\"transformed_xes\":null";
   body += '}';
   std::lock_guard<std::mutex> lock(g_session_mutex);
-  if (!g_session || g_session->query_source_id != session.query_source_id)
+  if (!held_log_locked(session.query_source_id))
     throw std::invalid_argument("the source log changed during transformation; run again");
   return body;
 }
@@ -16429,7 +16453,7 @@ void handle_log_to_target(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -16472,7 +16496,7 @@ void handle_log_to_features(const httplib::Request& request,
   if (handle_literal_controls_request(request, response, "features")) return;
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no cached log; run /api/mine first"), "application/json"); return; }
     static const std::set<std::string> allowed = {
         "features_variant", "features_activity_key", "features_case_id_key", "features_timestamp_key",
@@ -16531,7 +16555,7 @@ void handle_log_util(const httplib::Request& request,
                      httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) {
       response.status = 409;
       response.set_content(error_json("no cached log; run /api/mine first"),
@@ -16749,7 +16773,7 @@ void handle_embeddings(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -16810,7 +16834,7 @@ void handle_label_splitting(const httplib::Request& request,
                             httplib::Response& response) {
   try {
     std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
     if (!session) { response.status = 409; response.set_content(error_json("no cached log; run /api/mine first"), "application/json"); return; }
     static const std::set<std::string> allowed = {
         "label_splitting_variant", "label_splitting_activity_key",
@@ -16853,7 +16877,7 @@ std::string structural_json(const MinedSession& session, std::string result,
   body += "],\"trie\":" + (trie ? minera::trie_json(*trie) : "null") +
       ",\"pnml\":" + (net ? quote(minera::to_pnml(*net, "trie")) : "null") + '}';
   std::lock_guard<std::mutex> lock(g_session_mutex);
-  if (!g_session || g_session->query_source_id != session.query_source_id)
+  if (!held_log_locked(session.query_source_id))
     throw std::invalid_argument("the source log changed during structural transformation; run again");
   return body;
 }
@@ -16885,7 +16909,7 @@ void handle_trie(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -16925,7 +16949,7 @@ void handle_trie_to_petri(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -16967,7 +16991,7 @@ void handle_interval_tree(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -17484,7 +17508,7 @@ void handle_compare_petri(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -17772,7 +17796,7 @@ void handle_evaluate(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -18305,7 +18329,7 @@ void handle_petri_analysis(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -18407,7 +18431,7 @@ void handle_evaluate_emd(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -18478,7 +18502,7 @@ void handle_align_process_tree(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -18533,7 +18557,7 @@ void handle_align_process_tree(const httplib::Request& request,
 }
 
 void handle_align_decomposed(const httplib::Request& request, httplib::Response& response) {
-  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status=409; response.set_content(error_json("no mined log; mine a log first"),"application/json"); return; }
   const auto miner = requested_miner(request); const auto it=session->nets.find(miner);
   if (it==session->nets.end()) { response.status=400; response.set_content(error_json("unknown miner: "+miner),"application/json"); return; }
@@ -18557,21 +18581,21 @@ void handle_align_decomposed(const httplib::Request& request, httplib::Response&
 }
 
 void handle_align_petri_anti(const httplib::Request& request, httplib::Response& response) {
-  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status=409; response.set_content(error_json("no mined log; mine a log first"),"application/json"); return; }
   const auto miner=requested_miner(request); const auto it=session->nets.find(miner); if(it==session->nets.end()){response.status=400;response.set_content(error_json("unknown miner: "+miner),"application/json");return;}
   try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "epsilon", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri anti-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_anti_alignment_params(lookup,present); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; const minera::EventLog* alignment_log=&cached_model_log(*session,miner); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::anti_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_anti_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
 }
 
 void handle_align_petri_multi(const httplib::Request& request, httplib::Response& response) {
-  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status=409; response.set_content(error_json("no mined log; mine a log first"),"application/json"); return; }
   const auto miner=requested_miner(request); const auto it=session->nets.find(miner); if(it==session->nets.end()){response.status=400;response.set_content(error_json("unknown miner: "+miner),"application/json");return;}
   try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri multi-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_multi_alignment_params(lookup,present); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; const minera::EventLog* alignment_log=&cached_model_log(*session,miner); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::multi_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_multi_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
 }
 
 void handle_reduce_process_tree(const httplib::Request& request, httplib::Response& response) {
-  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status=409; response.set_content(error_json("no mined log; mine a log first"),"application/json"); return; }
   try { if(!audited_has_param(request, "trace_index")) throw std::invalid_argument("trace_index: expected a non-negative integer"); const auto text=audited_param_value(request, "trace_index"); std::size_t idx=0; const auto r=std::from_chars(text.data(),text.data()+text.size(),idx); if(r.ec!=std::errc{}||r.ptr!=text.data()+text.size()||idx>=cached_model_log(*session,"inductive").traces.size()) throw std::invalid_argument("trace_index: out of range"); const auto key_field=model_key_field(request,*session,"inductive","activity_key"); const auto lookup=[&](std::string_view n){const auto k=std::string(n);if(key_field.hides(n)) return std::string{};return audited_has_param(request, k)?audited_param_value(request, k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&audited_has_param(request, std::string(n));}; const auto o=minera::parse_process_tree_reduction_params(lookup,present); const auto keyed=inductive_log_for_key(*session,o.activity_key); const auto& traces=keyed?keyed->traces:cached_model_log(*session,"inductive").traces; if(idx>=traces.size()) throw std::invalid_argument("trace_index: out of range"); const auto reduced=minera::reduce_process_tree(require_process_tree(*session),traces[idx],o); response.set_content(minera::process_tree_reduction_json(reduced,session->graph,idx),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
 }
@@ -18611,7 +18635,7 @@ void handle_alpha_plus_result(const httplib::Request& request, httplib::Response
                                                  : minera::import_csv_event_log(input);
     } else {
       std::shared_ptr<const MinedSession> session;
-      { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+      { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
       if (!session) {
         response.status = 409;
         response.set_content(error_json("no mined log; upload a log or mine one first"), "application/json");
@@ -18633,7 +18657,7 @@ void handle_alpha_plus_result(const httplib::Request& request, httplib::Response
 }
 
 void handle_align_dfg(const httplib::Request& request, httplib::Response& response) {
-  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status = 409; response.set_content(error_json("no mined log; mine a log first"), "application/json"); return; }
   try {
     static const std::set<std::string> allowed = {
@@ -18675,7 +18699,7 @@ void handle_align_dfg(const httplib::Request& request, httplib::Response& respon
 }
 
 void handle_align_edit_distance(const httplib::Request& request, httplib::Response& response) {
-  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+  std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status = 409; response.set_content(error_json("no mined log; mine a log first"), "application/json"); return; }
   try {
     static const std::set<std::string> allowed = {
@@ -18794,7 +18818,7 @@ void handle_decide(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;  // nothing mined yet this run
@@ -18839,7 +18863,7 @@ void handle_pnml(const httplib::Request& request, httplib::Response& response) {
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;  // nothing mined yet this run
@@ -18881,7 +18905,7 @@ void handle_process_tree_petri(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -18930,7 +18954,7 @@ void handle_ptml(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;  // nothing mined yet this run
@@ -18972,7 +18996,7 @@ void handle_bpmn(const httplib::Request& request, httplib::Response& response) {
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;  // nothing mined yet this run
@@ -19078,7 +19102,7 @@ void handle_monte_carlo_json(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -19171,7 +19195,7 @@ void handle_decision_tables(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -19238,7 +19262,7 @@ void handle_data_petri_net(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -19303,7 +19327,7 @@ void handle_stochastic_petri(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -19389,7 +19413,7 @@ void handle_stochastic_map(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -19521,7 +19545,7 @@ void handle_playout(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;  // nothing mined yet this run
@@ -20106,7 +20130,7 @@ void handle_xes(const httplib::Request& request, httplib::Response& response) {
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;  // nothing mined yet this run
@@ -20177,7 +20201,7 @@ void handle_dfg(const httplib::Request& request, httplib::Response& response) {
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -20322,7 +20346,7 @@ void handle_dfg_dataframe(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -20688,7 +20712,7 @@ void handle_dfg_precision(const httplib::Request& request,
   std::shared_ptr<const MinedSession> session;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    session = g_session;
+    session = open_log_locked();
   }
   if (!session) {
     response.status = 409;
@@ -21043,7 +21067,7 @@ void handle_temporal_conformance(const httplib::Request& request,
     std::shared_ptr<const MinedSession> session;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      session = g_session;
+      session = open_log_locked();
     }
     if (!session) {
       response.status = 409;
@@ -21402,12 +21426,13 @@ void add_vary(httplib::Response& response, const std::string& token) {
 
 std::uint64_t current_imported_model_id() {
   std::lock_guard<std::mutex> lock(g_session_mutex);
-  return g_session ? g_session->imported_model_id : 0;
+  const auto open = open_log_locked();
+  return open ? open->imported_model_id : 0;
 }
 
-void reject_stale_imported_model(httplib::Response& response) {
-  // Drop what the handler produced (body, downloads, providers) but keep the
-  // CORS headers the pre-routing handler set.
+// Drops what the handler produced (body, downloads, providers) for a 409, but
+// keeps the CORS headers the pre-routing handler set.
+void answer_conflict_instead(httplib::Response& response, const char* message) {
   httplib::Response fresh;
   for (const char* name : {"Access-Control-Allow-Origin", "Access-Control-Expose-Headers", "Vary"})
     if (response.has_header(name))
@@ -21420,13 +21445,17 @@ void reject_stale_imported_model(httplib::Response& response) {
   response.content_provider_resource_releaser_ = nullptr;
   response = std::move(fresh);
   response.status = 409;
-  response.set_content(
-      // The text matches STALE_IMPORTED_MODEL_MESSAGE in the frontend's
-      // imported-model-binding.ts, which recognises this refusal.
-      error_json("The server's imported model is no longer the one this page checked; "
-                 "check the model again, then rerun this request."),
-      "application/json");
+  response.set_content(error_json(message), "application/json");
 }
+
+void reject_stale_imported_model(httplib::Response& response) {
+  // The text matches STALE_IMPORTED_MODEL_MESSAGE in the frontend's
+  // imported-model-binding.ts, which recognises this refusal.
+  answer_conflict_instead(response, "The server's imported model is no longer the one this page checked; "
+                                    "check the model again, then rerun this request.");
+}
+
+void answer_page_log_gone(httplib::Response& response) { answer_conflict_instead(response, kPageLogGone); }
 
 // The session routes that read their controls from the query string one
 // lookup at a time (alignments, evaluation, playout, Petri analysis, the
@@ -21675,6 +21704,13 @@ httplib::Server::Handler api_route_handler(std::string path,
         return;
       }
     }
+    const PageLogScope page_log(request);
+    struct GoneOnExit {
+      httplib::Response& response;
+      ~GoneOnExit() {
+        if (t_page_log.gone && response.status >= 400) try { answer_page_log_gone(response); } catch (...) {}
+      }
+    } gone_on_exit{response};
     // A request on the newly mined source confirms its mining response.
     confirm_mining_source(request);
     // Round KC: a route on the session of an XES upload reads the key
@@ -21685,7 +21721,7 @@ httplib::Server::Handler api_route_handler(std::string path,
     bool xes_session = false;
     if (path != "/api/mine" && request.files.empty()) {
       std::shared_ptr<const MinedSession> session;
-      { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+      { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
       xes_session = session && session->active_source && literal_activity_source(*session->active_source) &&
                     (session->mine_named_activity_key || request_names_activity_key(request));
     }
@@ -22062,7 +22098,7 @@ int main(int argc, char** argv) {
   });
   const auto preflight = [](const httplib::Request&, httplib::Response& response) {
     response.set_header("Access-Control-Allow-Methods", "POST, OPTIONS");
-    response.set_header("Access-Control-Allow-Headers", "Content-Type, X-Minera-Imported-Model, X-Minera-Omit-Prepared-Log");
+    response.set_header("Access-Control-Allow-Headers", "Content-Type, X-Minera-Imported-Model, X-Minera-Log, X-Minera-Omit-Prepared-Log");
     response.status = 204;
   };
   server.Options("/api/mine", preflight);

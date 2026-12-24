@@ -53,10 +53,15 @@ export function columnNamesProblem(names: readonly string[], typed: Readonly<Rec
 /** The table with the columns' typed names in its header line. */
 export async function fileWithColumnNames(file: File, delimiter: string, typed: Readonly<Record<string, string>>): Promise<File> {
   const line = csvRecords(await file.slice(0, 1 << 16).text(), false, 1)[0] ?? "";
-  const names = csvHeaderNames(line, delimiter).map((name) => cell(typed[name]?.trim() || name, delimiter));
+  return fileWithHeader(file, delimiter, csvHeaderNames(line, delimiter).map((name) => typed[name]?.trim() || name));
+}
+
+/** The table with these names in its header line, a name for each column. */
+export async function fileWithHeader(file: File, delimiter: string, names: readonly string[]): Promise<File> {
+  const line = csvRecords(await file.slice(0, 1 << 16).text(), false, 1)[0] ?? "";
   const mark = new Uint8Array(await file.slice(0, 3).arrayBuffer());
   const skipped = mark[0] === 0xef && mark[1] === 0xbb && mark[2] === 0xbf ? 3 : 0;
-  return new File([names.join(delimiter), file.slice(skipped + new TextEncoder().encode(line).length)], file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
+  return new File([names.map((name) => cell(name, delimiter)).join(delimiter), file.slice(skipped + new TextEncoder().encode(line).length)], file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
 }
 
 /** "Received (dd/mm/yyyy)": how the date is to be typed, said to whoever fills the sheet in. */

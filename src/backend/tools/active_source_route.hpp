@@ -1068,6 +1068,7 @@ enum class MiningStart {
 std::shared_ptr<ActiveMiningTicket> begin_active_mining(const httplib::Request& request,
                                                         MiningStart start = MiningStart::kMine) {
   MinedAhead dropped;  // destroyed after the lock is released
+  std::vector<std::shared_ptr<const void>> garbage;
   auto ticket = std::make_shared<ActiveMiningTicket>();
   ticket->id = active_source_field(request, "mining_request_id");
   if (!ticket->id.empty()) {
@@ -1087,6 +1088,8 @@ std::shared_ptr<ActiveMiningTicket> begin_active_mining(const httplib::Request& 
     g_running_mine_ticket = ticket;
     dropped = std::exchange(g_mined_ahead, {});
   }
+  // A page replaces its own log, not the one another page opened since (page_logs.hpp).
+  if (start != MiningStart::kAhead) open_page_log_locked(garbage);
   ticket->previous = g_session; ticket->previous_clustering = g_clustering_analysis;
   if (start == MiningStart::kAhead) {
     if (ticket->id.empty()) throw std::invalid_argument("mine_ahead requires a mining_request_id");
@@ -1136,10 +1139,12 @@ void abort_if_mining_canceled(const std::shared_ptr<ActiveMiningTicket>& ticket)
 
 void publish_active_mining(const std::shared_ptr<ActiveMiningTicket>& ticket,
     const std::shared_ptr<MinedSession>& session) {
+  std::vector<std::shared_ptr<const void>> garbage;
   std::lock_guard<std::mutex> lock(g_session_mutex);
   if (ticket->canceled || mining_ticket_replaced(*ticket))
     throw std::invalid_argument("mining request was canceled or replaced by a newer source request");
   session->mining_request_id = ticket->id;
+  session->mined_by_page = t_page_log.from_page;
   session->active_source_native_dispatch = ticket->native_source_dispatch;
   t_published_mining_ticket = ticket;
   if (ticket->ahead) {
@@ -1148,7 +1153,10 @@ void publish_active_mining(const std::shared_ptr<ActiveMiningTicket>& ticket,
     g_mined_ahead = {ticket, session, {}, {}, false};
     return;
   }
-  g_session = session; g_clustering_analysis.reset(); ticket->published = session;
+  if (t_page_log.from_page && g_session && t_page_log.source_id != g_session->query_source_id)
+    keep_page_log_locked(g_session, garbage);
+  g_session = session; ticket->published = session;
+  if (g_clustering_analysis && !held_log_locked(g_clustering_analysis->source->query_source_id)) g_clustering_analysis.reset();
   g_kept_upload = {};
   g_rollback_mining_ticket = ticket;
 }
@@ -1566,13 +1574,15 @@ void handle_cancel_mine(const httplib::Request& request, httplib::Response& resp
       canceled = true;
       replaced = std::move(g_session);
       g_session = ticket->previous; g_clustering_analysis = ticket->previous_clustering;
+      std::erase(g_page_logs, g_session);  // open again, so no longer kept beside it
       // The canceled ticket can never restore again, so it holds nothing.
       ticket->published.reset(); ticket->previous.reset(); ticket->previous_clustering.reset();
       if (g_rollback_mining_ticket == ticket) g_rollback_mining_ticket.reset();
     }
     // The source the backend holds once the cancel is applied, so the UI hands
     // back only the source that is really live, whatever the request order.
-    held = g_session ? active_source_quote(std::to_string(g_session->query_source_id)) : std::string("null");
+    const auto open = open_log_locked();
+    held = open ? active_source_quote(std::to_string(open->query_source_id)) : std::string("null");
     }
     if (replaced) {replaced.reset(); minera_release_free_memory();}
     response.set_content("{\"family\":\"ACTIVE_SOURCE_CANCEL\",\"request_id\":" + active_source_quote(id) + ",\"canceled\":" + (canceled ? "true" : "false") + ",\"active_source_id\":" + held + "}", "application/json");
@@ -1581,11 +1591,12 @@ void handle_cancel_mine(const httplib::Request& request, httplib::Response& resp
 
 std::shared_ptr<const MinedSession> active_source_session(const httplib::Request& request) {
   std::lock_guard<std::mutex> lock(g_session_mutex);
-  if (!g_session || !g_session->active_source) throw std::invalid_argument("no retained active source; mine an original event dataset first");
+  const auto open = open_log_locked();
+  if (!open || !open->active_source) throw std::invalid_argument("no retained active source; mine an original event dataset first");
   const auto extra = request.has_param("rows") && request.get_param_value_count("rows") == 1 ? 1u : 0u;
-  if (!request.has_param("source_id") || request.params.size() != 1 + extra || request.get_param_value("source_id") != std::to_string(g_session->query_source_id))
+  if (!request.has_param("source_id") || request.params.size() != 1 + extra || request.get_param_value("source_id") != std::to_string(open->query_source_id))
     throw std::invalid_argument("the active source changed; refresh its descriptor");
-  return g_session;
+  return open;
 }
 
 void handle_active_source(const httplib::Request& request, httplib::Response& response) {

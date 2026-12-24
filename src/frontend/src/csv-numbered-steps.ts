@@ -6,7 +6,7 @@
 // their real names kept as columns. Each numbered group is a row of its own
 // here: the step, its date and who did it, beside the columns of the case.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
-import { looksLikeDate } from "./csv-column-guess";
+import { caseLevelDate, looksLikeDate } from "./csv-column-guess";
 import { fileRewrittenInPieces } from "./csv-date-time";
 
 const STEP_WORD = /(?:^|[^\p{L}])(?:step|status|state|activity|action|event|stage|phase|task|operation|process|milestone|station|department|ward|location|schritt|aktivitat|aktion|ereignis|vorgang|arbeitsgang|arbeitsschritt|prozessschritt|abteilung|etape|paso|estado|actividad|statut|activite|stap|activiteit)s?(?:$|[^\p{L}])/iu;
@@ -69,6 +69,10 @@ export function numberedSteps(names: readonly string[], rows: readonly string[][
   if (!dates.length && (all.length < 3 || !rowEach() || rows.filter((row) => { const held = all.map((index) => (row[step.places.get(index)!] ?? "").trim() !== ""); return !held.includes(true, held.indexOf(false) + 1 || held.length); }).length < rows.length * 0.9)) return null;
   const indexes = dates.length ? all.filter((index) => dates.some((date) => date.places.has(index))) : all;
   if (indexes.length < 2) return null;
+  // Round LM-C148: "id, status, created_at, id, status, created_at" of a query over orders and their history is no order with two steps a
+  // row: the order's own status and date come again on each of its rows, where those beside them go on.
+  const perCase = (index: number, place: number) => { const own = [step, ...dates].map((group) => group.places.get(index)).filter((at): at is number => at !== undefined); return own.every((at) => at === place || caseLevelDate(rows, place, at)); };
+  if (dates.length && names.some((_, place) => indexes.some((index) => perCase(index, place)) && indexes.some((index) => !perCase(index, place)))) return null;
   // Numbered columns that do not go along with the steps ("Address 1", "Address 2" beside seven steps) are the case's.
   const fields = groups.filter((group) => group === step || [...group.places.keys()].every((index) => step.places.has(index)) && group.places.size >= Math.min(indexes.length, Math.max(2, indexes.length * 0.5)));
   const used = new Set(fields.flatMap((group) => [...group.places.values()]));

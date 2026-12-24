@@ -171,7 +171,7 @@ std::function<bool()> models_cancel_hook(std::uint64_t source_id, std::function<
     auto due = seen->next.load();
     if (now >= due && seen->next.compare_exchange_strong(due, now + 20)) {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      if (!g_session || g_session->query_source_id != source_id) seen->gone = true;
+      if (!held_log_locked(source_id)) seen->gone = true;
     }
     return seen->gone.load() || (disconnected && disconnected());
   };
@@ -201,13 +201,14 @@ void publish_models(MineRun& run, MinedSession& found, std::string body, httplib
     next->tree_ready = next->declare_ready = true;
     next->token_replay = found.token_replay;
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    if (!g_session || g_session->query_source_id != run.models_of->query_source_id)
+    const auto held = held_log_locked(run.models_of->query_source_id);
+    if (!held)
       throw minera::OperationCancelled("another log was opened meanwhile");
-    if (g_session != open) {
-      open = g_session;
+    if (held != open) {
+      open = held;
       continue;
     }
-    g_session = std::move(next);
+    replace_log_locked(open, std::move(next));
     forget_mining_rollback_locked(open, garbage);
     break;
   }
@@ -223,7 +224,7 @@ void handle_mine_models(const httplib::Request& request, httplib::Response& resp
     std::shared_ptr<const MinedSession> open;
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
-      open = g_session;
+      open = open_log_locked();
     }
     if (!open || request.get_param_value("source_id") != std::to_string(open->query_source_id)) {
       response.status = 409;
@@ -282,7 +283,8 @@ bool route_reads_models(const std::string& path, const httplib::Request& request
 bool wait_for_models(const httplib::Request& request, httplib::Response& response) {
   const auto pending = [] {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    return g_session && g_session->models_pending;
+    const auto open = open_log_locked();
+    return open && open->models_pending;
   };
   if (!pending()) return true;
   const auto disconnected = connection_cancel_hook(request);

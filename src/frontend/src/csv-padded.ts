@@ -73,7 +73,8 @@ function cellsOf(record: string, delimiter: string): string[] {
   const cells: string[] = [];
   let start = 0, quoted = false;
   for (let i = 0; i < record.length; i++) {
-    if (record[i] === '"' && (quoted || i === start)) quoted = !quoted;
+    if (quoted && record[i] === '"' && record[i + 1] === '"') i += 1;
+    else if (record[i] === '"' && (quoted || i === start)) quoted = !quoted;
     else if (record[i] === delimiter && !quoted) { cells.push(record.slice(start, i)); start = i + 1; }
   }
   cells.push(record.slice(start));

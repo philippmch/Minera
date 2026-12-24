@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
+import { cutName } from "../display-label";
 import { mostStop, STOPPED_CASES_TEXT, type CutSide, type OpenCases, type StoppedCases } from "../open-cases";
 import { formatDuration, numberFormat } from "../types";
 
@@ -14,14 +15,14 @@ function Side({ side, end, when }: { side: CutSide; end: boolean; when: string }
   const one = side.ids.length === 1;
   const steps = side.steps.slice(0, SHOWN_STEPS);
   const more = side.steps.length - steps.length;
-  const usual = side.usual.slice(0, 3).map((name) => `“${name}”`).join(", ") + (side.usual.length > 3 ? ` and ${side.usual.length - 3} more` : "");
+  const usual = side.usual.slice(0, 3).map((name) => `“${cutName(name)}”`).join(", ") + (side.usual.length > 3 ? ` and ${side.usual.length - 3} more` : "");
   return (
     <>
       <strong>{numberFormat.format(side.ids.length)} case{one ? " was" : "s were"} probably {end ? "still running when the log ends" : "already running when the log begins"}</strong> ({when}):{" "}
       {one ? "it" : "they"} {end ? "stopped at a step most cases go on from, less than its usual wait before the end" : `${one ? "starts" : "start"} at a step most cases come to from an earlier one, less than its usual wait after the start`}:{" "}
       {steps.map((step, index) => (
         <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case ${end ? "went on from" : "came to"} “${step.name}”, it did within ${formatDuration(step.within)}`}>
-          {index > 0 ? ", " : ""}“{step.name}” ({numberFormat.format(step.cases)})
+          {index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})
         </span>
       ))}
       {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.
@@ -108,13 +109,13 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
   const percent = share < 1 ? "under 1%" : `${Math.round(share)}%`;
   const steps = stopped.steps.slice(0, SHOWN_STEPS);
   const more = stopped.steps.length - steps.length;
-  const usual = stopped.usual.slice(0, 3).map((name) => `“${name}”`).join(", ") + (stopped.usual.length > 3 ? ` and ${stopped.usual.length - 3} more` : "");
+  const usual = stopped.usual.slice(0, 3).map((name) => `“${cutName(name)}”`).join(", ") + (stopped.usual.length > 3 ? ` and ${stopped.usual.length - 3} more` : "");
   const text = STOPPED_CASES_TEXT;
   // Round LM-C90: a case's steps all at one time (a path in one cell beside when it began) say nothing about how long it ran.
   const durations = stopped.median !== null && stopped.finishedMedian !== null && stopped.finished > 0 && stopped.median + stopped.finishedMedian > 0;
   // Round LM-C118: only its people know whether a case is over at such a step, all the same.
   const end = <button type="button" className="btn-ghost end-mark" onClick={() => markEnd(steps[0].name)}
-    title={`Cases that end with “${steps[0].name}” are finished, though most go on from there: count them as finished everywhere. You can take it back here`}>“{steps[0].name}” is an end too</button>;
+    title={`Cases that end with “${steps[0].name}” are finished, though most go on from there: count them as finished everywhere. You can take it back here`}>“{cutName(steps[0].name)}” is an end too</button>;
   // The median case duration with and without them, said when it moves by 5 % or more.
   const changes = stopped.allMedian !== null && stopped.othersMedian !== null && shown(stopped.allMedian) !== shown(stopped.othersMedian)
     && Math.abs(stopped.othersMedian - stopped.allMedian) >= 0.05 * Math.max(stopped.othersMedian, stopped.allMedian);
@@ -124,7 +125,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
       <p>
         <strong>{stopped.finished && usual ? `${numberFormat.format(stopped.finished)} of ${numberFormat.format(stopped.total)} cases (${Math.round(100 * stopped.finished / stopped.total) || "under 1"}%) end with ${usual}` : `Most cases (${percent}) leave off on the way`}</strong>.{" "}
         {count} leave off earlier, at a step most cases go on from:{" "}
-        {steps.map((step, index) => <span key={step.activity}>{index > 0 ? ", " : ""}“{step.name}” ({numberFormat.format(step.cases)})</span>)}
+        {steps.map((step, index) => <span key={step.activity}>{index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})</span>)}
         {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.
         {durations ? <> They run typically {shown(stopped.median)}, the cases that get to the end <strong>{shown(stopped.finishedMedian)}</strong>.</> : ""}
       </p>
@@ -145,7 +146,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
         {one ? "it ends" : "they end"} at a step most cases go on from, long before the log ends:{" "}
         {steps.map((step, index) => (
           <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case went on from “${step.name}”, it did within ${formatDuration(step.within)}; ${one ? "this case" : "these cases"} stopped there longer before the log's end`}>
-            {index > 0 ? ", " : ""}“{step.name}” ({numberFormat.format(step.cases)})
+            {index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})
           </span>
         ))}
         {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.

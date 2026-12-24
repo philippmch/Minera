@@ -7,3 +7,9 @@
 export function oneLine(label: string): string {
   return /[\r\n]/.test(label) ? label.replace(/[ \t]*(?:\r\n|[\r\n])+[ \t]*/g, " ").trim() : label;
 }
+
+/** Round LM-C148: a name told by the way, of at most `letters` letters ("Back office checks whether the request is…"). */
+export function cutName(name: string, letters = 48): string {
+  const all = [...oneLine(name)];
+  return all.length > letters ? `${all.slice(0, letters - 1).join("").trimEnd()}…` : all.join("");
+}

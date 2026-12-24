@@ -71,7 +71,7 @@ describe("round LM-C65: what the report says", () => {
     expect(listOf(reportSections(findings()), "summary")).toEqual([
       "40 cases with 130 events from 3 March 2025 to 15 April 2025, going through 3 different steps.",
       "Half the cases finish within 3 hours, nine in ten within 7.1 days; the longest took 7.1 days.",
-      "75% of the cases take the most common path (Receive <order> → Check & pack → Ship); 2 of the 2 different paths cover all cases.",
+      "75% of the cases take the most common path (Receive <order> → Check & pack → Ship); the others all take the same other path.",
       "25% of the cases do a step more than once, most often “Check & pack” (10 cases).",
       "Cases spend most time between “Check & pack” and “Ship”: typically 2 hours, 98% of all the time between steps.",
       "Cases with channel “Partner” take longer: typically 7.1 days, the others 3 hours.",

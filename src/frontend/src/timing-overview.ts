@@ -86,6 +86,10 @@ const DAY_STEPS = STEPS.filter(([from]) => from === 0 || from >= 86400);
 const FINE_STEPS: [number, string][] = [[0, "0"], [60, "1 min"], [5 * 60, "5 min"], [15 * 60, "15 min"], [30 * 60, "30 min"], [3600, "1 hour"], [2 * 3600, "2 hours"], [4 * 3600, "4 hours"], [8 * 3600, "8 hours"], [86400, "1 day"], [2 * 86400, "2 days"], [4 * 86400, "4 days"],
   [7 * 86400, "1 week"], [14 * 86400, "2 weeks"], [30 * 86400, "30 days"], [61 * 86400, "2 months"], [91 * 86400, "3 months"], [182 * 86400, "6 months"], [365 * 86400, "1 year"], [730 * 86400, "2 years"]];
 const FINE_DAY_STEPS = FINE_STEPS.filter(([from]) => from === 0 || from >= 86400);
+// Round LM-C148: the calls of a program are done in milliseconds: all 900 stood in "under 1 min".
+const QUICK_STEPS: [number, string][] = [[0, "0"], [0.001, "1 ms"], [0.01, "10 ms"], [0.1, "100 ms"], [1, "1 s"], [10, "10 s"], [60, "1 min"]];
+const FINE_QUICK_STEPS: [number, string][] = [[0, "0"], [0.001, "1 ms"], [0.002, "2 ms"], [0.005, "5 ms"], [0.01, "10 ms"], [0.02, "20 ms"], [0.05, "50 ms"], [0.1, "100 ms"], [0.2, "200 ms"], [0.5, "500 ms"],
+  [1, "1 s"], [2, "2 s"], [5, "5 s"], [10, "10 s"], [30, "30 s"], [60, "1 min"]];
 /** The part of the cases two bands hold when they are parted, and the most bands there may be then. */
 const IN_TWO = 0.95, FINE_BANDS = 12;
 
@@ -131,7 +135,8 @@ function bandsOf(durations: readonly CaseDuration[], steps: readonly [number, st
  * On a log of dates (`dateOnly`) the bands start with "same day", then whole days.
  */
 export function durationBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] {
-  const bands = bandsOf(durations, dateOnly ? DAY_STEPS : STEPS, dateOnly);
+  const quick = !dateOnly && durations.length >= 10 && durations.every(d => d.seconds < 60) && durations.some(d => d.seconds > 0);
+  const bands = bandsOf(durations, dateOnly ? DAY_STEPS : quick ? QUICK_STEPS : STEPS, dateOnly);
   if (!bands.length) return bands;
   // When most cases share one band (helpdesk: all 4,580 within "30 days – 3
   // months") the bands say nothing: even steps from the shortest case to the
@@ -145,13 +150,13 @@ export function durationBuckets(durations: readonly CaseDuration[], dateOnly = f
   const [most = 0, second = 0] = bands.map(b => b.count).sort((a, b) => b - a);
   // Not where a few cases run on for years: the bands between would all be empty.
   if (durations.length >= 10 && most + second >= durations.length * IN_TWO && bands.every(b => b.count > 0)) {
-    const fine = bandsOf(durations, dateOnly ? FINE_DAY_STEPS : FINE_STEPS, dateOnly);
+    const fine = bandsOf(durations, dateOnly ? FINE_DAY_STEPS : quick ? FINE_QUICK_STEPS : FINE_STEPS, dateOnly);
     if (fine.length > bands.length && fine.length <= FINE_BANDS) return fine;
   }
   return bands;
 }
 
-const NICE_STEPS = [1, 5, 10, 15, 30, 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600,
+const NICE_STEPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 5, 10, 15, 30, 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600,
   86400, 2 * 86400, 3 * 86400, 7 * 86400, 14 * 86400, 28 * 86400, 91 * 86400, 182 * 86400, 365 * 86400];
 
 // Round LM-C85: bands of two weeks are counted in days ("14 – 28 days"), as the typical and longest times over them.
@@ -160,6 +165,7 @@ const STEP_UNITS: [number, string, string][] = [[365 * 86400, "year", "years"], 
 /** A duration in round words, in the largest unit that divides `unitOf` (default: the duration itself): "15 min", "6 hours", "14 days", "3 months". */
 export function stepLabel(seconds: number, unitOf = seconds): string {
   if (seconds === 0) return "0";
+  if (unitOf < 1) return `${Math.round(seconds * 1_000_000) / 1000} ms`;
   const [size, one, many] = STEP_UNITS.find(([size]) => unitOf % size === 0 && unitOf >= size) ?? STEP_UNITS[STEP_UNITS.length - 1];
   const value = Math.round(seconds / size * 100) / 100;
   return `${value} ${value === 1 ? one : many}`;
@@ -167,14 +173,15 @@ export function stepLabel(seconds: number, unitOf = seconds): string {
 
 /**
  * Round LM-C39: a band's bound in the step's unit, or past 99 of them with
- * the hours (days) first: "18 h 30 min", not "1110 min", on cases of a day
+ * the hours (days) first, all bounds up to `most` alike: "18 h 30 min", not "1110 min", on cases of a day
  * banded by half hours; "30 hours" stays.
  */
-export function boundLabel(seconds: number, step: number): string {
+export function boundLabel(seconds: number, step: number, most = seconds): string {
   for (const [big, bigName, small, smallName] of [[86400, "days", 3600, "h"], [3600, "h", 60, "min"]] as const) {
     // Only where the step's unit would run past 99 ("30 hours" stays).
-    if (step >= big || step % small !== 0 || seconds / small < 100) continue;
+    if (step >= big || step % small !== 0 || most / small < 100) continue;
     const whole = Math.floor(seconds / big), rest = Math.round((seconds - whole * big) / small);
+    if (!whole) return stepLabel(seconds, step);
     const head = bigName === "days" ? `${whole} ${whole === 1 ? "day" : "days"}` : `${whole} h`;
     return rest ? `${head} ${rest} ${smallName}` : head;
   }
@@ -201,7 +208,7 @@ function evenBuckets(durations: readonly CaseDuration[], dateOnly = false): Dura
   const out: DurationBucket[] = Array.from({length: bins}, (_, i) => {
     const from = start + i * step, to = from + step;
     // One unit for every bar, the step's, named once: "39 – 42 days".
-    return {label: bandLabel(boundLabel(from, step), boundLabel(to, step)), from, to, count: 0};
+    return {label: bandLabel(boundLabel(from, step, start + bins * step), boundLabel(to, step, start + bins * step)), from, to, count: 0};
   });
   for (const d of durations) out[Math.min(bins - 1, Math.floor((d.seconds - start) / step))].count++;
   return out;
@@ -270,7 +277,8 @@ export function slowestCases(durations: readonly CaseDuration[], limit = 10): Ca
  */
 export function longDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
-  if (seconds < 1) return seconds === 0 ? "0 seconds" : "under a second";
+  if (seconds < 0.00995) return seconds === 0 ? "0 seconds" : seconds < 0.001 ? "under a millisecond" : `${Math.round(seconds * 10_000) / 10} ms`;
+  if (seconds < 0.9995) return `${Math.round(seconds * 1000)} ms`;
   // Judged on the shown (rounded) value, so 59.98 minutes read "1 hour"; no "0.3 years".
   const shownIn = (size: number) => Math.round(seconds / size * 10) / 10;
   const [size, name]: [number, string] = shownIn(YEAR_SECONDS) >= 2 ? [YEAR_SECONDS, "year"] : shownIn(86400) >= 100 ? [YEAR_SECONDS / 12, "month"] : shownIn(86400) >= 1 ? [86400, "day"]

@@ -5,10 +5,12 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useFindingHelpers } from "./finding-help";
 import { installScrollableFocus } from "./scrollable-focus";
 import { useHelpers } from "./table-work";
+import { showPageLog } from "./page-log";
 import "./styles.css";
 import "./shell.css";
 
 installScrollableFocus();
+showPageLog(null);
 useHelpers(typeof Worker === "undefined" ? null : () => new Worker(new URL("./table-worker.ts", import.meta.url), { type: "module" }));
 useFindingHelpers(typeof Worker === "undefined" ? null : () => new Worker(new URL("./finding-worker.ts", import.meta.url), { type: "module" }),
   { cores: navigator.hardwareConcurrency ?? 1, memory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory });

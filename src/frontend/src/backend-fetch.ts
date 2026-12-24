@@ -7,6 +7,8 @@
 // body, a malformed URL); those keep their own message, so a mistyped token
 // is not reported as a stopped server.
 
+import { heardOfPageLog, withPageLog } from "./page-log";
+
 export const BACKEND_UNREACHABLE = "could not reach the Minera backend — is minera_server running?";
 
 function isAbort(cause: unknown): boolean {
@@ -61,8 +63,11 @@ export const LOG_COPIES_UP_TO = "20000";
 export async function backendFetch(...args: Parameters<typeof fetch>): Promise<Response> {
   const problem = backendFetchArgumentError(args[1]);
   if (problem) throw new TypeError(problem);
+  const { init, named } = withPageLog(...args);
   try {
-    return await fetch(...args);
+    const response = await (named === undefined ? fetch(...args) : fetch(args[0], init));
+    heardOfPageLog(response, named);
+    return response;
   } catch (cause) {
     if (!isAbort(cause) && isNetworkFailure(cause)) throw new Error(BACKEND_UNREACHABLE, { cause });
     throw cause;

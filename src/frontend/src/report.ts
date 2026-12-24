@@ -4,6 +4,7 @@
 // gathers what those views show (the same functions compute it) as blocks
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
+import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
 import { againstWords, amountText, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
 import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
@@ -224,7 +225,7 @@ export function pathWords(names: readonly string[], most = 12, brief = false): s
     const last = runs[runs.length - 1];
     if (last?.name === name) last.times++; else runs.push({ name, times: 1 });
   }
-  const cut = (name: string) => { const letters = brief ? [...name] : []; return letters.length > SHORT_NAME ? `${letters.slice(0, SHORT_NAME - 1).join("").trimEnd()}…` : name; };
+  const cut = (name: string) => brief ? cutName(name, SHORT_NAME) : name;
   const words = runs.map((run) => run.times > 1 ? `${cut(run.name)} (${run.times}×)` : cut(run.name));
   if (words.length <= most) return words.join(arrow);
   const head = Math.ceil((most - 1) / 2), tail = most - 1 - head;
@@ -307,7 +308,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     const covering = variantsCovering(data, 0.8);
     tell({ view: "dfg", kind: "path", part: "Variants" }, top.count > 1 ? [
       { b: `${shareText(top.count, data.trace_count)} of the cases` }, ` take the most common path (${pathWords(names, 8, true)})`,
-      `; ${count(covering)} of the ${count(data.variants.length)} different paths ${covering === 1 ? "covers" : "cover"} ${covering === data.variants.length ? "all cases" : "80%"}.`,
+      // Round LM-C148: not "2 of the 2 different paths cover all cases".
+      data.variants.length === 2 ? "; the others all take the same other path."
+        : covering === data.variants.length ? `; the others take ${count(covering - 1)} different paths.`
+          : `; ${count(covering)} of the ${count(data.variants.length)} different paths ${covering === 1 ? "covers" : "cover"} 80%.`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
   } else if (top) tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
   // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
@@ -315,7 +319,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}).`,
   ]);
   const [wait] = f.waits;
-  if (wait) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
+  // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
+  if (wait && wait.share >= 0.02) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   const [work] = f.stepDurations;

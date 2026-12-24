@@ -16,6 +16,7 @@
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, CSV_ROLE_NAMES, suggestCsvColumns } from "./app-logic";
 import { looksLikeDate } from "./csv-column-guess";
 import { fileRewrittenInPieces, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
+import { fileWithHeader } from "./csv-headerless";
 import { areDatedNotes, NOTE_JOIN } from "./csv-notes";
 
 /** A name the header gives several columns, read as one, and how many. */
@@ -24,6 +25,9 @@ export interface RepeatedColumn { name: string; count: number }
 interface RepeatedGroup { name: string; indices: number[]; notes?: boolean }
 
 const NUMBER = /^[-+]?(\d+([.,]\d+)*|\d*[.,]\d+)([eE][-+]?\d+)?%?$/;
+
+/** Rows from which on it can be told whether columns of one name are a list. */
+const LISTED = 20;
 
 /** The header's names given to two columns or more whose sampled values are text (not dates or numbers). */
 export function repeatedColumnGroups(names: readonly string[], rows: readonly string[][]): RepeatedGroup[] {
@@ -43,6 +47,9 @@ export function repeatedColumnGroups(names: readonly string[], rows: readonly st
     const values = rows.flatMap((row) => indices.map((index) => (row[index] ?? "").trim())).filter(Boolean);
     // Two columns of one name holding dates or amounts (an export's mistake, or a start and an end) stay apart.
     if (values.length && values.filter((value) => looksLikeDate(value) || NUMBER.test(value)).length >= values.length * 0.8) continue;
+    // Round LM-C148: nor do two columns that nearly every row fills with something else belong to one list: "status" of an order and "status" of its history,
+    // side by side in the answer of a query. A list's later columns are filled by the few rows with more to say.
+    if (rows.length >= LISTED && indices.every((index) => rows.filter((row) => (row[index] ?? "").trim()).length >= rows.length * 0.95) && rows.some((row) => indices.some((index) => (row[index] ?? "").trim() !== (row[indices[0]] ?? "").trim()))) continue;
     groups.push({ name, indices, ...(areDatedNotes(values) ? { notes: true } : {}) });
   }
   return groups;
@@ -117,6 +124,39 @@ export async function fileWithRepeatedColumnsJoined(file: File, sample: string, 
     return withRepeatedColumnsJoined(first === undefined ? text : clocks!.map((name) => cell(name, delimiter)).join(delimiter) + text.slice(text.indexOf(first) + first.length), delimiter, groups);
   });
   return { file: rewritten, joined: groups.map((group) => ({ name: group.name, count: group.indices.length })) };
+}
+
+/**
+ * Round LM-C148: the header with a name of its own for each column: "Date" and "Date (2)", "Column 4" for one without a name that
+ * holds something; null where every column has one. Of two dates called "Date" (a query over two tables, a sheet with "Date" below
+ * "Order" and below "Step") only the first could be picked for anything, and the log opened with the days the cases were ordered on.
+ */
+export function namesApart(names: readonly string[], rows: readonly string[][]): string[] | null {
+  const taken = new Set(names.map((name) => name.trim())), seen = new Set<string>();
+  const free = (name: string, from: number) => { let at = from; while (taken.has(`${name} (${at})`)) at += 1; taken.add(`${name} (${at})`); return `${name} (${at})`; };
+  const next = names.map((entry, index) => {
+    const name = entry.trim();
+    if (!name) {
+      if (!rows.some((row) => (row[index] ?? "").trim())) return entry;
+      const own = `Column ${index + 1}`;
+      if (taken.has(own)) return free(own, 2);
+      taken.add(own);
+      return own;
+    }
+    if (seen.has(name)) return free(name, 2);
+    seen.add(name);
+    return entry;
+  });
+  return next.some((name, index) => name !== names[index]) ? next : null;
+}
+
+/** The file with such a header, or null where its own is as good. */
+export async function fileWithNamesApart(file: File, sample: string, truncated: boolean): Promise<File | null> {
+  const header = csvHeaderLine(sample);
+  if (!header) return null;
+  const lines = csvDataRows(sample, truncated, 200), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
+  const next = namesApart(csvHeaderNames(header, delimiter), lines.map((row) => csvHeaderNames(row, delimiter)));
+  return next && fileWithHeader(file, delimiter, next);
 }
 
 /** What the column picker says of the columns read as one. */

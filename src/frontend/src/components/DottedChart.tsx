@@ -363,7 +363,12 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   }
 
   const { height, at, y, plotH } = dottedGeometry(chart, relative);
-  const day = (time: number) => clockDay(clock, time);
+  // Round LM-C148: a log of an afternoon had one date below it and no times. The day is named again where another one begins.
+  const spanned = chart.maxTime - chart.minTime, axis = (time: number, before: number | null) => {
+    if (spanned >= 4 * 86_400_000) return clockDay(clock, time);
+    const text = clockText(clock, time, spanned < 600_000 ? "second" : "minute");
+    return before !== null && clockDay(clock, before) === text.slice(0, 10) ? text.slice(11) : text;
+  };
   const pickable = onKeep && !relative ? onKeep : undefined;
   const shareAt = (event: ReactPointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -510,9 +515,9 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         )}
       </svg>
       <div className="dotted-axis">
-        {[0, 0.25, 0.5, 0.75, 1].map((share) => relative
+        {[0, 0.25, 0.5, 0.75, 1].map((share, i, shares) => relative
             ? share === 0 ? "start" : `+${formatDuration((share * (chart.maxOffset ?? 0)) / 1000)}`
-            : day(chart.minTime + share * (chart.maxTime - chart.minTime)))
+            : axis(chart.minTime + share * spanned, i ? chart.minTime + shares[i - 1] * spanned : null))
           .filter((label, i, all) => i === 0 || label !== all[i - 1])
           .map((label, i) => <span key={i}>{label}</span>)}
       </div>

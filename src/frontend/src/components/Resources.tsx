@@ -1,3 +1,4 @@
+import { cutName } from "../display-label";
 import { Fragment, useMemo, useState } from "react";
 import { type MineraExport, formatDuration, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -42,7 +43,7 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 const SHOWN = 15;
 
 /** Round LM-C147: a step named by a whole sentence made each row a page high; the whole name is told on pointing at it. */
-const shortName = (name: string) => { const letters = [...name]; return letters.length > 40 ? `${letters.slice(0, 39).join("").trimEnd()}…` : name; };
+const shortName = (name: string) => cutName(name, 40);
 
 export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime, logSpan, onFilterCases, onCompareHands, onChooseColumns }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;

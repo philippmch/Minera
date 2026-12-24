@@ -1303,19 +1303,19 @@ main p, main li, main summary { overflow-wrap: break-word; }
    keeps XOR/loop/partial-order boundaries visible even on small screens. */
 .powl-model { padding: 22px; overflow: auto; }
 .powl-node { border: 1px solid var(--line, #d7d5ce); border-radius: 10px; padding: 10px 12px; background: var(--paper); min-width: 120px; }
-.powl-transition { display: inline-flex; flex-direction: column; gap: 4px; background: var(--paper-raised); border-color: var(--copper); }
+.powl-transition { max-width: 340px; display: inline-flex; flex-direction: column; gap: 4px; background: var(--paper-raised); border-color: var(--copper); }
 .powl-transition small, .powl-silent small { color: var(--ink-45); font-size: .72rem; }
 .powl-silent { display: inline-flex; gap: 8px; align-items: baseline; background: var(--ink-tint); }
 .powl-composite { display: flex; flex-direction: column; gap: 10px; background: var(--paper); }
 .powl-composite-title { font-size: .72rem; letter-spacing: .08em; font-weight: 700; color: var(--ink-70); }
 .powl-children { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
-.powl-child { display: flex; gap: 5px; align-items: flex-start; }
-.powl-child-index { color: var(--ink-45); font-size: .7rem; padding-top: 8px; }
+.powl-rows { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding-left: 10px; border-left: 3px solid #809ac1; }
+.powl-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.powl-part { display: flex; flex-direction: column; gap: 3px; max-width: 100%; }
+.powl-between { color: var(--ink-45); font-size: .78rem; padding-left: 14px; }
+.powl-child-index { color: var(--ink-45); font-size: .72rem; }
 .powl-xor .powl-children { border-left: 3px solid #d6a85f; padding-left: 10px; }
-.powl-loop .powl-children { border-left: 3px dashed #7c9d83; padding-left: 10px; }
-.powl-strict_partial_order .powl-children { border-left: 3px solid #809ac1; padding-left: 10px; }
-.powl-order { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: .75rem; color: var(--ink-70); }
-.powl-order-edge { border-radius: 999px; background: var(--ink-tint); padding: 2px 7px; }
+.powl-loop > .powl-rows { border-left: 3px dashed #7c9d83; }
 .miner-card-error {
   margin: 0;
   font-size: 12px;
@@ -3158,7 +3158,9 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .dotted-marked line { stroke: var(--ink, #1a1a1a); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.7; }
 .dotted-marked circle { fill: var(--ink, #1a1a1a); stroke: #fff; stroke-width: 1; }
 .dotted-marked-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0; font-size: 13px; }
-.case-actions { margin: 4px 0 6px 28px; }
+.case-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px 28px; }
+/* Round LM-C148: the page of a case that is named by its address. */
+a.btn-ghost { text-decoration: none; }
 .layout-resources > .group-work { grid-column: 1 / -1; }
 .group-work .activity-table td:first-child { white-space: nowrap; }
 /* Round LM-C51: the Resources table's cases, typical case time and main steps (the panel then spans the row). */

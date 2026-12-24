@@ -19040,6 +19040,24 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C148, the import/filter/statistics/export line after LM-C147: two logs open in two tabs no longer mix, and exports of status numbers, joined queries, doubled column names and program timings read right.
+Tried on what people export rather than on another trade: a status history by number, an insurer's claims by web address (a planted "Storm since October"), patents over decades, service calls of milliseconds, steps full of quotation marks, commas and tags, a query over orders and their history, columns of one name, XES cases without a name, mails with line breaks, care and machine logs. C++ and frontend, on NH's 8ded4421.
+
+- **Two tabs, two logs** (`page_logs.hpp`, `page-log.ts`): the server answers from one open log, so after a second tab opened another one the first tab's Behavior view, Resources and XES download silently came from that one. Each request now names the log its page shows (`X-Minera-Log: RUN_ID.SOURCE_ID`). The server keeps up to three logs of other pages, together at most an eighth of the memory a mine may take, and lets them go first where a new log needs the room. A log no longer held (large ones, or the server was started again) is a 409 the app knows: it opens the log again with its filters, once the tab is looked at, at most every 30 seconds. A request without the header reads and replaces the one open log, as before.
+- **Steps that are numbers** ("Status 100, 200", `StatusCode`) are taken for the step beside any text that says nothing of one; of two dates of one name the one that moves within the cases is the time (`twinWithinCases`).
+- **Columns of one name**, both filled on nearly every row, stay apart as "Date" and "Date (2)" (they were joined as a list); a nameless column that holds something is "Column 4". A query over orders and their history is read by its history.
+- **XES cases without `concept:name`** take their own id, else "Case 12" (`xesWithCaseNames`); Timing answered "KeyError: 'case:concept:name'".
+- **Cases named by addresses** are listed as "…/2025003", the whole address on pointing at it, with "Open its page" once opened. Notes and the report cut the names of steps that are sentences.
+- **POWL models** are drawn in plain words ("One after the other", "In any order", "May be left out", "May be repeated").
+- **Milliseconds**: "167 ms" instead of "under a second", bands and targets in ms and seconds, times below the dotted chart of a short log, the bounds of one chart written alike.
+- **Tables**: `"Check ""credit"", again"` no longer raises the note about rows with too many values; a dash in at least one row of twenty is nobody, unless the column uses it as a sign.
+- **In short**: nothing is said of where the time goes when no two steps hold 2% of it; "the others all take the same other path" instead of "2 of the 2 different paths cover all cases".
+
+Checks: `tests/usability-lmc148.test.ts` (19) and `minera_server_review_lmc148_tests`; full vitest (13,513), tsc, vite build; the 170 server test programs, the fixture replay (2,673 responses unchanged), and 390 older files guessed as before. The tests of the core library were not run, as only the server changed. In the browser: the logs walked, two of them (one filtered) downloaded as CSV, Excel and XES and opened again with the same figures, two tabs side by side, a server started again under a filtered log. No part of this reads a saved model. Harness:
+`review-harness/round-lm-c148/round-lm-c148.tgz`.
+
+Next round (LM-C149): a machine's log is three cases of 1,500 events, where each round from "Load" to "Eject" is what one wants to compare (offer to cut long cases at the step that begins a round); where all steps hold the same share of the time the report's two tables of it say nothing; a clustering made in one tab is still replaced by one made in another (said so on export). BPMN pictures with long names were not looked at. Still open from before: the ones named under LM-C147.
+
 Round LM-C147, the import/filter/statistics/export line after LM-C146: logs whose steps are named by whole sentences can be read, a case named by its address is found, and the log's downloads stand together.
 Tried on logs of odd shapes rather than of another trade: steps of 60 to 110 letters with cases as web addresses, 56 columns, Arabic, Hebrew and Chinese names, one case, one step, two events; and permits and orders (Excel) as usual ones. Frontend only, on LM-C146's 4c730f3f.
 
