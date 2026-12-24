@@ -82,11 +82,13 @@ const STEPS: [number, string][] = [[0, "0"], [60, "1 min"], [3600, "1 hour"], [8
 // the same day or takes days, so the minute and hour bands are always empty ("under 1 min" held its same-day cases).
 const DAY_STEPS = STEPS.filter(([from]) => from === 0 || from >= 86400);
 
-/**
- * Cases per human duration band (under a minute, a minute to an hour, …),
- * keeping only the bands from the first to the last one that has cases.
- * On a log of dates (`dateOnly`) the bands start with "same day", then whole days.
- */
+// Round LM-C144: rescues of 20 minutes to 3 hours stood in two bands, "1 min – 1 hour" and "1 hour – 1 day": where two hold nearly all the cases, each is parted.
+const FINE_STEPS: [number, string][] = [[0, "0"], [60, "1 min"], [5 * 60, "5 min"], [15 * 60, "15 min"], [30 * 60, "30 min"], [3600, "1 hour"], [2 * 3600, "2 hours"], [4 * 3600, "4 hours"], [8 * 3600, "8 hours"], [86400, "1 day"], [2 * 86400, "2 days"], [4 * 86400, "4 days"],
+  [7 * 86400, "1 week"], [14 * 86400, "2 weeks"], [30 * 86400, "30 days"], [61 * 86400, "2 months"], [91 * 86400, "3 months"], [182 * 86400, "6 months"], [365 * 86400, "1 year"], [730 * 86400, "2 years"]];
+const FINE_DAY_STEPS = FINE_STEPS.filter(([from]) => from === 0 || from >= 86400);
+/** The part of the cases two bands hold when they are parted, and the most bands there may be then. */
+const IN_TWO = 0.95, FINE_BANDS = 12;
+
 /**
  * Round LM-C39: the cases of one of `buckets` (as durationBuckets,
  * workingBuckets or the even bands counted them: from its lower bound up to
@@ -105,8 +107,8 @@ export function bandCaseIds(durations: readonly CaseDuration[], buckets: readonl
   return ids;
 }
 
-export function durationBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] {
-  const steps = dateOnly ? DAY_STEPS : STEPS;
+/** The cases in each of the bands that begin at `steps`, from the first to the last that has cases. */
+function bandsOf(durations: readonly CaseDuration[], steps: readonly [number, string][], dateOnly: boolean): DurationBucket[] {
   const bands: DurationBucket[] = steps.map(([from, name], i) => {
     const next = steps[i + 1];
     const label = i === 0 ? (dateOnly ? "same day" : `under ${next[1]}`) : next ? `${name} – ${next[1]}` : `over ${name}`;
@@ -120,6 +122,17 @@ export function durationBuckets(durations: readonly CaseDuration[], dateOnly = f
   if (first < 0) return [];
   let last = bands.length - 1;
   while (last > first && bands[last].count === 0) last--;
+  return bands.slice(first, last + 1);
+}
+
+/**
+ * Cases per human duration band (under a minute, a minute to an hour, …),
+ * keeping only the bands from the first to the last one that has cases.
+ * On a log of dates (`dateOnly`) the bands start with "same day", then whole days.
+ */
+export function durationBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] {
+  const bands = bandsOf(durations, dateOnly ? DAY_STEPS : STEPS, dateOnly);
+  if (!bands.length) return bands;
   // When most cases share one band (helpdesk: all 4,580 within "30 days – 3
   // months") the bands say nothing: even steps from the shortest case to the
   // longest show the spread instead.
@@ -129,7 +142,13 @@ export function durationBuckets(durations: readonly CaseDuration[], dateOnly = f
     // Round LM-C65: not where a few cases run on for years: even steps would put all the others in the first one.
     if (even && Math.max(...even.map(b => b.count)) < peak) return even;
   }
-  return bands.slice(first, last + 1);
+  const [most = 0, second = 0] = bands.map(b => b.count).sort((a, b) => b - a);
+  // Not where a few cases run on for years: the bands between would all be empty.
+  if (durations.length >= 10 && most + second >= durations.length * IN_TWO && bands.every(b => b.count > 0)) {
+    const fine = bandsOf(durations, dateOnly ? FINE_DAY_STEPS : FINE_STEPS, dateOnly);
+    if (fine.length > bands.length && fine.length <= FINE_BANDS) return fine;
+  }
+  return bands;
 }
 
 const NICE_STEPS = [1, 5, 10, 15, 30, 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600,

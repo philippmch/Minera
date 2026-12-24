@@ -225,6 +225,8 @@ const KIND_CODE = /(^|[^a-z])milestone[ _-]?(?:code|cd)$|(?:vorgangs?|schritt|st
 const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$|^(transitioned|moved|changed)[ _-]to$/;
 /** Round LM-C106: who did a step where no person is named: a crew, a team, a department. "Material Group" is none. */
 const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
+/** Round LM-C144: where work is done, for want of who did it; and what a pipeline runs in its stages. */
+const STATION = /^(?:work[ _-]?|arbeits)?(?:stations?|cent(?:er|re)|cell|bench|platz)(?:[ _-]?name)?$|^units?$/, UNIT_OF_AMOUNT = /^(?:pcs?|pieces?|ea|each|k?g|mg|lbs?|oz|t|m?l|c?m|mm|m[23²³]|st(?:k|ck|ück)?|h|hrs?|hours?|min|days?|%|eur|usd|gbp|box|boxes|pallets?)\.?$/, JOB_NAME = /^(?:job|task|build)(?:[ _-]?name)?$/;
 /** Teams at most, and rows of ten that must name one. */
 const TEAMS = 40, TEAM_ROWS = 0.7;
 /** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). Round LM-C143: a "Caseworker ID" is no case, for all its name. */
@@ -558,6 +560,11 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   }
   // Round LM-C95: "Completed" on nearly every row says how it went, beside the kind of booking (PayPal's "Type").
   if (guess.activityColumn && guess.caseColumn) guess.activityColumn = kindBeside(names, rows, names.indexOf(guess.activityColumn), names.indexOf(guess.caseColumn)) ?? stepBeside(names, rows, guess.activityColumn, guess.caseColumn) ?? guess.activityColumn;
+  // Round LM-C144: the jobs of a pipeline ("job_name": "unit-tests") rather than the stage they belong to ("test").
+  if (guess.activityColumn && guess.caseColumn && /^(?:stage|phase)(?:[ _-]?name)?$/.test(folded(guess.activityColumn).trim())) {
+    const stage = columns.find(column => column.name === guess.activityColumn)!, caseIndex = names.indexOf(guess.caseColumn);
+    guess.activityColumn = notDates().find(column => JOB_NAME.test(folded(column.name).trim()) && column.filled >= stage.filled && column.distinct > stage.distinct && column.distinct <= column.filled * 0.5 && within(rows, column.index, stage.index) && !caseLevelDate(rows, caseIndex, column.index))?.name ?? guess.activityColumn;
+  }
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && personNamed(column.name));
@@ -582,6 +589,10 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       !rows.some(row => WORK_STATE.test(folded(row[column.index] ?? ""))))?.name;
     // Round LM-C106: with no person anywhere, the team, where the steps of a case are done by several; one that stays through each case is whose case it is.
     guess.resourceColumn ??= notDates().find(column => hinted(column.name, TEAM_WORD) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
+    // Round LM-C144: or the station of a workshop, a laboratory or a kitchen, where a case goes from one to the next and a step is done at several.
+    guess.resourceColumn ??= notDates().find(column => STATION.test(folded(column.name).trim()) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index)
+      && guess.activityColumn !== undefined && !within(rows, names.indexOf(guess.activityColumn), column.index)
+      && !rows.some(row => UNIT_OF_AMOUNT.test(folded(row[column.index] ?? "").trim())))?.name;
     // Round LM-C117: the "provider" of a visit is who saw the patient; elsewhere it is a company or a program.
     if (names.some(name => /patient|visit|encounter|appointment/i.test(name))) guess.resourceColumn ??= notDates().find(column => /(^|[^a-z])provider(?:[ _-]?(?:name|id))?$/i.test(column.name.trim()) && column.distinct > 1)?.name;
     if (!guess.resourceColumn) delete guess.resourceColumn;

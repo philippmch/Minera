@@ -71,7 +71,11 @@ function limitAt({ values, whole, from, did }: Read, order: Int32Array, cut: num
   const limit = limitBetween(values[order[cut - 1]], values[order[cut]], whole), most = Math.max(ALWAYS_FORGIVEN, Math.min(FORGIVEN, FORGIVEN_SHARE * (above ? order.length - cut : cut)));
   const without = (index: number) => { for (let one = from[index]; one < from[index + 1]; one++) if (did[one] === step) return false; return true; };
   let low = cut - 1, high = cut;
-  for (let left = most; left >= 1 && (above ? low > 0 && without(order[low]) : high < order.length - 1 && without(order[high])); left--) if (above) low--; else high++;
+  // Round LM-C144: those with the step among them are for the wider limit (it began to hold while they were under way: "403,000").
+  for (let left = most; above ? low > 0 : high < order.length - 1;) {
+    if (without(order[above ? low : high]) && --left < 0) break;
+    if (above) low--; else high++;
+  }
   const wider = limitBetween(values[order[low]], values[order[high]], whole);
   return digits(wider) < digits(limit) ? wider : limit;
 }

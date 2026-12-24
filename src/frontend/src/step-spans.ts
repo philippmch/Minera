@@ -103,8 +103,8 @@ function* findPairs(table: FlatCases): Slices<StepPair[]> {
   return held.filter((one) => one.kin || !held.some((other) => other.kin && other.to === one.to)).map(({ from, to }) => ({ from, to }));
 }
 
-/** A case's time from the first time it was through `from` to the first time it came to `to`; NaN without both in that order. */
-export function pairTimes(table: FlatCases, pairs: readonly StepPair[], measure: SpanMeasure): (index: number, visit: (pair: number, seconds: number) => void) => void {
+/** A case's time from the first time it was through `from` to the first time it came to `to`, with the places of the two in the table; not visited without both in that order. */
+export function pairTimes(table: FlatCases, pairs: readonly StepPair[], measure: SpanMeasure): (index: number, visit: (pair: number, seconds: number, from: number, to: number) => void) => void {
   const { ends, starts, steps } = table, seen = new Int32Array(table.names.length).fill(-1), place = new Int32Array(table.names.length), own: number[] = [];
   return (index, visit) => {
     firstOnes(table, index, seen, own);
@@ -112,7 +112,7 @@ export function pairTimes(table: FlatCases, pairs: readonly StepPair[], measure:
     pairs.forEach(({ from, to }, pair) => {
       if (seen[from] !== index || seen[to] !== index || place[from] >= place[to]) return;
       const start = ends[place[from]], begun = starts?.[place[to]] ?? NaN, until = begun <= ends[place[to]] ? begun : ends[place[to]];
-      visit(pair, until > start ? measure(start, until) : 0);
+      visit(pair, until > start ? measure(start, until) : 0, place[from], place[to]);
     });
     seen.fill(-1);
   };

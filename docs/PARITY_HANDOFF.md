@@ -18881,6 +18881,26 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C144, the import/filter/statistics/export line after LM-C143: a wait that is long at some hours or on some days is told with whom, also where steps go on side by side and in logs of office hours, and case times stand in finer bands.
+Looked at as their owners would, with something planted in five of six: a drug maker's batches, an ambulance service, a bank's mortgages, an Italian university office (Excel), subscriptions (JSON), a gardener (nothing planted); and exports of 28 programs. Frontend only, on LM-C143's 0b21d600.
+
+- **Waits with one of those who do the step** (`by` of a `kind: "wait"` in `week-times.ts`): "From “Vehicle alerted” to “Vehicle left” it typically takes 3.9 minutes with Station East where “Vehicle alerted” is between 22:00 and 6:00, 1.2 minutes at other times; with the others 1.3
+  minutes either way". Only the work itself was told with whom.
+- **Steps side by side**: the wait counts from the step waited for (`stepPairSlices`), not from whichever ended last: "From “Deboarding” to “Fuelling” it typically takes 19 minutes with SkyFuel where “Deboarding” is between 6:00 and 9:00, 6 minutes at other times".
+- **Office hours** (`ownHours` in `week-times.ts`): a log whose nights are pauses is counted in its own working hours, by the days of the week only: "From “Sampled” to “Sterility test” it typically takes 4.8 working days where “Sampled” is on a Thursday or Friday, 11 working hours on other
+  days". Half a working day apart at least (`HALF_A_DAY`): with less, a Friday that ends early was told as slow. Of 240 random office logs none says anything; of 80 with something in them 59 tell it, all rightly.
+- **How long cases take** (`FINE_STEPS` in `timing-overview.ts`): the rescues stood in "1 min – 1 hour" and "1 hour – 1 day". Where two bands hold 95% of the cases and none between is empty, each is parted ("30 min – 1 hour", "1 hour – 2 hours").
+- **Limits** (`limitAt` in `step-limits.ts`): "400,000 or more" instead of "403,000": of the cases just past the limit some had begun before it held, and the search for a rounder number stopped at the first that did come to the step.
+- **Columns**: a pipeline's "job_name" is the step, not its "stage"; "Station", "Workcenter", "Bench" and "Unit" are who did it where nobody is named, a case goes from one to the next and a step is done at several (a unit of amount is none). Of 377 older files only the print shop's is
+  guessed otherwise.
+
+Checks: `tests/usability-lmc144.test.ts` (12); full vitest (13,422), tsc, vite build; the six logs walked in the browser. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness: `review-harness/round-lm-c144/round-lm-c144.tgz`.
+
+Next round (LM-C145): 60% of the yearly plans whose payment fails are cancelled, 15% of the monthly ones, and only "Yearly" is told, not that it comes after the failed payment (subscriptions.json); a chance finding on a small log ("Corso “Lettere”: 3.9 days, the others 5 days shorter",
+segreteria.xlsx); Cases by attribute opens on the first column rather than the one that stands out; Asterisk's CEL takes cid_num for the case instead of linkedid, its queue log without a header is not read, SAP's QMSM "ERLNAM" is nobody. Still open from before: "Of the cases still
+undecided more than 7 days after" where the end comes weeks later; a theatre whose first operation starts late; a change since April that is mostly one centre's since November; how cases end in the report beside a target; the same few lines on Resources; "Position (count)" beside "more than once";
+ends of a target on the board; Coupa's approvers.
+
 Round LM-C143, the import/filter/statistics/export line after LM-C142: findings that only said a case is still running or repeated a step are gone, a few different amounts have a limit too, and work slow at the weekend only is told so on the Event log.
 Looked at as their owners would, with something planted in five of six: an airport's ground handling, a German town's naturalisations (Excel), an online print shop, a tax office's objections, an energy supplier's switches, a tailor (nothing planted); and exports of 28 programs. Frontend only, on NF's 561c331c.
 
