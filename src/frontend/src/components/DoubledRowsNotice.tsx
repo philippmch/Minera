@@ -2,19 +2,38 @@ import { useEffect, useState } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { doubledRows, repeatsEventSlices, worthSaying } from "../csv-doubled-rows";
+import { areStepLines, stepLines, type StepLines, type StepRoles } from "../csv-step-lines";
 import { SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 
-/** Round LM-C79: an export that holds rows twice counts their steps twice; one click reads each row once. */
-export function DoubledRowsNotice({ data, file, onApply }: { data: MineraExport; file: File; onApply: () => void }) {
+/**
+ * Round LM-C79: an export that holds rows twice counts their steps twice; one click reads each row once. Round LM-C132: or
+ * it has a row for each amount or item of a step, which one click reads as one event (`lines`: the log's columns, or null).
+ */
+export function DoubledRowsNotice({ data, file, lines, onApply, onTogether }: { data: MineraExport; file: File; lines: { delimiter: string; roles: StepRoles } | null; onApply: () => void; onTogether: () => void }) {
   const traces = loadedTraces(useTraces(data, true)), repeats = useSliced(() => repeatsEventSlices(traces), [traces], data.event_count < SLICED_EVENTS);
-  const [found, setFound] = useState<{ again: number; rows: number } | null>(null);
+  const [found, setFound] = useState<{ again: number; rows: number } | null>(null), [several, setSeveral] = useState<StepLines | null>(null);
+  const columns = lines && JSON.stringify(lines);
   useEffect(() => {
     if (!repeats) return;
     let live = true;
-    void doubledRows(file).then((counted) => { if (live) setFound(counted); }, () => undefined);
+    void doubledRows(file).then(async (counted) => {
+      if (live) setFound(counted);
+      if (!live || worthSaying(counted) || !columns) return;
+      const { delimiter, roles } = JSON.parse(columns) as NonNullable<typeof lines>, rows = await stepLines(file, delimiter, roles);
+      if (live) setSeveral(rows);
+    }).catch(() => undefined);
     return () => { live = false; };
-  }, [repeats, file]);
+  }, [repeats, file, columns]);
+  if (several && areStepLines(several)) return (
+    <div className="lifecycle-steps-notice" role="status">
+      <p>
+        <strong>{several.again.toLocaleString("en-US")} of {several.rows.toLocaleString("en-US")} rows tell of a step that another row tells of already</strong>, in the same case
+        and {several.days ? "on the same day" : "at the same moment"}, as the amounts of a booking or the items of an order do. Each counts as a step, so steps seem to loop to themselves.
+      </p>
+      <button type="button" className="lifecycle-steps-action" onClick={onTogether}>Read them as one step</button>
+    </div>
+  );
   if (!found || !worthSaying(found)) return null;
   return (
     <div className="lifecycle-steps-notice" role="status">

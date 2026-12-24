@@ -99,4 +99,31 @@ export function runsOfFiles(files: ReadonlyArray<{ name: string; value: JsonObje
   return files.map(({ name, value }) => ({ ...value, executionName: word(value.executionName) || name }));
 }
 
-export const runFeeds = [stepFunctions, temporal, argo];
+/**
+ * Round LM-C132: what Prometheus' Alertmanager sends (a webhook's calls, kept a line each) or answers. Each call lists the
+ * alerts of a group and is sent again every few hours, and an alert that still fires "ends" in the year 1.
+ */
+function alertmanager(value: Json): JsonFeed | null {
+  const isAlert = (item: JsonObject) => isObject(item.labels) && "startsAt" in item && "endsAt" in item && ("fingerprint" in item || "alertname" in item.labels);
+  const calls = Array.isArray(value) ? objects(value) : isObject(value) ? [value] : [], sent = most(calls, (call) => Array.isArray(call.alerts) && objects(call.alerts).some(isAlert));
+  if (!sent && !(Array.isArray(value) && most(calls, isAlert))) return null;
+  const records: JsonObject[] = [], seen = new Set<string>(), alerts = new Set<string>();
+  let again = 0;
+  for (const call of calls) for (const alert of sent ? objects(call.alerts).filter(isAlert) : isAlert(call) ? [call] : []) {
+    const labels = alert.labels as JsonObject, own = Object.fromEntries(Object.entries(labels).filter(([name]) => name !== "alertname"));
+    const id = word(alert.fingerprint) || JSON.stringify(labels), state = word(alert.status) || word(inner(alert, "status", "state")), over = state === "resolved", start = word(alert.startsAt), at = over ? word(alert.endsAt) : start;
+    if (!at) continue;
+    alerts.add(id);
+    // An alert first heard of when it was over has fired as well.
+    for (const [activity, timestamp] of over ? [["Firing", start], ["Resolved", at]] : [["Firing", at]]) {
+      const key = `${id}\n${activity}\n${timestamp}`;
+      if (seen.has(key)) { if (!over) again++; continue; }
+      seen.add(key);
+      records.push(known({ case_id: id, activity, timestamp, alert: word(labels.alertname), ...own, summary: word(inner(alert, "annotations", "summary")), receiver: word(call.receiver) }));
+    }
+  }
+  if (!records.length) return null;
+  return { records, text: `Read as alerts of Prometheus' Alertmanager: a case is an alert (${several(alerts.size)} of them), its steps are when it began to fire and when it was resolved.${again ? ` ${count(again, "reminder")} of alerts still firing ${again === 1 ? "is" : "are"} left out.` : ""}` };
+}
+
+export const runFeeds = [stepFunctions, temporal, argo, alertmanager];

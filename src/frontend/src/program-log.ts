@@ -12,6 +12,7 @@
 // one visitor opens without half an hour's pause.
 import { csvHeaderNames } from "./app-logic";
 import { jsonPick, jsonPickFile } from "./json-table";
+import { inWords } from "./json-values";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 import { calendarEntries, copiedChat, isCalendarName, isMailName, mailReader, messageOf, messageText } from "./message-lines";
 import { notedText, SIGNED, type NotedLine, type NotedText } from "./text-notes";
@@ -121,7 +122,8 @@ function jsonTail(text: string, fields: Map<string, string>): string {
 function tidied(text: string): string {
   let step = text.replace(/"(\/[^"\s]*)"/g, (_, path: string) => pageName(path)).replace(/"[^"]*"|“[^”]*”|'[^']{2,}'/g, VARIES).replace(/(^|[\s(:=])[-+]?\d[\d.,]*\s?(?:ms|s|secs?|seconds|min|minutes|hours|[kmg]i?b|bytes|eur|usd|chf|gbp|€|\$|%)(?![\p{L}\d])/giu, `$1${VARIES}`).replace(/\b(?:https?|wss?|jdbc:\w+|ftp):\/\/\S+|\S+@\S+\.\w+/g, VARIES)
     .replace(/(^|[\s([{=:#,/])[^\s([{=:#,/]*\d[^\s,;)\]}]*/g, `$1${VARIES}`)
-    .replace(/\/*…/g, VARIES).replace(/\s+(?:[\w.-]+:\s*|port\s+)…(?![\p{L}])/gu, " ").replace(/\([^()]*…[^()]*\)/g, " ").replace(/[[({<]\s*[….,:;=\s]*\s*[\])}>]/g, " ").replace(/…(?:[\s.,:/%-]*…)+/g, VARIES).replace(/\s+/g, " ").trim();
+    // Round LM-C132: all of "(Charge ID: ch_3Pq…)", before the value alone is taken and "(Charge )" left.
+    .replace(/\/*…/g, VARIES).replace(/\([^()]*…[^()]*\)/g, " ").replace(/\s+(?:[\w.-]+:\s*|port\s+)…(?![\p{L}])/gu, " ").replace(/\([^()]*…[^()]*\)/g, " ").replace(/[[({<]\s*[….,:;=\s]*\s*[\])}>]/g, " ").replace(/…(?:[\s.,:/%-]*…)+/g, VARIES).replace(/\s+/g, " ").trim();
   // What comes after a comma or a colon is mostly a value ("…, amount … EUR").
   const cut = /^(.{4,}?)\s*[,;(]\s*[^,;(]*….*$/.exec(step);
   if (cut && !cut[1].includes(VARIES)) step = cut[1];
@@ -264,6 +266,36 @@ function iisReader(): Reader {
     if (!names.length || values.length !== names.length || !get("date") || !get("time") || !get("cs-uri-stem")) return null;
     const browser = get("cs(User-Agent)");
     return ROBOT.test(browser) ? "aside" : pageEntry(`${get("date")}T${get("time")}Z`, `${get("c-ip")}\u0000${browser}`, get("cs-username"), get("cs-method"), get("cs-uri-stem"), [["status", get("sc-status")], ["milliseconds", get("time-taken")]]);
+  };
+}
+
+/** Round LM-C132: the log of Nagios, Icinga and Naemon: "[1740992262] SERVICE ALERT: web5;HTTP;CRITICAL;HARD;3;Connection refused". */
+const MONITOR = /^\[(\d{10})\] ([A-Z][A-Z ]+): (.+)$/;
+const FINE = /^(?:OK|UP|RECOVERY)$/;
+/** A notice of the end of a trouble comes a moment after it. */
+const MONITOR_AFTER = 300;
+/** A case is one trouble of a service or host: from the first check that failed to the one that went well again. */
+function monitorReader(): Reader {
+  const open = new Map<string, { id: string; since: number; ended?: number }>();
+  return (line) => {
+    const [, at, kind, rest] = MONITOR.exec(line) ?? [];
+    if (!at) return null;
+    const time = Number(at), said = new Date(time * 1000).toISOString().replace(".000Z", "Z"), values = rest.split(";").map((value) => value.trim());
+    const entry = (step: string, fields: [string, string | undefined][], text = ""): Entry => ({ time: said, level: "", source: "", step, text, fields: new Map(fields.filter((field): field is [string, string] => !!field[1])) });
+    const alert = /^(SERVICE|HOST) ALERT$/.exec(kind), notice = /^(SERVICE|HOST) NOTIFICATION$/.exec(kind), told = kind === "EXTERNAL COMMAND" ? /^ACKNOWLEDGE_(SVC|HOST)_PROBLEM$/.exec(values[0]) : null;
+    const of = (alert ?? notice ?? told)?.[1];
+    if (!of) return entry(inWords(kind), []);
+    const [host, service = ""] = (alert ? values : values.slice(1)).slice(0, of === "HOST" ? 1 : 2), own = `${host}\u0000${service}`, name = `${host} ${service}`.trim(), now = (alert ? values : values.slice(1))[of === "HOST" ? 1 : 2] ?? "";
+    let trouble = open.get(own);
+    if (trouble && (time < trouble.since || trouble.ended !== undefined && (alert && !FINE.test(now) || time > trouble.ended + MONITOR_AFTER || time < trouble.ended))) trouble = undefined;
+    if (!trouble && alert && !FINE.test(now)) open.set(own, trouble = { id: `${name} ${said.slice(0, 16).replace("T", " ")}`, since: time });
+    const about: [string, string | undefined][] = [["incident", trouble?.id], ["host", host], ["check", service]];
+    if (alert) {
+      if (trouble && FINE.test(now)) trouble.ended = time;
+      // "Soft" is a state that is still being checked again.
+      return entry(`${inWords(now)}${FINE.test(now) ? "" : values[of === "HOST" ? 2 : 3] === "SOFT" ? " (first checks)" : " (confirmed)"}`, about, values.slice(of === "HOST" ? 4 : 5).join("; "));
+    }
+    return told ? entry("Acknowledged", [...about, ["user", values.at(-2)]], values.at(-1)) : entry(`Notified: ${/^\w+/.exec(now)?.[0].toLowerCase() ?? ""}`, [...about, ["user", values[0]]]);
   };
 }
 
@@ -482,6 +514,7 @@ function readerOf(lines: readonly string[], known: ReadonlyMap<string, string>, 
   if (jsonOf(lines[0] ?? "") !== null && readable(lines, (line) => jsonOf(line) === null ? null : "aside") > 0.6) return "json";
   if (readable(lines, accessReader) > 0.6) return accessReader;
   if (lines.some((line) => line.startsWith("#Fields:")) && readable(lines, iisReader()) > 0.6) return iisReader();
+  if (readable(lines, (line) => MONITOR.test(line) ? "aside" : null) > 0.6) return monitorReader();
   const dates = lines.flatMap((line) => { const found = TIME.exec(line.slice(0, 120)); return found?.[11] ? [found[11]] : []; }), dayFirst = dayFirstColumn(dates);
   // Syslog leaves the year out: the latest one that is not after the file was written.
   const year = (month: number, day: number) => { const last = new Date(now + 86_400_000); return Date.UTC(last.getUTCFullYear(), month - 1, day) > last.getTime() ? last.getUTCFullYear() - 1 : last.getUTCFullYear(); };
@@ -575,7 +608,7 @@ export async function programLogFile(file: File, sure: boolean, signal?: AbortSi
   }
   const copied = sure || noted || file.size > SAMPLE_BYTES * 64 || !copiedChat(filled.slice(0, 2000), file.lastModified) ? null : copiedChat((await file.text()).split(/\r?\n/), file.lastModified);
   if (copied) { const log = await messagesLog(file, copied, "chat", signal, source); if (log) return log; }
-  if (!noted && isTabular(filled) && !ACCESS.test(filled[0])) return sure ? new File([file], `${file.name}.csv`, { type: "text/csv", lastModified: file.lastModified }) : null;
+  if (!noted && isTabular(filled) && !ACCESS.test(filled[0]) && !MONITOR.test(filled[0])) return sure ? new File([file], `${file.name}.csv`, { type: "text/csv", lastModified: file.lastModified }) : null;
   if (!read) { if (sure) throw new Error("this file is not an event log Minera can read: its lines have no date and time. Open a CSV, XES or OCEL file, or a program's log whose lines begin with their time."); return null; }
   return linesTable(file, filled, read, known, sure, signal, source, noted?.kind);
 }

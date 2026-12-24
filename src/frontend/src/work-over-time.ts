@@ -46,6 +46,12 @@ export interface WorkOverTime {
 export const periodsText = (count: number, period: WorkPeriod): string => `${count.toLocaleString("en-US")} ${period === "10 minutes" ? `${count === 1 ? "span" : "spans"} of 10 minutes` : `${period}${count === 1 ? "" : "s"}`}`;
 
 /** Periods shorter than a day, told by their time too. */
+/** Round LM-C132: the days off (work-calendar.ts) in each day, week, month or quarter shown, by its place; none for shorter periods. */
+export function daysOffByPeriod({ buckets, period }: Pick<WorkOverTime, "buckets" | "period">, daysOff: readonly string[]): ReadonlyMap<number, string[]> {
+  const found = new Map<number, string[]>(), places = new Map(isShortPeriod(period) ? [] : buckets.map((bucket, index) => [bucket.start, index]));
+  for (const day of daysOff) { const at = places.get(periodStart(Date.parse(day), period)); if (at !== undefined) found.set(at, [...found.get(at) ?? [], day]); }
+  return found;
+}
 export const isShortPeriod = (period: WorkPeriod): boolean => period === "minute" || period === "10 minutes" || period === "hour";
 
 const MINUTE = 60_000, TEN = 600_000, HOUR = 3_600_000, DAY = 86_400_000;

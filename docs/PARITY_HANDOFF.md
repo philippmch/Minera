@@ -18613,6 +18613,28 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C132, the import/filter/statistics/export line after LM-C131: exports of 41 programs that no round had tried, rows that together tell of one step, dates that say there is none, and waits by the hour of the week.
+Looked at as their owners would: a German body shop (planted: parts for one make slow since June 2025, one insurer slow to approve), a visa office (planted: no interview for renewals since September 2025), leak repairs with
+nothing planted, and exports of Aconex, Veeva, Amplitude, n8n, Nagios, Alertmanager, Bitbucket, Rally, OpenMRS, WooCommerce, Amazon's settlements, Opsgenie, Workday and others. Frontend only.
+
+- **Several rows for one step** (`csv-step-lines.ts`, `DoubledRowsNotice.tsx`): a settlement has a row for each amount of a booking, an ERP's export one for each item, so steps loop to themselves. "80 of 160 rows tell of a step
+  that another row tells of already ... Read them as one step": amounts are added up (one that is the same on all rows of each step is not), other values listed (`gatheredLines` in `case-lines.ts`). Offered from a tenth of the
+  rows on, up to 64 MB, not for logs with starts and ends as rows of their own; the rows of two people stay two steps.
+- **Dates that say there is none** (`csv-unknown-marks.ts`): "0001-01-01T00:00:00Z" (Go, .NET), "0000-00-00" and "9999-12-31" are read as empty in every column. A job still running ended in the year 1 before.
+- **Document with version** (`csv-versions.ts`): "SOP-70421 (v0.1)" is the document SOP-70421 with its version in a column of its own.
+- **Alertmanager** (`json-runs.ts`), **Bitbucket's pull request activity** (`json-forges.ts`) and **Nagios, Icinga and Naemon logs** (`program-log.ts`) are read by what they say: a case is an alert, a pull request, a trouble.
+- Smaller ones: Aconex's workflow number before the document's, n8n's runs as steps of the order they ran for, Amplitude's upload time is no step, Rally's "[value]" without brackets, OpenMRS's encounter type before the form,
+  WooCommerce's notes without "(Charge )".
+- **Waits by the hour of the week** (`week-times.ts`, `WeekTimes.tsx`): the grid on Timing shows how often or how long from then on, for cases or a step, from 5 times an hour on, in working hours where these are counted.
+- **Days nobody worked** are shaded on the timeline by day (`work-over-time.ts`, `WorkOverTime.tsx`), and pointing at one says so.
+
+Tests: `usability-lmc132.test.ts` (25), `import-tools-and-versions.test.ts` (19); full vitest 13,025 of 13,025 (four shards). No C++ change, so no native tests and no fixture replay. What is told of a log is worked out as before, so the
+older logs were not compared with main again.
+
+LM-C133 ideas: Canvas submissions without an id open by the assignment; other logs whose rows are items (SAP's order items with a date only) tried with "Read them as one step", and the offer in the column picker already; the
+same value told on two steps, once would do; the ends of a target on the board; a target in working days that is met or missed only because of holidays; the grid of waits starts its shades at zero, so hours that differ by a
+fifth look alike; that cases with a step done again take longer is no news where the step is a missed appointment.
+
 Round LM-C131, the import/filter/statistics/export line after LM-C130: dates as people write them in about 60 languages, sheets kept by hand, seasons that come each year, and logs of three years and more.
 Looked at as their owners would: 6,126 applications for social aid in French (planted: three times as many each December and January, for heating; a new form since September 2025 that asks for papers less often), 3,781
 referrals to a radiology practice (planted: ultrasound slow in July and August 2025), incidents in Spanish with nothing planted, a log of five years (planted: March 2023 slow), and 27 export files and sheets (Zoho, Airtable,

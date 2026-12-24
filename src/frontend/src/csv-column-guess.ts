@@ -182,8 +182,9 @@ const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|
 // Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights.
 const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
+// Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
 // Round LM-C71: a warehouse's "TRAN_TYPE" and "TRAN_DESC", a conversation's "part_type".
-const EVENT_KIND = /(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement)[ _-]?(type|kind|name|code|desc|description)$/;
+const EVENT_KIND = /(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter)[ _-]?(type|kind|name|code|desc|description)$/;
 /** A number that says of which kind a row is ("PostHistoryTypeId", "status_id"). */
 const KIND_CODE = /(^|[^a-z])(type|kind|status|state|stage|step|event|action|activity|operation)([ _-]?(id|code|no|nr))?$/;
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */

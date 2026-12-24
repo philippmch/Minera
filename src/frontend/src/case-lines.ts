@@ -28,8 +28,11 @@ const said = (name: string) => name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|o
 export const holdsLines = (table: ParsedTable): boolean => !table.records && table.rows.length > 0 && suggestCsvColumns(table.names).activityColumn === undefined
   && !tableDates(table.names, table.rows.slice(0, 1000)).dates.some((date) => date.step);
 
-/** The table with one row for each value of its column `key`. */
-export function gatheredLines(table: ParsedTable, key: number): ParsedTable {
+/**
+ * The table with one row for each value of its column `key`. Round LM-C132: `same` are columns the rows of a key have alike,
+ * which stay as they are; with them, an amount that is the same on all rows of each key (an order's total) is not added up.
+ */
+export function gatheredLines(table: ParsedTable, key: number, same?: ReadonlySet<number>): ParsedTable {
   const byId = new Map<string, string[][]>();
   for (const row of table.rows) { const id = (row[key] ?? "").trim(); if (!id) continue; const rows = byId.get(id); if (rows) rows.push(row); else byId.set(id, [row]); }
   const groups = [...byId], valuesOf = (rows: readonly string[][], index: number) => rows.map((row) => (row[index] ?? "").trim()).filter(Boolean);
@@ -37,20 +40,22 @@ export function gatheredLines(table: ParsedTable, key: number): ParsedTable {
   const adds = (name: string) => ADDS_UP.test(name) && !EACH.test(name) && !(many && PRICE.test(name) && !OF_LINE.test(name));
   const kinds = table.names.map((name, index): "key" | "sum" | "list" | "none" => {
     if (index === key) return "key";
+    if (same?.has(index)) return "list";
     // The line's own id.
     if (/^(id|key|uuid|guid|row_?(id|no))$/i.test(name.trim())) return "none";
-    let numbers = true, counted = true, several = false;
+    let numbers = true, counted = true, several = false, alike = same !== undefined;
     for (const [, rows] of groups) {
       const values = valuesOf(rows, index);
       if (numbers && !values.every((value) => NUMBER.test(value))) numbers = false;
       if (values.length > 1) several = true;
+      if (alike && values.some((value) => value !== values[0])) alike = false;
       if (counted && values.map(Number).sort((a, b) => a - b).some((value, at) => value !== at + 1 && value !== (at + 1) * 10)) counted = false;
       if (!numbers && !counted) break;
     }
     if (!numbers) return "list";
     // 1, 2, 3 (or 10, 20, 30) in every case: the line's number.
     if (counted && several) return "none";
-    return adds(words(name)) ? "sum" : "list";
+    return adds(words(name)) && !(alike && several) ? "sum" : "list";
   });
   const counts = `${said(table.name) || "lines"} (count)`;
   const rows = groups.map(([id, own]) => [...table.names.flatMap((_, index) => {

@@ -489,7 +489,8 @@ const CASE_ID_SUFFIX = "s?(?:nr|no|num|nummer|number|id|ident|key|ref|referenz|r
 // Round LM-C65: SAP's documents by their field ("VBELN", "EBELN") or its text ("Einkaufsbeleg", "Sales Document"); a
 // table export with "VBELN;VORGANG;ERDAT;ERZET;ERNAM" took its steps ("VORGANG") for the case and the user for the step.
 const SAP_CASE_NAMES = ["vbeln", "ebeln", "aufnr", "qmnum", "banfn", "belnr", "verkaufsbeleg", "vertriebsbeleg", "einkaufsbeleg", "salesdocument", "purchasingdocument"];
-const CASE_ID_PATTERNS = CASE_ID_NOUNS.map(noun => new RegExp(`^${noun}${CASE_ID_SUFFIX}$`));
+// Round LM-C132: "Workflow No." of a review beside the "Document No" it is about (Aconex): a drawing goes through several. A "Workflow ID" is often the kind of workflow.
+const CASE_ID_PATTERNS = CASE_ID_NOUNS.flatMap(noun => [...noun === "document" ? [/^workflow(?:s?(?:nr|no|num|nummer|number)|(?:instance|run)s?(?:id|no|number)?)$/] : [], new RegExp(`^${noun}${CASE_ID_SUFFIX}$`)]);
 
 export const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonly string[]; common: readonly string[]}> = [
   {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casenumber", "caseidentifier", "caseno", "casename", "traceid", "trace", "processinstanceid", "processinstancekey", "procinstid", "processinstance", "instanceid", "fallid", "fallnummer", "vorgangsid", "vorgangsnummer", "aktenzeichen", "auftragsnummer", "ticketid", "ticketnummer", "zaakid", "idcaso", "idcas", CASE_ID_NAMES, ...SAP_CASE_NAMES, "fall", "akte", "auftrag", "ticket", "zaak", "caso", "cas", "dossier", "vorgang"]},

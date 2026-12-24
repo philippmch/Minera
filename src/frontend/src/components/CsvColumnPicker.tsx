@@ -23,6 +23,7 @@ import {jsonCellsText} from "../csv-json-cells";
 import {unknownMarksText} from "../csv-unknown-marks";
 import {dayClocksText} from "../csv-day-clocks";
 import { plainDigitsText } from "../csv-digits";
+import { versionsText } from "../csv-versions";
 import { oldDatesText } from "../csv-old-dates";
 import { timeRangesText } from "../csv-time-ranges";
 import { FIRST_ROWS, rowsToGuessBy } from "../csv-guess-rows";
@@ -561,6 +562,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {datePartsText(file) && <p className="filters-hint">{datePartsText(file)}</p>}
     {dittosText(file) && <p className="filters-hint">{dittosText(file)}</p>}
     {plainDigitsText(file) && <p className="filters-hint">{plainDigitsText(file)}</p>}
+    {versionsText(file) && <p className="filters-hint">{versionsText(file)}</p>}
     {timeRangesText(file) && <p className="filters-hint">{timeRangesText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}

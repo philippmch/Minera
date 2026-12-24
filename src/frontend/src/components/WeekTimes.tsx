@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
+import type { SpanMeasure } from "../attribute-breakdown";
 import type { LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
-import { evenWeek, weekCasesWords, weekCountSlices, WEEKDAYS, weekSentence, weekUnits, type WeekFinding } from "../week-times";
+import { known } from "../slices";
+import { evenWeek, FEW_TIMES, weekCasesWords, weekCountSlices, WEEKDAYS, weekLengthSlices, weekSentence, weekUnits, type WeekFinding } from "../week-times";
 import { daysOffWords } from "../work-calendar";
 import { useWorkCalendar } from "../working-hours";
 import { useSliced } from "./useSliced";
@@ -11,9 +13,12 @@ const count = (n: number) => n.toLocaleString("en-US");
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 
 /** Round LM-C127: at which hours and on which weekdays cases wait longer or end otherwise, and the week with what happens when. */
-export function WeekTimes({ items, cases, names, clock, duration, small, busy, onFilterCases }: {
+export function WeekTimes({ items, cases, names, clock, duration, measure, working, small, busy, onFilterCases }: {
   items: readonly WeekFinding[]; cases: LogCases; names: readonly string[]; clock: LogClock;
   duration: (seconds: number) => string;
+  measure: SpanMeasure;
+  /** `measure` counts working hours only. */
+  working: boolean;
   /** Counted at once, not after the page shows. */
   small: boolean;
   busy?: boolean;
@@ -29,27 +34,40 @@ export function WeekTimes({ items, cases, names, clock, duration, small, busy, o
       {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${weekCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => ids[index]), true, weekCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}
     </p></li>)}</ul>
     <p className="query-intro">Compared with cases of the same kind and the same months at other times.</p></>}
-    {week && <WeekGrid cases={cases} names={names} clock={clock} small={small} />}
+    {week && <WeekGrid cases={cases} names={names} clock={clock} small={small} measure={measure} duration={duration} working={working} />}
     {daysOff.length > 0 && <p className="query-intro">Nobody worked on {daysOff.length === 1 ? "one working day" : `${daysOff.length} working days`}, as on public holidays: {daysOffWords(daysOff)}. “Count working hours only” leaves them out.</p>}
   </div>;
 }
 
-/** Seven days of 24 hours, the darker the more often. */
-function WeekGrid({ cases, names, clock, small }: { cases: LogCases; names: readonly string[]; clock: LogClock; small: boolean }) {
+/** Seven days of 24 hours, the darker the more often or (round LM-C132) the longer it takes from then on. */
+function WeekGrid({ cases, names, clock, small, measure, duration, working }: { cases: LogCases; names: readonly string[]; clock: LogClock; small: boolean; measure: SpanMeasure; duration: (seconds: number) => string; working: boolean }) {
   const [picked, setPicked] = useState(""), step = picked === "" || !names.includes(picked) ? null : names.indexOf(picked);
-  const [over, setOver] = useState<readonly [day: number, hour: number] | null>(null);
+  const [long, setLong] = useState(false), [over, setOver] = useState<readonly [day: number, hour: number] | null>(null);
   const counts = useSliced(() => weekCountSlices(cases.table, clock, step), [cases, clock, step], small);
-  const most = useMemo(() => { let found: [number, number] = [0, 0]; counts?.forEach((hours, day) => hours.forEach((times, hour) => { if (times > counts[found[0]][found[1]]) found = [day, hour]; })); return found; }, [counts]);
-  const all = counts?.flat().reduce((sum, times) => sum + times, 0) ?? 0, top = counts ? counts[most[0]][most[1]] : 0, even = evenWeek(counts ?? []), [day, hour] = over ?? most;
+  const lengths = useSliced(() => long ? weekLengthSlices(cases, clock, step, measure) : known(null), [cases, clock, step, measure, long], small);
+  const shown: readonly (readonly (number | null)[])[] | null = long ? lengths?.typical ?? null : counts;
+  const most = useMemo(() => { let found: [number, number] = [0, 0]; shown?.forEach((hours, day) => hours.forEach((value, hour) => { if ((value ?? -1) > (shown[found[0]][found[1]] ?? -1)) found = [day, hour]; })); return found; }, [shown]);
+  const all = counts?.flat().reduce((sum, times) => sum + times, 0) ?? 0, even = !long && evenWeek(counts ?? []), [day, hour] = over ?? most;
+  // One hour of a few very long times would leave all others pale.
+  const top = useMemo(() => { const values = (shown?.flat() ?? []).filter((value): value is number => value !== null && value > 0).sort((a, b) => a - b); return values.length ? long ? values[Math.floor((values.length - 1) * 0.95)] : values[values.length - 1] : 0; }, [shown, long]);
+  const when = `${WEEKDAYS[day]}s from ${hour}:00 to ${hour + 1}:00`;
+  const lengthText = () => {
+    const value = shown?.[day][hour] ?? null, times = lengths?.times[day][hour] ?? 0, what = step === null ? "cases that start then typically take" : `from “${picked}” to the next step it typically takes`;
+    if (value !== null) return `${over ? when : `Longest on ${when}`}: ${what} ${duration(value)} (${count(times)} times${working ? ", working hours only" : ""}). Hours with fewer than ${FEW_TIMES} are left blank.`;
+    if (over) return `${when}: ${times ? `only ${count(times)}, too few to say how long` : "none"}.`;
+    return lengths?.times.flat().some(Boolean) ? "Too few in each hour of the week to say how long it takes." : "Nothing comes after this step.";
+  };
   return <div className="week-grid">
-    <label>How often in each hour of the week: <select value={step === null ? "" : picked} onChange={(event) => { setPicked(event.target.value); setOver(null); }}><option value="">Cases start</option>{names.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
-    {counts && <>
-      <table onPointerLeave={() => setOver(null)}><caption className="visually-hidden">How often {step === null ? "cases start" : `“${picked}” is done`} in each hour of the week</caption>
+    <label>In each hour of the week: <select aria-label="What to show in each hour of the week" value={long ? "long" : "often"} onChange={(event) => { setLong(event.target.value === "long"); setOver(null); }}><option value="often">How often</option><option value="long">{step === null ? "How long from then on" : "How long to the next step"}</option></select></label>{" "}
+    <select aria-label="Of which step" value={step === null ? "" : picked} onChange={(event) => { setPicked(event.target.value); setOver(null); }}><option value="">Cases start</option>{names.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+    {shown && <>
+      <table onPointerLeave={() => setOver(null)}><caption className="visually-hidden">{long ? `How long ${step === null ? "cases take" : `it takes from “${picked}” to the next step`}, by the hour of the week` : `How often ${step === null ? "cases start" : `“${picked}” is done`} in each hour of the week`}</caption>
         <thead><tr><td />{HOURS.filter((at) => at % 3 === 0).map((at) => <th key={at} colSpan={3} scope="colgroup">{at}:00</th>)}</tr></thead>
-        <tbody>{counts.map((hours, at) => <tr key={WEEKDAYS[at]}><th scope="row" title={WEEKDAYS[at]}>{WEEKDAYS[at].slice(0, 3)}</th>{hours.map((times, from) => <td key={from} className={over && over[0] === at && over[1] === from ? "over" : undefined}
-          style={times ? { background: `color-mix(in srgb, var(--copper) ${Math.round(8 + 92 * times / top)}%, var(--paper))` } : undefined} onPointerEnter={() => setOver([at, from])} onPointerDown={() => setOver([at, from])}><span className="visually-hidden">{times}</span></td>)}</tr>)}</tbody>
+        <tbody>{shown.map((hours, at) => <tr key={WEEKDAYS[at]}><th scope="row" title={WEEKDAYS[at]}>{WEEKDAYS[at].slice(0, 3)}</th>{hours.map((held, from) => <td key={from} className={over && over[0] === at && over[1] === from ? "over" : undefined}
+          style={held ? { background: `color-mix(in srgb, var(--copper) ${Math.round(8 + 92 * Math.min(1, held / top))}%, var(--paper))` } : undefined} onPointerEnter={() => setOver([at, from])} onPointerDown={() => setOver([at, from])}><span className="visually-hidden">{held === null ? "" : long ? duration(held) : held}</span></td>)}</tr>)}</tbody>
       </table>
-      {!over && even ? <p className="query-intro">Spread evenly over the week: no hour of it stands out.</p> : <p className="query-intro">{over ? "" : "Most often on "}{WEEKDAYS[day]}s from {hour}:00 to {hour + 1}:00: {count(counts[day][hour])} of {count(all)} ({shareText(counts[day][hour], all)})</p>}
+      {long ? <p className="query-intro">{lengthText()}</p>
+        : !over && even ? <p className="query-intro">Spread evenly over the week: no hour of it stands out.</p> : <p className="query-intro">{over ? "" : "Most often on "}{when}: {count(counts![day][hour])} of {count(all)} ({shareText(counts![day][hour], all)})</p>}
     </>}
   </div>;
 }

@@ -274,6 +274,24 @@ export function* weekCountSlices({ offsets, steps, ends, starts }: Pick<FlatCase
   return counts;
 }
 
+/** Times in an hour of the week from which on a typical one is told. */
+export const FEW_TIMES = 5;
+/**
+ * Round LM-C132: how long the cases that start in each hour of the week take (`step` null; those still running left out), or how
+ * long it takes from a step done then to the next one: the typical times, null where there are fewer than `FEW_TIMES`, and how many.
+ */
+export function* weekLengthSlices({ table: { offsets, steps, ends, starts }, running }: { table: Pick<FlatCases, "offsets" | "steps" | "ends" | "starts">; running: LogCases["running"] }, clock: LogClock, step: number | null, measure: SpanMeasure): Slices<{ typical: (number | null)[][]; times: number[][] }> {
+  const held = Array.from({ length: 7 }, () => Array.from({ length: 24 }, (): number[] => [])), moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
+  const add = (from: number, to: number) => { if (to >= from) { const [hour, day] = hourAndDay(clock, from); held[day][hour].push(measure(from, to)); } };
+  yield* inChunks(offsets.length - 1, (from, to) => { for (let index = from; index < to; index++) {
+    const first = offsets[index], last = offsets[index + 1] - 1;
+    if (last < first) continue;
+    if (step === null) { if (running[index] !== RUNNING) add(moment(first), ends[last]); continue; }
+    for (let at = first; at < last; at++) if (steps[at] === step && steps[at + 1] !== step) add(ends[at], moment(at + 1));
+  } });
+  return { typical: held.map((hours) => hours.map((found) => found.length >= FEW_TIMES ? median(Float64Array.from(found)) : null)), times: held.map((hours) => hours.map((found) => found.length)) };
+}
+
 /** The counts of the week as a sheet: when cases start, then each step, the most common first. */
 export function* weekCountTableSlices(table: Pick<FlatCases, "names" | "offsets" | "steps" | "ends" | "starts">, clock: LogClock): Slices<SheetTable> {
   const often = new Float64Array(table.names.length), rows: SheetCell[][] = [];

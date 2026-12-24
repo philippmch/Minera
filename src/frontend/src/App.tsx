@@ -10,6 +10,7 @@ import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
 import {fileWithoutUnknownMarks, unknownMarksText} from "./csv-unknown-marks";
 import {dayClocksText, fileWithDayClocks} from "./csv-day-clocks";
 import { fileWithPlainDigits, plainDigitsText } from "./csv-digits";
+import { fileWithVersionsApart, versionsText } from "./csv-versions";
 import { fileWithOldDates, oldDatesText } from "./csv-old-dates";
 import { fileWithTimeRanges, timeRangesText } from "./csv-time-ranges";
 import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
@@ -225,6 +226,7 @@ import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
 import { RowLooksNotice } from "./components/RowLooksNotice";
 import { fileWithoutLook, HIDDEN, STRUCK } from "./row-looks";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
+import { fileWithStepLinesTogether } from "./csv-step-lines";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
 import { xesWithPauses } from "./log-pauses";
@@ -904,7 +906,7 @@ export default function App() {
       // Round LM-C104: a log's own download has the columns made of others already; its values are read as in any table, as
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
-      const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers];
+      const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers];
       for (const read of [fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
@@ -2237,6 +2239,9 @@ export default function App() {
         {plainDigitsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{plainDigitsText(source.file)}</p></div>
         )}
+        {versionsText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{versionsText(source.file)}</p></div>
+        )}
         {timeRangesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{timeRangesText(source.file)}</p></div>
         )}
@@ -2405,7 +2410,8 @@ export default function App() {
         <RowLooksNotice key={`looks${cacheGeneration.current}`} data={data} onApply={(column) => { void readRewritten((file, delimiter, _column, apart) => fileWithoutLook(file, delimiter, column, apart)); }} />
       )}
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
-        <DoubledRowsNotice key={`rows${cacheGeneration.current}`} data={data} file={source.file} onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} />
+        <DoubledRowsNotice key={`rows${cacheGeneration.current}`} data={data} file={source.file} lines={source.lifecycles.length > 1 || hasNoTimes(source.file, source.options?.timestampColumn) ? null : {delimiter: source.options?.delimiter ?? ",", roles: logColumnRoles(sourceHeader ?? [], source.options)}}
+          onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} onTogether={() => { void readRewritten((file, delimiter, _column, apart, roles) => fileWithStepLinesTogether(file, delimiter, roles, apart)); }} />
       )}
       {source && !mining && !filtersActive && canReadTogether && !hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "dfg", "timing"].includes(shownTab) && (
         <SnapshotsNotice key={`states${cacheGeneration.current}`} data={data} step={logColumnRoles(sourceHeader ?? [], source.options).activityColumn} onApply={() => { void readRewritten((file, delimiter, column, apart, roles) => fileWithChangesOnly(file, delimiter, {id: column, step: roles.activityColumn ?? "", time: roles.timestampColumn ?? ""}, apart)); }} />

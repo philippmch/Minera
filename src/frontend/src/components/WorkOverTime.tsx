@@ -4,7 +4,7 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { csvBlob } from "../download";
 import { downloadQueryBlob } from "../log-query";
 import { exportBaseName } from "../log-csv";
-import { isShortPeriod, periodCount, periodsText, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workLabel, workOverTimeSlices, workSplitSlices, workTicks, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
+import { daysOffByPeriod, isShortPeriod, periodCount, periodsText, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workLabel, workOverTimeSlices, workSplitSlices, workTicks, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
 import { isMadeUp } from "../made-up-day";
 import { dottedColorColumns } from "../dotted-chart";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
@@ -18,6 +18,8 @@ import { worthOverTime, type WorthOverTime } from "../case-worth";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { TableExport } from "./TableExport";
 import { useSliced, useSlicedKept } from "./useSliced";
+import { daysOffWords } from "../work-calendar";
+import { useWorkCalendar } from "../working-hours";
 import type { SheetTable } from "../sheet-export";
 import { clockCaption, dataClock, UTC_CLOCK, wallInputWithOffset, type LogClock } from "../log-clock";
 import type { TimeFilterMode } from "../api";
@@ -98,7 +100,7 @@ export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOC
 const MOST_PERIODS = 2_000;
 
 /** One of the two small charts: bars (events) or a filled line (cases in progress), on a shared time axis. */
-function Strip({ work, value, kind, label, hover, onHover, selected, onPick, stack, color, format = (value) => numberFormat.format(value), tick = format }: {
+function Strip({ work, value, kind, label, hover, onHover, selected, onPick, stack, color, off, format = (value) => numberFormat.format(value), tick = format }: {
   /** Round LM-C95: how the figures are written (amounts are no whole numbers). */
   format?: (value: number) => string;
   /** The same on the axis, where long amounts have no room. */
@@ -108,6 +110,8 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
   stack?: { parts: number; value: (index: number, part: number) => number; color: (part: number) => string };
   /** Round LM-C49: one picked part's colour (the bars or line drawn in it). */
   color?: string;
+  /** Round LM-C132: days nobody worked, shaded. */
+  off?: ReadonlyMap<number, string[]>;
   hover: number | null; onHover: (index: number | null) => void;
   /** Round LM-C5: the periods picked for a time frame (first and last index), and how a press or a drag picks them. */
   selected?: readonly [number, number] | null; onPick?: (index: number, phase: "down" | "over") => void;
@@ -134,6 +138,7 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
   const ticks = useMemo(() => workTicks(work, 9), [work]), ends = [workLabel(work, work.buckets[0].start), workLabel(work, work.buckets[count - 1].start)];
   return (
     <svg className="work-strip" viewBox={`0 0 ${WIDTH} ${HEIGHT + AXIS}`} role="img" aria-label={label} onMouseLeave={() => onHover(null)}>
+      {off && work.period === "day" && [...off.keys()].map((i) => <rect key={i} className="work-day-off" x={x(i)} y={TOP / 2} width={step} height={y(least) - TOP / 2} />)}
       {selected && <rect className="work-selection" x={x(Math.min(...selected))} y={TOP / 2}
         width={(Math.abs(selected[1] - selected[0]) + 1) * step} height={y(least) - TOP / 2} />}
       <line x1={LEFT} x2={WIDTH - RIGHT} y1={y(0)} y2={y(0)} className="work-axis" />
@@ -267,6 +272,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   // Round LM-C100: a log of dates has no hours, one of whole hours no minutes.
   const told = (period: WorkPeriod) => !auto || WORK_PERIODS.indexOf(period) >= WORK_PERIODS.indexOf(auto.finest);
   const fits = (period: WorkPeriod) => told(period) && (!auto || periodCount(auto.first, auto.last, period) <= MOST_PERIODS);
+  const { daysOff } = useWorkCalendar();
   const pickedPeriod = chosen && chosen !== auto?.period && fits(chosen) ? chosen : null;
   const other = useSlicedKept(function* () { return { work: pickedPeriod ? yield* workOverTimeSlices(traces, pickedPeriod, clock, within) : null }; }, [traces, clock, pickedPeriod, within], [traces, clock, within], small)?.work ?? null;
   const work = other ?? auto;
@@ -283,6 +289,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   // Round LM-C95: what the cases that started in each period, and those in progress in it, are worth.
   const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces, activityNames) : known(null), [load.status, traces, activityNames], small), amount = useChosenAmount(amounts);
   const worth = useMemo(() => work && amount ? worthOverTime(work, amount.values, split) : null, [work, amount?.values, split]);
+  const off = useMemo(() => work ? daysOffByPeriod(work, daysOff) : undefined, [work, daysOff]);
   const [focus, setFocus] = useState<number | null>(null);
   // Round LM-C50: the value a split asked for from Cases by attribute shows alone once the split is drawn.
   const wantFocus = useRef<string | null>(null);
@@ -409,15 +416,15 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       </p>
       <FarDatesLine near={near} />
       <h3 className="work-title">Events per {per}{one !== null ? <> · {partName(one)}</> : null}</h3>
-      <Strip work={work} value={eventsOf} kind="bars" label="Events" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={eventStack} color={one !== null ? splitColor(split!, one) : undefined} />
+      <Strip work={work} value={eventsOf} kind="bars" label="Events" off={off} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={eventStack} color={one !== null ? splitColor(split!, one) : undefined} />
       <h3 className="work-title">Cases in progress{one !== null && split?.open ? <> · {partName(one)}</> : null}</h3>
-      <Strip work={work} value={openOf} kind="area" label="Cases in progress" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={openStack} color={one !== null && split?.open ? splitColor(split, one) : undefined} />
+      <Strip work={work} value={openOf} kind="area" label="Cases in progress" off={off} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={openStack} color={one !== null && split?.open ? splitColor(split, one) : undefined} />
       <AmountSelect amounts={amounts} amount={amount} />
       {worth && amount && <>
         <h3 className="work-title">{amount.label} of the cases started per {per}{worthPart}</h3>
-        <Strip work={work} value={(i) => worthOf("started", i)} kind="bars" label={`${amount.label} of the cases started`} format={amountText} tick={amountShort} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={worthStack("started")} color={worthTint} />
+        <Strip work={work} value={(i) => worthOf("started", i)} kind="bars" label={`${amount.label} of the cases started`} format={amountText} tick={amountShort} off={off} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={worthStack("started")} color={worthTint} />
         <h3 className="work-title">{amount.label} of the cases in progress{worthPart}</h3>
-        <Strip work={work} value={(i) => worthOf("open", i)} kind="area" label={`${amount.label} of the cases in progress`} format={amountText} tick={amountShort} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={worthStack("open")} color={worthTint} />
+        <Strip work={work} value={(i) => worthOf("open", i)} kind="area" label={`${amount.label} of the cases in progress`} format={amountText} tick={amountShort} off={off} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={worthStack("open")} color={worthTint} />
       </>}
       {column && !split && <p className="work-readout" role="status">Splitting by {columnLabel}…</p>}
       {split && !split.open && <p className="work-readout">Cases in progress are not split: a case's {columnLabel} changes along it.</p>}
@@ -442,8 +449,9 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
               : <>{workLabel(work, shown.start)}: {counted(shown.events, "event")} ({partsText(split.events, hover) || "none"}), {counted(shown.open, "case")} in progress{split.open && shown.open ? <> ({partsText(split.open, hover)})</> : null}.</>
             : <>{workLabel(work, shown.start)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished, {numberFormat.format(shown.open - shown.finished)} still open at its end.</> : null}
         {shown && worth && amount && hover !== null ? <> {amount.label}{worthPart}: {amountText(worthOf("started", hover))} started, {amountText(worthOf("open", hover))} in progress.</> : null}
+        {shown && hover !== null && off?.has(hover) ? period === "day" ? " Nobody worked, as on a public holiday." : ` Nobody worked on ${daysOffWords(off.get(hover)!)}.` : null}
         {shown ? null
-          : <>Point at {per === "10 minutes" ? "a bar" : per === "hour" ? "an hour" : `a ${per}`} to read its figures{onKeep ? <>; press and drag across {per === "10 minutes" ? "bars" : `${per}s`} to keep only that time</> : null}.</>}
+          : <>{period === "day" && off?.size ? "Shaded are working days on which nobody worked, as on public holidays. " : ""}Point at {per === "10 minutes" ? "a bar" : per === "hour" ? "an hour" : `a ${per}`} to read its figures{onKeep ? <>; press and drag across {per === "10 minutes" ? "bars" : `${per}s`} to keep only that time</> : null}.</>}
       </p>
       {split && by && (
         <LookalikeStepsNote key={splitId(by)} kind={by.kind === "step" ? "step" : by.kind === "resource" ? "resource" : "value"} column={by.kind === "step" || by.kind === "resource" ? undefined : by.key}

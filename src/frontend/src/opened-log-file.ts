@@ -33,6 +33,7 @@ import { fileCasesText, keepFileCases, markFileCases } from "./csv-file-cases";
 import { keepClockTimes } from "./csv-clock-times";
 import { keepDayClocks } from "./csv-day-clocks";
 import { keepPlainDigits } from "./csv-digits";
+import { keepVersions } from "./csv-versions";
 import { keepOldDates } from "./csv-old-dates";
 import { keepTimeRanges } from "./csv-time-ranges";
 import { keepDateOrder } from "./csv-date-order";
@@ -673,6 +674,7 @@ export function keepSourceNotes(from: File, to: File): File {
   keepDayClocks(from, to);
   keepOldDates(from, to);
   keepPlainDigits(from, to);
+  keepVersions(from, to);
   keepTimeRanges(from, to);
   keepDateOrder(from, to);
   keepRelativeTimes(from, to);
@@ -724,6 +726,7 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepDayClocks(from, to);
   keepOldDates(from, to);
   keepPlainDigits(from, to);
+  keepVersions(from, to);
   keepTimeRanges(from, to);
   keepDateOrder(from, to);
   keepRelativeTimes(from, to);

@@ -179,4 +179,22 @@ function gitlabChanges(value: Json): JsonFeed | null {
   return feed(records, found.path, `Read as GitLab's label and state events: a case is an issue or merge request by its id (${cases(records)} of them), its steps are each state and each label it was given.${removed ? ` Labels that another one of their kind replaced are not steps of their own.` : ""}`);
 }
 
-export const forgeFeeds: ReadonlyArray<(value: Json) => JsonFeed | null> = [githubJobs, githubRuns, gitlabJobs, gitlabPipelines, requests, githubIssueEvents, githubActivity, gitlabActivity, gitlabChanges];
+/** Round LM-C132: the activity of Bitbucket's pull requests: each entry holds an update, an approval, a comment or a request for changes under its own name. */
+function bitbucketActivity(value: Json): JsonFeed | null {
+  const found = under(value, "values"), told = (item: JsonObject) => (["update", "approval", "changes_requested", "comment"] as const).find((kind) => isObject(item[kind]));
+  if (!found || !most(found.items, (item) => isObject(item.pull_request) && told(item) !== undefined)) return null;
+  const when = (item: JsonObject) => { const own = item[told(item)!]; return word(inner(own, "date")) || word(inner(own, "created_on")); };
+  const items = found.items.filter((item) => told(item) && when(item)).sort((a, b) => Date.parse(when(a)) - Date.parse(when(b)));
+  const place = (item: JsonObject) => word(inner(item, "pull_request", "destination", "repository", "full_name")) || /^https?:\/\/[^/]+\/(.+?)\/pull-requests\//.exec(word(inner(item, "pull_request", "links", "html", "href")))?.[1] || "", prefix = prefixes(items.map(place));
+  const stateOf = new Map<string, string>();
+  const records = items.map((item) => {
+    const kind = told(item)!, own = item[kind], id = `${prefix(place(item))}#${word(inner(item, "pull_request", "id"))}`, state = word(inner(own, "state")), before = stateOf.get(id);
+    if (state) stateOf.set(id, state);
+    // An update that leaves the state as it was is a push to its branch, or an edit of its text or reviewers.
+    const activity = kind === "comment" ? "Commented" : kind === "approval" ? "Approved" : kind === "changes_requested" ? "Changes requested" : state === before ? "Updated" : state === "OPEN" ? before ? "Reopened" : "Opened" : inWords(state || "updated");
+    return known({ case_id: id, activity, timestamp: when(item), resource: word(inner(own, "author", "display_name")) || word(inner(own, "user", "display_name")), title: word(inner(item, "pull_request", "title")), branch: word(inner(own, "source", "branch", "name")), into: word(inner(own, "destination", "branch", "name")) });
+  });
+  return feed(records, found.path, `Read as the activity of Bitbucket's pull requests: a case is a pull request (${cases(records)} of them), a step what was done with it.`);
+}
+
+export const forgeFeeds: ReadonlyArray<(value: Json) => JsonFeed | null> = [bitbucketActivity, githubJobs, githubRuns, gitlabJobs, gitlabPipelines, requests, githubIssueEvents, githubActivity, gitlabActivity, gitlabChanges];

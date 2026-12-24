@@ -386,6 +386,8 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
     && (ids.some((id) => !id.unique && id.filled >= rows.length * 0.95 && id.filled >= id.distinct * 1.5) || names.some((name) => caseNamed(name) && comesBack(name)))) return null;
   // Round LM-C100: so are a patient's visits, each with an id, a kind and its start and end (Synthea's "encounters").
   if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => VISITOR_NAME.test(plain(name.trim())) && comesBack(name)) && names.some((name) => KIND_OF_VISIT.test(plain(name)) && comesBack(name))) return null;
+  // Round LM-C132: and the runs of named jobs ("workflowData.name", startedAt, stoppedAt) are the steps of the order they were run for.
+  if (spans.length === 2 && RAN_FROM.test(spans[0]) && RAN_TO.test(spans[1]) && names.some((name) => JOB_NAME.test(plain(name)) && comesBack(name) && names.some((other) => other !== name && caseNamed(other) && comesBack(other) && tellsApart(rows, names.indexOf(other), names.indexOf(name))))) return null;
   if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.
@@ -398,7 +400,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
 }
 
 /** When an event happened, and when whoever keeps it got it. */
-const HAPPENED = /^(?:event[ _]?)?(?:timestamp|time|occurred(?:[ _]?(?:at|on))?|happened(?:[ _]?(?:at|on))?)$/, CAME_IN = /^(?:event[ _]?)?(?:receive[d]?|ingest(?:ed|ion)?|inserted|indexed|processed|published|delivered|loaded)(?:[ _]?(?:at|on|time|timestamp))?$/;
+const HAPPENED = /^(?:event[ _]?)?(?:timestamp|time|occurred(?:[ _]?(?:at|on))?|happened(?:[ _]?(?:at|on))?)$/, CAME_IN = /^(?:event[ _]?|(?:server|client)[ _]?)?(?:upload(?:ed)?|receive[d]?|ingest(?:ed|ion)?|inserted|indexed|processed|published|delivered|loaded)(?:[ _]?(?:at|on|time|timestamp))?$/;
 
 /** What a list of tasks calls them ("Task subject", "Activity", "Work step"), and what they belong to ("Instance name", "Process ID", "Request"). */
 const TASK_NAME = /(^|[^a-z])(task|activity|step|operation|action|aufgabe|schritt|aktivitat|tatigkeit|tarea|tache|taak)([^a-z]|$)/, TASK_OF = /(^|[^a-z])(instance|process|case|request|order|workflow|vorgang|prozess|auftrag|fall|antrag|instanz|solicitud|proceso|dossier|zaak)([^a-z]|$)/;
@@ -459,6 +461,15 @@ function eachRowARun(names: readonly string[], rows: readonly string[][], ids: r
 const SPAN_BEGIN = /^(in|start|begin|from|entry|enter|arrival|beginn|von)[ _]?(time|date|datetime|at|zeit|datum)?$/, SPAN_END = /^(out|end|stop|to|exit|leave|departure|ende|bis)[ _]?(time|date|datetime|at|zeit|datum)?$/;
 /** Who has visits, stays or courses, and what tells of which kind each was. */
 const VISITOR_NAME = /^(patient|person|resident|client|student|pupil|klient|bewohner|schuler)([ _-]?(id|no|nr|nummer|number|key))?$/, KIND_OF_VISIT = /description|class|type|kind|reason|service|course|leistung|grund|(^|[^a-z])art([^a-z]|$)/;
+const RAN_FROM = /^start(?:ed)?[ _]?(?:at|on|time|date)?$/, RAN_TO = /^(?:stop(?:ped)?|end(?:ed)?|finish(?:ed)?|complete[d]?)[ _]?(?:at|on|time|date)?$/;
+/** What a tool that runs jobs calls them. */
+const JOB_NAME = /(workflow|job|pipeline|flow|scenario|process|automation|task|bot|robot)[a-z]*[ _.-]*(name|title)$/;
+/** Whether the rows of most values of one column hold several of another's, not one each as an id beside its name does. */
+function tellsApart(rows: readonly string[][], index: number, other: number): boolean {
+  const held = new Map<string, Set<string>>();
+  for (const row of rows) { const value = (row[index] ?? "").trim(); if (value) held.set(value, (held.get(value) ?? new Set()).add((row[other] ?? "").trim())); }
+  return held.size > 2 && [...held.values()].filter((kinds) => kinds.size > 1).length >= held.size * 0.5;
+}
 const PLACE_NAME = /unit|ward|station|location|department|room|activity|event|step|stage|status/;
 
 const TITLE_NAME = /^(name|title|subject|page|item|deal|project|task|(task|project|item|deal|page|card|issue|ticket)[ _]?(name|title)|titel|betreff|aufgabe|projekt|vorgang|bezeichnung|nom|titre|sujet|nombre|asunto|naam|onderwerp)$/i;

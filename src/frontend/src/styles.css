@@ -3042,6 +3042,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .work-hit { fill: transparent; }
 .work-hit-pick { cursor: col-resize; }
 .dotted-pickable { cursor: col-resize; user-select: none; touch-action: pan-y; }
+.work-day-off { fill: var(--ink); opacity: .09; pointer-events: none; }
 .work-selection { fill: var(--accent); opacity: .12; pointer-events: none; }
 .work-strip { user-select: none; }
 .work-pick { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
