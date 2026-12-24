@@ -27,6 +27,55 @@ const STAMP = /^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d(?::\d\d(?:\.\d+)?)?))?\s*(Z|[
 
 const OFFSET_END = /(?:Z|[+-]\d\d:\d\d)$/i;
 
+/** The day written last and its midnight (ms): most times are of the same day as the one before, or of one read already. */
+const midnights = new Map<number, number>();
+let lastDay = -1, lastMidnight = NaN;
+/** Days kept: a log of ten years has 3,653. */
+const MOST_DAYS = 20_000;
+const twoDigits = (text: string, at: number): number => {
+  const tens = text.charCodeAt(at) - 48, ones = text.charCodeAt(at + 1) - 48;
+  return tens >= 0 && tens <= 9 && ones >= 0 && ones <= 9 ? tens * 10 + ones : NaN;
+};
+
+/**
+ * Round NI: the times nearly every log writes ("2022-01-03 12:35:00", "2023-06-25T16:28:58.120Z", "...+02:00") read digit
+ * by digit, as Date.parse reads them; NaN for any other text, which is read as before. Two million times of a large log
+ * took the page and each helper thread a second in patterns and Date.parse.
+ */
+function plainInstant(text: string): number {
+  const size = text.length;
+  if (size < 19 || text.charCodeAt(4) !== 45 || text.charCodeAt(7) !== 45 || text.charCodeAt(13) !== 58 || text.charCodeAt(16) !== 58) return NaN;
+  const between = text.charCodeAt(10);
+  if (between !== 32 && between !== 84) return NaN;
+  const day = (twoDigits(text, 0) * 100 + twoDigits(text, 2)) * 10_000 + twoDigits(text, 5) * 100 + twoDigits(text, 8), hour = twoDigits(text, 11), minute = twoDigits(text, 14), second = twoDigits(text, 17);
+  if (!(day >= 10_000_000 && hour <= 23 && minute <= 59 && second <= 59)) return NaN;
+  if (day !== lastDay) {
+    let midnight = midnights.get(day);
+    if (midnight === undefined) {
+      const from = new Date(Date.UTC(2000, 0, 1));
+      from.setUTCFullYear(Math.floor(day / 10_000), Math.floor(day / 100) % 100 - 1, day % 100);
+      // Not the 30th of February, nor a thirteenth month: those are left to Date.parse.
+      midnight = from.getUTCDate() === day % 100 && from.getUTCMonth() + 1 === Math.floor(day / 100) % 100 ? from.getTime() : NaN;
+      if (midnights.size >= MOST_DAYS) midnights.clear();
+      midnights.set(day, midnight);
+    }
+    lastDay = day; lastMidnight = midnight;
+  }
+  let at = 19, part = 0;
+  if (text.charCodeAt(at) === 46) {
+    let digit = 0, worth = 100;
+    for (at++; (digit = text.charCodeAt(at) - 48) >= 0 && digit <= 9; at++) { part += digit * worth; worth = worth === 100 ? 10 : worth === 10 ? 1 : 0; }
+    if (at === 20) return NaN;
+  }
+  const time = lastMidnight + ((hour * 60 + minute) * 60 + second) * 1000 + part;
+  if (at === size) return time;
+  const sign = text.charCodeAt(at);
+  if (sign === 90) return at + 1 === size ? time : NaN;
+  if (sign !== 43 && sign !== 45 || at + 6 !== size || text.charCodeAt(at + 3) !== 58) return NaN;
+  const hours = twoDigits(text, at + 1), minutes = twoDigits(text, at + 4);
+  return hours <= 23 && minutes <= 59 ? time - (sign === 43 ? 1 : -1) * (hours * 60 + minutes) * 60_000 : NaN;
+}
+
 /**
  * Epoch ms of a timestamp text. A text without an offset is read as UTC, as
  * the backend reads it (Date.parse would read it in the browser's own zone,
@@ -34,6 +83,8 @@ const OFFSET_END = /(?:Z|[+-]\d\d:\d\d)$/i;
  */
 export function parseInstant(timestamp: string): number | null {
   if (!timestamp) return null;
+  const plain = plainInstant(timestamp);
+  if (!Number.isNaN(plain)) return plain;
   // Round LM-C19: a text ending in its offset ("…+02:00", "…Z") is read by Date.parse at once, as
   // below, without first matching it (600,000 events 105 -> 60 ms).
   if (OFFSET_END.test(timestamp)) {
@@ -81,6 +132,13 @@ export function instantAt(instants: Float64Array, index: number): number | null 
 
 /** The offset a timestamp text is written in, in minutes ("Z" is 0); null without one. */
 export function timestampOffset(timestamp: string): number | null {
+  // Round NI: "...12:35:00" ends in its seconds.
+  const size = timestamp.length, last = timestamp.charCodeAt(size - 1);
+  if (last >= 48 && last <= 57 && timestamp.charCodeAt(size - 3) === 58 && timestamp.charCodeAt(size - 6) === 58) return null;
+  if (last === 90 && size === 20 && timestamp.charCodeAt(13) === 58 && timestamp.charCodeAt(16) === 58) return twoDigits(timestamp, 14) >= 0 && twoDigits(timestamp, 11) >= 0 ? 0 : slowOffset(timestamp);
+  return slowOffset(timestamp);
+}
+function slowOffset(timestamp: string): number | null {
   const match = /(Z|[+-]\d\d:?\d\d)$/i.exec(timestamp.trim());
   if (!match || !/\d\d:\d\d/.test(timestamp)) return null;
   if (match[1].toUpperCase() === "Z") return 0;

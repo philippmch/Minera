@@ -402,6 +402,12 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 
+/** Round NI: the lines of `inShort` that are known long before the others (soonFindingSlices), in its words and order. */
+export const inShortSoon = (f: ReportFindings): SummaryItem[] => {
+  const items = summaryItems(f), of = (kind: ToldAt["kind"]) => items.filter(({ at }) => at?.kind === kind);
+  return [...of("path"), ...of("wait").slice(0, 1)];
+};
+
 /** The sections that stand before everything is worked out (firstFindingSlices). */
 const FIRST_SECTIONS: ReadonlySet<ReportSectionId> = new Set(["summary", "map", "variants", "durations", "steps"]);
 /** Round ND: those sections and (round NF) the further ones complete by now, the summary with its figures but without what is still to be found. */

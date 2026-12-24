@@ -58,8 +58,38 @@ export function movedWords(since: number): string {
 /** The best limit of a step over some of the cases, on one side. */
 interface Found extends StepLimit { parts: number; }
 
-/** What is read of a column: each case's number, the cases with one, and which steps each goes through. */
-interface Read { values: Float64Array; from: Int32Array; did: readonly number[]; whole: boolean; }
+/** Which steps each case goes through, in the order it first came to them, and when; and when each case begins and ends. */
+interface Went { from: Int32Array; did: Int32Array; at: Float64Array; starts: Float64Array; ends: Float64Array; most: number; }
+/** What is read of a column: each case's number, and which steps each case goes through. */
+interface Read { values: Float64Array; from: Int32Array; did: Int32Array; whole: boolean; went: Went; /** Above the last step any of the cases with a number takes. */ most: number; }
+
+const wentOf = sharedSlices<Went>();
+/** Round NI: read once for all the columns of a log, not for each. */
+const wentSlices = (traces: readonly Trace[]): Slices<Went> => wentOf(traces, [], function* () {
+  const size = traces.length, from = new Int32Array(size + 1), starts = new Float64Array(size), ends = new Float64Array(size), seen: number[] = [];
+  let events = 0, most = 0, next = 0;
+  for (const trace of traces) events += trace.events.length;
+  const did = new Int32Array(events), at = new Float64Array(events);
+  yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
+    const own = traces[index].events, times = eventInstants(own);
+    starts[index] = times[0] ?? NaN; ends[index] = times[times.length - 1] ?? NaN;
+    for (let one = 0; one < own.length; one++) {
+      const { activity } = own[one];
+      if (seen[activity] === index) continue;
+      seen[activity] = index;
+      if (activity >= most) most = activity + 1;
+      did[next] = activity; at[next++] = times[one];
+    }
+    from[index + 1] = next;
+  } });
+  return { from, did: did.slice(0, next), at: at.slice(0, next), starts, ends, most };
+});
+/** Of each step below `most` its place among the asked ones, -1 for the others. */
+function placesOf(asked: readonly number[], most: number): Int32Array {
+  const places = new Int32Array(most).fill(-1);
+  asked.forEach((step, at) => { places[step] = at; });
+  return places;
+}
 
 /** Cases without the step a limit may leave on its side to be a rounder number, and the part of the side's cases they can be. */
 const FORGIVEN = 5, FORGIVEN_SHARE = 0.01, ALWAYS_FORGIVEN = 2;
@@ -83,8 +113,8 @@ function limitAt({ values, whole, from, did }: Read, order: Int32Array, cut: num
 
 /** The limits of the asked steps among some cases, given from the lowest number up. */
 function* limitsAmong(read: Read, order: Int32Array, asked: readonly number[], elsewhere = ELSEWHERE): Slices<Found[]> {
-  const { values, from, did } = read, cases = order.length, place = new Map(asked.map((step, at) => [step, at])), through = new Float64Array(asked.length);
-  yield* inChunks(cases, (start, to) => { for (let at = start; at < to; at++) for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place.get(did[one]); if (step !== undefined) through[step]++; } });
+  const { values, from, did } = read, cases = order.length, place = placesOf(asked, read.went.most), through = new Float64Array(asked.length);
+  yield* inChunks(cases, (start, to) => { for (let at = start; at < to; at++) for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place[did[one]]; if (step >= 0) through[step]++; } });
   // Going up the numbers: how many of the cases below went through each step, and where the fewest are on the wrong side.
   const below = new Float64Array(asked.length), best = asked.map((_, at) => [true, false].map((above) => ({ at, above, wrong: Infinity, place: 0, held: 0, distinct: 0 }))).flat();
   let distinct = 0;
@@ -97,7 +127,7 @@ function* limitsAmong(read: Read, order: Int32Array, asked: readonly number[], e
       }
       distinct++;
     }
-    for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place.get(did[one]); if (step !== undefined) below[step]++; }
+    for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place[did[one]]; if (step >= 0) below[step]++; }
   } });
   return best.flatMap(({ at, above, place: cut, held, distinct: under }): Found[] => {
     const all = through[at], sides = [[all - held, cases - cut], [held, cut]] as const, [own, others] = above ? sides : [sides[1], sides[0]];
@@ -119,19 +149,14 @@ const BETWEEN = 10;
  * that fewer go there. The day it moved is the one that leaves the fewest cases on the wrong side of one limit before it
  * and of another after it.
  */
-function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, asked: readonly number[]): Slices<Found[]> {
-  const cases = order.length, starts = new Float64Array(traces.length).fill(NaN);
+function* movedLimits(read: Read, order: Int32Array, asked: readonly number[]): Slices<Found[]> {
+  const cases = order.length, { starts, most } = read.went;
   let first = Infinity, last = -Infinity;
-  yield* inChunks(cases, (from, to) => { for (let at = from; at < to; at++) {
-    const start = eventInstants(traces[order[at]].events)[0] ?? NaN;
-    starts[order[at]] = start;
-    if (start < first) first = start;
-    if (start > last) last = start;
-  } });
+  for (let at = 0; at < cases; at++) { const start = starts[order[at]]; if (start < first) first = start; if (start > last) last = start; }
   if (!(last > first)) return [];
-  const knownTo = yield* knownUntil(traces, order, starts, asked);
+  const knownTo = yield* knownUntil(read.went, order, asked);
   // Cases by when they began and by number, all and those through each step.
-  const timeOf = (index: number) => Math.min(TIMES - 1, Math.floor((starts[index] - first) / (last - first) * TIMES)), partOf = new Int32Array(cases), cells = TIMES * PARTS, all = asked.map(() => new Float64Array(cells)), held = asked.map(() => new Float64Array(cells)), place = new Map(asked.map((step, at) => [step, at]));
+  const timeOf = (index: number) => Math.min(TIMES - 1, Math.floor((starts[index] - first) / (last - first) * TIMES)), partOf = new Int32Array(cases), cells = TIMES * PARTS, all = asked.map(() => new Float64Array(cells)), held = asked.map(() => new Float64Array(cells)), place = placesOf(asked, most);
   // Cases of one number are in one range.
   for (let at = 0; at < cases; at++) partOf[at] = at > 0 && read.values[order[at]] === read.values[order[at - 1]] ? partOf[at - 1] : Math.floor(at / cases * PARTS);
   yield* inChunks(cases, (from, to) => { for (let at = from; at < to; at++) {
@@ -139,7 +164,7 @@ function* movedLimits(traces: readonly Trace[], read: Read, order: Int32Array, a
     if (Number.isNaN(starts[index])) continue;
     const cell = timeOf(index) * PARTS + partOf[at];
     for (let step = 0; step < asked.length; step++) if (starts[index] <= knownTo[step]) all[step][cell]++;
-    for (let one = read.from[index]; one < read.from[index + 1]; one++) { const step = place.get(read.did[one]); if (step !== undefined) { held[step][cell]++; if (starts[index] > knownTo[step]) all[step][cell]++; } }
+    for (let one = read.from[index]; one < read.from[index + 1]; one++) { const step = place[read.did[one]]; if (step >= 0) { held[step][cell]++; if (starts[index] > knownTo[step]) all[step][cell]++; } }
   } });
   /** The fewest cases on the wrong side of a limit among those that began in a part of the time up to each time (`forward`), or from it on. */
   const fewest = (own: Float64Array, all: Float64Array, above: boolean, [first, until]: Span, forward: boolean) => {
@@ -201,17 +226,16 @@ const THERE = 0.95;
  * Round LM-C138: until when a case must have begun for the lack of a step to say something. Of the tenders of the last six
  * weeks hardly one had got as far as the committee: they stood on the wrong side of its limit, and it was not found.
  */
-function* knownUntil(traces: readonly Trace[], order: Int32Array, starts: Float64Array, asked: readonly number[]): Slices<number[]> {
-  const place = new Map(asked.map((step, at) => [step, at])), waited = asked.map((): number[] => []), seen = new Int32Array(asked.length).fill(-1);
+function* knownUntil({ from, did, at: came, starts, ends, most }: Went, order: Int32Array, asked: readonly number[]): Slices<number[]> {
+  const place = placesOf(asked, most), waited = asked.map((): number[] => []);
   let last = -Infinity;
-  yield* inChunks(order.length, (from, to) => { for (let at = from; at < to; at++) {
-    const index = order[at], { events } = traces[index], times = eventInstants(events), end = times[times.length - 1] ?? NaN;
-    if (end > last) last = end;
-    for (let one = 0; one < events.length; one++) {
-      const step = place.get(events[one].activity);
-      if (step === undefined || seen[step] === index) continue;
-      seen[step] = index;
-      const after = times[one] - starts[index];
+  yield* inChunks(order.length, (start, to) => { for (let at = start; at < to; at++) {
+    const index = order[at];
+    if (ends[index] > last) last = ends[index];
+    for (let one = from[index]; one < from[index + 1]; one++) {
+      const step = place[did[one]];
+      if (step < 0) continue;
+      const after = came[one] - starts[index];
       if (after >= 0) waited[step].push(after);
     }
   } });
@@ -257,13 +281,13 @@ function besideCut(cuts: readonly number[], at: number, cases: number): [down: n
 
 /** The number at which the share of the cases that go through a step jumps most surely, or null. */
 function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[]): Slices<Jump | null> {
-  const { from, did } = read, cases = order.length, width = asked.length, place = new Map(asked.map((step, at) => [step, at])), cuts = cutsOf(read, order);
+  const { from, did } = read, cases = order.length, width = asked.length, place = placesOf(asked, read.went.most), cuts = cutsOf(read, order);
   // Of each step, its cases below each of those numbers.
   const below = new Float64Array((cuts.length + 1) * width), running = new Float64Array(width);
   let next = 0;
   yield* inChunks(cases, (start, to) => { for (let at = start; at < to; at++) {
     if (at === cuts[next]) below.set(running, next++ * width);
-    for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place.get(did[one]); if (step !== undefined) running[step]++; }
+    for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place[did[one]]; if (step >= 0) running[step]++; }
   } });
   below.set(running, cuts.length * width);
   const angle = (held: number, of: number) => 2 * Math.asin(Math.sqrt(held / of)), all = [...cuts, cases];
@@ -279,7 +303,7 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[]): Sl
 
 /** Round LM-C145: the same among the cases that come to the step before one that comes only after it: the wagons with a crack are scrapped from 26 years on. */
 function* jumpAfter(read: Read, order: Int32Array | readonly number[], asked: readonly number[]): Slices<Jump | null> {
-  const { from, did } = read, gates = yield* comesAfterSlices(from, did, order, did.reduce((most, step) => Math.max(most, step + 1), 0));
+  const { from, did } = read, gates = yield* comesAfterSlices(from, did, order, read.most);
   let best: Jump | null = null;
   for (const step of asked) {
     const [gate = -1] = gates[step];
@@ -342,7 +366,7 @@ function* waitJump(traces: readonly Trace[], read: Read, order: Int32Array): Sli
 
 /** The limits of a column with one number a case, the ones that part most cases first; and the number at which the share of another step, or the wait for one, jumps. */
 export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">): Slices<{ limits: StepLimit[]; jump: number | null }> {
-  const size = traces.length, values = new Float64Array(size).fill(NaN), known: number[] = [], from = new Int32Array(size + 1), did: number[] = [], through: number[] = [], seen: number[] = [];
+  const went = yield* wentSlices(traces), { from, did } = went, size = traces.length, values = new Float64Array(size).fill(NaN), known: number[] = [], through: number[] = new Array<number>(went.most).fill(0);
   yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
     const trace = traces[index];
     let text = level === "case" ? trace.attributes?.[key] : undefined;
@@ -350,16 +374,15 @@ export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<
     const value = text ? Number(text) : NaN;
     if (Number.isFinite(value)) {
       values[index] = value; known.push(index);
-      for (const { activity } of trace.events) if (seen[activity] !== index) { seen[activity] = index; did.push(activity); through[activity] = (through[activity] ?? 0) + 1; }
+      for (let one = from[index]; one < from[index + 1]; one++) through[did[one]]++;
     }
-    from[index + 1] = did.length;
   } });
   const cases = known.length, asked = through.flatMap((count, step) => count >= LIMIT_CASES * (1 - WITHOUT) && cases - count >= LIMIT_CASES * (1 - ELSEWHERE) ? [step] : []).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS);
   if (cases < 2 * LIMIT_CASES) return { limits: [], jump: null };
-  const order = orderOf(known.map((index) => values[index])).map((at) => known[at]), read: Read = { values, from, did, whole: known.every((index) => Number.isInteger(values[index])) };
+  const order = orderOf(known.map((index) => values[index])).map((at) => known[at]), read: Read = { values, from, did, whole: known.every((index) => Number.isInteger(values[index])), went, most: through.reduce((most, count, step) => count ? step + 1 : most, 0) };
   yield;
   const found = yield* limitsAmong(read, order, asked), left = asked.filter((step) => !found.some((limit) => limit.step === step));
-  if (left.length) found.push(...yield* movedLimits(traces, read, order, left));
+  if (left.length) found.push(...yield* movedLimits(read, order, left));
   found.sort((a, b) => b.parts - a.parts || through[b.step] - through[a.step]);
   const told = new Set<number>();
   const limits = found.filter(({ from }) => told.has(from) || told.size < MOST_LIMITS && told.add(from)).map(({ parts: _, ...limit }) => limit);

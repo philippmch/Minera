@@ -6,14 +6,14 @@
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
 import { amountCell, amountShare } from "./amount-text";
-import { amountKind } from "./case-amounts";
+import { amountKind, amountsOfLogSlices, chosenAmount } from "./case-amounts";
 import { readsAsMeasure } from "./measures";
 import { saysOutcome } from "./case-columns";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
 import { casesOfLogSlices } from "./flat-cases";
 import { stepPairSlices } from "./step-spans";
-import { helpedColumns } from "./finding-help";
+import { columnsByPage, helpedColumns } from "./finding-help";
 import { lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
@@ -393,22 +393,28 @@ export function takeColumns(traces: readonly Trace[], columns: readonly Attribut
   if (!usual.has(measure)) usual.set(measure, columns);
   usualOf.set(traces, usual);
 }
+/** Round NI: the columns of a log counted before, whichever amount was added up: a helper thread counted those the page had given it again, two seconds before each finding. */
+export function countedColumns(traces: readonly Trace[], measure: SpanMeasure): AttributeBreakdown[] | null { const usual = usualOf.get(traces)?.get(measure); return usual ? [...usual] : null; }
 const sameColumn = (a: AttributeBreakdown, b: AttributeBreakdown) => a === b || a.key === b.key && a.level === b.level && a.list?.separator === b.list?.separator;
 
 /** Round LM-C33: `attributeBreakdowns` in slices; round MV: every column of a log is counted once for the views that ask. */
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
-  const { key, activity, measure = calendar, lists, amounts } = options;
+  const { key, activity, measure = calendar, lists } = options;
   if (key !== undefined || activity !== undefined) return yield* countedSlices(traces, options);
-  let usual = usualOf.get(traces);
-  const known = lists || amounts ? undefined : usual?.get(measure);
+  let { amounts } = options;
+  const known = lists || amounts ? undefined : usualOf.get(traces)?.get(measure);
   if (known) return [...known];
+  // Round NI: whoever asks first, with the amount picked: the page counts them once, for itself and for the helper threads.
+  const steps = amounts || lists ? null : columnsByPage(traces, measure);
+  if (steps) amounts = chosenAmount(yield* amountsOfLogSlices(traces, steps))?.values;
   // Round NH: by a helper thread where the log has any (finding-help.ts).
-  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, lists ?? null], () => lists ? countedSlices(traces, options) : helpedColumns(traces, measure, columnsSent, () => countedSlices(traces, options)));
+  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, lists ?? null], () => lists ? countedSlices(traces, options) : helpedColumns(traces, measure, columnsSent, () => countedSlices(traces, { ...options, amounts }), columnsToSend));
   if (!lists) {
+    let usual = usualOf.get(traces);
     if (!usual) usualOf.set(traces, usual = new Map());
     if (!usual.has(measure)) usual.set(measure, counted);
     // Round NH: two views that counted them at the same time go on with the same ones.
-    if (!amounts) return [...usual.get(measure)!];
+    if (!options.amounts) return [...usual.get(measure)!];
   }
   return [...counted];
 }
@@ -440,6 +446,8 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     tally.events += events;
     if (tally.lastCase !== index) { tally.lastCase = index; tally.cases += 1; }
   };
+  // Round NI: a log's events have the same columns in the same places: each is looked for by its place first.
+  const placed: Column[] = [];
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
     const trace = traces[index];
@@ -462,11 +470,18 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
       if (activity !== undefined && event.activity !== activity) continue;
       const attributes = event.attributes;
       if (!attributes) continue;
+      let place = -1;
       for (const key in attributes) {
         const value = attributes[key];
-        if (value === null || value === undefined || value === "" || (only !== undefined && key !== only)) continue;
-        let target = eventColumns.get(key);
-        if (!target) eventColumns.set(key, target = newColumn("event", key));
+        place++;
+        // Round NI: when each step began is not shown by value, and hardly two are alike.
+        if (value === null || value === undefined || value === "" || (only !== undefined && key !== only) || key === startKey) continue;
+        let target = placed[place];
+        if (target === undefined || target.key !== key) {
+          target = eventColumns.get(key)!;
+          if (!target) eventColumns.set(key, target = newColumn("event", key));
+          placed[place] = target;
+        }
         target.events += 1;
         if (target.echo && !echoesTime(value, event.timestamp)) target.echo = false;
         if (target.byStep) {
@@ -493,7 +508,6 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     yield;
     // Round LM-C36: the date and time-of-day columns a timestamp was joined from say nothing the time does not.
     if (entry.echo && entry.events > 0) continue;
-    if (entry.level === "event" && entry.key === startKey) continue;
     const key = entry.key;
     const defer = (size: number, groupOf: (text: string) => GroupOf) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];
@@ -796,6 +810,8 @@ class GroupPass {
     const byKey = new Map<string, Array<(typeof this.counters)[number]>>();
     for (const counter of this.counters) if (counter.level === "event") byKey.set(counter.key, [...byKey.get(counter.key) ?? [], counter]);
     const one = byKey.size === 1 ? [...byKey][0] : null;
+    // Round NI: which column was at each place of an event, and its counters.
+    const placedKeys: string[] = [], placed: Array<Array<(typeof this.counters)[number]> | undefined> = [];
     yield* inChunks(traces.length, (from, to) => {
       for (let index = from; index < to; index++) {
       const trace = traces[index];
@@ -819,8 +835,10 @@ class GroupPass {
         const of = activity === undefined ? undefined : trace;
         // One column (a breakdown for one key): read by name; several: each of the event's attributes once.
         if (one) { const value = attributes[one[0]]; if (value !== undefined) for (const counter of one[1]) counter.take(value, 1, index, of, at); continue; }
+        let place = -1;
         for (const key in attributes) {
-          const counters = byKey.get(key);
+          if (placedKeys[++place] !== key) { placedKeys[place] = key; placed[place] = byKey.get(key); }
+          const counters = placed[place];
           if (counters) for (const counter of counters) counter.take(attributes[key], 1, index, of, at);
         }
       }
@@ -1561,7 +1579,7 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
   // Round LM-C19: each event column remembers the case it last counted, that case's first value and any
   // other values it had, so a value is counted once per case without a map of each case's values.
   type State = { target: { values: Map<string, number> }; caseIndex: number; first: string; others: Set<string> | null };
-  const states = new Map<string, State>();
+  const states = new Map<string, State>(), placedKeys: string[] = [], placed: State[] = [];
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
     const trace = traces[index];
@@ -1572,11 +1590,19 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
     }
     for (const event of trace.events) {
       const attributes = event.attributes;
+      let place = -1;
       if (attributes) for (const key in attributes) {
         const value = attributes[key];
+        place++;
         if (value === null || value === undefined || value === "") continue;
-        let state = states.get(key);
-        if (!state) states.set(key, state = { target: column(`event:${key}`), caseIndex: -1, first: "", others: null });
+        let state = placed[place];
+        if (placedKeys[place] !== key) {
+          state = states.get(key)!;
+          if (!state) states.set(key, state = { target: column(`event:${key}`), caseIndex: -1, first: "", others: null });
+          placedKeys[place] = key; placed[place] = state;
+        }
+        // Not kept: what else it holds need not be counted.
+        if (state.target.values.size > WHOLE_VALUES) continue;
         if (state.caseIndex !== index) { state.caseIndex = index; state.first = value; state.others = null; add(state.target, value); }
         else if (value !== state.first) {
           if (state.others === null) state.others = new Set();

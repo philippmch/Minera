@@ -52,24 +52,26 @@ export function nextTurn(): Promise<void> {
 }
 
 /** Sliced work under way now: what somebody waits for, and what comes after that. */
-let waitedFor = 0, quiet = 0;
+let first = 0, waitedFor = 0, quiet = 0;
 /** How often work nobody waits for looks whether it may go on (ms). */
 const QUIET_PAUSE = 50;
 
-/** Whether sliced work gives way to other work: to what somebody waits for, or ("last") to all else. */
-export type Quietly = boolean | "last";
+/** Whether sliced work gives way to other work: to what somebody waits for, or ("last") to all else; or ("first") all else to it. */
+export type Quietly = boolean | "last" | "first";
 
 /**
  * Runs sliced work about `budget` milliseconds at a time, giving the browser a
  * turn in between; rejects with `SlicesStopped` once `signal` is aborted.
  * Round NG: `quietly` for what nobody waits for yet: it rests while other sliced work is under way.
  * Round NH: "last" for what may never be asked for: it rests while quiet work is under way too.
+ * Round NI: "first" for the few tenths of a second that say the first thing of a big log: with ten views at work at once, each had to wait for nine others in every turn.
  * Work that offers a promise is waited for (a helper thread does it): the page is free, and quiet work goes on.
  */
 export async function inSlices<T>(work: Slices<T>, signal?: AbortSignal, budget = 24, quietly: Quietly = false): Promise<T> {
   let started = startedTogether();
-  const begin = () => { if (!quietly) waitedFor++; else if (quietly !== "last") quiet++; }, rest = () => { if (!quietly) waitedFor--; else if (quietly !== "last") quiet--; };
-  const mustRest = () => Boolean(quietly) && (waitedFor > 0 || quietly === "last" && quiet > 0);
+  const count = (by: number) => { if (quietly === "first") first += by; else if (!quietly) waitedFor += by; else if (quietly !== "last") quiet += by; };
+  const begin = () => count(1), rest = () => count(-1);
+  const mustRest = () => quietly !== "first" && (first > 0 || Boolean(quietly) && (waitedFor > 0 || quietly === "last" && quiet > 0));
   begin();
   try {
     for (;;) {

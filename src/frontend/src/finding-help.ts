@@ -67,7 +67,7 @@ interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | n
 
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts"];
 /** What each helper does first; one without work takes the other's. */
-const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "steps", "week", "through", "late", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", "through", "late"]];
+const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "steps", "week", "through", "late", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", ...BY_CASES, "through", "late"]];
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
 const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late"], AFTER_COLUMNS: readonly FindingJob[] = ["outcomes", "longer", "waits"];
@@ -81,6 +81,10 @@ class Crew {
   private idle: ReturnType<typeof setTimeout> | undefined;
   private count = 0;
   private broken = false;
+  /** Whether no helper has read the cases yet. */
+  private reading = false;
+  /** The settings by which the page counts the columns, or did. */
+  private byPage = new Set<number>();
   private ends: (() => void)[] = [];
 
   constructor(readonly log: HelpedLog) {}
@@ -89,6 +93,7 @@ class Crew {
   hire(): boolean {
     if (this.broken || !start) return false;
     try {
+      if (!this.helpers.length) this.reading = true;
       while (this.helpers.length < (this.log.event_count > EVENTS_FOR_TWO ? 1 : HELPERS)) {
         const thread = start(), helper: Helper = { thread, doing: null, told: new Set(), columns: new Set() };
         thread.onmessage = ({ data }: MessageEvent) => this.take(helper, data as HelpAnswered);
@@ -143,14 +148,31 @@ class Crew {
 
   /** The first settings whose columns are those of these ones: they go by how time is counted and what is added up. */
   private columnsBy(settings: number): number {
-    const { are } = this.known[settings], by = countedAlike(are);
-    return this.known.findIndex((other) => countedAlike(other.are) === by && sameClock(other.are.clock, are.clock));
+    const { are } = this.known[settings];
+    return this.alike(are.hours, are.clock, are.picks);
   }
 
   /** The columns of a log (its values with the picked amount), by a helper that is there; null where the log was not asked about in this way. */
   columns(hours: WorkingNow | null, clock: LogClock, picks: readonly AmountPick[]): Ask | null {
-    const by = countedAlike({ hours, picks }), settings = this.known.findIndex(({ are }) => countedAlike(are) === by && sameClock(are.clock, clock));
+    const settings = this.alike(hours, clock, picks);
     return settings < 0 ? null : this.ask("columns", this.known[settings].are);
+  }
+
+  /**
+   * Round NI: whether the page had best count the columns itself: the helpers are still reading the cases, and with every
+   * other finding of the page waiting for the columns it had nothing to do for four seconds. They get what it counted.
+   */
+  leavesColumns(): boolean { return this.reading; }
+  /** The page counts the columns for these settings, which gives them once it has. */
+  pageCounts(hours: WorkingNow | null, clock: LogClock, picks: readonly AmountPick[]): (columns: unknown) => void {
+    const settings = this.alike(hours, clock, picks);
+    this.byPage.add(settings);
+    return (columns) => { if (settings >= 0 && this.helpers.length) this.counted(settings, columns); };
+  }
+  /** The first settings by which time is counted and amounts are added up like this, -1 where the log was not asked about in this way. */
+  private alike(hours: WorkingNow | null, clock: LogClock, picks: readonly AmountPick[]): number {
+    const by = countedAlike({ hours, picks });
+    return this.known.findIndex(({ are }) => countedAlike(are) === by && sameClock(are.clock, clock));
   }
 
   /** The columns are counted: what is found by them, for each question asked so far, can be. */
@@ -169,7 +191,8 @@ class Crew {
     // With other settings than before, what nobody has begun with those is not asked for any more.
     for (const old of this.waiting.filter((other) => other.settings !== settings && other.settings !== columns && !BY_CASES.includes(other.job))) this.drop(old);
     const asked = AHEAD.map((job) => this.ask(job, are, true));
-    if (this.ask("columns", this.known[columns].are)?.answer) this.byColumns(settings);
+    // Those the page counts are taken once they are there.
+    if (this.known[columns].columns !== undefined || !this.reading && !this.byPage.has(columns) && this.ask("columns", this.known[columns].are)?.answer) this.byColumns(settings);
     return asked.some((ask) => ask !== null);
   }
 
@@ -192,6 +215,7 @@ class Crew {
     if (helper.doing?.number !== number) return;
     const { ask } = helper.doing;
     helper.doing = null;
+    this.reading = false;
     if (ask.job === "columns" && answer) { helper.columns.add(ask.settings); this.counted(ask.settings, answer.value); }
     ask.settle(answer ?? null);
     this.next();
@@ -238,7 +262,13 @@ export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogC
   signal.addEventListener("abort", () => own.letGo(), { once: true });
   // What every view of the cases begins with.
   const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks() };
-  for (const job of ["cases", "columns"] as const) own.ask(job, first);
+  own.ask("cases", first);
+}
+
+/** Round NI: the steps' names of a log whose columns the page had best count itself, with the amount picked added up, as its helpers would; null where a helper counts them or it has none. */
+export function columnsByPage(traces: readonly Trace[], measure: Measure): readonly string[] | null {
+  const own = neededNow() ? undefined : crews.get(traces);
+  return own?.leavesColumns() && countedBy(traces, measure) ? own.log.names : null;
 }
 
 /** The part of a finding's question that is sent. */
@@ -275,8 +305,14 @@ function* answerOf<T>(ask: Ask | null): Slices<T | undefined> {
 }
 
 /** The columns of a log by value (attributeBreakdownSlices), with the amount picked added up for each, counted by a helper where the log has one (`read`: as it sends them), else by `own`. */
-export function* helpedColumns<T, Sent>(traces: readonly Trace[], measure: Measure, read: (sent: Sent) => T, own: () => Slices<T>): Slices<T> {
-  const by = neededNow() ? null : countedBy(traces, measure), sent = by && (yield* answerOf<Sent>(crews.get(traces)?.columns(by.setting, by.clock, amountPicks()) ?? null));
+export function* helpedColumns<T, Sent>(traces: readonly Trace[], measure: Measure, read: (sent: Sent) => T, own: () => Slices<T>, send: (columns: T) => Sent): Slices<T> {
+  const by = neededNow() ? null : countedBy(traces, measure), helpers = by && crews.get(traces);
+  if (by && helpers?.leavesColumns()) {
+    const give = helpers.pageCounts(by.setting, by.clock, amountPicks()), counted = yield* own();
+    give(send(counted));
+    return counted;
+  }
+  const sent = by && (yield* answerOf<Sent>(crews.get(traces)?.columns(by.setting, by.clock, amountPicks()) ?? null));
   return sent ? read(sent) : yield* own();
 }
 

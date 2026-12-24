@@ -118,6 +118,21 @@ export function* firstFindingSlices(request: ReportRequest): Slices<ReportFindin
   };
 }
 
+/** The longest waits, and what takes the most work where the log knows when each step started. */
+function* longestSlices({ data, traces }: ReportRequest, source: ReturnType<typeof logStartSource>, working: boolean, measure: Measure): Slices<Pick<ReportFindings, "waits" | "stepDurations">> {
+  const timing = source ? yield* stepTimingSlices(data, traces, source, ROWS, measure) : null;
+  return { waits: timing ? timing.waits : working ? yield* traceWaitSlices(data, traces, measure, ROWS) : waitingSteps(data, ROWS), stepDurations: timing?.durations ?? [] };
+}
+
+/**
+ * Round NI: what "In short" can say of a big log at once (inShortSoon, report.ts): the usual path and the longest wait. On
+ * 940,000 events it said for 14 s that it was looking for what stands out. The findings go on from what this works out.
+ */
+export function* soonFindingSlices(request: ReportRequest): Slices<ReportFindings> {
+  const first = yield* firstFindingSlices(request), schedule = workingSchedule(request.working, first.clock);
+  return { ...first, ...yield* longestSlices(request, logStartSource(request.traces), schedule !== null, schedule?.measure ?? calendarSeconds) };
+}
+
 const found = sharedSlices<ReportFindings>();
 /** Round NF: what the work of `found` has come to so far, for whoever waits for it. */
 const soFar = new WeakMap<readonly Trace[], { by: readonly unknown[]; findings: ReportFindings }>();
@@ -147,9 +162,8 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const activities = data.activities.map((activity) => activity.name);
   const { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, buckets, bucketsPicture: durationsPicture } = yield* reportDurationSlices(request);
   yield;
-  const timing = source ? yield* stepTimingSlices(data, traces, source, ROWS, measure) : null;
+  const { waits, stepDurations } = yield* longestSlices(request, source, schedule !== null, measure);
   const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS);
-  const waits = timing ? timing.waits : schedule ? yield* traceWaitSlices(data, traces, measure, ROWS) : waitingSteps(data, ROWS);
   yield;
   // Round NF: what a section needs is worked out together, the quick ones first, and told once it is complete.
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
@@ -167,7 +181,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const first: ReportFindings = {
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
-    repeats: null, stepDurations: timing?.durations ?? [], stays, waits, spans, tied, worth, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, work, workNote,
+    repeats: null, stepDurations, stays, waits, spans, tied, worth, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, work, workNote,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },

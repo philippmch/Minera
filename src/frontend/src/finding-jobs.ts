@@ -1,6 +1,6 @@
 // Round NH: what a helper thread of finding-help.ts does: it reads the log's cases as the page does, and works out what it
 // is asked by the page's own functions.
-import { attributeBreakdownSlices, columnsSent, columnsToSend, takeColumns, type SentColumns } from "./attribute-breakdown";
+import { attributeBreakdownSlices, columnsSent, columnsToSend, countedColumns, takeColumns, type SentColumns } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { amountsOfLogSlices, chosenAmount, type AmountPick } from "./case-amounts";
 import { repeatsEventSlices } from "./csv-doubled-rows";
@@ -27,7 +27,7 @@ interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; 
 
 /** The columns with the picked amount added up for each value, as the Event log shows them: whoever does not ask for it is told the same of the cases. */
 function* columnsOf({ asked: { traces, activities, measure }, picks }: Prepared) { return yield* attributeBreakdownSlices(traces, { measure, amounts: chosenAmount(yield* amountsOfLogSlices(traces, activities), picks)?.values }); }
-function* byColumns<T>(prepared: Prepared, find: (asked: FindingsAsked) => Slices<T>): Slices<T> { return yield* find({ ...prepared.asked, breakdowns: yield* columnsOf(prepared) }); }
+function* byColumns<T>(prepared: Prepared, find: (asked: FindingsAsked) => Slices<T>): Slices<T> { return yield* find({ ...prepared.asked, breakdowns: countedColumns(prepared.asked.traces, prepared.asked.measure!) ?? (yield* columnsOf(prepared)) }); }
 const casesOf = ({ asked: { traces, activities, logSpan } }: Prepared) => logCasesSlices(traces, activities, logSpan?.[1] ?? null);
 
 const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {

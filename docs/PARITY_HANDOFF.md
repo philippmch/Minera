@@ -17502,6 +17502,53 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NI, the eighty-first usability round: a big log's "In short" says its first lines as soon
+as its cases are listed, and its columns are counted sooner (big logs/speed/memory line, beside
+LM-C148). Frontend only.
+
+In the browser, old (NH) and new in turns on four cores, from the file to what is named:
+
+| | before | now |
+|---|---|---|
+| claims (943,141 events): first lines of "In short" | 22.9 s | 7.4 and 6.7 s |
+| claims: "Cases by attribute" | 15.5 s | 13.4 and 13.1 s |
+| claims: all of "In short" | 22.9 s | 21.6 and 21.2 s |
+| clicks (979,124): first lines / all | 14.5 to 15.8 s | 6.2 s / 14.2 to 16.5 s |
+| hospital (555,693): first lines / all | 8.8 to 9.6 s | 3.2 s / 8.0 to 9.4 s |
+
+- The usual path and the longest wait are known without the findings (`soonFindingSlices`,
+  `inShortSoon`): they stand under "Looking for what else stands out..." until the rest is
+  there. Only on logs of more than 250,000 events, and not for filtered cases, which are told
+  of beside the others first. In a rare case of three news, a missed target and an end the line
+  on the wait goes again, as only six are shown.
+- `inSlices(..., "first")` has all other sliced work rest: with ten views at work at once, half
+  a second of work took five. Keep it for a few tenths of a second.
+- While the helper threads still read the cases the page counts the columns itself and gives
+  them what it counted (`columnsByPage`, `pageCounts`): it had waited 3 to 4 s for them with
+  nothing to do. A helper that was given the columns no longer counts them again before each
+  finding (`countedColumns`), 2 s each time.
+- Times as nearly every log writes them are read digit by digit (`plainInstant`): the clock of
+  the claims 0.52 -> 0.25 s, for the page and each helper. Any other text goes the old way.
+- Columns are found by their place in an event first, and what each case went through is read
+  once for all number columns (`wentSlices`): the claims' columns 5.3 -> 3.4 s.
+- Memory did not change: the page's processes peak at 2.6 to 3.3 GB on the claims, old and new.
+  700 MB of it is what is held; the rest is garbage in three threads.
+
+Same results: every text of Event log, Timing and the whole report equal on the three logs, on
+the claims in working hours too; a million odd time texts in two time zones read as before.
+Full vitest: 13,506 of 13,506.
+
+Tests: `usability-ni.test.ts`. Harness: `round-ni.tgz` (`ab3.sh` old and new in turns with the
+memory's peak, `rss.sh` memory over time, `d1.sh` what page and helpers do when, `views.js`
+every view on a big log, `bench/al.mjs` which functions leave the garbage).
+
+Next (NJ): on the claims the page's own thread is what "In short" waits for, not the helpers:
+the board of how cases end (2.2 s), what changed (2.8 s, a quarter of it `timeNumbers`), who
+waits for whom (0.6 s). For the memory, `stepDurationStandOutSlices`, `findWeekTimes` and the
+waits of `waitStandOutSlices` leave most garbage: lists that grow by one, once a time. All views
+of the claims open in 0.5 to 3.7 s, Clustering last. Handing the helpers the cases as flat
+arrays, and NE's server leads (upload copied once, size check, performance), stand.
+
 Round NH, the eightieth usability round: what stands out in a big log is found out beside the
 page (big logs/speed/memory line, beside LM-C146 and LM-C147). Frontend only.
 

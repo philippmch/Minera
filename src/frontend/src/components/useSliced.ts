@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DependencyList } from "react";
 import { useShownEndMarks } from "../end-marks";
-import { inSlices, SlicesStopped, wholly, type Slices } from "../slices";
+import { inSlices, SlicesStopped, wholly, type Quietly, type Slices } from "../slices";
 
 export const sameList = (a: DependencyList, b: DependencyList) => a.length === b.length && a.every((item, index) => Object.is(item, b[index]));
 
@@ -11,9 +11,9 @@ export const sameList = (a: DependencyList, b: DependencyList) => a.length === b
  * it after the page painted. The work starts again when `deps` change, and
  * stops when they change again first or the component goes away.
  * Round LM-C118: also when a step is marked as an end: what is finished, still running or stopped is part of most answers.
- * Round NG: `quietly` after all else the page works out.
+ * Round NG: `quietly` after all else the page works out (round NI: "first": before it).
  */
-export function useSliced<T>(make: () => Slices<T>, given: DependencyList, now: boolean, quietly = false): T | null {
+export function useSliced<T>(make: () => Slices<T>, given: DependencyList, now: boolean, quietly: Quietly = false): T | null {
   const ends = useShownEndMarks(), deps = [ends, ...given];
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const immediate = useMemo(() => now ? wholly(make()) : null, [now, ...deps]);

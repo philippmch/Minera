@@ -23,6 +23,7 @@ const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 
 const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*([AaPp])?\.?[Mm]?\.?)?$/;
 
+const YEAR_FIRST = /^\d{4}-/;
 
 const NAMED_CLOCK = /^[ T,]*(?:(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*(?:([ap])\.?m\.?)?)?$/i;
 
@@ -49,6 +50,8 @@ function namedStartTime(text: string): number | null {
  */
 export function parseStartTime(text: string, dayFirst: boolean): number {
   const trimmed = text.trim();
+  // Round NI: a year first ("2022-01-03 12:21:00") is no day first and names no month.
+  if (YEAR_FIRST.test(trimmed)) { const time = parseTime(trimmed); if (Number.isFinite(time)) return time; }
   const numeric = NUMERIC_DATE.exec(trimmed);
   if (!numeric) {
     const time = namedStartTime(trimmed) ?? parseTime(trimmed);
