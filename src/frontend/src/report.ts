@@ -231,7 +231,7 @@ const longerWord = (median: number, others: number) => median > others ? "longer
 const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(1, Math.min(median, othersMedian));
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
-interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "longer" | "here"; /** The heading it stands under there. */ part?: string }
+interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[] }
 
@@ -239,6 +239,15 @@ export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round 
 const HOLDS_UP = 0.02;
 /** Round LM-C141: how many times as long the cases with a value take as the others for the log to open with it. */
 const FAR_LONGER = 1.5;
+/** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
+const FAR_APART = 0.3;
+
+/** Whether the cases that come to a step nearly always end with it. */
+function endsThere({ variants }: MineraExport, step: number): boolean {
+  let come = 0, end = 0;
+  for (const { activities, count } of variants) if (activities.includes(step)) { come += count; if (activities[activities.length - 1] === step) end += count; }
+  return end > 0 && end >= 0.8 * come;
+}
 
 function summaryItems(f: ReportFindings): SummaryItem[] {
   const { data, duration } = f, items: SummaryItem[] = [];
@@ -305,11 +314,13 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
-  const outcome = f.outcomes?.find(({ limit, before, label, step }) => !limit && before === undefined && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)));
-  if (outcome && !(board && toldOfEnds(board, outcome.label)) && Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) >= 0.1) {
+  // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
+  const outcome = f.outcomes?.find(({ limit, before, label, step }) => (!limit || endsThere(data, step)) && before === undefined && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)));
+  const farApart = outcome ? Math.abs(outcome.held / outcome.cases - outcome.othersHeld / outcome.others) : 0;
+  if (outcome && !(board && toldOfEnds(board, outcome.label)) && farApart >= 0.1) {
     const [share, others] = outcomeShares(outcome);
     // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
-    tell({ view: "log", kind: "here" }, [`${share} of the cases with `, { b: outcome.label }, ` ${outcomeDeed(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
+    tell({ view: "log", kind: farApart >= FAR_APART ? "plain" : "here" }, [`${share} of the cases with `, { b: outcome.label }, ` ${outcomeDeed(outcome, activityNames)}, ${others} of the others${furtherStep(outcome, activityNames)}.${outcome.within ? ` ${whereWords(outcome)}` : ""}`]);
   }
   // Round LM-C138: and whose cases take two steps the other way round.
   const turned = f.outcomes?.find(({ before }) => before !== undefined);
@@ -342,12 +353,13 @@ const MOST_IN_SHORT = 6, MOST_NEWS = 3;
 /**
  * Round LM-C135: what a log's other views found, for the page it opens on: what changed, what misses its target or
  * breaks a rule, the usual path and the longest wait. What the Event log says itself is left out, but for whose cases
- * take far longer, and whose go another way where there is room. `more`: findings only the report has.
+ * take far longer, and whose go another way: before the last of the news where that is far more of them, else where there is room. `more`: findings only the report has.
  */
 export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number } {
   const all = summaryItems(f).filter(({ at }) => at !== null), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
-  const first = [...kinds("news").slice(0, MOST_NEWS), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
-  const here = kinds("here"), below = [...kinds("longer"), ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT);
+  // Round LM-C142: three changes left no room for 92% of the old tools' claims being rejected.
+  const plain = kinds("plain"), first = [...kinds("news").slice(0, MOST_NEWS - plain.length), ...plain, ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
+  const here = kinds("here"), below = [...kinds("longer"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT);
   return { shown, more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 

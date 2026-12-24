@@ -18815,6 +18815,23 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C142, the import/filter/statistics/export line after LM-C141: work that is slow at some hours or on some days only is found and said with whom, after whose work a step comes later more often is told, and the plainest finding is no longer pushed out of "In short".
+Looked at as their owners would, with something planted in each: customs declarations, a hospital pharmacy's robots, admissions, change requests, operating theatres, a clinic; and exports of 26 programs. Frontend only, on LM-C141's ef19de8c.
+
+- **When work itself is slow** (`week-times.ts`, `kind: "work"`): "“Picked” typically takes 22 minutes with Robot B at the weekend, 6.4 minutes on other days; with the others about 6.2 minutes either way", with "Keep only those 498". Only waits were looked at by hour and
+  weekday before. For everybody or for the one doer it lies with. A log of day shifts counts its nights as pauses only where work does last over them (`OVER_NIGHT`).
+- **In short** (`report.ts`, `kind: "plain"`): an end that one group's cases come to 30 points or more apart from the others is told right after the news, and the news give way to it. An outcome found with an amount counts there too where its step is an end.
+- **A lasting change is told once** (`beginsChange` in `log-changes.ts`): its first months were also told as a slow spell that had passed. A spell that did pass is told as before.
+- **What comes later** (`hands-next.ts`, `later`): after whose work a step comes more often, not only right after it: a rollback some steps after one approver's "Approved" (29%, 6% of the others). Held against cases of the same kind and the same step before, and it has to
+  be surer than chance within those (`SURE`): of 300 logs without anything in them 7 still say something.
+- **Columns**: Zabbix's "Clock" is the time; 更新者, 処理者, 登録者, 承認者 (kintone) and 修改人, 更新人, 审批人 are people; a numbered "Operation" ("OP002427") beside a "Phase" is the case, not the step. Of 233 older files and this round's own only these are guessed otherwise.
+
+Checks: `tests/usability-lmc142.test.ts` (11); full vitest (13,386), tsc, vite build; the six logs walked in the browser. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness: `review-harness/round-lm-c142/round-lm-c142.tgz`.
+
+Next round (LM-C143): the Event log still says "“Picked” takes 7.3 minutes with Robot B, its other times 6.2" though it is slow at weekends only; a theatre whose first operation starts late in the morning is not told; a change since April told of the whole log although
+most of it is one centre's since November (warranty); how cases end in the report beside a target; the same few lines on Resources; "Position (count)" beside "more than once"; ends of a target on the board; Coupa's approvers; Octopus Deploy takes StartTime although
+CompletedTime is there.
+
 Round LM-C141, the import/filter/statistics/export line after LM-C140: the amount from which on cases wait longer is found, whose cases take far longer is among the first things said, and ranges of a number that say the same are one.
 Looked at as their owners would, with something planted in each: a savings bank's loans, a hospital laboratory, a company's onboarding, a Spanish town's building permits, warranty claims, a very small log; and exports of 34 programs not tried before. Frontend
 only, on LM-C140's 4ba3ad9e.

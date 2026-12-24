@@ -29,7 +29,7 @@ export function WeekTimes({ items, cases, names, clock, duration, measure, worki
   if (!items.length && !week && !daysOff.length) return null;
   return <div className="what-changed week-times">
     <h3>When in the day and the week</h3>
-    {items.length > 0 && <><ul>{items.map((item) => <li key={`${item.kind}:${"step" in item ? item.step : "to" in item ? `${item.from}:${item.to}` : ""}:${item.window.unit}`}><p>
+    {items.length > 0 && <><ul>{items.map((item) => <li key={`${item.kind}:${"step" in item ? `${item.step}:${"by" in item ? item.by!.name : ""}` : "to" in item ? `${item.from}:${item.to}` : ""}:${item.window.unit}`}><p>
       {weekSentence(item, names, duration).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
       {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${weekCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => ids[index]), true, weekCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}
     </p></li>)}</ul>

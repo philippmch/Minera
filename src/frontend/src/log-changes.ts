@@ -97,7 +97,7 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
   // Round LM-C131: a log of four years is shown by its quarters; what a bad March was is only seen by month.
   const months = /^cases started in (?:Q\d )?\d{4}$/.test(when.periods[0].name.words) ? yield* casePeriodSlices(cases.table, clock, measure, cases.later, true) : null;
-  yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), months ?? when, clock, measure, cutAtStart);
+  yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), months ?? when, clock, measure, cutAtStart, periods);
   if (only) found.only = only;
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
@@ -125,11 +125,21 @@ function* apartFromCounts(times: readonly ValueChange[], { offsets, steps }: Log
 }
 const MORE_OFTEN = 1.25;
 
+/**
+ * Round LM-C142: "Since Nov 2025 cases with Niederlassung “Hamburg” take 5.7 days longer" and, of the same cases, "started in Nov to Dec 2025 took 5.7 days
+ * longer than those before and after": the first months of what lasts are no spell that passed.
+ */
+function beginsChange({ group, from, mean }: SlowSpell, { parts }: LogChanges, whole: GroupOverview | null): boolean {
+  const lasting = group ? parts.filter((part) => part.group === group || part.group.id === group.id || part.joined?.includes(group)) : whole?.change ? [whole.change] : [];
+  return lasting.some((change) => Math.sign(change.mean[1] - change.mean[0]) === Math.sign(mean[1] - mean[0]) && Math.abs(Date.parse(change.from) - Date.parse(from)) <= A_MONTH);
+}
+const A_MONTH = 31 * 86_400_000;
+
 /** From this part of a slow spell on, what cases did then is all there is to it. */
 const ALL_OF_IT = 0.75;
 /** Round LM-C130: what was otherwise for some months and passed again: how many cases came, how long they took and what of that is holidays, and what they did. */
-function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPart[], kinds: readonly LogPart[], when: CasePeriods, clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[]): Slices<void> {
-  const passed = yield* shareSpellSlices(cases, columns, kinds, when, new Set(cutAtStart), [...found.steps, ...found.ends ?? [], ...found.kinds]), slow = yield* slowSpellSlices(cases, columns, when, measure);
+function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPart[], kinds: readonly LogPart[], when: CasePeriods, clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[], whole: GroupOverview | null): Slices<void> {
+  const passed = yield* shareSpellSlices(cases, columns, kinds, when, new Set(cutAtStart), [...found.steps, ...found.ends ?? [], ...found.kinds]), slow = (yield* slowSpellSlices(cases, columns, when, measure)).filter((spell) => !beginsChange(spell, found, whole));
   let calendar: WorkCalendar | null = null;
   const daysOff = function* (): Slices<readonly string[]> { return (calendar ??= yield* workCalendarSlices(cases.table, clock)).daysOff; };
   const busy = yield* busySpellSlices(when, daysOff, kinds);
