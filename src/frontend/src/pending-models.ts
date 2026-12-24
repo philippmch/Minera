@@ -87,6 +87,14 @@ export function loadModels(data: MineraExport): Promise<void> {
   return entry.promise;
 }
 
+/** Round NN: `data` stands for a new answer that says the same: where that one's models are still to come, they are asked for once more. */
+export function askModelsAgain(data: MineraExport, answer: MineraExport): void {
+  stopModels(data);
+  entries.delete(data);
+  if (answer.models_pending) data.models_pending = answer.models_pending;
+  emit();
+}
+
 /** Stops the work on the models of `data`; they are asked for again when it is still the log shown afterwards. */
 export function stopModels(data: MineraExport): void {
   const entry = entries.get(data);

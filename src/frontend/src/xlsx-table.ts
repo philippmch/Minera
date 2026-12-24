@@ -324,22 +324,26 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
     return tables.map((rows, index) => { const name = index ? `${candidate.name}, table ${index + 1}` : candidate.name; layouts.set(name, { beside: [], tables: tables.length }); return { ...candidate, name, rows }; });
   });
   const closings = new Map<string, string[]>(), turned = new Map<string, readonly SwappedDays[]>();
-  const read = yield* sheetTableSlices(apart.map((candidate) => {
-    if (layouts.has(candidate.name)) return candidate;
-    const table = tableOfSheet(candidate.rows);
-    if (table) layouts.set(candidate.name, table.note);
-    return table ? { ...candidate, rows: table.rows } : candidate;
-  }).map((candidate) => {
-    // Round LM-C125: a sheet a month, each with its sum below; and an "Orders" sheet's beside the events.
-    const closed = kind === "sheet" ? sheetWithoutClosing(candidate.rows) : null;
-    if (closed) closings.set(candidate.name, closed.lines);
-    return closed ? { ...candidate, rows: closed.rows } : candidate;
-  }).map((candidate) => {
-    // Round LM-C127: dates an Excel set to another country read half.
-    const right = kind === "sheet" ? sheetWithDaysRight(candidate.rows) : null;
-    if (right) turned.set(candidate.name, right.columns);
-    return right ? { ...candidate, rows: right.rows } : candidate;
-  }), sheet, kind);
+  const sheets: WorkbookSheet[] = [];
+  // Round NN: the page has a turn between the steps, each of which reads all rows of a sheet.
+  for (const candidate of apart) {
+    let { rows } = candidate;
+    const table = layouts.has(candidate.name) ? null : tableOfSheet(rows);
+    if (table) { layouts.set(candidate.name, table.note); rows = table.rows; }
+    yield;
+    if (kind === "sheet") {
+      // Round LM-C125: a sheet a month, each with its sum below; and an "Orders" sheet's beside the events.
+      const closed = sheetWithoutClosing(rows);
+      if (closed) { closings.set(candidate.name, closed.lines); rows = closed.rows; }
+      yield;
+      // Round LM-C127: dates an Excel set to another country read half.
+      const right = sheetWithDaysRight(rows);
+      if (right) { turned.set(candidate.name, right.columns); rows = right.rows; }
+      yield;
+    }
+    sheets.push(rows === candidate.rows ? candidate : { ...candidate, rows });
+  }
+  const read = yield* sheetTableSlices(sheets, sheet, kind);
   const closing = read.opened.flatMap((name) => closings.get(name) ?? []);
   if (closing.length) read.closing = closing;
   const found = [...read.opened.flatMap((name) => layouts.get(name) ?? []), ...(read.layout ? [read.layout] : [])], swapped = daysPutRight(read.opened.flatMap((name) => turned.get(name) ?? []));

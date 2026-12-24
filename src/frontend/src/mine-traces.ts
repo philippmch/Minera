@@ -17,7 +17,7 @@ import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
 import { tellColumnCounts, type ColumnCount } from "./event-codes";
-import { helpersFor } from "./finding-help";
+import { helpersAgain, helpersFor } from "./finding-help";
 import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
 import { dataClock } from "./log-clock";
 import { warmLaterSlices, warmTraceSlices } from "./warm-traces";
@@ -419,7 +419,7 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
       current.state = { status: "ready", traces };
       emit();
       // Stopped with the log; whoever asks sooner works them out then.
-      if (large) inSlices(warmLaterSlices(traces, names), controller.signal, undefined, "last").catch((cause: unknown) => { if (!(cause instanceof SlicesStopped)) throw cause; });
+      if (large) warmLater(traces, names, controller.signal);
     },
     (cause: unknown) => {
       if (entry !== current || controller.signal.aborted) return;
@@ -429,6 +429,23 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
     });
   emit();
   return current.promise;
+}
+
+/** What a big log's search and timeline ask for later, worked out ahead of them. */
+function warmLater(traces: readonly Trace[], names: readonly string[], signal: AbortSignal): void {
+  inSlices(warmLaterSlices(traces, names), signal, undefined, "last").catch((cause: unknown) => { if (!(cause instanceof SlicesStopped)) throw cause; });
+}
+
+/** Round NN: the cases of a view shown before, held since (kept-views.ts), as those of `data`, which is about to be shown again. */
+export function showTracesAgain(data: MineraExport, traces: Trace[]): void {
+  const summary = lazySummary(data);
+  if (!summary) return;
+  entry?.controller?.abort();
+  const controller = new AbortController();
+  entry = { summary, sourceId: data.source_id!, state: { status: "ready", traces }, controller, promise: Promise.resolve() };
+  helpersAgain(traces, { source_id: data.source_id!, run_id: summary.run_id! }, controller.signal);
+  warmLater(traces, data.activities.map((activity) => activity.name), controller.signal);
+  emit();
 }
 
 /**

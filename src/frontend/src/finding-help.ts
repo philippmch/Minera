@@ -93,7 +93,7 @@ class Crew {
   private byPage = new Set<number>();
   private ends: (() => void)[] = [];
 
-  constructor(readonly log: HelpedLog) {}
+  constructor(public log: HelpedLog) {}
 
   /** Starts the helpers, which begin to read the cases. */
   hire(): boolean {
@@ -269,6 +269,17 @@ export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogC
   // What every view of the cases begins with.
   const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks() };
   own.ask("cases", first);
+}
+
+/** Round NN: cases shown once more, by the names the backend has them under now: helpers are started again only for what they have not answered yet. */
+export function helpersAgain(traces: readonly Trace[], named: Pick<HelpedLog, "source_id" | "run_id">, signal: AbortSignal): void {
+  const own = crews.get(traces);
+  if (crew !== own) crew?.letGo();
+  crew = own ?? null;
+  if (!own) return;
+  own.letGo();
+  own.log = { ...own.log, ...named };
+  signal.addEventListener("abort", () => own.letGo(), { once: true });
 }
 
 /** Round NI: the steps' names of a log whose columns the page had best count itself, with the amount picked added up, as its helpers would; null where a helper counts them or it has none. */

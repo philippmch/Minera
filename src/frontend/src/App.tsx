@@ -56,6 +56,7 @@ import { backendFetch } from "./backend-fetch";
 import {OriginalLabelSplittingWorkspace} from "./components/OriginalLabelSplittingWorkspace";
 import {OriginalFeaturesWorkspace} from "./components/OriginalFeaturesWorkspace";
 import {OwnedExactFilterResult,exactFilterRun,type ExactFilterRun} from "./exact-filter-controls";
+import {forgetViews, leaveView, viewAgain} from "./kept-views";
 import {sourceImportOptions} from "./source-import-options";
 import {ExactFilterInspection} from "./components/OriginalLtlFilter";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -713,7 +714,7 @@ export default function App() {
 
   const openData = (parsed: MineraExport) => {
     cacheGeneration.current += 1;
-    setData(parsed);
+    forgetViews(); setData(parsed);
     setOcelResult(null);
     setOcelFile(null);
     setOcelDataset(null);
@@ -768,6 +769,8 @@ export default function App() {
   };
   const loadFile = (picked: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions, columnsAs?: string) => {
     reopenTab.current = null;
+    // The next log needs the room.
+    forgetViews();
     // Round LM-C7: "Open 40% of the cases" passes the whole log here once more, to be sampled before the open.
     const sampling = pendingSample.current?.whole === picked ? pendingSample.current : null;
     pendingSample.current = null;
@@ -1453,7 +1456,10 @@ export default function App() {
       .then((result) => {
         if (result === null || !accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
-        const descriptor = miningSourceDescriptor(original.file, original.sha256, options, result), analysis = activeDatasetAnalysis(result);
+        const descriptor = miningSourceDescriptor(original.file, original.sha256, options, result), answer = activeDatasetAnalysis(result);
+        // Round NN: filters shown before (undone, or taken off again) show the view of then, with all that is known of its cases.
+        leaveView(log, before, data);
+        const analysis = answer && !isActiveSourceMining(result) ? viewAgain(log, filters, answer) : answer;
         liveSource.current = descriptor.source_id; setLiveSourceId(descriptor.source_id); showPageLog(descriptor.source_id, analysis?.trace_summary?.run_id);
         setSource({...original, ...descriptor}); setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setFiltersActive(hasActiveFilters(filters) || hasActiveMinerOptions(filters)); setAppliedFilters(filters); setCarriedFilters(null);
@@ -1825,7 +1831,7 @@ export default function App() {
     setExactInspection(null);
     liveSource.current = null; setLiveSourceId(null); setSourceOutcome(null); setPendingSourceFile(null);
     cacheGeneration.current += 1;
-    setData(null);
+    forgetViews(); setData(null);
     setOcelResult(null);
     setOcelFile(null);
     setOcelDataset(null);

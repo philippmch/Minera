@@ -34,6 +34,19 @@ function headersAgain(rows: readonly (readonly string[])[]): number[] {
   return rows.flatMap((row, at) => same(row) ? [at] : []).slice(1);
 }
 
+const isInk = (code: number) => code > 32 && code < 127;
+const filledCells = (row: readonly string[]): number => {
+  let count = 0;
+  // A cell that begins with a letter or digit says something: most need no look at the rest.
+  for (const cell of row) if (cell && (isInk(cell.charCodeAt(0)) || cell.trim())) count++;
+  return count;
+};
+/** The count in the middle of those of the rows that say something, 0 where none does. */
+function middleCount(counts: Uint32Array): number {
+  const sorted = counts.slice().sort(), from = sorted.findIndex((count) => count > 0);
+  return from < 0 ? 0 : sorted[from + (sorted.length - from >> 1)];
+}
+
 /** The share of a table its subtotals can be: one under each order of two rows. */
 const MOST_SUMS = 0.4;
 
@@ -43,13 +56,21 @@ const MOST_SUMS = 0.4;
  */
 export function subtotalRows(rows: readonly (readonly string[])[], width: number): number[] {
   if (width < 3) return [];
-  const cells = rows.map((row) => row.flatMap((cell) => cell.trim() || [])), counts = cells.map((own) => own.length).filter(Boolean).sort((a, b) => a - b), typical = counts[counts.length >> 1] ?? 0;
+  // Round NN: how many cells of each row say something; what they say only where a row can be a sum (a full sheet has a million).
+  const said = Uint32Array.from(rows, filledCells), typical = middleCount(said);
   if (typical < 3) return [];
-  const sums = cells.flatMap(([name, ...others], at) => name !== undefined && others.length + 1 < typical && (TOTAL.test(name) || NAMED_SUM.test(name)) && others.every((cell) => NUMBER.test(cell)) ? [at] : []), places = new Set(sums);
-  if (!sums.length || sums.length > MOST_SUMS * counts.length) return [];
-  let last = cells.length - 1;
-  while (last >= 0 && (places.has(last) || cells[last].length * 2 < typical)) last--;
-  const found = sums.filter((at) => at < last || NAMED_SUM.test(cells[at][0]) && !TOTAL.test(cells[at][0]));
+  const names = new Map<number, string>();
+  let lines = 0;
+  said.forEach((count, at) => {
+    if (count) lines++;
+    if (!count || count >= typical) return;
+    const [name, ...others] = rows[at].flatMap((cell) => cell.trim() || []);
+    if ((TOTAL.test(name) || NAMED_SUM.test(name)) && others.every((cell) => NUMBER.test(cell))) names.set(at, name);
+  });
+  if (!names.size || names.size > MOST_SUMS * lines) return [];
+  let last = rows.length - 1;
+  while (last >= 0 && (names.has(last) || said[last] * 2 < typical)) last--;
+  const found = [...names].flatMap(([at, name]) => at < last || NAMED_SUM.test(name) && !TOTAL.test(name) ? [at] : []);
   // One at the very end is the sum of all, whatever it is called.
   return found.length === 1 && found[0] > last ? [] : found;
 }

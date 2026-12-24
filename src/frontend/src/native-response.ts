@@ -25,4 +25,6 @@ export function unusableResponse(response:Response,message:string):Error {
 export function nativeResponseSize(characters:number):string {return characters>=1e6?`${(characters/1e6).toFixed(1)} MB`:characters>=1e3?`${(characters/1e3).toFixed(1)} kB`:`${characters}-character`;}
 export function nativeResponseJson(value:object):string {return captures.get(value)?.raw??nativeJson(value,2);}
 export function nativeResponseRequest(value:object):NativeRequest|undefined {return captures.get(value)?.request;}
+/** Round NN: an answer that says the same as an earlier one, which is shown in its place: its text and request are that one's now. */
+export function moveNativeResponse(from:object,to:object):void {const capture=captures.get(from);if(capture)captures.set(to,capture);else captures.delete(to);}
 export function hasNativeResponse(value:object):boolean {return captures.has(value);}

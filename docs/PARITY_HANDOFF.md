@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NM (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NN (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,58 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NN, the eighty-sixth usability round: undoing or removing a filter on a big log shows what was
+found out about it at once, and a full Excel sheet opens with shorter stops (big logs/speed/memory
+line, beside LM-C155). Frontend only.
+
+In a Chrome nobody watches (`undo.sh LOG PORT O|N`), old (NM) and new, four cores, one or two runs
+each; seconds until all of "In short" is there, and the page's process at its highest:
+
+| | before | now |
+|---|---|---|
+| claims (943,141 events): Undo | 12.7-13.0 s | 2.4-2.8 s |
+| claims: Redo | 7.0 s | 2.7 s |
+| claims: cases listed after Undo | 6.8 s | 1.3-1.5 s |
+| claims: memory | 3.2-3.7 GB | 1.3-1.75 GB |
+| wide (913,434 events, 24 columns): Undo | 12.9-13.1 s | 1.7 s |
+| wide: Redo | 8.3 s | 2.4 s |
+| wide: memory | 3.9-4.5 GB | 1.7-2.4 GB |
+| hosp (555,693 events): Undo | 5.2-5.4 s | 1.3 s |
+| claims as .xlsx: longest page stop while it opens | 1.7 s (1.2 on a quieter machine) | 0.6 s |
+
+How long the Excel file takes to open is unchanged. So is a filter that was not shown before
+(claims: "In short" after 6.2 s; the time is spread thin, the server's cases take 0.18 s of it).
+
+- `kept-views.ts`: the page keeps the view of the log as opened, whatever its size, and filtered
+  views up to 600,000 events together, from 20,000 events on. The backend still reads and filters
+  the log again, as its other answers go by its session; if its answer has the same counts and
+  names, the page shows the kept view under the new answer's ids. What was found out hangs on the
+  array of the cases, so it is there with them. Opening another log forgets them.
+- An answer names its run in `source_id` AND `active_source.source_id` (compared over whole answers:
+  nothing else differs). With only the first moved, the models were refused and Conformance said
+  "No models yet"; the views' texts showed it, the timings did not.
+- The models are asked for again (`askModelsAgain`): the backend's session has none. Helper threads
+  start again only for what they had not answered (`helpersAgain`).
+- `xlsx-table.ts` gives the page a turn between the looks at all rows of a sheet; `subtotalRows`
+  no longer copies every row (the same answers on 20,000 random sheets).
+
+Same results: after Keep and Undo, after Keep, Undo and Redo, and after a second Undo, each with
+0.7 to 1.5 s in between or once all was there, the texts of 13 views (hosp) and 5 views (claims)
+equal the old page's. Full vitest: 13,678 of 13,678, with LM-C155.
+
+Tests: `usability-nn.test.ts`. Harness: `round-nn.tgz` (README.nn; `undo.sh`, `many.js` several
+filters each undone, `eqv.sh LOG PORT` compares the views' texts after `STEPS`, `xo.js`/`xop.js`
+an Excel open and what its longest stops do). A helper thread ended while it reads never
+reports its request as over to Playwright: `settle` leaves such requests out after 8 s.
+
+Next (NO), what was seen and not taken:
+- A filtered view holds its cases and events a second time beside the whole log's: sharing the
+  objects would save memory and perhaps 1 to 2 s of a new filter.
+- A full Excel sheet still takes 14 s or more: 5 s reading cells on the page's thread, 2 s garbage
+  collection; a helper thread could read the sheet.
+- XES of a log with a start column (NM's lead), "is an end too" 8.3 s, Clustering's "Open these
+  cases" stop 1.3 s, Behavior's threshold 0.7 s and its CSV 0.9 s stand.
 
 Round NM, the eighty-fifth usability round: big logs' downloads come sooner and no longer stop the
 page, and a log above 128 MB is still there after a reload (big logs/speed/memory line, beside
