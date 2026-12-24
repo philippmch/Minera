@@ -19,7 +19,7 @@ const HOUR = 3_600_000, DAY = 24 * HOUR, START = Date.UTC(2026, 0, 5), NAMES = [
 /** The same numbers in every run, dealt as by chance. */
 const dealer = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 interface Order { office: string; tariff: string; amount: number; meter: string; who: string; start: number; part: number }
-interface Kind { seed?: number; size?: number; refused?: (order: Order) => number; waits?: (order: Order) => number; columns?: (order: Order, refused: boolean) => Record<string, string> }
+interface Kind { seed?: number; size?: number; refused?: (order: Order) => number; waits?: (order: Order) => number; columns?: (order: Order, refused: boolean) => Record<string, string | undefined> }
 /** Orders registered, checked by one of four, then refused or accepted: one in eight has no meter number. */
 function log({ seed = 1, size = 1600, refused = () => 0.08, waits = () => 8, columns = () => ({}) }: Kind) {
   const chance = dealer(seed), pick = (list: readonly string[]) => list[Math.floor(chance() * list.length)], exp = (hours: number) => -Math.log(1 - chance()) * hours * HOUR;
@@ -91,7 +91,7 @@ describe("two things that only matter together", () => {
 });
 
 it("a table has each finding with its cases and those with either thing alone", () => {
-  const items = [...found({ refused: ({ meter }) => meter ? 0.05 : 0.7 }), ...found({ waits: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 60 : 8 })], { columns, rows } = causeTable(items, NAMES, false);
+  const items = [...found({ refused: ({ meter }) => meter ? 0.05 : 0.7 }), ...found({ waits: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 60 : 8 })], table = causeTable(items, NAMES, false), { columns } = table, rows = [...table.rows];
   expect(rows.map(([words, step]) => [words, step])).toEqual([["cases with no Meter number", "Refused"], ["cases with Tariff “Green” and Office “Ulm”", "Registered to Checked"], ["others with Tariff “Green”", "Registered to Checked"], ["others with Office “Ulm”", "Registered to Checked"]]);
   expect(rows.every((row) => row.length <= columns.length)).toBe(true);
   expect(rows[0][4]).toBeCloseTo(items[0].comes!.held / items[0].comes!.cases);
