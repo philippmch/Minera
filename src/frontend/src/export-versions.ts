@@ -5,21 +5,35 @@
 // "In progress" on August's rows and "Closed" on September's made every step of such a request two events (3,823 for
 // 3,448), and a loan with one more date filled in was a second row of its case. Where one file holds a case as another
 // has it and goes on from there, the case is read as the later one has it.
+// Round LM-C154: the same for the sheets of a workbook (a sheet a month) and for JSON (a list a month, or cases that
+// hold their history). What only the older export says of such a case, in a column the later one no longer has, stays.
 import { CellRows } from "./csv-cells";
 import { guessCsvRoles } from "./csv-column-guess";
 import { forEachPieceOf } from "./csv-date-time";
 import { milestoneColumns } from "./csv-milestones";
 import { rowHash } from "./row-hash";
+import type { Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 
 /** The parts of an export under one header, and what their first rows hold. */
-export interface ExportPart { file: File; names: readonly string[]; delimiter: string; rows: readonly string[][] }
+interface Part { names: readonly string[]; rows: readonly (readonly string[])[]; /** The places of columns this part has not. */ lacks?: ReadonlySet<number> }
+export interface ExportPart extends Part { file: File; delimiter: string }
+/** A part whose rows are at hand (a sheet, a JSON list): how many, the cells of each, and the whole of one as a text. */
+export interface HeldPart extends Part { size: number; cells(row: number): readonly string[]; whole?(row: number): string }
 export interface CaseVersions {
   /** For each part, the rows (counted from 0 below the header) that a later part has as they are by then. */
   drop: Array<Set<number>>;
   /** The cases read as the later part has them. */
   cases: number;
+  /** Whether some of them have more rows there: a sheet for each step has one row a case on each. */
+  grown?: boolean;
+  /** For each part, the cells of a row that only an earlier part had a column for: the place, and the text. */
+  fill: Array<Map<number, Array<[number, string]>>>;
 }
+
+/** Rows to go through: a file is read piece by piece, a sheet's are at hand. */
+interface Asked<P extends Part> { part: P; columns: readonly number[]; visit: (cell: (at: number) => string, whole: () => string, row: number) => void }
+type Asking<P extends Part, T> = Generator<Asked<P>, T, void>;
 
 /** How much of what a case did in one part another must have to be a later version of it: when something was done, and what (a step may have been renamed since). */
 const SAME_TIMES = 0.8, SAME_STEPS = 0.5;
@@ -63,9 +77,10 @@ function replaced(shared: ReadonlyMap<number, readonly number[]>, verdict: (id: 
 
 /** The parts each case is in, of the cases that are in several. */
 function sharedCases(ids: readonly (readonly number[])[]): Map<number, number[]> {
-  const first = new Map<number, number>(), shared = new Map<number, number[]>();
+  const first = new Map<number, number>(), shared = new Map<number, number[]>(), none = rowHash("");
   ids.forEach((own, part) => {
     for (const id of own) {
+      if (id === none) continue;
       const before = first.get(id);
       if (before === undefined) { first.set(id, part); continue; }
       const parts = shared.get(id);
@@ -75,16 +90,53 @@ function sharedCases(ids: readonly (readonly number[])[]): Map<number, number[]>
   return shared;
 }
 
-/** Each row of a part with the cells asked for. */
-async function eachRow({ file, delimiter }: ExportPart, columns: readonly number[], visit: (cells: (at: number) => string, record: CellRows, row: number) => void, signal?: AbortSignal): Promise<void> {
+/** Each row of a file with the cells asked for. */
+async function eachRow({ part: { file, delimiter }, columns, visit }: Asked<ExportPart>, signal?: AbortSignal): Promise<void> {
   const order = [...columns].sort((a, b) => a - b), place = columns.map((column) => order.indexOf(column));
   let row = 0;
   await forEachPieceOf(file, (text) => {
     signal?.throwIfAborted();
-    const records = new CellRows(text, delimiter, order), cells = (at: number) => (records.cell(place[at]) ?? "").trim();
+    const records = new CellRows(text, delimiter, order), cells = (at: number) => (records.cell(place[at]) ?? "").trim(), whole = () => records.record;
     records.next();
-    while (records.next()) visit(cells, records, row++);
+    while (records.next()) visit(cells, whole, row++);
   });
+}
+
+/** Rows gone through between two pauses. */
+const HELD_ROWS = 1024;
+/** Each row of a part at hand with the cells asked for. */
+function* eachHeldRow({ part, columns, visit }: Asked<HeldPart>): Slices<void> {
+  let row = 0, cells: readonly string[] = [];
+  const cell = (at: number) => (cells[columns[at]] ?? "").trim(), whole = () => part.whole?.(row) ?? cells.join("\u0001");
+  for (; row < part.size; row++) {
+    if (row % HELD_ROWS === HELD_ROWS - 1) yield;
+    cells = part.cells(row);
+    visit(cell, whole, row);
+  }
+}
+
+/** Rows of a case that others replace: what they say in columns those have not is kept. */
+interface Replacing { old: number; oldRows: readonly number[]; by: number; byRows: readonly number[] }
+/** The cells the later parts get from the ones they replace: what stood beside the same step, or on every row of the case. */
+function* keptCells<P extends Part>(parts: readonly P[], replacing: readonly Replacing[], keyOf: (part: number, row: number) => number): Asking<P, CaseVersions["fill"]> {
+  const fill: CaseVersions["fill"] = parts.map(() => new Map());
+  for (const [old, part] of parts.entries()) {
+    const own = replacing.filter((one) => one.old === old), columns = part.names.map((_, at) => at).filter((at) => !part.lacks?.has(at) && own.some(({ by }) => parts[by].lacks?.has(at)));
+    if (!columns.length) continue;
+    const rows = new Map<number, string[]>(own.flatMap(({ oldRows }) => oldRows.map((row) => [row, []] as const)));
+    yield { part, columns, visit: (cell, _, row) => { const cells = rows.get(row); if (cells) columns.forEach((_, at) => cells.push(cell(at))); } };
+    for (const { oldRows, by, byRows } of own) columns.forEach((column, at) => {
+      if (!parts[by].lacks?.has(column)) return;
+      const texts = oldRows.map((row) => rows.get(row)![at]), one = texts.every((text) => text === texts[0]) ? texts[0] : "", beside = one ? null : new Map(oldRows.map((row, index) => [keyOf(old, row), texts[index]]));
+      for (const row of byRows) {
+        const text = one || beside?.get(keyOf(by, row));
+        if (!text) continue;
+        const cells = fill[by].get(row), before = cells?.find(([place]) => place === column);
+        if (before) before[1] = text; else if (cells) cells.push([column, text]); else fill[by].set(row, [[column, text]]);
+      }
+    });
+  }
+  return fill;
 }
 
 const counts = <T,>(values: readonly T[]) => { const found = new Map<T, number>(); for (const value of values) found.set(value, (found.get(value) ?? 0) + 1); return found; };
@@ -98,15 +150,15 @@ export function goesOn(fewer: readonly { step: string; time: string }[], more: r
 }
 
 /** Event tables: a case's rows beside those the other part has of it. */
-async function eventVersions(parts: readonly ExportPart[], roles: readonly number[], signal?: AbortSignal): Promise<CaseVersions | null> {
+function* eventVersions<P extends Part>(parts: readonly P[], roles: readonly number[]): Asking<P, CaseVersions | null> {
   const marks = parts.map(() => ({ id: [] as number[], step: [] as number[], time: [] as number[], all: [] as number[] }));
-  for (const [index, part] of parts.entries()) await eachRow(part, roles, (cell, record) => {
+  for (const [index, part] of parts.entries()) yield { part, columns: roles, visit: (cell, whole) => {
     const own = marks[index], time = cell(2);
     own.id.push(rowHash(cell(0)));
     own.time.push(rowHash(time));
     own.step.push(rowHash(`${time}\u0001${cell(1)}`));
-    own.all.push(rowHash(record.record));
-  }, signal);
+    own.all.push(rowHash(whole()));
+  } };
   const shared = sharedCases(marks.map(({ id }) => id));
   if (!shared.size) return null;
   const rowsOf = marks.map(({ id }) => {
@@ -121,20 +173,23 @@ async function eventVersions(parts: readonly ExportPart[], roles: readonly numbe
     if (a !== b) return a < b ? within(id, first, second, a) ? "further" : "other" : within(id, second, first, b) ? "behind" : "other";
     return held(said(id, first, "all"), said(id, second, "all")) === a ? "same" : within(id, first, second, a) ? "level" : "other";
   }, apart);
-  const drop = parts.map(() => new Set<number>()), again = new Set<number>();
-  if (apart.length) await windowVersions(parts, roles, marks, apart, (part, row) => { drop[part].add(row); again.add(marks[part].id[row]); }, signal);
+  const drop = parts.map(() => new Set<number>()), again = new Set<number>(), replacing = new Map<string, Replacing>();
+  const replace = (id: number, old: number, by: number) => replacing.set(`${id} ${old} ${by}`, { old, oldRows: rowsOf[old].get(id)!, by, byRows: rowsOf[by].get(id)! });
+  if (apart.length) yield* windowVersions(parts, roles, marks, apart, (part, row, by) => { const id = marks[part].id[row]; drop[part].add(row); again.add(id); replace(id, part, by); });
   let cases = again.size;
   for (const [id, pairs] of found) {
     let any = false;
     for (const old of new Set(pairs.map(([part]) => part))) {
       // The last of the parts that go on from it. A row it spells alike is the same row, read once as ever.
       const by = pairs.filter(([part]) => part === old).map(([, part]) => part), last = by.find((part) => !pairs.some(([other, next]) => other === part && by.includes(next))) ?? by[by.length - 1];
+      replace(id, old, last);
       const kept = new Set(rowsOf[last].get(id)!.map((row) => marks[last].all[row]));
       for (const row of rowsOf[old].get(id)!) if (!kept.has(marks[old].all[row])) { drop[old].add(row); any = true; }
     }
     if (any && !again.has(id)) cases++;
   }
-  return cases ? { drop, cases } : null;
+  const grown = [...replacing.values()].some(({ oldRows, byRows }) => byRows.length > oldRows.length);
+  return cases ? { drop, cases, grown, fill: yield* keptCells(parts, [...replacing.values()], (part, row) => marks[part].step[row]) } : null;
 }
 
 /** Of the rows from the time both parts cover, those each must have of the other's; and the rows, and their share, each must have outside it. */
@@ -143,7 +198,7 @@ const BOTH_HAVE = 0.9, OUTSIDE = 0.01, OUTSIDE_ROWS = 5;
  * Exports of a stretch of time each ("the last 30 days", every week): not a case's whole way, but every row of the days both
  * cover is in the two of them, with the status of each export's day.
  */
-async function windowVersions(parts: readonly ExportPart[], roles: readonly number[], marks: readonly { id: number[]; step: number[]; all: number[] }[], pairs: readonly [number, number][], drop: (part: number, row: number) => void, signal?: AbortSignal): Promise<void> {
+function* windowVersions<P extends Part>(parts: readonly P[], roles: readonly number[], marks: readonly { id: number[]; step: number[]; all: number[] }[], pairs: readonly [number, number][], drop: (part: number, row: number, by: number) => void): Asking<P, void> {
   // The time is read only where the two do have rows that differ in nothing but their other columns.
   const keysOf = marks.map(({ id, step }) => id.map((own, row) => rowHash(`${own} ${step[row]}`))), countsOf = keysOf.map((keys) => counts(keys)), linesOf = marks.map(({ all }) => new Set(all));
   const asked = pairs.filter(([a, b]) => keysOf[a].some((key, row) => countsOf[b].has(key) && !linesOf[b].has(marks[a].all[row])));
@@ -151,7 +206,7 @@ async function windowVersions(parts: readonly ExportPart[], roles: readonly numb
   const dayFirst = dayFirstColumn(parts.flatMap(({ rows }) => rows.map((row) => row[roles[2]] ?? ""))), times = new Map<number, Float64Array>();
   for (const part of new Set(asked.flat())) {
     const own = new Float64Array(marks[part].id.length);
-    await eachRow(parts[part], [roles[2]], (cell, _, row) => { own[row] = parseStartTime(cell(0), dayFirst); }, signal);
+    yield { part: parts[part], columns: [roles[2]], visit: (cell, _, row) => { own[row] = parseStartTime(cell(0), dayFirst); } };
     times.set(part, own);
   }
   const span = (own: Float64Array) => { let first = Infinity, last = -Infinity; for (const time of own) { if (time < first) first = time; if (time > last) last = time; } return [first, last] as const; };
@@ -165,19 +220,19 @@ async function windowVersions(parts: readonly ExportPart[], roles: readonly numb
       return size - both >= Math.max(OUTSIDE_ROWS, OUTSIDE * size) && has >= both * BOTH_HAVE;
     };
     if (!covered(old, by) || !covered(by, old)) continue;
-    keysOf[old].forEach((key, row) => { if (countsOf[by].get(key) === countsOf[old].get(key) && !linesOf[by].has(marks[old].all[row])) drop(old, row); });
+    keysOf[old].forEach((key, row) => { if (countsOf[by].get(key) === countsOf[old].get(key) && !linesOf[by].has(marks[old].all[row])) drop(old, row, by); });
   }
 }
 
 /** Tables of a row per case: the row with more of its dates filled in, the later file's where both have as many. */
-async function recordVersions(parts: readonly ExportPart[], caseAt: number, dates: readonly number[], signal?: AbortSignal): Promise<CaseVersions | null> {
+function* recordVersions<P extends Part>(parts: readonly P[], caseAt: number, dates: readonly number[]): Asking<P, CaseVersions | null> {
   const marks = parts.map(() => ({ id: [] as number[], all: [] as number[], dates: [] as number[] }));
-  for (const [index, part] of parts.entries()) await eachRow(part, [caseAt, ...dates], (cell, record) => {
+  for (const [index, part] of parts.entries()) yield { part, columns: [caseAt, ...dates], visit: (cell, whole) => {
     const own = marks[index];
     own.id.push(rowHash(cell(0)));
-    own.all.push(rowHash(record.record));
+    own.all.push(rowHash(whole()));
     for (let at = 1; at <= dates.length; at++) { const date = cell(at); own.dates.push(date ? rowHash(date) : NaN); }
-  }, signal);
+  } };
   // The case has one row in each of them, or they are no such tables.
   if (marks.some(({ id }) => new Set(id).size < id.length)) return null;
   const shared = sharedCases(marks.map(({ id }) => id));
@@ -195,31 +250,162 @@ async function recordVersions(parts: readonly ExportPart[], caseAt: number, date
     }
     return !alike ? "other" : own < others ? "further" : own > others ? "behind" : "level";
   });
+  const drop = parts.map(() => new Set<number>()), replacing: Replacing[] = [];
+  let cases = 0;
+  for (const [id, pairs] of found) {
+    let any = false;
+    for (const [old, by] of pairs) { replacing.push({ old, oldRows: [rowOf[old].get(id)!], by, byRows: [rowOf[by].get(id)!] }); const row = rowOf[old].get(id)!; if (marks[old].all[row] !== marks[by].all[rowOf[by].get(id)!]) { drop[old].add(row); any = true; } }
+    if (any) cases++;
+  }
+  return cases ? { drop, cases, fill: yield* keptCells(parts, replacing, () => 0) } : null;
+}
+
+function* versions<P extends Part>(parts: readonly P[]): Asking<P, CaseVersions | null> {
+  const found = rolesOf(parts);
+  if (!found) return null;
+  return yield* "dates" in found ? recordVersions(parts, found.caseAt, found.dates) : eventVersions(parts, found.roles);
+}
+/** What the parts are: a row an event, or a row a case with its dates; null where they are neither, or hold the open cases of a day each. */
+function rolesOf(parts: readonly Part[]): { caseAt: number; dates: number[] } | { caseAt: number; roles: number[] } | null {
+  const [{ names }] = parts, rows = parts.flatMap((part) => part.rows.slice(0, 200)) as string[][];
+  const milestones = milestoneColumns(names, parts[0].rows.slice(0, 200) as string[][]);
+  if (milestones?.caseColumn) {
+    const dates = milestones.dates.filter((date) => !date.notes && date.filled > 0).map((date) => names.indexOf(date.name));
+    // A photograph of every open case a day ("snapshot_date"): each file's rows are a time of their own.
+    const taken = dates.some((at) => parts.every((part) => part.rows.length > 2 && part.rows.every((row) => row[at] === part.rows[0][at])));
+    return milestones.lines || taken || !dates.length ? null : { caseAt: names.indexOf(milestones.caseColumn), dates };
+  }
+  const { caseColumn, activityColumn, timestampColumn } = guessCsvRoles(names, rows);
+  if (!caseColumn || !activityColumn || !timestampColumn || new Set([caseColumn, activityColumn, timestampColumn]).size < 3) return null;
+  return { caseAt: names.indexOf(caseColumn), roles: [caseColumn, activityColumn, timestampColumn].map((name) => names.indexOf(name)) };
+}
+
+/** The rows of cases that a later one of `parts` has as they are by then, or null where no two of them are such exports. */
+export async function caseVersions(parts: readonly ExportPart[], signal?: AbortSignal): Promise<CaseVersions | null> {
+  const work = versions(parts);
+  for (let step = work.next(); ; step = work.next()) {
+    if (step.done) return step.value;
+    await eachRow(step.value, signal);
+  }
+}
+
+/** Whether some case is in two of the parts (most exports have none: nothing else is read then), and the rows without one. */
+function* casesShared(parts: readonly HeldPart[], caseAt: number): Slices<{ shared: boolean; unnamed: number }> {
+  const first = new Map<string, number>();
+  let shared = false, unnamed = 0;
+  for (const [index, part] of parts.entries()) yield* eachHeldRow({ part, columns: [caseAt], visit: (cell) => {
+    const id = cell(0);
+    if (!id) { unnamed++; return; }
+    const before = first.get(id);
+    if (before === undefined) first.set(id, index); else if (before !== index) shared = true;
+  } });
+  return { shared, unnamed };
+}
+
+/** The same for parts whose rows are at hand. */
+export function* heldVersionsSlices(parts: readonly HeldPart[]): Slices<CaseVersions | null> {
+  const found = rolesOf(parts);
+  return found && (yield* casesShared(parts, found.caseAt)).shared ? yield* heldVersions(parts) : null;
+}
+function* heldVersions(parts: readonly HeldPart[]): Slices<CaseVersions | null> {
+  const work = versions(parts);
+  for (let step = work.next(); ; step = work.next()) {
+    if (step.done) return step.value;
+    yield* eachHeldRow(step.value);
+  }
+}
+
+/** Rows without a case, as sheets have them that name it once above its events: such rows are not told apart. */
+const UNNAMED = 0.01;
+/**
+ * Round LM-C154: what the sheets of one workbook hold twice. A sheet a month of all requests touched in it, or of all
+ * there were by then, had every step of a request once for each sheet it is on (5,670 events for 2,841).
+ */
+export function* repeatedRowsSlices(parts: readonly HeldPart[]): Slices<{ versions: CaseVersions | null; /** Rows an earlier part has as well. */ repeated: Array<Set<number>>; duplicates: number } | null> {
+  const found = rolesOf(parts);
+  if (!found) return null;
+  const { shared: both, unnamed } = yield* casesShared(parts, found.caseAt);
+  if (!both || unnamed > parts.reduce((sum, part) => sum + part.size, 0) * UNNAMED) return null;
+  const versions = yield* heldVersions(parts), sets = parts.map(({ lacks }) => [...lacks ?? []].sort().join()), common = new Set(sets).size > 1 ? parts[0].names.map((_, at) => at).filter((at) => !parts.some(({ lacks }) => lacks?.has(at))) : null;
+  const seen = new Set<number>(), shared = new Map<number, string>(), repeated = parts.map(() => new Set<number>());
+  let duplicates = 0;
+  for (const [index, part] of parts.entries()) {
+    const own: number[] = [], ownShared: number[] = [];
+    yield* eachHeldRow({ part, columns: [found.caseAt, ...common ?? []], visit: (cell, whole, row) => {
+      if (versions?.drop[index].has(row) || !cell(0)) return;
+      const all = rowHash(whole()), both = common ? rowHash(common.map((_, at) => cell(at + 1)).join("\u0001")) : 0, before = common ? shared.get(both) : undefined;
+      if (seen.has(all) || before !== undefined && before !== sets[index]) { repeated[index].add(row); duplicates++; return; }
+      own.push(all);
+      if (common) ownShared.push(both);
+    } });
+    for (const hash of own) seen.add(hash);
+    for (const hash of ownShared) shared.set(hash, sets[index]);
+  }
+  return versions || duplicates ? { versions, repeated, duplicates } : null;
+}
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+const ITEM_ID = /^(_?id|key|uuid|guid|number|\w*[ _-]?(id|key|nr|no|number))$/i, ITEM_DATE = /\b\d{4}-\d\d-\d\d(?:[T ][\d:.]+)?|"\$?\w*"\s*:\s*"?\d{10,13}\b/g;
+/** The dated entries of the lists a record holds (its history), and those of the lists within them. */
+function historyOf(item: Json, found: Array<{ step: string; time: string }> = []): Array<{ step: string; time: string }> {
+  if (Array.isArray(item)) for (const entry of item) {
+    if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+      const step = JSON.stringify(entry), time = step.match(ITEM_DATE)?.join() ?? "";
+      if (time) { found.push({ step, time }); continue; }
+    }
+    historyOf(entry, found);
+  } else if (typeof item === "object" && item !== null) for (const value of Object.values(item)) if (typeof value === "object") historyOf(value, found);
+  return found;
+}
+/** What a record goes by: a value of its own in each file, some of which other files have too. */
+function* itemIds(parts: readonly (readonly Json[])[]): Slices<number[][] | null> {
+  const first = parts[0][0];
+  if (typeof first !== "object" || first === null || Array.isArray(first)) return null;
+  const idOf = (item: Json, key: string): string => { let value = (item as Record<string, Json>)?.[key]; if (typeof value === "object" && value !== null && "$oid" in value) value = value.$oid; return typeof value === "string" || typeof value === "number" ? String(value) : ""; };
+  for (const key of Object.keys(first).filter((name) => ITEM_ID.test(name)).sort((a, b) => Number(/^_?id$/i.test(b)) - Number(/^_?id$/i.test(a)))) {
+    const ids = parts.map((items) => items.map((item) => idOf(item, key)));
+    yield;
+    if (ids.some((own) => own.includes("") || new Set(own).size < own.length)) continue;
+    return ids.map((own) => own.map(rowHash));
+  }
+  return null;
+}
+/**
+ * Round LM-C154: records that hold their case's history (an issue with its changes, an order with its events), from
+ * several exports: the later one has the record with more of it. Null where they are no such records.
+ */
+export function* itemVersionsSlices(parts: readonly (readonly Json[])[]): Slices<{ drop: Array<Set<number>>; cases: number } | null> {
+  const ids = yield* itemIds(parts);
+  if (!ids) return null;
+  const shared = sharedCases(ids), held = parts.map(() => new Map<number, { row: number; text: string; history: Array<{ step: string; time: string }> }>());
+  if (!shared.size) return null;
+  let told = 0, all = 0;
+  for (const [part, own] of ids.entries()) for (const [row, id] of own.entries()) {
+    if (!shared.has(id)) continue;
+    const history = historyOf(parts[part][row]);
+    held[part].set(id, { row, text: JSON.stringify(parts[part][row]), history });
+    all++;
+    if (history.length) told++;
+    if (all % 256 === 0) yield;
+  }
+  // Records without a history are events or states of their own.
+  if (told * 2 < all) return null;
+  const found = replaced(shared, (id, first, second) => {
+    const a = held[first].get(id)!, b = held[second].get(id)!;
+    if (a.text === b.text) return "same";
+    if (a.history.length === b.history.length) return goesOn(a.history, b.history) ? "level" : "other";
+    return a.history.length < b.history.length ? goesOn(a.history, b.history) ? "further" : "other" : goesOn(b.history, a.history) ? "behind" : "other";
+  });
   const drop = parts.map(() => new Set<number>());
   let cases = 0;
   for (const [id, pairs] of found) {
     let any = false;
-    for (const [old, by] of pairs) { const row = rowOf[old].get(id)!; if (marks[old].all[row] !== marks[by].all[rowOf[by].get(id)!]) { drop[old].add(row); any = true; } }
+    for (const [old, by] of pairs) { const own = held[old].get(id)!; if (own.text !== held[by].get(id)!.text) { drop[old].add(own.row); any = true; } }
     if (any) cases++;
   }
   return cases ? { drop, cases } : null;
 }
 
-/** The rows of cases that a later one of `parts` has as they are by then, or null where no two of them are such exports. */
-export async function caseVersions(parts: readonly ExportPart[], signal?: AbortSignal): Promise<CaseVersions | null> {
-  const [{ names }] = parts, rows = parts.flatMap((part) => part.rows.slice(0, 200));
-  const milestones = milestoneColumns(names, parts[0].rows.slice(0, 200));
-  if (milestones?.caseColumn) {
-    const dates = milestones.dates.filter((date) => !date.notes && date.filled > 0).map((date) => names.indexOf(date.name));
-    // A photograph of every open case a day ("snapshot_date"): each file's rows are a time of their own.
-    const taken = dates.some((at) => parts.every((part) => part.rows.length > 2 && part.rows.every((row) => row[at] === part.rows[0][at])));
-    return milestones.lines || taken || !dates.length ? null : recordVersions(parts, names.indexOf(milestones.caseColumn), dates, signal);
-  }
-  const { caseColumn, activityColumn, timestampColumn } = guessCsvRoles(names, rows);
-  if (!caseColumn || !activityColumn || !timestampColumn || new Set([caseColumn, activityColumn, timestampColumn]).size < 3) return null;
-  return eventVersions(parts, [caseColumn, activityColumn, timestampColumn].map((name) => names.indexOf(name)), signal);
-}
-
 /** The Event log's words on them. */
-export const versionsText = (cases: number): string =>
-  `${cases === 1 ? "1 case is" : `${cases.toLocaleString("en-US")} cases are`} in more than one file, with more steps or other values in the later one: ${cases === 1 ? "it is" : "each is"} read once, as the latest file has it.`;
+export const versionsText = (cases: number, unit = "file"): string =>
+  `${cases === 1 ? "1 case is" : `${cases.toLocaleString("en-US")} cases are`} in more than one ${unit}, with more steps or other values in the later one: ${cases === 1 ? "it is" : "each is"} read once, as the latest ${unit} has it.`;

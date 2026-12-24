@@ -169,7 +169,7 @@ export function RenamedStepsNote({ renamed, names, day, onMerge, busy = false }:
     const old = names[from], name = names[to], key = `${old}\u0000${name}`;
     return dismissed.includes(key) ? null : <div key={key} className="lifecycle-steps-notice lookalike-steps-note reveal" role="note" aria-label="A step that seems to have been renamed">
       <p><strong>“{cutName(old)}” seems to be called “{cutName(name)}” now</strong>: the one was done until {day(until)} ({numberFormat.format(times[0])} times), the other from {day(since)} on ({numberFormat.format(times[1])} times), at the same place and never both in a case.
-        Read as one step, the change of name is no longer told as a change of the process.</p>
+        Read as one step, it stands once on the map and in every table.</p>
       <span className="carried-filters-actions">
         <button type="button" className="lifecycle-steps-action" disabled={busy} title={`Merge them in the filters (Rename or merge steps) as “${name}”, where the merge can be changed or removed`} onClick={() => onMerge([{ names: [name, old], target: name, others: times[0] }])}>Read them as one step</button>
         <button type="button" className="btn-ghost" onClick={() => setDismissed([...dismissed, key])}>They are two</button>

@@ -52,6 +52,7 @@ import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
 import { keepsText, keepText, PIECE_BYTES } from "./file-text";
 import { inSlices, textParts } from "./slices";
+import { versionsText } from "./export-versions";
 import { unionTells, unionText, type UnionNote } from "./csv-union";
 import { encodingPick, keepEncodingPick, likelyEncoding, pieceDecoder, readsGarbled, TWICE } from "./text-encoding";
 import { stepTablesText, type StepTablesInfo } from "./step-tables";
@@ -570,7 +571,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     markSheetLayout(csv, table.layout);
     markClosing(csv, table.closing ?? []);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
-      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.union ? { union: table.union } : {}), ...(table.byFile !== undefined ? { fileCases: fileCasesText(csv)! } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
+      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.union ? { union: table.union } : {}), ...(table.versions ? { versions: table.versions } : {}), ...(table.duplicates ? { duplicates: table.duplicates } : {}), ...(table.byFile !== undefined ? { fileCases: fileCasesText(csv)! } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
     return csv;
   }
   if (/\.parquet$/i.test(file.name)) {
@@ -624,6 +625,9 @@ const leftOut = new WeakMap<File, string[]>();
 
 /** Round LM-C12: which sheets of a workbook a log opened, and the workbook's other sheets. */
 export interface WorkbookNote {
+  /** Round LM-C154: cases on several sheets, read as the latest has them, and rows kept once. */
+  versions?: number;
+  duplicates?: number;
   /** The workbook as picked, to open another of its sheets. */
   workbook: File;
   opened: string[];
@@ -687,7 +691,7 @@ export function workbookNoteText(note: WorkbookNote): string {
   const opened = note.view ? `Opened the view ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", an event log prepared in the database"}.` : note.steps ? stepTablesText(note.steps) : note.opened.length > 1
     ? `Opened the ${kind}s ${shown} of ${note.workbook.name} as one log (${rowCount(note.rows)})${note.union && unionTells(note.union) ? `. ${unionText(note.union, `${kind}s`)}` : ": they have the same columns."}`
     : `Opened the ${kind} ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
-  const added = (note.fileCases ? ` ${note.fileCases}` : "") + (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "") + (note.secret?.length ? ` Passwords and sign-in keys (${quoted(note.secret)}) are left out.` : "");
+  const added = (note.versions ? ` ${versionsText(note.versions, kind)}` : "") + (note.duplicates ? ` ${rowCount(note.duplicates)} that an earlier ${kind} holds as well ${note.duplicates === 1 ? "was" : "were"} kept once.` : "") + (note.fileCases ? ` ${note.fileCases}` : "") + (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "") + (note.secret?.length ? ` Passwords and sign-in keys (${quoted(note.secret)}) are left out.` : "");
   if (!note.others.length) return opened + added;
   const others = note.others.map((other) => `${quoted([other.name])} (${rowCount(other.rows)})`).join(", ");
   return `${opened}${added} ${note.view ? "It also holds" : note.others.length === 1 ? `Its other ${kind}` : `Its other ${kind}s`}: ${others}.`;

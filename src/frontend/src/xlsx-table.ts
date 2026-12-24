@@ -17,6 +17,7 @@ import { ABOUT, CUSTOM_PROPERTIES } from "./sheet-export";
 import { inSlices, wholly, type Slices } from "./slices";
 import { readThrough, SharedStringReader, SheetReader, xmlText, type NumberShown } from "./xlsx-cells";
 import { archiveEntries, type ArchiveEntry } from "./zip-archive";
+import { repeatedRowsSlices, type HeldPart } from "./export-versions";
 import { eachFileACase, fileColumnName } from "./csv-file-cases";
 import { isEventTable, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
@@ -192,6 +193,9 @@ export interface WorkbookTable {
   steps?: StepTablesInfo;
   /** Round LM-C87: columns not every one of the sheets has. */
   union?: UnionNote;
+  /** Round LM-C154: cases on several sheets, read as the latest has them, and rows an earlier sheet holds as well. */
+  versions?: number;
+  duplicates?: number;
   /** Round LM-C99: the column with each row's sheet, where each sheet is a case. */
   byFile?: string;
   /** Round LM-C119: what was left out beside the table, and the blocks read as one. */
@@ -352,13 +356,14 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
   // with the patients' sheet by their id. A sheet that opens alone is handed over with its titles, which the app names.
   const withData = full.length > 1 ? full.map((sheet) => { const rows = rowsUnderHeader(filled(sheet.rows)); return rows && rows.length >= 2 ? { ...sheet, rows } : sheet; }) : full;
   if (!withData.length) throw new Error("the workbook has no sheet with a header row and data. Save the sheet with the log as CSV (UTF-8) and open that file.");
-  let chosen: WorkbookSheet[], union: UnionNote | undefined;
+  let chosen: WorkbookSheet[], union: UnionNote | undefined, lacks: ReadonlyMap<string, ReadonlySet<number>> | undefined;
   const named = sheet === undefined ? undefined : withData.find((candidate) => candidate.name === sheet);
   if (sheet !== undefined && !named) throw new Error(`the workbook has no sheet “${sheet}” with a header row and data.`);
   if (named) chosen = [named];
   else {
     const own = withData.filter((candidate) => !candidate.hidden), aligned = kind === "sheet" && own.length > 1 ? sheetsUnderOneHeader(own) : null, visible = aligned?.sheets ?? own;
     union = aligned?.note;
+    lacks = aligned?.lacks;
     const stepped = visible.length > 1 ? yield* stepSheets(visible, kind) : null;
     if (stepped) return stepped;
     const pool = visible.length ? visible : withData;
@@ -384,7 +389,9 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
     body = body.map((row, at) => [of[at], ...row]);
   }
   // Round LM-C120: a sheet for each step, person or product: its name is on no row.
-  const tab = byFile === undefined && parts.length ? tabColumn(header, parts) : null;
+  // Round LM-C154: nor is it a part of the process where the next sheet has the same cases with more steps.
+  const repeats = parts.length && byFile === undefined && !dated ? yield* repeatedRowsSlices(parts.map(({ name, rows }): HeldPart => ({ names: header, rows: rows.slice(0, 5000), size: rows.length, cells: (row) => rows[row], lacks: lacks?.get(name) }))) : null;
+  const tab = byFile === undefined && parts.length && !repeats?.versions?.grown ? tabColumn(header, parts) : null, again = tab === null ? repeats : null;
   if (tab !== null) {
     const width = Math.max(header.length, ...parts.map((part) => part.rows.reduce((most, row) => Math.max(most, row.length), 0))), of = parts.flatMap((part) => part.rows.map(() => part.name.trim()));
     header = [...Array.from({ length: width }, (_, at) => header[at] ?? ""), tab];
@@ -396,7 +403,23 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
     if (!above) header = wide(header, looked.names);
     body = body.map((row, at) => at < above - 1 ? row : wide(row, at === above - 1 ? looked.names : looked.values.map((values) => values[at - above])));
   }
-  const opened = new Set(chosen.map((part) => part.name)), told = { ...(union && opened.size > 1 ? { union } : {}), ...(tab !== null || dated || looked ? { layout: { beside: [], ...(looked ? { looks: looked.names } : {}), ...(tab !== null ? { tabs: { column: tab, names: parts.map((part) => part.name.trim()) } } : {}), ...(dated ? { monthDays: { column: dated.column, sheets: true } } : {}) } } : {}) };
+  // Round LM-C154: a request still open in one month's sheet is on the next month's again.
+  let twice: { versions?: number; duplicates?: number } = {};
+  if (again) {
+    const before = body, { versions, repeated, duplicates } = again;
+    let at = 0;
+    body = parts.flatMap(({ rows }, part) => rows.flatMap((_, own) => {
+      const row = before[at++], cells = versions?.fill[part].get(own);
+      if (repeated[part].has(own) || versions?.drop[part].has(own)) return [];
+      if (!cells) return [row];
+      const made = Array.from(header, (_, column) => row[column] ?? "");
+      for (const [column, text] of cells) made[column] = text;
+      return [made];
+    }));
+    if (union && versions?.fill.some((rows) => rows.size > 0)) union.kept = true;
+    twice = { ...(versions ? { versions: versions.cases } : {}), ...(duplicates ? { duplicates } : {}) };
+  }
+  const opened = new Set(chosen.map((part) => part.name)), told = { ...twice, ...(union && opened.size > 1 ? { union } : {}), ...(tab !== null || dated || looked ? { layout: { beside: [], ...(looked ? { looks: looked.names } : {}), ...(tab !== null ? { tabs: { column: tab, names: parts.map((part) => part.name.trim()) } } : {}), ...(dated ? { monthDays: { column: dated.column, sheets: true } } : {}) } } : {}) };
   let others = withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name));
   // Round LM-C29: a sheet with a row per case (or customer, product) beside the events adds its columns to them,
   // unless one sheet was asked for.
@@ -433,7 +456,7 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
  * Round LM-C87: a sheet a month where some months have a column more, or two in another order: their rows under one
  * header. A sheet that mostly repeats another's rows (the raw export beside its worked-over copy) is no part of it.
  */
-function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: WorkbookSheet[]; note: UnionNote } | null {
+function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: WorkbookSheet[]; note: UnionNote; lacks: Map<string, Set<number>> } | null {
   const read = sheets.map((sheet) => { const { header, body } = headerAndBody(sheet.rows), names = JSON.parse(headerKey(header)) as string[]; return { names, rows: body.slice(0, 5000), delimiter: ",", body }; });
   const plan = unionPlan(read, sheets.map((sheet) => `“${sheet.name}”`));
   if (!plan) return null;
@@ -453,7 +476,7 @@ function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: Workb
     keys.forEach((key) => held.set(key, index));
     written[index] = { ...sheets[index], rows: [plan.names, ...rows] };
   }
-  return { sheets: written, note: plan.note };
+  return { sheets: written, note: plan.note, lacks: new Map(plan.members.map(({ index, from }) => [sheets[index].name, new Set(from.flatMap((place, at) => place < 0 ? [at] : []))])) };
 }
 /** Round LM-C74: a workbook of tables that each hold a step of the cases, none of them an event log (or one, `beside` the others). */
 function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = false): Slices<WorkbookTable | null> {

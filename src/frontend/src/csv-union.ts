@@ -24,10 +24,12 @@ export interface UnionNote {
   /** Columns whose dates or amounts the files write in different ways. */
   written: string[];
   files: number;
+  /** Round LM-C154: a case that a later file has without such a column keeps what an earlier one says of it. */
+  kept?: boolean;
 }
 
 /** Which of a file's columns every part has, to find a row two parts of different columns both hold. */
-export interface PartColumns { /** Parts with the same value have the same columns. */ set: number; common: number[]; delimiter: string; }
+export interface PartColumns { /** Parts with the same value have the same columns. */ set: number; common: number[]; delimiter: string; /** The places of columns it has not. */ lacks: ReadonlySet<number>; }
 const parts = new WeakMap<File, PartColumns>();
 export const partColumns = (file: File): PartColumns | undefined => parts.get(file);
 
@@ -81,7 +83,7 @@ function namesIn(base: { keys: string[]; names: string[]; roles: Roles; rows: re
   return shared >= Math.min(base.keys.length, keys.length) / 2 ? { keys, renamed } : null;
 }
 
-const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+export const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
 export interface UnionPlan {
   /** The tables that are parts of one export: for each column of the one header, where it stands in theirs (-1: nowhere). */
@@ -171,7 +173,7 @@ export async function underOneHeader(given: readonly File[], opened: readonly Fi
     const set = from.join();
     if (!sets.includes(set)) sets.push(set);
     const written = await rewritten(headed[index], samples[index].delimiter, keys.length, from, plan, alike, signal);
-    parts.set(written, { set: sets.indexOf(set), common: plan.common, delimiter: plan.delimiter });
+    parts.set(written, { set: sets.indexOf(set), common: plan.common, delimiter: plan.delimiter, lacks: new Set(from.flatMap((place, at) => place < 0 ? [at] : [])) });
     if (!mendedNote(written)) keepMended(opened[index], written);
     files[index] = written;
   }
@@ -205,7 +207,7 @@ async function rewritten(file: File, own: string, width: number, from: readonly 
 
 const listed = (names: readonly string[], most: number) => names.length > most ? `${names.slice(0, most).join(", ")} and ${names.length - most} more` : names.join(", ");
 /** "“Channel” is only in orders_03.csv, and empty for the rows of the others." */
-export function unionText({ partly, renamed, written, files }: UnionNote, unit = "files"): string {
+export function unionText({ partly, renamed, written, files, kept }: UnionNote, unit = "files"): string {
   // Columns the same files have stand in one sentence.
   const groups = new Map<string, { columns: string[]; files: string[] }>();
   for (const { column, files: having } of partly) {
@@ -216,7 +218,7 @@ export function unionText({ partly, renamed, written, files }: UnionNote, unit =
   const sentences = [...groups.values()].slice(0, 4).map(({ columns, files: having }) =>
     `${listed(columns, 5)} ${columns.length === 1 ? "is" : "are"} only in ${having.length > 3 ? `${having.length} of the ${files} ${unit}` : listed(having, 3)}.`);
   if (groups.size > 4) sentences.push(`${groups.size - 4} more groups of columns are in some of the ${unit} only.`);
-  if (partly.length) sentences.push(`${partly.length === 1 ? "It is" : "They are"} empty in the rows of the other ${unit}.`);
+  if (partly.length) sentences.push(`${partly.length === 1 ? "It is" : "They are"} empty in the rows of the other ${unit}${kept ? ", but for the cases that are in both" : ""}.`);
   for (const { column, as, file } of renamed.slice(0, 3)) sentences.push(`“${column}” in ${file} is read as “${as}”.`);
   if (renamed.length > 3) sentences.push(`${renamed.length - 3} more columns are read under the name another has for them.`);
   if (written.length) sentences.push(`${listed(written.map((name) => `“${name}”`), 4)} ${written.length === 1 ? "is" : "are"} not written alike in all ${unit}, and ${written.length === 1 ? "was" : "were"} read as each writes ${written.length === 1 ? "it" : "them"}.`);

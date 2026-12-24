@@ -24,6 +24,7 @@ import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneW
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { amongCases } from "./share-words";
+import { renamedMidwaySlices } from "./renamed-midway";
 import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
@@ -59,8 +60,16 @@ export const logChangeSlices = (traces: readonly Trace[], cases: LogCases, break
     () => findLogChanges(traces, cases, breakdowns, clock, measure, results, cutAtStart, amount, periods, alone));
 const changesOf = sharedSlices<LogChanges>();
 
-function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[], cutAtStart: readonly string[], amount: ChosenAmount | null, periods: GroupOverview | null, alone: ShareChange | null): Slices<LogChanges> {
-  const when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
+/** Round LM-C154: a step that got another name midway is no step that went and another that came: read under its new name, as the page offers to. */
+function* underNewNames(cases: LogCases): Slices<LogCases> {
+  const renamed = yield* renamedMidwaySlices(cases.table);
+  if (!renamed.length) return cases;
+  const to = new Map(renamed.map((pair) => [pair.from, pair.to]));
+  return { ...cases, table: { ...cases.table, steps: cases.table.steps.map((step) => to.get(step) ?? step) } };
+}
+
+function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[], cutAtStart: readonly string[], amount: ChosenAmount | null, periods: GroupOverview | null, alone: ShareChange | null): Slices<LogChanges> {
+  const cases = yield* underNewNames(given), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return NONE;
   const parts = yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length);
   // Of what a case does its columns are asked: a step or a person stands for what is done there itself.

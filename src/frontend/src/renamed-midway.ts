@@ -83,8 +83,8 @@ function* findRenamed({ names, offsets, steps, ends, ids }: FlatCases): Slices<R
     const until = quantile(times.get(from)!, 1 - LAST_FEW), since = quantile(times.get(to)!, LAST_FEW);
     if (quantile(times.get(to)!, STRAY) < quantile(times.get(from)!, 1 - STRAY)) continue;
     const paces = [used[from] / Math.max(1, until - first[from]), used[to] / Math.max(1, last[to] - since)];
-    // Nor is there a long time between them in which neither is done.
-    if (Math.max(...paces) > PACE * Math.min(...paces) || (since - until) * Math.max(...paces) > EXPECTED) continue;
+    // Nor is there a long time between them in which neither is done, beside the few left out on each side (round LM-C154: of 400 uses those alone were more than the time allowed for).
+    if (Math.max(...paces) > PACE * Math.min(...paces) || (since - until) * Math.max(...paces) > EXPECTED + LAST_FEW * (used[from] + used[to])) continue;
     if (alike(before.get(from)!, before.get(to)!) < ALIKE || alike(after.get(from)!, after.get(to)!) < ALIKE) continue;
     found.push({ from, to, until: last[from], since: first[to], times: [used[from], used[to]] });
   }

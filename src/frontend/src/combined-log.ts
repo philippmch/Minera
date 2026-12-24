@@ -29,7 +29,7 @@ import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo 
 import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-archive";
 import { keepMended, mendedNote, mendedTable, noteMended, tableFaults } from "./csv-mended";
 import { caseVersions, goesOn, versionsText, type ExportPart } from "./export-versions";
-import { partColumns, underOneHeader, unionTells, unionText, type UnionNote } from "./csv-union";
+import { cell, partColumns, underOneHeader, unionTells, unionText, type UnionNote } from "./csv-union";
 
 export interface CombinedLog {
   /** The files as given, in the order they were read (by name). */
@@ -40,6 +40,8 @@ export interface CombinedLog {
   joinedCases: number;
   /** Round LM-C153: cases that a later file has further on, read as that one has them. */
   versions?: number;
+  /** Round LM-C154: some of them keep what only the earlier file had a column for. */
+  filled?: boolean;
   kind: "table" | "xes" | "lines" | "messages" | "mails";
   /** Round LM-C29: the tables whose columns were added to the events by an id. */
   lookups?: LookupInfo;
@@ -140,7 +142,7 @@ export async function jsonPartsLog(files: readonly File[], name: string, all: bo
   if (!isTable(log.name)) return null;
   nameJsonSource(log, `the ${count(parts.used.length)} files`);
   if (parts.fileColumn !== undefined) markFileCases(log, parts.fileColumn);
-  combined.set(log, {...(parts.fileColumn !== undefined ? {fileCases: fileCasesText(log)!} : {}), files: parts.used.map(({file, records}) => ({name: pathOf(file), rows: records})), duplicates: parts.duplicates, joinedCases: 0, kind: "table", records: true, ...(parts.left.length ? {left: parts.left.map(pathOf)} : {})});
+  combined.set(log, {...(parts.fileColumn !== undefined ? {fileCases: fileCasesText(log)!} : {}), files: parts.used.map(({file, records}) => ({name: pathOf(file), rows: records})), duplicates: parts.duplicates, ...(parts.versions ? {versions: parts.versions} : {}), joinedCases: 0, kind: "table", records: true, ...(parts.left.length ? {left: parts.left.map(pathOf)} : {})});
   return log;
 }
 
@@ -203,7 +205,7 @@ async function joinedFiles(files: readonly File[], signal?: AbortSignal): Promis
     if (aligned) { opened = aligned.files; heads = await headsOf(opened); }
     const noted = (log: File) => {
       const info = combined.get(log);
-      if (aligned && info && unionTells(aligned.note)) info.union = aligned.note;
+      if (aligned && info && unionTells(aligned.note)) info.union = info.filled ? {...aligned.note, kept: true} : aligned.note;
       noteMended(opened.map(mendedNote), log);
       return log;
     };
@@ -255,14 +257,15 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
     if (!first) { first = {name: given[index].name, header, names}; parts.push(header, "\n"); }
     else if (header !== first.header) throw new Error(columnsDiffer(first, {name: given[index].name, names}));
     const rows = csvDataRows(sample, file.size > 1 << 16), delimiter = delimiterForHeader(given[index].name, header, rows) ?? ",";
-    read.push({file, names, delimiter, rows: rows.map(row => csvHeaderNames(row, delimiter))});
+    read.push({file, names, delimiter, rows: rows.map(row => csvHeaderNames(row, delimiter)), lacks: partColumns(opened[index])?.lacks});
   }
   // Round LM-C153: a case still open in one export comes again in the next, with its status and amounts of that day.
   const versions = whole ? await caseVersions(read, signal) : null;
   signal?.throwIfAborted();
   if (versions) info.versions = versions.cases;
+  if (versions?.fill.some(rows => rows.size)) info.filled = true;
   for (let index = 0; index < opened.length; index += 1) {
-    const {file} = read[index], drop = versions?.drop[index];
+    const {file, delimiter} = read[index], drop = versions?.drop[index], fill = versions?.fill[index];
     // Only rows an earlier file held are left out: a file's own repeated rows are its data.
     let rows = 0, skippedHeader = false, carry = "";
     const own: number[] = [], columns = partColumns(opened[index]), ownShared: number[] = [];
@@ -280,7 +283,12 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
           ownShared.push(common);
         }
         own.push(hash);
-        kept.push(record);
+        const cells = fill?.get(rows - 1);
+        if (!cells) { kept.push(record); continue; }
+        // Round LM-C154: what only an earlier export says of the case, in a column this one no longer has.
+        const values = csvHeaderNames(record, delimiter);
+        for (const [at, text] of cells) { while (values.length <= at) values.push(""); values[at] = text; }
+        kept.push(values.map(value => cell(value, delimiter)).join(delimiter));
       }
       if (kept.length) parts.push(kept.join("\n"), "\n");
     };
