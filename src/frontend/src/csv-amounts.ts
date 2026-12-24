@@ -59,12 +59,13 @@ function scaledParts(text: string): Parts | null {
   return { negative: !!bracket || signs.some((sign) => sign !== "+"), digits: digits!, unit: before ?? after ?? "", dressed: true, power, word: word! };
 }
 
+const CURRENCY_BRACKET = new RegExp(`^(${CURRENCY})\\s*\\((.*)\\)$`);
 function amountParts(text: string): Parts | "zero" | null {
   let value = spaced(text);
   if (NOTHING.test(value)) return "zero";
   const bracket = /^\((.*)\)$/.exec(value);
   // "$(1,234.50)" beside "($1,234.50)".
-  const inner = bracket ? null : new RegExp(`^(${CURRENCY})\\s*\\((.*)\\)$`).exec(value);
+  const inner = bracket ? null : CURRENCY_BRACKET.exec(value);
   if (bracket) value = bracket[1].trim(); else if (inner) value = `${inner[1]}${inner[2].trim()}`;
   const match = AMOUNT.exec(value);
   if (!match) return null;

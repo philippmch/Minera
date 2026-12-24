@@ -466,25 +466,22 @@ export async function fileRewrittenInPieces(file: File, rewrite: (text: string) 
  * rewritten. Round LM-C107: `visit` ends the pass by answering false.
  */
 export async function forEachPieceOf(file: File, visit: (text: string) => unknown): Promise<void> {
-  let carry = "", header: string | null = null;
-  const take = (text: string) => {
-    if (!text) return true;
-    // The header goes through once; later pieces are rows under it.
-    const body = header === null ? text : `${header}\n${text}`;
-    if (header === null) header = csvRecords(body, false, 1)[0] ?? "";
-    return visit(body) !== false;
-  };
+  // Round NE: what is left of a piece is kept behind the header line, so a piece is put together once, not twice.
+  let carry = "", header: string | null = null, above = 0;
   for await (const text of textPieces(await utf8TableFile(file))) {
     carry += text;
     if (carry.length < 1 << 21) continue;
     const end = completeRecordsEnd(carry);
-    if (!end) continue;
-    if (!take(carry.slice(0, end))) return;
-    carry = carry.slice(end);
+    if (end <= above) continue;
+    // The header goes through once; later pieces are rows under it.
+    const body = carry.slice(0, end);
+    if (header === null) { header = `${csvRecords(body, false, 1)[0] ?? ""}\n`; above = header.length; }
+    if (visit(body) === false) return;
+    carry = header + carry.slice(end);
     // A file in memory is read without a pause of its own: the page paints and answers between the pieces.
     await nextTurn();
   }
-  take(carry);
+  if (carry.length > above) visit(carry);
 }
 
 /** The file with its zone-named times written with offsets. */

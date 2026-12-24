@@ -425,7 +425,8 @@ export type AmountPick = { ids: readonly string[]; how: AmountHow | null; /** On
 const PICKS = "minera.amounts", HOWS: readonly AmountHow[] = ["last", "added", "in", "out"];
 let picks: readonly AmountPick[] | null = null;
 const listeners = new Set<() => void>();
-function storedPicks(): readonly AmountPick[] {
+/** The picks kept: the same list until another is made. */
+export function amountPicks(): readonly AmountPick[] {
   if (picks) return picks;
   try {
     const kept: unknown = JSON.parse(readStored(PICKS) ?? "[]");
@@ -434,14 +435,14 @@ function storedPicks(): readonly AmountPick[] {
   return picks;
 }
 export function pickAmount(pick: AmountPick): void {
-  picks = [pick, ...storedPicks().filter((other) => other.ids.join("\n") !== pick.ids.join("\n"))].slice(0, 50);
+  picks = [pick, ...amountPicks().filter((other) => other.ids.join("\n") !== pick.ids.join("\n"))].slice(0, 50);
   writeStored(PICKS, JSON.stringify(picks));
   for (const listener of listeners) listener();
 }
-export const useAmountPicks = (): readonly AmountPick[] => useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, storedPicks, storedPicks);
+export const useAmountPicks = (): readonly AmountPick[] => useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, amountPicks, amountPicks);
 
 /** The amount to add up: the one picked last of those the log has, else the one its name says; null for none. */
-export function chosenAmount(amounts: CaseAmounts | null | undefined, picked: readonly AmountPick[] = storedPicks()): ChosenAmount | null {
+export function chosenAmount(amounts: CaseAmounts | null | undefined, picked: readonly AmountPick[] = amountPicks()): ChosenAmount | null {
   if (!amounts?.columns.length) return null;
   for (const { ids, how, step } of picked) {
     if (how === null) { if (amounts.columns.every((column) => ids.includes(column.id))) return null; continue; }

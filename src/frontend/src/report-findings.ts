@@ -4,7 +4,7 @@
 import { shownEndMarks } from "./end-marks";
 import { attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, type SpanMeasure } from "./attribute-breakdown";
 import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
-import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountValues, chosenAmount, otherSide, type CaseAmounts } from "./case-amounts";
+import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
 import { ruleResultSlices, type CaseRule } from "./case-rules";
 import { casesOfLogSlices } from "./flat-cases";
@@ -33,7 +33,7 @@ import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
 import { changeTables, logChangeSlices } from "./log-changes";
-import { wholly, type Slices } from "./slices";
+import { sharedSlices, wholly, type Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
 import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
 import { caseDurationsWithStarts, caseDurationWithStartSlices, caseSteps, stepTiming, stepTimingSlices } from "./step-durations";
@@ -117,7 +117,20 @@ export function* firstFindingSlices(request: ReportRequest): Slices<ReportFindin
   };
 }
 
+const found = sharedSlices<ReportFindings>();
+/**
+ * Everything a report says of the cases. Round NE: worked out once for the Event log's "In short" and the report,
+ * whoever asks first (12 s on 860,000 events): what one of them began the other goes on with, and coming back to the
+ * report, or taking the other map, asks for nothing anew. The map and the filters' words are only passed on.
+ */
 export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindings> {
+  const { data, traces, working, logSpan, allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, filters = [], map, mapNote } = request;
+  // Whatever is worked out differently with another setting belongs here. The models that follow may bring steps of their own.
+  const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, amountPicks(), shownEndMarks()];
+  return { ...yield* found(traces, by, () => findingSlices(request)), filters, map, mapNote };
+}
+
+function* findingSlices(request: ReportRequest): Slices<ReportFindings> {
   const { data, traces } = request;
   const activities = data.activities.map((activity) => activity.name);
   const { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, buckets, bucketsPicture: durationsPicture } = yield* reportDurationSlices(request);

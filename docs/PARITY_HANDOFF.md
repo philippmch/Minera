@@ -17502,6 +17502,73 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NE, the seventy-seventh usability round: a big table is read in half the time, and
+what the report found is kept (big logs/speed/memory line, beside LM-C137 and LM-C138).
+Backend and frontend.
+
+Reading the table was the largest part of opening one, most of it on one thread. In the
+browser, from the file to its first page, three runs of old and new in turns on four
+cores, the middle one:
+
+| | columns shown, before | now | open, before | now | server's peak, before | now |
+|---|---|---|---|---|---|---|
+| claims (864,295 rows) | | | 5.9 s | 3.8 s | 1.90 GB | 1.69 GB |
+| claims, written in German | 4.2 s | 3.9 s | 9.7 s | 7.6 s | 1.88 GB | 1.81 GB |
+| tickets, steps told in sentences (1,164,400) | 3.6 s | 2.8 s | 10.2 s | 6.5 s | 2.37 GB | 2.09 GB |
+| clicks (979,124) | 0.5 s | 0.5 s | 5.3 s | 4.0 s | 1.54 GB | 1.38 GB |
+| hospital stays (463,259) | 0.5 s | 0.4 s | 2.8 s | 1.9 s | 0.83 GB | 0.73 GB |
+
+(The new page has LM-C137 and LM-C138 in it. The page's longest stop on the tickets is
+0.33 s, 0.24 before; elsewhere it is as it was.)
+
+- The CSV reader (`import_csv_event_data_impl`) finds out what each column holds while
+  its rows are built (`ColumnFacts`: whole numbers, fractions, booleans, plain times,
+  decimal commas), a part of the file on each thread, and joins the parts. It went
+  through every column again afterwards, and copied its cells for that. Only a column
+  the facts leave open (whole numbers beyond 64 bits) is still typed from all its cells.
+- An unquoted row is split into views of the text (`CsvFields`), not into strings.
+- A time written "2024-03-01 10:00:00" (also with a "T", without seconds, or a day alone)
+  is told by its characters (`plain_iso_time`) and stays as it is written. Anything else
+  is read as before. A case whose times are all of the full form and rise is not sorted.
+- One pass in file order decides which rows are kept and the case of each, and throws
+  what is to be thrown. Then the events and table rows are put in place on all threads,
+  each case whole on one of them. Case ids and steps that read as they are written are
+  not written again.
+- The page: a piece of a table is put together once for each pass, not twice; the end of
+  its last whole record is found by its quotes; the text decoded to check its letters is
+  kept for the pass that follows (`utf8TableFile`); an amount's pattern is built once.
+- What the report found is kept as long as the log's cases (`reportFindingSlices`, over
+  `sharedSlices`): the report goes on with what the Event log's "In short" began or
+  finished, and coming back to it or taking the other map works nothing out again.
+  On 240,000 events, once
+  "In short" is there, the whole report stands after 0.65 s instead of 1.4, and after
+  0.06 s instead of 0.25 when it is opened again; on 864,295 events 0.4 s instead of 1.2
+  when it is opened again. The first report of a log over 250,000 events takes as long as before.
+  A setting that changes a finding must be in the list `by` there.
+
+Same results: old and new reader on over 50,000 reads of random tables (all kinds of
+cells, line ends, short rows, one to four threads, with and without a table) digest by
+digest, 0 differences; the answers of `/api/mine` on three big logs and a filter of each,
+equal but for the run id; old and new page passes on 300,000 random texts, 500 random
+tables and 10 large ones in pieces. Replay 2,673 unchanged, backend tests 895 of 895
+(also no race under TSan in the reader's two tests), vitest 13,329 of 13,329 with LM-C138 joined.
+
+Tests: `minera_review_ne_tests`, `usability-ne.test.ts`.
+Harness: `round-ne.tgz` (`rd.cpp` times a read and gives its digest, `fzr.cpp` compares two
+readers on random tables, `steps.js` times the page's passes with a page built with
+timers, `bench/` runs them in node, `cl.py` profiles Clustering, `rep2.js` times the report).
+
+Next round (NF): of the 3.8 s in which the claims open, the server
+takes 2.3 s, 1.3 s of it for reading the table. The upload is
+copied once before it is read (0.1 s, 100 MB; `CsvImportOptions` could take a view of
+it), its size is checked on one thread (0.2 s), and performance takes 0.35 s. In the
+page, tables in German or with steps told in sentences still wait for passes on its one
+thread before their columns are shown; workers could each take a piece, as a
+rewrite needs only its plan and the piece. The first report of 864,295 events takes 8 s,
+spread over some 25 findings without a slow one: the same holds there. Clustering
+is the slowest view (its frame view 1.3 s, reading the features 2 s; 0.4 s goes to
+giving memory back before it answers). ND's, NC's, NB's and NA's leads stand.
+
 Round ND, the seventy-sixth usability round: big tables are ready to open sooner, their
 cases are read while they arrive, and the report begins at once (big logs/speed/memory
 line, beside LM-C134 to LM-C136). Backend and frontend.

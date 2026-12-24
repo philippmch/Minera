@@ -407,10 +407,26 @@ export function closingQuote(text: string, from: number): number {
 export function lastRecordEnd(text: string): number {
   // Round ND: without a quote the last line break ends it.
   if (!text.includes('"')) return Math.max(text.lastIndexOf("\n"), text.lastIndexOf("\r")) + 1;
-  const ends = new RecordEnds(text);
-  let start = 0;
-  for (;;) { const end = ends.next(start); if (end < 0) return start; start = end + 1; }
+  // Round NE: only the quotes are gone through, not each of the records: between two quoted fields the last line break
+  // is a record's end. `spans` holds where the text outside of quotes begins and ends.
+  const spans: number[] = [];
+  let outside = 0, from = 0;
+  for (;;) {
+    const quote = text.indexOf('"', from);
+    if (quote < 0) { spans.push(outside, text.length); break; }
+    from = quote + 1;
+    // A quote opens a field only at its start.
+    if (quote > 0 && !OPENS_FIELD.has(text.charCodeAt(quote - 1))) continue;
+    if (quote > outside) spans.push(outside, quote);
+    const close = closingQuote(text, from);
+    if (close < 0) break;
+    outside = from = close + 1;
+  }
+  for (let at = spans.length - 2; at >= 0; at -= 2) for (let end = spans[at + 1] - 1; end >= spans[at]; end--) if (text.charCodeAt(end) === 10 || text.charCodeAt(end) === 13) return end + 1;
+  return 0;
 }
+/** What stands before a quote that opens a field: the delimiters a table may have, or the line break before a record. */
+const OPENS_FIELD: ReadonlySet<number> = new Set([...CSV_HEADER_DELIMITERS, "\n", "\r"].map((mark) => mark.charCodeAt(0)));
 
 /** The header line of a CSV text: its first record, after any blank lines (pandas skips them), without a BOM. */
 export function csvHeaderLine(text: string): string {

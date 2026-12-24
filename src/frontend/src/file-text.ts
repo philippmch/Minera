@@ -10,14 +10,16 @@ const KEPT_BYTES = 192 * 2 ** 20;
 /** How long a text is kept once nobody reads it. */
 const KEPT_MS = 2_000;
 /** Bytes read at a time. */
-const PIECE_BYTES = 1 << 22;
+export const PIECE_BYTES = 1 << 22;
 
 let kept: { file: Blob; pieces: readonly string[] } | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+/** Whether the file is small enough for its text to be kept. */
+export const keepsText = (file: Blob): boolean => file.size <= KEPT_BYTES;
 /** The pieces (cut anywhere) that together are the text of `file`, for whoever reads it next. */
 export function keepText(file: Blob, pieces: readonly string[]): void {
-  if (file.size > KEPT_BYTES) return;
+  if (!keepsText(file)) return;
   kept = { file, pieces };
   clearTimeout(timer);
   timer = setTimeout(forgetText, KEPT_MS);
@@ -38,7 +40,7 @@ export async function* textPieces(file: Blob): AsyncGenerator<string, void, void
     const own = await ahead, last = at + PIECE_BYTES >= file.size;
     if (!last) { ahead = bytes(at + PIECE_BYTES); ahead.catch(() => undefined); }
     const text = decoder.decode(own, { stream: !last });
-    if (file.size <= KEPT_BYTES) pieces.push(text);
+    if (keepsText(file)) pieces.push(text);
     yield text;
   }
   keepText(file, pieces);

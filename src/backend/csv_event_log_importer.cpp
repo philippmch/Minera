@@ -25,6 +25,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -52,16 +53,6 @@ bool csv_drop_unreadable_times() { return g_csv_untimed_rows && g_csv_untimed_ro
 CsvUntimedRows* csv_untimed_rows_record() { return g_csv_untimed_rows ? &g_csv_untimed_rows->rows_ : nullptr; }
 
 namespace {
-
-std::string trim(std::string value) {
-  const auto first = value.find_first_not_of(" \t\r\n");
-  if (first == std::string::npos) {
-    return {};
-  }
-
-  const auto last = value.find_last_not_of(" \t\r\n");
-  return value.substr(first, last - first + 1);
-}
 
 // Quoting follows pandas.read_csv's default tokenizer (quotechar '"',
 // doublequote), the reference's CSV path: a quote opens a quoted field only
@@ -131,6 +122,30 @@ std::vector<std::string> parse_csv_row(
   }
   return fields;
 }
+
+// The fields of parse_csv_row as views (round NE): an unquoted one lies in the
+// record itself, a quoted one in `decoded`. Both are taken anew for each row,
+// so the lists keep their room from one row to the next.
+struct CsvFields {
+  std::vector<std::string_view> fields;
+  std::vector<std::string> decoded;
+
+  void read(std::string_view row, char delimiter, bool trim_fields) {
+    fields.clear();
+    if (row.find('"') != std::string_view::npos) {
+      decoded = parse_csv_row(row, delimiter, trim_fields);
+      fields.assign(decoded.begin(), decoded.end());
+      return;
+    }
+    for (std::size_t at = 0;;) {
+      const auto end = row.find(delimiter, at);
+      const auto field = row.substr(at, end == std::string_view::npos ? end : end - at);
+      fields.push_back(trim_fields ? trimmed_view(field) : field);
+      if (end == std::string_view::npos) return;
+      at = end + 1;
+    }
+  }
+};
 
 // A quoted field can span physical lines. Keep its exact CR/LF bytes; only an
 // unquoted record terminator is consumed. Escaped quotes retain their spelling
@@ -323,17 +338,6 @@ std::optional<std::size_t> optional_selector_column(
       return it->second;
   }
   return std::nullopt;
-}
-
-std::string field_at(
-    const std::vector<std::string>& fields,
-    std::size_t index,
-    std::size_t line_number) {
-  if (index >= fields.size()) {
-    throw std::runtime_error(
-        "CSV row " + std::to_string(line_number) + " has too few fields");
-  }
-  return fields[index];
 }
 
 // read_csv skips a line made only of spaces and tabs (none of them the
@@ -2037,8 +2041,37 @@ std::optional<ReferenceTimestamp> general_reference_timestamp(const std::string&
   return std::nullopt;
 }
 
+// Whether a cell is a time as most tables write it, "2024-03-01 08:15:00"
+// (its seconds may be missing, a `T` may stand for the space) or a date
+// alone, in the years a nanosecond column holds whole: reference_timestamp
+// keeps such a text as it is, whatever the column's other cells are
+// (round NE: read without the general grammar).
+bool plain_iso_time(std::string_view text) {
+  const auto size = text.size();
+  if (size != 10 && size != 16 && size != 19) return false;
+  const auto two = [&](std::size_t at) {
+    const unsigned tens = static_cast<unsigned char>(text[at]) - unsigned{'0'};
+    const unsigned ones = static_cast<unsigned char>(text[at + 1]) - unsigned{'0'};
+    return tens < 10 && ones < 10 ? tens * 10 + ones : 100U;
+  };
+  if (text[4] != '-' || text[7] != '-') return false;
+  const unsigned century = two(0), rest = two(2), month = two(5), day = two(8);
+  if (century > 99 || rest > 99) return false;
+  const unsigned year = century * 100 + rest;
+  if (year < 1678 || year > 2261 || month < 1 || month > 12 || day < 1) return false;
+  if (day > 28) {
+    static constexpr std::array<unsigned char, 12> kDays{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    if (day > kDays[month - 1] + (month == 2 && leap ? 1U : 0U)) return false;
+  }
+  if (size == 10) return true;
+  if ((text[10] != ' ' && text[10] != 'T') || text[13] != ':' || two(11) > 23 || two(14) > 59) return false;
+  return size == 16 || (text[16] == ':' && two(17) <= 59);
+}
+
 std::optional<ReferenceTimestamp> reference_timestamp(const std::string& value,
                                                       bool padded = false, bool numeric_cells = false) {
+  if (!padded && plain_iso_time(value)) return ReferenceTimestamp{value, false};
   auto general = general_reference_timestamp(value, padded);
   if (!numeric_cells) return general;
   // pandas' ISO path is the general grammar's ("0047 01 08 19" is year 47
@@ -2616,6 +2649,152 @@ class RepeatedCells {
   std::uint32_t hits_ = 0;
 };
 
+// What the cells of one column say about its type, taken as its rows are read
+// (round NE: the columns were copied out and typed one after another
+// afterwards, a third of the reading). A cell read_csv takes as missing is not
+// added. The facts of the parts of a file join into those of the whole.
+struct ColumnFacts {
+  std::size_t present = 0;
+  // Every cell a signed 64-bit integer up to the first that is none, and
+  // whether that one is an integer too large.
+  bool integers = true;
+  bool overflow = false;
+  bool plain_integers = true;  // each spelled as its value prints
+  bool smallest_integer = false;  // INT64_MIN, which a gap turns into NaN
+  bool floats = true;
+  bool booleans = true;
+  bool numbers = false;  // a cell that is a number
+  bool plain_times = true;  // see plain_iso_time
+  // Numbers as decimal commas write them, and a cell with such a comma.
+  bool decimals = true;
+  bool decimal_comma = false;
+
+  void add(std::string_view text) {
+    ++present;
+    if (integers) {
+      std::int64_t value = 0;
+      const auto cell = signed_cell(text, value);
+      if (cell == IntegerCell::kFits) {
+        numbers = true;
+        plain_times = false;
+        smallest_integer = smallest_integer || value == INT64_MIN;
+        if (plain_integers) {
+          const auto digits = text.substr(value < 0 ? 1 : 0);
+          plain_integers = is_digit_ascii(text.back()) && is_digit_ascii(digits.front()) &&
+                           (digits.size() == 1 ? text.size() == 1 || value != 0 : digits.front() != '0');
+        }
+        return;
+      }
+      integers = false;
+      overflow = cell == IntegerCell::kOverflow;
+    }
+    if (plain_times && !plain_iso_time(text)) plain_times = false;
+    if (floats) {
+      if (pandas_float_cell(text)) {
+        numbers = true;
+        return;
+      }
+      floats = false;
+    }
+    if (booleans)
+      booleans = equals_ascii_ignoring_case(text, "true") || equals_ascii_ignoring_case(text, "false");
+  }
+  void add_decimal(std::string_view text) {
+    if (!decimals || is_reference_na_token(text)) return;
+    bool comma = false;
+    decimals = decimal_comma_number(text, comma).has_value();
+    decimal_comma = decimal_comma || comma;
+  }
+  // `next` holds the facts of the rows after these.
+  void join(const ColumnFacts& next) {
+    if (next.present == 0) return;
+    if (integers && !next.integers) overflow = next.overflow;
+    integers = integers && next.integers;
+    booleans = booleans && next.booleans;
+    present += next.present;
+    plain_integers = plain_integers && next.plain_integers;
+    smallest_integer = smallest_integer || next.smallest_integer;
+    floats = floats && next.floats;
+    numbers = numbers || next.numbers;
+    plain_times = plain_times && next.plain_times;
+    decimals = decimals && next.decimals;
+    decimal_comma = decimal_comma || next.decimal_comma;
+  }
+  // A column of text, or one with an integer too large, which only all of
+  // its cells together type (infer_reference_column).
+  [[nodiscard]] bool told() const { return integers || !overflow; }
+  [[nodiscard]] ReferenceCsvColumnKind kind(std::size_t rows) const {
+    if (integers) return present == rows ? ReferenceCsvColumnKind::kInteger : ReferenceCsvColumnKind::kFloat;
+    if (floats) return ReferenceCsvColumnKind::kFloat;
+    if (booleans && !numbers) return ReferenceCsvColumnKind::kBoolean;
+    return ReferenceCsvColumnKind::kText;
+  }
+};
+
+// Calls part(t, begin, end) for `threads` parts of [0, count) in order, each
+// on a thread of its own (the first on this one). bounds(t) is where part t
+// begins. The first part's error is thrown once all are done.
+template <typename Bounds, typename Part>
+void run_parts(std::size_t threads, const Bounds& bounds, const Part& part) {
+  std::vector<std::exception_ptr> failures(threads);
+  const auto run = [&](std::size_t t) {
+    try {
+      part(t, bounds(t), bounds(t + 1));
+    } catch (...) {
+      failures[t] = std::current_exception();
+    }
+  };
+  std::vector<std::thread> workers;
+  try {
+    workers.reserve(threads);
+    for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(run, t);
+  } catch (...) {  // no room for a thread: its part runs here
+  }
+  run(0);
+  for (std::size_t t = workers.size() + 1; t < threads; ++t) run(t);
+  for (auto& worker : workers) worker.join();
+  for (const auto& failure : failures)
+    if (failure) std::rethrow_exception(failure);
+}
+
+// The rows of a file in order, held by the part that built them (as
+// run_rows_in_order deals them out), so that each thread is the first to
+// touch the memory of its own.
+template <typename Row>
+class RowParts {
+ public:
+  RowParts(std::size_t count, std::size_t threads)
+      : count_(count), size_(std::max<std::size_t>(1, (count + threads - 1) / threads)), parts_(threads) {}
+  // The next row of part t; its rows are added in order.
+  void add(std::size_t t, Row&& row) {
+    auto& part = parts_[t];
+    if (part.empty()) part.reserve(std::min(size_, count_ - t * size_));
+    part.push_back(std::move(row));
+  }
+  Row& operator[](std::size_t i) { return parts_[i / size_][i % size_]; }
+  const Row& operator[](std::size_t i) const { return parts_[i / size_][i % size_]; }
+  [[nodiscard]] std::size_t size() const { return count_; }
+  [[nodiscard]] std::size_t threads() const { return parts_.size(); }
+  [[nodiscard]] std::size_t begin_of(std::size_t t) const { return std::min(count_, t * size_); }
+  // Calls each(row, i) in order until it answers false.
+  template <typename Each>
+  void every(const Each& each) const {
+    std::size_t i = 0;
+    for (const auto& part : parts_)
+      for (const auto& row : part)
+        if (!each(row, i++)) return;
+  }
+  void release() {
+    run_parts(parts_.size(), [](std::size_t t) { return t; },
+              [&](std::size_t t, std::size_t, std::size_t) { std::vector<Row>().swap(parts_[t]); });
+    count_ = 0;
+  }
+
+ private:
+  std::size_t count_, size_;
+  std::vector<std::vector<Row>> parts_;
+};
+
 CsvEventData import_csv_event_data_impl(
     std::istream& input,
     const CsvImportOptions& options,
@@ -2753,11 +2932,13 @@ CsvEventData import_csv_event_data_impl(
 
   struct PendingRow {
     std::size_t line_number = 0;
-    std::size_t token = 0;
+    std::size_t token = 0;  // its place among the rows
     // The timestamp cell held only whitespace, which trim_fields blanked.
     bool blank_timestamp = false;
     // The timestamp cell ended in white space that trim_fields removed.
     bool padded_timestamp = false;
+    // Its time is kept as it is written (plain_iso_time).
+    bool plain_timestamp = false;
     Event event;
     std::vector<EventAttribute> case_attributes;
     EventTable::Row table_row;
@@ -2767,12 +2948,9 @@ CsvEventData import_csv_event_data_impl(
     // an entry each, four million on Road Traffic Fines).
     std::vector<std::pair<std::size_t, std::string>> na_cells;
   };
-  std::vector<std::string> case_tokens;
-  std::vector<std::string> activity_tokens;
-  // Per token: an NA spelling only after trimming, so a value (review Z1-4).
+  // Per row: an NA spelling only after trimming, so a value (review Z1-4).
   std::vector<char> case_padded_na;
   std::vector<char> activity_padded_na;
-  std::vector<PendingRow> pending;
 
   // Row shape in the batch import follows read_csv's default C parser. The
   // first data row fixes the expected field count: when it has k fields more
@@ -2835,12 +3013,9 @@ CsvEventData import_csv_event_data_impl(
     index_fields = first.size() > header.size() ? first.size() - header.size() : 0;
     expected_fields = header.size() + index_fields;
   }
-  pending.resize(record_count);
   // Per record and header index: the extra attribute cell is blank (see
   // PendingRow::na_cells).
   std::vector<char> blank_cells(reference_batch ? record_count * header.size() : 0);
-  case_tokens.resize(record_count);
-  activity_tokens.resize(record_count);
   case_padded_na.resize(record_count);
   activity_padded_na.resize(record_count);
   // Round LX: cell keys are shared names (CompactString); take each column's
@@ -2856,16 +3031,34 @@ CsvEventData import_csv_event_data_impl(
   std::vector<char> extra_columns(header.size(), 0);
   for (const auto index : attribute_indices) extra_columns[index] = 1;
 
+  RowParts<PendingRow> pending(record_count, row_threads);
+  // What each part reads a row into, and what its cells say of each column.
+  struct PartScratch {
+    CsvFields row;
+    std::vector<char> padded_na;
+    std::vector<ColumnFacts> facts;
+  };
+  std::vector<PartScratch> scratch(row_threads);
+  // The first-class columns have places of their own: one column may be read
+  // as two of them.
+  const std::size_t case_facts = header.size(), activity_facts = case_facts + 1, resource_facts = case_facts + 2,
+                    lifecycle_facts = case_facts + 3;
+  for (auto& part : scratch) part.facts.resize(header.size() + 4);
+  // An extra column of a file not separated by commas may hold numbers with
+  // decimal commas (see below).
+  const bool decimal_commas = reference_batch && options.delimiter != ',';
+
   const auto build_row = [&](std::size_t record, std::size_t part) {
     const std::size_t line_number = record_lines[record];
     const auto line = record_view(record);
-    const auto cell_at = [&](const std::vector<std::string>& fields,
-                             std::size_t index) {
-      if (reference_batch) return index < fields.size() ? fields[index] : std::string{};
-      return field_at(fields, index, line_number);
+    auto& [read, padded_na, facts] = scratch[part];
+    read.read(line, options.delimiter, options.trim_fields && !trim_after_read);
+    auto& fields = read.fields;
+    const auto cell_at = [&](std::size_t index) {
+      if (index < fields.size()) return fields[index];
+      if (reference_batch) return std::string_view{};
+      throw std::runtime_error("CSV row " + std::to_string(line_number) + " has too few fields");
     };
-    auto fields = parse_csv_row(line, options.delimiter,
-                                options.trim_fields && !trim_after_read);
     if (reference_batch) {
       if (fields.size() > *expected_fields) {
         const auto count = [](std::size_t n) {
@@ -2892,12 +3085,12 @@ CsvEventData import_csv_event_data_impl(
     bool blank_timestamp = false;
     bool padded_timestamp = false;
     if (untrimmed_timestamp && *timestamp_index < fields.size()) {
-      const auto& cell = fields[*timestamp_index];
+      const auto cell = fields[*timestamp_index];
       blank_timestamp = !cell.empty() && cell.find_first_not_of(" \t\r\n") == std::string::npos;
       padded_timestamp = !cell.empty() && (cell.back() == ' ' || cell.back() == '\t');
     }
     // Fields whose text is an NA spelling only after trimming.
-    std::vector<char> padded_na;
+    padded_na.clear();
     if (trim_after_read) {
       padded_na.assign(fields.size(), 0);
       for (std::size_t i = 0; i < fields.size(); ++i) {
@@ -2905,31 +3098,31 @@ CsvEventData import_csv_event_data_impl(
         const auto trimmed = trimmed_view(fields[i]);
         if (trimmed.size() == fields[i].size()) continue;
         padded_na[i] = !trimmed.empty() && is_reference_na_token(trimmed);
-        fields[i] = std::string(trimmed);
+        fields[i] = trimmed;
       }
     }
     const auto padded_na_at = [&](std::size_t index) {
       return index < padded_na.size() && padded_na[index] != 0;
     };
-    auto case_id = cell_at(fields, case_index);
-    auto activity = cell_at(fields, activity_index);
-    auto timestamp = timestamp_index ? cell_at(fields, *timestamp_index)
-                                     : std::string{};
-    auto resource = resource_index ? cell_at(fields, *resource_index)
-                                   : std::string{};
+    const auto case_id = cell_at(case_index);
+    const auto activity = cell_at(activity_index);
+    const auto timestamp = timestamp_index ? cell_at(*timestamp_index) : std::string_view{};
+    auto resource = resource_index ? cell_at(*resource_index) : std::string_view{};
     // read_csv reads a pandas NA spelling in any column as NaN, so in the
     // batch import resource, lifecycle and extra attribute cells holding one
     // are missing like blank cells (stream readers keep the literal text).
-    const auto na_attribute_cell = [&](std::size_t index, const std::string& cell) {
+    const auto na_attribute_cell = [&](std::size_t index, std::string_view cell) {
       return reference_batch && !padded_na_at(index) && is_reference_na_token(cell);
     };
-    if (resource_index && na_attribute_cell(*resource_index, resource)) resource.clear();
+    if (resource_index && na_attribute_cell(*resource_index, resource)) resource = {};
 
-    const std::size_t token = record;
-    case_tokens[record] = case_id;
-    activity_tokens[record] = activity;
     case_padded_na[record] = padded_na_at(case_index) ? 1 : 0;
     activity_padded_na[record] = padded_na_at(activity_index) ? 1 : 0;
+    if (reference_batch) {
+      if (case_padded_na[record] || !is_reference_na_token(case_id)) facts[case_facts].add(case_id);
+      if (activity_padded_na[record] || !is_reference_na_token(activity)) facts[activity_facts].add(activity);
+      if (resource_index && !resource.empty()) facts[resource_facts].add(resource);
+    }
     // Whether an NA case id or activity is missing (the reference drops the
     // row) depends on the inferred column type, decided below. Whitespace-only
     // text is a value there, but the default trim_fields option has already
@@ -2937,9 +3130,10 @@ CsvEventData import_csv_event_data_impl(
     // (keep_na_first_class_values).
     PendingRow row;
     row.line_number = line_number;
-    row.token = token;
+    row.token = record;
     row.blank_timestamp = blank_timestamp;
     row.padded_timestamp = padded_timestamp;
+    row.plain_timestamp = !padded_timestamp && plain_iso_time(timestamp);
     for (const auto index : case_attribute_indices) {
       // The batch import keeps blank cells too: the reference takes a case
       // attribute from one row only, which may be blank (missing).
@@ -2947,12 +3141,14 @@ CsvEventData import_csv_event_data_impl(
       if (!reference_batch && (index >= fields.size() || fields[index].empty()))
         continue;
       row.case_attributes.push_back(EventAttribute{
-          header[index].substr(kCasePrefix.size()), cell_at(fields, index),
+          header[index].substr(kCasePrefix.size()), std::string(cell_at(index)),
           AttributeKind::kString});
+      if (reference_batch)
+        if (const auto cell = cell_at(index); !is_reference_na_token(cell)) facts[index].add(cell);
     }
 
-    // The row's texts are not read again: moved, not copied (round LX).
-    Event event{std::move(case_id), std::move(activity), std::move(timestamp), std::move(resource), 0};
+    row.event = Event{std::string(case_id), std::string(activity), std::string(timestamp), std::string(resource), 0};
+    Event& event = row.event;
     event.case_id_state = FirstClassAttributeState::kPresent;
     event.activity_state = FirstClassAttributeState::kPresent;
     event.case_id_source_key = header_keys[case_index];
@@ -2970,8 +3166,9 @@ CsvEventData import_csv_event_data_impl(
       event.resource_source_key = header_keys[*resource_index];
     }
     if (lifecycle_index) {
-      event.lifecycle = cell_at(fields, *lifecycle_index);
+      event.lifecycle = cell_at(*lifecycle_index);
       if (na_attribute_cell(*lifecycle_index, event.lifecycle)) event.lifecycle.clear();
+      if (reference_batch && !event.lifecycle.empty()) facts[lifecycle_facts].add(event.lifecycle);
       event.lifecycle_state = event.lifecycle.empty()
                                   ? FirstClassAttributeState::kMissing
                                   : FirstClassAttributeState::kPresent;
@@ -2995,17 +3192,19 @@ CsvEventData import_csv_event_data_impl(
           if (fields[index].empty())
             blank_cells[record * header.size() + index] = 1;
           else
-            row.na_cells.emplace_back(index, fields[index]);
+            row.na_cells.emplace_back(index, std::string(fields[index]));
         }
         continue;
       }
+      if (reference_batch) facts[index].add(fields[index]);
+      if (decimal_commas) facts[index].add_decimal(fields[index]);
       if (options.share_cells) {
         event.attributes.push_back_cell(repeated[part][index].get(fields[index], [&] {
-          return SharedCell(EventAttribute{header_keys[index], fields[index], AttributeKind::kString});
+          return SharedCell(EventAttribute{header_keys[index], std::string(fields[index]), AttributeKind::kString});
         }));
       } else {
         event.attributes.push_back(
-            EventAttribute{header_keys[index], fields[index], AttributeKind::kString});
+            EventAttribute{header_keys[index], std::string(fields[index]), AttributeKind::kString});
       }
     }
     if (preserve_table) {
@@ -3023,7 +3222,7 @@ CsvEventData import_csv_event_data_impl(
         const bool attribute_column =
             (resource_index && index == *resource_index) ||
             (lifecycle_index && index == *lifecycle_index) || extra_column;
-        if (attribute_column && na_attribute_cell(index, fields[index])) fields[index].clear();
+        if (attribute_column && na_attribute_cell(index, fields[index])) fields[index] = {};
         // The event's own cell of this column. Its attributes are the filled
         // extra columns in header order.
         if (options.share_cells && extra_column && !fields[index].empty()) {
@@ -3031,8 +3230,7 @@ CsvEventData import_csv_event_data_impl(
           continue;
         }
         const auto build_cell = [&] {
-          // The field's last use: its text moves into the cell (round LX).
-          EventAttribute cell{header_keys[index], std::move(fields[index]),
+          EventAttribute cell{header_keys[index], std::string(fields[index]),
                               is_timestamp ? AttributeKind::kDate
                                            : AttributeKind::kString};
           const auto set_role = [&](FirstClassAttributeRole role,
@@ -3068,11 +3266,15 @@ CsvEventData import_csv_event_data_impl(
                                 : build_cell());
       }
     }
-    row.event = std::move(event);
-    pending[record] = std::move(row);
+    pending.add(part, std::move(row));
   };
   run_rows_in_order(record_count, row_threads, build_row, poll);
   repeated = {};
+  // The facts of all rows, part after part.
+  auto column_facts = std::move(scratch.front().facts);
+  for (std::size_t t = 1; t < scratch.size(); ++t)
+    for (std::size_t index = 0; index < column_facts.size(); ++index) column_facts[index].join(scratch[t].facts[index]);
+  scratch = {};
   record_text = std::string();
   record_spans = {};
   record_lines = {};
@@ -3080,8 +3282,9 @@ CsvEventData import_csv_event_data_impl(
   // The case id each cell carries after read_csv's dtype inference and
   // format_dataframe's string conversion; nullopt marks a missing case id.
   // The activity column is typed and converted the same way.
-  std::vector<std::optional<std::string>> case_ids;
-  std::vector<std::optional<std::string>> activities;
+  // Unset for a column whose texts stay as they are written (round NE): text,
+  // or integers without a gap and each written as it prints.
+  std::optional<std::vector<std::optional<std::string>>> case_ids, activities;
   ReferenceCsvColumnKind case_kind = ReferenceCsvColumnKind::kText;
   bool case_ints = false;
   bool case_kept_literal = false;
@@ -3104,80 +3307,125 @@ CsvEventData import_csv_event_data_impl(
           if (attribute.key == key) return &attribute.value;
         return nullptr;
       };
-      // Answers whether the row's table cell was the same one, and so set too.
-      const auto set_value = [&](PendingRow& row, std::string value) {
-        if (!case_column) {
-          auto& attributes = row.event.attributes;
-          const auto at = attributes.find(key);
-          const bool one = index < row.table_row.size() && row.table_row[index].shares(attributes.cells()[at]);
-          attributes[at].value = std::move(value);
-          if (one) row.table_row[index] = attributes.cells()[at];
-          return one;
-        }
-        for (auto& attribute : row.case_attributes)
-          if (attribute.key == key) {
-            attribute.value = std::move(value);
-            break;
-          }
-        return false;
-      };
       const auto present = [](const std::string& value) {
         return !value.empty() && !is_reference_na_token(value);
       };
-      bool any_comma = false;
-      for (auto& row : pending) {
-        const auto* value = value_of(row);
-        if (!value || !present(*value)) continue;
-        bool comma = false;
-        if (!decimal_comma_number(*value, comma)) return;
-        any_comma = any_comma || comma;
+      if (case_column) {
+        bool any_comma = false, all = true;
+        pending.every([&](const PendingRow& row, std::size_t) {
+          const auto* value = value_of(row);
+          if (!value || !present(*value)) return true;
+          bool comma = false;
+          all = decimal_comma_number(*value, comma).has_value();
+          any_comma = any_comma || comma;
+          return all;
+        });
+        if (!all || !any_comma) return;
       }
-      if (!any_comma) return;
-      for (auto& row : pending) {
-        bool comma = false;
-        if (const auto* value = value_of(row); value && present(*value))
-          if (set_value(row, *decimal_comma_number(*value, comma))) continue;
-        if (index < row.table_row.size() && row.table_row[index] && present(std::as_const(row.table_row[index])->value))
-          if (auto number = decimal_comma_number(std::as_const(row.table_row[index])->value, comma))
-            row.table_row[index]->value = std::move(*number);
+      // Rows whose cells are one value in memory share the number too.
+      std::vector<ColumnFacts> facts(pending.threads());
+      run_parts(pending.threads(), [&](std::size_t t) { return pending.begin_of(t); },
+                [&](std::size_t t, std::size_t begin, std::size_t end) {
+        SharedCell last_text, last_number;
+        for (std::size_t i = begin; i < end; ++i) {
+          auto& row = pending[i];
+          SharedCell* const cell = index < row.table_row.size() && row.table_row[index] ? &row.table_row[index] : nullptr;
+          bool comma = false;
+          if (const auto* value = value_of(row); value && present(*value)) {
+            auto number = *decimal_comma_number(*value, comma);
+            if (case_column) {
+              for (auto& attribute : row.case_attributes)
+                if (attribute.key == key) {
+                  attribute.value = std::move(number);
+                  break;
+                }
+            } else {
+              auto& attributes = row.event.attributes;
+              const auto at = attributes.find(key);
+              // Whether the row's table cell is the same one, and so set too.
+              const bool one = cell && cell->shares(attributes.cells()[at]);
+              if (!last_text || !last_text.shares(attributes.cells()[at])) {
+                last_text = attributes.cells()[at];
+                last_number = last_text;
+                last_number->value = std::move(number);
+              }
+              facts[t].add(last_number.read().value);
+              if (options.share_cells) attributes.set_cell(at, last_number);
+              else attributes[at].value = last_number.read().value;
+              if (one) *cell = attributes.cells()[at];
+              if (one) continue;
+            }
+          } else if (value && !case_column) {
+            facts[t].add(*value);  // an NA spelling that is a value
+          }
+          if (cell && present(cell->read().value))
+            if (auto number = decimal_comma_number(cell->read().value, comma)) (*cell)->value = std::move(*number);
+        }
+      });
+      if (case_column) {
+        column_facts[index] = {};
+        pending.every([&](const PendingRow& row, std::size_t) {
+          if (const auto* value = value_of(row); value && !is_reference_na_token(*value)) column_facts[index].add(*value);
+          return true;
+        });
+        return;
       }
+      for (std::size_t t = 1; t < facts.size(); ++t) facts.front().join(facts[t]);
+      column_facts[index] = facts.front();
     };
-    for (const auto index : attribute_indices) decimal_column(index, false);
+    for (const auto index : attribute_indices)
+      if (column_facts[index].decimals && column_facts[index].decimal_comma) decimal_column(index, false);
     for (const auto index : case_attribute_indices) decimal_column(index, true);
   }
   if (reference_batch) {
-    // A column read_csv keeps as its text (values above int64 beside a
-    // negative or NA cell) is str, not Python ints.
-    bool case_literal = false;
-    auto typed_cases = infer_reference_column(case_tokens, &case_padded_na, &case_literal);
-    case_kind = typed_cases.kind;
-    case_kept_literal = case_literal;
-    if (case_kind == ReferenceCsvColumnKind::kObject && !case_literal) {
-      case_ints = true;
-      for (std::size_t i = 0; i < typed_cases.text.size() && case_ints; ++i)
-        if (typed_cases.text[i] && !python_int_text(case_tokens[i])) case_ints = false;
-    }
-    case_ids = std::move(typed_cases.text);
+    const auto type_first_class = [&](const ColumnFacts& facts, const std::vector<char>& padded_na,
+                                      std::string Event::* text, ReferenceCsvColumnKind& kind, bool& ints,
+                                      bool& kept_literal,
+                                      std::optional<std::vector<std::optional<std::string>>>& texts) {
+      if (facts.told()) {
+        kind = facts.kind(record_count);
+        if (kind == ReferenceCsvColumnKind::kText) return;
+        if (kind == ReferenceCsvColumnKind::kInteger && facts.plain_integers) return;
+      }
+      std::vector<std::string> cells;
+      cells.reserve(record_count);
+      pending.every([&](const PendingRow& row, std::size_t) {
+        cells.push_back(row.event.*text);
+        return true;
+      });
+      // A column read_csv keeps as its text (values above int64 beside a
+      // negative or NA cell) is str, not Python ints.
+      bool literal = false;
+      auto typed = infer_reference_column(cells, &padded_na, &literal);
+      kind = typed.kind;
+      kept_literal = literal;
+      if (kind == ReferenceCsvColumnKind::kObject && !literal) {
+        ints = true;
+        for (std::size_t i = 0; i < typed.text.size() && ints; ++i)
+          if (typed.text[i] && !python_int_text(cells[i])) ints = false;
+      }
+      texts = std::move(typed.text);
+    };
+    type_first_class(column_facts[case_facts], case_padded_na, &Event::case_id, case_kind, case_ints,
+                     case_kept_literal, case_ids);
     between_passes();
-    bool activity_literal = false;
-    auto typed_activities = infer_reference_column(activity_tokens, &activity_padded_na, &activity_literal);
-    activity_kind = typed_activities.kind;
-    activity_kept_literal = activity_literal;
-    if (activity_kind == ReferenceCsvColumnKind::kObject && !activity_literal) {
-      activity_ints = true;
-      for (std::size_t i = 0; i < typed_activities.text.size() && activity_ints; ++i)
-        if (typed_activities.text[i] && !python_int_text(activity_tokens[i])) activity_ints = false;
-    }
-    activities = std::move(typed_activities.text);
+    type_first_class(column_facts[activity_facts], activity_padded_na, &Event::activity, activity_kind, activity_ints,
+                     activity_kept_literal, activities);
     between_passes();
-  } else {
-    case_ids.assign(case_tokens.begin(), case_tokens.end());
-    activities.assign(activity_tokens.begin(), activity_tokens.end());
   }
-  case_tokens.clear();
-  case_tokens.shrink_to_fit();
-  activity_tokens.clear();
-  activity_tokens.shrink_to_fit();
+  // A row's case id and activity once typed; nullptr for a missing one.
+  const auto typed_text = [&](const std::optional<std::vector<std::optional<std::string>>>& texts,
+                              const std::vector<char>& padded_na, const std::string& written,
+                              std::size_t token) -> const std::string* {
+    if (texts) return (*texts)[token] ? &*(*texts)[token] : nullptr;
+    return reference_batch && !padded_na[token] && is_reference_na_token(written) ? nullptr : &written;
+  };
+  const auto case_of = [&](const PendingRow& row) {
+    return typed_text(case_ids, case_padded_na, row.event.case_id, row.token);
+  };
+  const auto activity_of = [&](const PendingRow& row) {
+    return typed_text(activities, activity_padded_na, row.event.activity, row.token);
+  };
   // The frame's dtype of each event column, typed by read_csv over every
   // data row (rows dropped below included). An attribute cell is present on
   // the event exactly when it is no NA spelling (see na_attribute_cell), so
@@ -3220,42 +3468,93 @@ CsvEventData import_csv_event_data_impl(
     // cells all read as dates (to_datetime(format="mixed", utc=True)) to
     // dates (observed black-box: a start-time column is a date column of
     // the frame). A column that needs nanoseconds fails with a cell outside
-    // that range and stays text.
-    const auto date_cells = [](const std::vector<std::string>& cells,
-                               const std::vector<std::optional<std::string>>& present) {
-      bool any = false, nanoseconds = false, outside = false;
-      for (std::size_t i = 0; i < cells.size(); ++i) {
-        if (!present[i]) continue;
-        const auto parsed = reference_mixed_timestamp(cells[i]);
-        if (!parsed) return false;
-        any = true;
-        nanoseconds = nanoseconds || parsed->nanosecond_fraction;
-        outside = outside || parsed->outside_nanosecond_range;
+    // that range and stays text. `cell_at(row)` is a present cell's text.
+    const auto type_dates = [&](DataFrameColumn& column, const ColumnFacts& facts, const auto& cell_at) {
+      if (column.type != DataFrameColumnType::kString || facts.present == 0) return;
+      if (facts.plain_times) {
+        column.type = DataFrameColumnType::kDate;
+        return;
       }
-      return any && !(nanoseconds && outside);
-    };
-    // Whether a column's present cells show only the day-first order.
-    const auto day_first_cells = [](const std::vector<std::string>& cells,
-                                    const std::vector<std::optional<std::string>>& present) {
-      bool day_only = false;
-      for (std::size_t i = 0; i < cells.size(); ++i) {
-        if (!present[i]) continue;
-        switch (numeric_date_order_evidence(cells[i])) {
-          case DateOrderEvidence::kDayFirst: day_only = true; break;
-          case DateOrderEvidence::kMonthFirst: return false;
-          case DateOrderEvidence::kNone: break;
+      // Most columns of text are told by their first cell, whichever way
+      // round their dates would be read.
+      const std::string* first = nullptr;
+      pending.every([&](const PendingRow& row, std::size_t) { return (first = cell_at(row)) == nullptr; });
+      const auto reads = [&](bool day_first) {
+        const ScopedDayFirstDates dates(day_first);
+        return first && reference_mixed_timestamp(*first).has_value();
+      };
+      if (!reads(false) && !reads(true)) return;
+      struct Dates {
+        bool day_only = false, month_only = false, nanoseconds = false, outside = false;
+      };
+      std::vector<Dates> parts(pending.threads());
+      const auto each_part = [&](const auto& part) {
+        run_parts(pending.threads(), [&](std::size_t t) { return pending.begin_of(t); }, part);
+      };
+      each_part([&](std::size_t t, std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end && !parts[t].month_only; ++i)
+          if (const auto* cell = cell_at(pending[i])) switch (numeric_date_order_evidence(*cell)) {
+              case DateOrderEvidence::kDayFirst: parts[t].day_only = true; break;
+              case DateOrderEvidence::kMonthFirst: parts[t].month_only = true; break;
+              case DateOrderEvidence::kNone: break;
+            }
+      });
+      const auto any = [&](bool Dates::* what) {
+        return std::any_of(parts.begin(), parts.end(), [&](const Dates& part) { return part.*what; });
+      };
+      // Whether the present cells show only the day-first order.
+      const bool day_first = any(&Dates::day_only) && !any(&Dates::month_only);
+      std::atomic<bool> all{true};
+      each_part([&](std::size_t t, std::size_t begin, std::size_t end) {
+        const ScopedDayFirstDates day_first_dates(day_first);
+        for (std::size_t i = begin; i < end && all.load(std::memory_order_relaxed); ++i) {
+          const auto* cell = cell_at(pending[i]);
+          if (!cell) continue;
+          const auto parsed = reference_mixed_timestamp(*cell);
+          if (!parsed) {
+            all = false;
+            return;
+          }
+          parts[t].nanoseconds = parts[t].nanoseconds || parsed->nanosecond_fraction;
+          parts[t].outside = parts[t].outside || parsed->outside_nanosecond_range;
         }
-      }
-      return day_only;
+      });
+      if (!all || (any(&Dates::nanoseconds) && any(&Dates::outside))) return;
+      column.type = DataFrameColumnType::kDate;
+      column.nanoseconds = any(&Dates::nanoseconds);
+      column.day_first = day_first;
     };
-    const auto nanosecond_cells = [](const std::vector<std::string>& cells,
-                                     const std::vector<std::optional<std::string>>& present) {
-      for (std::size_t i = 0; i < cells.size(); ++i) {
-        if (!present[i]) continue;
-        const auto parsed = reference_mixed_timestamp(cells[i]);
-        if (parsed && parsed->nanosecond_fraction) return true;
+    // A column's type and what else its facts say; `literal` for one kept as
+    // written. One the facts leave open is typed from all of its cells.
+    const auto type_cells = [&](DataFrameColumn& column, const ColumnFacts& facts, const auto& cell_at,
+                                bool& literal) {
+      if (facts.told()) {
+        const auto kind = facts.kind(record_count);
+        column.type = column_type(kind, true);
+        column.missing_cell = facts.present < record_count;
+        column.integer_cells = kind == ReferenceCsvColumnKind::kFloat && facts.integers;
+      } else {
+        std::vector<std::string> cells;
+        std::vector<char> filled;
+        cells.reserve(record_count);
+        filled.reserve(record_count);
+        pending.every([&](const PendingRow& row, std::size_t) {
+          const auto* cell = cell_at(row);
+          cells.push_back(cell ? *cell : std::string{});
+          filled.push_back(cell ? 1 : 0);
+          return true;
+        });
+        const auto typed = infer_reference_column(cells, &filled, &literal, false);
+        bool ints = !literal;
+        if (typed.kind == ReferenceCsvColumnKind::kObject)
+          for (std::size_t i = 0; i < cells.size() && ints; ++i)
+            if (typed.text[i] && !python_int_text(cells[i])) ints = false;
+        column.type = column_type(typed.kind, ints);
+        column.missing_cell = std::any_of(typed.text.begin(), typed.text.end(),
+                                          [](const std::optional<std::string>& cell) { return !cell; });
+        column.integer_cells = float_integer_cells(column.type, cells, typed.text);
       }
-      return false;
+      type_dates(column, facts, cell_at);
     };
     // format_dataframe copies the timestamp into time:timestamp, replacing a
     // column of that name.
@@ -3263,87 +3562,33 @@ CsvEventData import_csv_event_data_impl(
     // It copies the activity into concept:name likewise, so a concept:name
     // column beside another activity column is replaced by the copy.
     const bool activity_copy = header[activity_index] != "concept:name";
-    // A column's frame type read off every row (the event columns other
-    // than the case and timestamp ones), apart from what reading it as text
-    // changes on the rows: pure, so the columns are typed on several threads
-    // (round LR: a second and a half of Road Traffic Fines' reading).
+    // A column's frame type (the event columns other than the case and
+    // timestamp ones), apart from what reading it as text changes on the rows.
     struct TypedColumn {
       DataFrameColumn column;
       bool literal = false;
     };
-    // Where each row holds each column's cell among its attributes (place + 1,
-    // 0 for a row without one), found in one pass over the rows (round MX:
-    // every column searched every row's attributes for its own, half of
-    // opening 50,000 rows of 220 columns).
-    std::vector<std::uint16_t> attribute_places;
-    if (header.size() < std::numeric_limits<std::uint16_t>::max()) {
-      attribute_places.assign(pending.size() * header.size(), 0);
-      std::unordered_map<std::string_view, std::size_t> index_of;
-      for (std::size_t index = 0; index < header.size(); ++index) index_of.emplace(header[index], index);
-      detail::in_parallel_parts(pending.size(), 8192, [&](std::size_t begin, std::size_t end) {
-        detail::KeyPlaces<std::size_t> places;
-        const auto place_of = [&](const std::string& key) {
-          const auto found = index_of.find(key);
-          return found != index_of.end() ? found->second : header.size();
-        };
-        for (std::size_t row = begin; row < end; ++row) {
-          const auto& cells = pending[row].event.attributes.cells();
-          auto* at = attribute_places.data() + row * header.size();
-          for (std::size_t i = 0; i < cells.size() && i < header.size(); ++i)
-            if (const auto index = places.at(i, cells[i].read().key, place_of); index < header.size() && at[index] == 0)
-              at[index] = static_cast<std::uint16_t>(i + 1);
-        }
-      });
-    }
     const auto type_column = [&](std::size_t index, FirstClassAttributeRole role) {
       TypedColumn result;
-      std::vector<std::string> cells;
-      std::vector<char> padded;
-      cells.reserve(pending.size());
-      padded.reserve(pending.size());
-      for (std::size_t r = 0; r < pending.size(); ++r) {
-        const std::string* text = nullptr;
-        const auto& event = pending[r].event;
-        if (role == FirstClassAttributeRole::kResource) {
-          if (!event.resource.empty()) text = &event.resource;
-        } else if (role == FirstClassAttributeRole::kLifecycle) {
-          if (!event.lifecycle.empty()) text = &event.lifecycle;
-        } else if (!attribute_places.empty()) {
-          if (const auto at = attribute_places[r * header.size() + index]; at != 0)
-            text = &event.attributes[at - 1].value;
-        } else {
-          for (const auto& attribute : event.attributes)
-            if (attribute.key == header_keys[index]) {  // one pointer compare (round LX)
-              text = &attribute.value;
-              break;
-            }
-        }
-        cells.push_back(text ? *text : std::string{});
-        padded.push_back(text ? 1 : 0);
-      }
-      bool literal = false;
-      const auto typed = infer_reference_column(cells, &padded, &literal, false);
-      result.literal = literal;
-      auto& column = result.column;
-      column.key = header[index];
-      column.role = role;
-      bool ints = !literal;
-      if (typed.kind == ReferenceCsvColumnKind::kObject)
-        for (std::size_t i = 0; i < cells.size() && ints; ++i)
-          if (typed.text[i] && !python_int_text(cells[i])) ints = false;
-      column.type = column_type(typed.kind, ints);
-      column.missing_cell = std::any_of(typed.text.begin(), typed.text.end(),
-                                        [](const std::optional<std::string>& cell) { return !cell; });
-      column.integer_cells = float_integer_cells(column.type, cells, typed.text);
-      if (column.type == DataFrameColumnType::kString) {
-        const bool day_first = day_first_cells(cells, typed.text);
-        const ScopedDayFirstDates day_first_dates(day_first);
-        if (date_cells(cells, typed.text)) {
-          column.type = DataFrameColumnType::kDate;
-          column.nanoseconds = nanosecond_cells(cells, typed.text);
-          column.day_first = day_first;
-        }
-      }
+      result.column.key = header[index];
+      result.column.role = role;
+      const auto filled = [](const std::string& text) { return text.empty() ? nullptr : &text; };
+      if (role == FirstClassAttributeRole::kResource)
+        type_cells(result.column, column_facts[resource_facts],
+                   [&](const PendingRow& row) { return filled(row.event.resource); }, result.literal);
+      else if (role == FirstClassAttributeRole::kLifecycle)
+        type_cells(result.column, column_facts[lifecycle_facts],
+                   [&](const PendingRow& row) { return filled(row.event.lifecycle); }, result.literal);
+      else if (preserve_table)  // the table's cell of an extra column holds what the event does
+        type_cells(result.column, column_facts[index], [&](const PendingRow& row) -> const std::string* {
+          return row.table_row[index] ? filled(row.table_row[index].read().value) : nullptr;
+        }, result.literal);
+      else
+        type_cells(result.column, column_facts[index], [&](const PendingRow& row) -> const std::string* {
+          for (const auto& attribute : row.event.attributes)
+            if (attribute.key == header_keys[index]) return &attribute.value;  // one pointer compare (round LX)
+          return nullptr;
+        }, result.literal);
       return result;
     };
     std::vector<std::optional<TypedColumn>> typed_columns(header.size());
@@ -3387,7 +3632,8 @@ CsvEventData import_csv_event_data_impl(
         // that text too (the table cleared NA spellings) and skip the NaN
         // marking (literal_text).
         column.literal_text = true;
-        for (auto& row : pending) {
+        for (std::size_t r = 0; r < pending.size(); ++r) {
+          auto& row = pending[r];
           std::string text;
           if (blank_cells[row.token * header.size() + index] == 0) {
             const auto cell = std::find_if(row.na_cells.begin(), row.na_cells.end(),
@@ -3422,7 +3668,6 @@ CsvEventData import_csv_event_data_impl(
         column_roles[index] = FirstClassAttributeRole::kNone;
       }
     }
-    std::vector<std::size_t> typed_indices;
     for (std::size_t index = 0; index < header.size(); ++index) {
       const auto role = column_roles[index];
       if (!role || *role == FirstClassAttributeRole::kCaseId || *role == FirstClassAttributeRole::kTimestamp) continue;
@@ -3430,31 +3675,8 @@ CsvEventData import_csv_event_data_impl(
           ((timestamp_copy && header[index] == "time:timestamp") ||
            (activity_copy && header[index] == "concept:name")))
         continue;
-      typed_indices.push_back(index);
-    }
-    {
-      // One column per task, taken in turn by up to four threads.
-      std::atomic<std::size_t> next{0};
-      const std::size_t threads = std::min(read_threads(pending.size(), rows_per_part(header.size()) / 4),
-                                           std::max<std::size_t>(typed_indices.size(), 1));
-      // A column that fails is thrown in header order, as typed in turn.
-      std::vector<std::exception_ptr> failures(header.size());
-      const auto guarded = [&] {
-        for (std::size_t at = next++; at < typed_indices.size(); at = next++) {
-          const auto index = typed_indices[at];
-          try {
-            typed_columns[index] = type_column(index, *column_roles[index]);
-          } catch (...) {
-            failures[index] = std::current_exception();
-          }
-        }
-      };
-      std::vector<std::thread> workers;
-      for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(guarded);
-      guarded();
-      for (auto& worker : workers) worker.join();
-      for (const auto& failure : failures)
-        if (failure) std::rethrow_exception(failure);
+      typed_columns[index] = type_column(index, *role);
+      between_passes();
     }
     for (std::size_t index = 0; index < header.size(); ++index) {
       poll();
@@ -3499,31 +3721,17 @@ CsvEventData import_csv_event_data_impl(
         case_trace_column_added = true;
       }
       if (name == "case:concept:name") continue;
-      std::vector<std::string> cells;
-      cells.reserve(pending.size());
-      for (const auto& row : pending)
-        cells.push_back(j < row.case_attributes.size() ? row.case_attributes[j].value : std::string{});
+      const auto& facts = column_facts[case_attribute_indices[j]];
+      const auto cell_of = [&](const PendingRow& row) -> const std::string* {
+        return j < row.case_attributes.size() ? &row.case_attributes[j].value : nullptr;
+      };
       bool literal = false;
-      const auto typed = infer_reference_column(cells, nullptr, &literal, false);
       DataFrameColumn column;
       column.key = name.substr(kCasePrefix.size());
-      bool ints = !literal;
-      if (typed.kind == ReferenceCsvColumnKind::kObject)
-        for (std::size_t i = 0; i < cells.size() && ints; ++i)
-          if (typed.text[i] && !python_int_text(cells[i])) ints = false;
-      column.type = column_type(typed.kind, ints);
-      column.missing_cell = std::any_of(typed.text.begin(), typed.text.end(),
-                                        [](const std::optional<std::string>& cell) { return !cell; });
-      column.integer_cells = float_integer_cells(column.type, cells, typed.text);
-      if (column.type == DataFrameColumnType::kString) {
-        const bool day_first = day_first_cells(cells, typed.text);
-        const ScopedDayFirstDates day_first_dates(day_first);
-        if (date_cells(cells, typed.text)) {
-          column.type = DataFrameColumnType::kDate;
-          column.nanoseconds = nanosecond_cells(cells, typed.text);
-          column.day_first = day_first;
-        }
-      }
+      type_cells(column, facts, [&](const PendingRow& row) -> const std::string* {
+        const auto* cell = cell_of(row);
+        return cell && !is_reference_na_token(*cell) ? cell : nullptr;
+      }, literal);
       // Round IW (observed black-box): a case: column read_csv keeps as
       // written (ints past int64 beside a gap or a negative cell) holds its
       // blank cells as '' and its NA spellings as their text, as an event
@@ -3533,9 +3741,15 @@ CsvEventData import_csv_event_data_impl(
         column.missing_cell = false;
         literal_case_keys.insert(column.key);
       }
-      for (std::size_t i = 0; i < cells.size(); ++i)
-        if (!typed.text[i] && !cells[i].empty() && !is_reference_na_token(cells[i]))
-          case_na_texts[column.key].insert(cells[i]);
+      // INT64_MIN in an int column with a gap is a gap too (case_na_texts).
+      if (facts.integers && facts.smallest_integer && facts.present < record_count)
+        pending.every([&](const PendingRow& row, std::size_t) {
+          std::int64_t value = 0;
+          if (const auto* cell = cell_of(row); cell && !is_reference_na_token(*cell) &&
+                                               signed_cell(*cell, value) == IntegerCell::kFits && value == INT64_MIN)
+            case_na_texts[column.key].insert(*cell);
+          return true;
+        });
       unique = trace_keys.insert(column.key).second && unique;
       columns->trace_columns.push_back(std::move(column));
     }
@@ -3571,19 +3785,10 @@ CsvEventData import_csv_event_data_impl(
     if (unique) frame_columns = std::move(columns);
     between_passes();
   }
-  case_padded_na.clear();
-  case_padded_na.shrink_to_fit();
-  activity_padded_na.clear();
-  activity_padded_na.shrink_to_fit();
   // Batch case-attribute cells per kept row (input_order), chosen per case
   // once the events are known.
   std::vector<std::vector<EventAttribute>> row_case_attributes;
 
-  std::unordered_map<std::string, std::size_t> trace_ids;
-  std::size_t input_order = 0;
-  // Reference-converted timestamp text per kept row (input_order): an empty
-  // string for an NA cell, nullopt for a cell the conversion rejects.
-  std::vector<std::optional<std::string>> timestamp_texts;
   std::size_t parsed_timestamps = 0;
   std::optional<std::pair<std::size_t, std::string>> first_bad_timestamp;
   // format_dataframe also drops a row whose timestamp is NA once the column
@@ -3621,7 +3826,10 @@ CsvEventData import_csv_event_data_impl(
     if (!timestamp_text_column) {
       std::vector<std::string> cells;
       cells.reserve(pending.size());
-      for (const auto& row : pending) cells.push_back(row.event.timestamp);
+      pending.every([&](const PendingRow& row, std::size_t) {
+        cells.push_back(row.event.timestamp);
+        return true;
+      });
       timestamp_text_column = infer_reference_column(cells).kind == ReferenceCsvColumnKind::kText;
     }
     return *timestamp_text_column;
@@ -3641,65 +3849,56 @@ CsvEventData import_csv_event_data_impl(
   bool day_first_column = false;
   if (timestamp_index) {
     bool day_only = false, month_only = false;
-    for (const auto& row : pending) {
+    pending.every([&](const PendingRow& row, std::size_t) {
+      if (row.plain_timestamp) return true;
       switch (numeric_date_order_evidence(row.event.timestamp)) {
         case DateOrderEvidence::kDayFirst: day_only = true; break;
         case DateOrderEvidence::kMonthFirst: month_only = true; break;
         case DateOrderEvidence::kNone: break;
       }
-      if (month_only) break;
-    }
+      return !month_only;
+    });
     day_first_column = day_only && !month_only;
   }
   const ScopedDayFirstDates day_first_dates(day_first_column);
   if (reference_batch && timestamp_index) {
-    for (const auto& row : pending) {
+    pending.every([&](const PendingRow& row, std::size_t) {
       poll();
+      if (row.plain_timestamp) {
+        drop_untimed_rows = true;
+        return true;
+      }
       const auto& timestamp = row.event.timestamp;
       if (row.blank_timestamp) {
         // Round LM-C5: with the app's csv_drop_unreadable_times a cell of only
         // spaces is an empty time (its row is dropped), not a refusal.
         if (!first_unconverted_timestamp && !drop_unreadable)
           first_unconverted_timestamp = std::make_pair(row.line_number, std::string{});
-        continue;
+        return true;
       }
-      if (is_reference_na_token(timestamp)) continue;
+      if (is_reference_na_token(timestamp)) return true;
       if (nat_timestamp(timestamp)) {
         drop_untimed_rows = true;
-        continue;
+        return true;
       }
       // Once the column holds dates, the scan below parses the kept rows.
-      if (drop_untimed_rows && case_ids[row.token] && activities[row.token]) continue;
+      if (drop_untimed_rows && case_of(row) && activity_of(row)) return true;
       if (auto parsed = parse_timestamp(timestamp, row.padded_timestamp)) {
         drop_untimed_rows = true;
         note_timestamp(*parsed, row.line_number, timestamp);
       } else if (!first_unconverted_timestamp && !drop_unreadable)
         first_unconverted_timestamp = std::make_pair(row.line_number, timestamp);
-    }
+      return true;
+    });
   }
   const auto row_kept = [&](const PendingRow& row) {
-    return case_ids[row.token] && activities[row.token] &&
-           !(drop_untimed_rows && (is_reference_na_token(row.event.timestamp) ||
-                                   nat_timestamp(row.event.timestamp)));
+    return case_of(row) && activity_of(row) &&
+           !(drop_untimed_rows && !row.plain_timestamp &&
+             (is_reference_na_token(row.event.timestamp) || nat_timestamp(row.event.timestamp)));
   };
-  // Each case's kept rows, counted first so its events are sized once rather
-  // than regrown (an Event is large to move).
-  std::unordered_map<std::string_view, std::size_t> case_rows;
-  std::size_t kept_rows = 0;
-  for (const auto& row : pending) {
-    poll();
-    if (row_kept(row)) {
-      ++case_rows[*case_ids[row.token]];
-      ++kept_rows;
-    }
-  }
-  log.traces.reserve(case_rows.size());
-  trace_ids.reserve(case_rows.size());
-  if (preserve_table) table.rows.reserve(kept_rows);
   // Round LY: the kept rows' times are read on several threads first (each
-  // cell alone; the column-wide choices above are made already), so the
-  // pass below only places the rows. Reading them in that pass, one after
-  // another, was a third of Road Traffic Fines' second second of reading.
+  // cell alone; the column-wide choices above are made already). Rows whose
+  // time stays as it is written need none (round NE).
   struct ReadTimestamp {
     std::optional<ReferenceTimestamp> parsed;
     bool outside = false;
@@ -3708,83 +3907,133 @@ CsvEventData import_csv_event_data_impl(
   if (timestamp_index) {
     // Whether read_csv keeps the column as text is decided once, here, when
     // a cell needs it (parse_timestamp reads it on every thread).
-    for (const auto& row : pending)
-      if (row_kept(row) && !is_reference_na_token(row.event.timestamp) && reference_batch &&
-          std::all_of(row.event.timestamp.begin(), row.event.timestamp.end(), [](char ch) {
+    bool all_plain = true;
+    pending.every([&](const PendingRow& row, std::size_t) {
+      if (row.plain_timestamp) return true;
+      all_plain = false;
+      if (!reference_batch) return false;
+      if (!row_kept(row) || is_reference_na_token(row.event.timestamp) ||
+          !std::all_of(row.event.timestamp.begin(), row.event.timestamp.end(), [](char ch) {
             return (ch >= '0' && ch <= '9') || ch == ' ' || ch == '.' || ch == '/' || ch == '-' || ch == ';' ||
                    ch == '\'';
-          })) {
-        (void)numeric_timestamps();
-        break;
+          }))
+        return true;
+      (void)numeric_timestamps();
+      return false;
+    });
+    if (!all_plain) {
+      read_timestamps.resize(pending.size());
+      run_parts(pending.threads(), [&](std::size_t t) { return pending.begin_of(t); },
+                [&](std::size_t, std::size_t begin, std::size_t end) {
+        const ScopedDayFirstDates part_dates(day_first_column);
+        for (std::size_t i = begin; i < end; ++i) {
+          const auto& row = pending[i];
+          if (row.plain_timestamp || !row_kept(row) || is_reference_na_token(row.event.timestamp)) continue;
+          auto& read = read_timestamps[i];
+          read.parsed = parse_timestamp(row.event.timestamp, row.padded_timestamp);
+          if (read.parsed) read.outside = outside_nanosecond_range(read.parsed->text);
+        }
+      });
+    }
+  }
+  between_passes();
+  // Round NE: the kept rows and the case of each are told first, in file
+  // order; then the events and table rows are put in their places on several
+  // threads, each case whole on one of them.
+  constexpr auto kNoRow = std::numeric_limits<std::size_t>::max();
+  std::vector<std::size_t> kept, kept_case, case_ends;
+  kept.reserve(pending.size());
+  kept_case.reserve(pending.size());
+  {
+    // The names lie in the rows and the typed texts, which stay in place
+    // until the events are moved.
+    std::unordered_map<std::string_view, std::size_t> cases;
+    std::string_view last_name;
+    std::size_t last_case = kNoRow;
+    pending.every([&](const PendingRow& row, std::size_t at) {
+      poll();
+      const auto* case_id = case_of(row);
+      const auto* activity = activity_of(row);
+      if (!row_kept(row)) {
+        // A row with a case and an activity left out for its empty or NA time.
+        if (untimed_record && case_id && activity) ++untimed_record->missing;
+        // Round LM-C84: or for its empty case or activity, unless it is a blank line.
+        else if (untimed_record && case_id) ++untimed_record->without_activity;
+        else if (untimed_record && (activity || (timestamp_index && !row.blank_timestamp && !row.event.timestamp.empty())))
+          ++untimed_record->without_case;
+        return true;
       }
-    read_timestamps.resize(pending.size());
-    detail::in_parallel_parts(pending.size(), 16384, [&](std::size_t begin, std::size_t end) {
-      const ScopedDayFirstDates part_dates(day_first_column);
-      for (std::size_t i = begin; i < end; ++i) {
-        const auto& row = pending[i];
-        if (!row_kept(row) || is_reference_na_token(row.event.timestamp)) continue;
-        auto& read = read_timestamps[i];
-        read.parsed = parse_timestamp(row.event.timestamp, row.padded_timestamp);
-        if (read.parsed) read.outside = outside_nanosecond_range(read.parsed->text);
+      if (timestamp_index && row.plain_timestamp) {
+        ++parsed_timestamps;
+      } else if (timestamp_index && !is_reference_na_token(row.event.timestamp)) {
+        // Decided per column after the scan; see apply below.
+        const auto& timestamp = row.event.timestamp;
+        const auto& read = read_timestamps[at];
+        if (read.parsed) {
+          nanosecond_column = nanosecond_column || read.parsed->nanosecond_fraction;
+          if (!first_outside_nanoseconds && read.outside)
+            first_outside_nanoseconds = std::make_pair(row.line_number, timestamp);
+          ++parsed_timestamps;
+        } else if (drop_unreadable && drop_untimed_rows) {
+          // Round LM-C5: the column holds dates; this row's time is text they
+          // cannot read, so the row is left out (and named) instead of the file.
+          if (untimed_record) {
+            if (untimed_record->unreadable++ == 0) {
+              untimed_record->example = timestamp;
+              untimed_record->example_row = row.line_number;
+            }
+          }
+          return true;
+        } else if (!first_bad_timestamp) {
+          first_bad_timestamp = std::make_pair(row.line_number, timestamp);
+        }
       }
+      if (last_case == kNoRow || last_name != *case_id) {
+        last_name = *case_id;
+        last_case = cases.try_emplace(last_name, case_ends.size()).first->second;
+        if (last_case == case_ends.size()) case_ends.push_back(0);
+      }
+      ++case_ends[last_case];
+      kept.push_back(at);
+      kept_case.push_back(last_case);
+      return true;
     });
   }
   between_passes();
-  for (std::size_t pending_index = 0; pending_index < pending.size(); ++pending_index) {
-    auto& row = pending[pending_index];
-    poll();
-    const auto& case_id = case_ids[row.token];
-    const auto& activity = activities[row.token];
-    if (!row_kept(row)) {
-      // A row with a case and an activity left out for its empty or NA time.
-      if (untimed_record && case_id && activity) ++untimed_record->missing;
-      // Round LM-C84: or for its empty case or activity, unless it is a blank line.
-      else if (untimed_record && case_id) ++untimed_record->without_activity;
-      else if (untimed_record && (activity || (timestamp_index && !row.blank_timestamp && !row.event.timestamp.empty())))
-        ++untimed_record->without_case;
-      continue;
-    }
-    if (timestamp_index) {
-      // Decided per column after the scan; see apply below.
-      const auto& timestamp = row.event.timestamp;
-      auto& read = read_timestamps[pending_index];
-      if (is_reference_na_token(timestamp)) {
-        timestamp_texts.emplace_back(std::string{});
-      } else if (auto& parsed = read.parsed) {
-        nanosecond_column = nanosecond_column || parsed->nanosecond_fraction;
-        if (!first_outside_nanoseconds && read.outside)
-          first_outside_nanoseconds = std::make_pair(row.line_number, timestamp);
-        timestamp_texts.push_back(std::move(parsed->text));
-        ++parsed_timestamps;
-      } else if (drop_unreadable && drop_untimed_rows) {
-        // Round LM-C5: the column holds dates; this row's time is text they
-        // cannot read, so the row is left out (and named) instead of the file.
-        if (untimed_record) {
-          if (untimed_record->unreadable++ == 0) {
-            untimed_record->example = timestamp;
-            untimed_record->example_row = row.line_number;
-          }
-        }
-        continue;
-      } else {
-        timestamp_texts.emplace_back(std::nullopt);
-        if (!first_bad_timestamp)
-          first_bad_timestamp = std::make_pair(row.line_number, timestamp);
-      }
-    }
 
-    // try_emplace: a case already met makes no map entry (round LY).
-    auto [it, inserted] = trace_ids.try_emplace(*case_id, log.traces.size());
-    if (inserted) {
-      log.traces.push_back(Trace{*case_id, {}, {}});
-      auto& inserted_trace = log.traces.back();
-      inserted_trace.events.reserve(case_rows[*case_id]);
-      inserted_trace.case_id_state = FirstClassAttributeState::kPresent;
-      inserted_trace.case_id_source_key = header[case_index];
+  // A column the reference converts (every non-NA cell parses) is stored in
+  // its converted spelling. A column mixing dates with unconvertible text is
+  // rejected: the reference leaves it textual and its consumers then reject
+  // the frame, and keeping it would silently yield untimed events. A column
+  // with no date at all keeps its opaque text, the established native
+  // contract for non-temporal timestamp selectors.
+  const bool converted = timestamp_index && (reference_batch ? drop_untimed_rows : parsed_timestamps > 0);
+  if (converted) {
+    if (first_unconverted_timestamp &&
+        (!first_bad_timestamp || first_unconverted_timestamp->first < first_bad_timestamp->first))
+      first_bad_timestamp = first_unconverted_timestamp;
+    if (reference_batch && nanosecond_column && first_outside_nanoseconds &&
+        (!first_bad_timestamp || first_outside_nanoseconds->first < first_bad_timestamp->first))
+      throw std::runtime_error(
+          "CSV row " + std::to_string(first_outside_nanoseconds->first) + " has a timestamp '" +
+          first_outside_nanoseconds->second + "' in column '" + header[*timestamp_index] +
+          "' outside the nanosecond range that a fraction of more than six digits gives the "
+          "column, so pandas leaves the column unconverted");
+    if (first_bad_timestamp) {
+      const auto& text = first_bad_timestamp->second;
+      throw std::runtime_error(
+          "CSV row " + std::to_string(first_bad_timestamp->first) + " has " +
+          (text.empty() ? std::string("a whitespace-only timestamp")
+                        : "a timestamp '" + text + "'") +
+          " in column '" + header[*timestamp_index] +
+          "' that cannot be parsed as a date/time");
     }
+  }
 
-    auto& trace = log.traces[it->second];
-    if (reference_batch) {
+  // Puts a kept row's typed texts, time and case cells where they belong;
+  // `trace` holds the case's rows before it.
+  const auto place_row = [&](PendingRow& row, std::size_t order, Trace& trace) {
+    if (reference_batch && !case_attribute_indices.empty()) {
       // The DataFrame keeps every row's case cells: case filters and
       // statistics test them per row (a blank or NA cell is null there).
       // Rows of a case that repeat the previous row's cells share its list.
@@ -3813,7 +4062,7 @@ CsvEventData import_csv_event_data_impl(
         row.event.case_row_attributes = trace.events.back().case_row_attributes;
       else
         row.event.case_row_attributes = std::move(cells);
-      row_case_attributes.push_back(std::move(row.case_attributes));
+      row_case_attributes[order] = std::move(row.case_attributes);
     } else {
       for (auto& attribute : row.case_attributes) {
         // The first row carrying a value sets it; later rows of the same case
@@ -3825,118 +4074,122 @@ CsvEventData import_csv_event_data_impl(
 
     // The typed texts are written only where they differ from the cell
     // (round LY: rewriting each long activity name cost a copy a row).
-    const auto set_text = [](std::string& target, const std::string& text) {
+    const auto set_text = [&](std::string& target, std::size_t index, const std::string& text) {
+      if (preserve_table && index < row.table_row.size())
+        if (auto& cell = row.table_row[index]; cell && cell.read().value != text) cell->value = text;
       if (target != text) target = text;
     };
-    const auto set_cell_text = [](SharedCell& cell, const std::string& text) {
-      if (std::as_const(cell)->value != text) cell->value = text;
-    };
-    set_text(row.event.case_id, *case_id);
-    set_text(row.event.activity, *activity);
-    row.event.input_order = input_order++;
-    if (preserve_table) {
-      if (case_index < row.table_row.size() && row.table_row[case_index])
-        set_cell_text(row.table_row[case_index], *case_id);
-      if (activity_index < row.table_row.size() && row.table_row[activity_index])
-        set_cell_text(row.table_row[activity_index], *activity);
-      table.rows.push_back(std::move(row.table_row));
-    }
-    trace.events.push_back(std::move(row.event));
-  }
-  between_passes();
-  pending.clear();
-  pending.shrink_to_fit();
-  blank_cells = {};
-
-  // A column the reference converts (every non-NA cell parses) is stored in
-  // its converted spelling. A column mixing dates with unconvertible text is
-  // rejected: the reference leaves it textual and its consumers then reject
-  // the frame, and keeping it would silently yield untimed events. A column
-  // with no date at all keeps its opaque text, the established native
-  // contract for non-temporal timestamp selectors.
-  if (timestamp_index && (reference_batch ? drop_untimed_rows : parsed_timestamps > 0)) {
-    if (first_unconverted_timestamp &&
-        (!first_bad_timestamp || first_unconverted_timestamp->first < first_bad_timestamp->first))
-      first_bad_timestamp = first_unconverted_timestamp;
-    if (reference_batch && nanosecond_column && first_outside_nanoseconds &&
-        (!first_bad_timestamp || first_outside_nanoseconds->first < first_bad_timestamp->first))
-      throw std::runtime_error(
-          "CSV row " + std::to_string(first_outside_nanoseconds->first) + " has a timestamp '" +
-          first_outside_nanoseconds->second + "' in column '" + header[*timestamp_index] +
-          "' outside the nanosecond range that a fraction of more than six digits gives the "
-          "column, so pandas leaves the column unconverted");
-    if (first_bad_timestamp) {
-      const auto& text = first_bad_timestamp->second;
-      throw std::runtime_error(
-          "CSV row " + std::to_string(first_bad_timestamp->first) + " has " +
-          (text.empty() ? std::string("a whitespace-only timestamp")
-                        : "a timestamp '" + text + "'") +
-          " in column '" + header[*timestamp_index] +
-          "' that cannot be parsed as a date/time");
-    }
-    for (auto& trace : log.traces) {
-      for (auto& event : trace.events) {
-        poll();
-        const auto& text = *timestamp_texts[event.input_order];
-        event.timestamp = text;
-        if (text.empty())
-          event.timestamp_state = FirstClassAttributeState::kMissing;
-        if (preserve_table) {
-          auto& cell = table.rows[event.input_order][*timestamp_index];
-          if (cell) {
-            cell->value = text;
-            if (text.empty())
-              cell->first_class_state = FirstClassAttributeState::kMissing;
-          }
-        }
-      }
-    }
-  }
-
+    if (case_ids) set_text(row.event.case_id, case_index, *case_of(row));
+    if (activities) set_text(row.event.activity, activity_index, *activity_of(row));
+    row.event.input_order = order;
+    if (!converted || row.plain_timestamp) return;
+    auto& read = read_timestamps[row.token];
+    // An NA cell's time is empty.
+    const std::string text = read.parsed ? std::move(read.parsed->text) : std::string{};
+    set_text(row.event.timestamp, *timestamp_index, text);
+    if (!text.empty()) return;
+    row.event.timestamp_state = FirstClassAttributeState::kMissing;
+    if (preserve_table && row.table_row[*timestamp_index])
+      row.table_row[*timestamp_index]->first_class_state = FirstClassAttributeState::kMissing;
+  };
   // The reference takes every case attribute from the case's first row
   // after sorting by timestamp and row (rows without a timestamp are dropped
   // there, so they count only when no row is timed); a blank or NA cell in
   // that row leaves the attribute missing.
-  if (reference_batch && !case_attribute_indices.empty()) {
-    for (auto& trace : log.traces) {
-      poll();
-      const Event* chosen = trace.events.empty() ? nullptr : &trace.events.front();
-      std::optional<ParsedExactTimestamp> chosen_instant;
-      const auto earlier = [](const ParsedExactTimestamp& lhs, const ParsedExactTimestamp& rhs) {
-        return lhs.seconds != rhs.seconds ? lhs.seconds < rhs.seconds
-                                          : lhs.nanoseconds < rhs.nanoseconds;
-      };
-      for (const auto& event : trace.events) {
-        if (!timestamp_index) break;
-        const auto instant = parse_timestamp_exact(event.timestamp);
-        if (!instant) continue;
-        if (!chosen_instant || earlier(*instant, *chosen_instant)) {
-          chosen = &event;
-          chosen_instant = instant;
-        }
-      }
-      if (!chosen) continue;
-      for (auto& attribute : row_case_attributes[chosen->input_order]) {
-        if ((attribute.value.empty() || is_reference_na_token(attribute.value)) &&
-            !literal_case_keys.contains(attribute.key))
-          continue;
-        if (const auto na_texts = case_na_texts.find(attribute.key);
-            na_texts != case_na_texts.end() && na_texts->second.contains(attribute.value))
-          continue;
-        trace.attributes.push_back(std::move(attribute));
+  const auto take_case_attributes = [&](Trace& trace) {
+    const Event* chosen = trace.events.empty() ? nullptr : &trace.events.front();
+    std::optional<ParsedExactTimestamp> chosen_instant;
+    const auto earlier = [](const ParsedExactTimestamp& lhs, const ParsedExactTimestamp& rhs) {
+      return lhs.seconds != rhs.seconds ? lhs.seconds < rhs.seconds
+                                        : lhs.nanoseconds < rhs.nanoseconds;
+    };
+    for (const auto& event : trace.events) {
+      if (!timestamp_index) break;
+      const auto instant = parse_timestamp_exact(event.timestamp);
+      if (!instant) continue;
+      if (!chosen_instant || earlier(*instant, *chosen_instant)) {
+        chosen = &event;
+        chosen_instant = instant;
       }
     }
-  }
-  row_case_attributes.clear();
+    if (!chosen) return;
+    for (auto& attribute : row_case_attributes[chosen->input_order]) {
+      if ((attribute.value.empty() || is_reference_na_token(attribute.value)) &&
+          !literal_case_keys.contains(attribute.key))
+        continue;
+      if (const auto na_texts = case_na_texts.find(attribute.key);
+          na_texts != case_na_texts.end() && na_texts->second.contains(attribute.value))
+        continue;
+      trace.attributes.push_back(std::move(attribute));
+    }
+  };
 
-  if (timestamp_index) {
-    // format_dataframe sorts the datetime64 column, at nanosecond (or
-    // finer-than-double) resolution.
-    // Each case on its own, on several threads (round LY).
-    detail::in_parallel_parts(log.traces.size(), 8192, [&](std::size_t begin, std::size_t end) {
-      for (std::size_t i = begin; i < end; ++i) order_events_by_exact_time(log.traces[i].events);
-    });
+  // The kept rows of each case in file order: case c's end at case_ends[c].
+  std::vector<std::size_t> case_rows(kept.size());
+  {
+    std::size_t end = 0;
+    for (auto& count : case_ends) count = std::exchange(end, end + count);
+    for (std::size_t order = 0; order < kept.size(); ++order) case_rows[case_ends[kept_case[order]]++] = order;
   }
+  kept_case = {};
+  const auto case_begin = [&](std::size_t c) { return c == 0 ? std::size_t{0} : case_ends[c - 1]; };
+  log.traces.resize(case_ends.size());
+  if (preserve_table) table.rows.resize(kept.size());
+  if (!case_attribute_indices.empty()) row_case_attributes.resize(kept.size());
+  // Each part takes the cases of about as many rows.
+  const auto first_case_of = [&](std::size_t t) {
+    const auto rows = kept.size() / pending.threads() * t;
+    if (t == pending.threads()) return case_ends.size();
+    return static_cast<std::size_t>(std::upper_bound(case_ends.begin(), case_ends.end(), rows) - case_ends.begin());
+  };
+  std::atomic<bool> given_up{false};
+  run_parts(pending.threads(), first_case_of, [&](std::size_t part, std::size_t first_case, std::size_t last_case) {
+    // The cancel hook is asked on the calling thread only.
+    CancellationCheck part_poll(options.cancelled, kCancelled, 4096);
+    for (std::size_t c = first_case; c < last_case; ++c) {
+      auto& trace = log.traces[c];
+      const auto rows = std::span<const std::size_t>(case_rows).subspan(case_begin(c), case_ends[c] - case_begin(c));
+      trace.case_id = *case_of(pending[kept[rows.front()]]);
+      trace.case_id_state = FirstClassAttributeState::kPresent;
+      trace.case_id_source_key = header_keys[case_index];
+      trace.events.reserve(rows.size());
+      // Plain times of one shape, each not before the last, are in order.
+      bool in_order = true;
+      for (const auto order : rows) {
+        if (given_up.load(std::memory_order_relaxed)) return;
+        if (part == 0) {
+          try {
+            part_poll();
+          } catch (...) {
+            given_up = true;
+            throw;
+          }
+        }
+        auto& row = pending[kept[order]];
+        place_row(row, order, trace);
+        if (preserve_table) table.rows[order] = std::move(row.table_row);
+        if (in_order && timestamp_index) {
+          const auto& time = row.event.timestamp;
+          in_order = row.plain_timestamp && time.size() == 19;
+          if (in_order && !trace.events.empty()) {
+            const auto& before = trace.events.back().timestamp;
+            in_order = before[10] == time[10] && before <= time;
+          }
+        }
+        trace.events.push_back(std::move(row.event));
+      }
+      if (reference_batch && !case_attribute_indices.empty()) take_case_attributes(trace);
+      // format_dataframe sorts the datetime64 column, at nanosecond (or
+      // finer-than-double) resolution.
+      if (timestamp_index && !in_order) order_events_by_exact_time(trace.events);
+    }
+  });
+  between_passes();
+  pending.release();
+  blank_cells = {};
+  row_case_attributes = {};
+  case_ids.reset();
+  activities.reset();
 
   // format_dataframe sorts the frame by the string case id (then timestamp
   // and row index), so the converted log lists its cases in code-point order

@@ -50,7 +50,7 @@ import { keepStepClocks } from "./csv-step-clocks";
 import { keepSheetLayout, markSheetLayout } from "./sheet-layout";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
-import { keepText } from "./file-text";
+import { keepsText, keepText, PIECE_BYTES } from "./file-text";
 import { inSlices, textParts } from "./slices";
 import { unionTells, unionText, type UnionNote } from "./csv-union";
 import { encodingPick, keepEncodingPick, likelyEncoding, pieceDecoder, readsGarbled, TWICE } from "./text-encoding";
@@ -198,7 +198,7 @@ export function fileInEncoding(file: File, encoding: string): File {
   return fileWithPick(file, { ...part, encoding });
 }
 
-/** Bytes read at a time while a whole file is checked or decoded. */
+/** Bytes read at a time while a whole file is decoded. */
 const TEXT_PIECE = 1 << 23;
 /** How much of a text's foreign words tells its encoding. */
 const TELLING_BYTES = 1 << 21;
@@ -221,12 +221,18 @@ export async function utf8TableFile(file: File, signal?: AbortSignal, declared?:
   if (utf16) return decodedTableFile(file, utf16, false, signal);
   const strict = new TextDecoder("utf-8", { fatal: true });
   let garbled = false, seen = false;
-  for (let at = 0; at < file.size || at === 0; at += TEXT_PIECE) {
-    const piece = at + TEXT_PIECE > file.size && file.size <= head.length ? head : new Uint8Array(await file.slice(at, at + TEXT_PIECE).arrayBuffer());
+  // Round NE: a table's text is kept for the pass that reads it next, and a piece is read while one is looked at.
+  const texts: string[] | null = /\.(csv|tsv|txt)$/i.test(file.name) && keepsText(file) ? [] : null;
+  const bytes = async (at: number) => new Uint8Array(await file.slice(at, at + PIECE_BYTES).arrayBuffer());
+  let ahead = file.size <= head.length ? Promise.resolve(head) : bytes(0);
+  for (let at = 0; at < file.size || at === 0; at += PIECE_BYTES) {
+    const piece = await ahead, more = at + PIECE_BYTES < file.size;
     signal?.throwIfAborted();
+    if (more) { ahead = bytes(at + PIECE_BYTES); ahead.catch(() => undefined); }
     try {
       // stream: a multi-byte character cut at the end of the slice is not an error.
-      const text = strict.decode(piece, { stream: at + TEXT_PIECE < file.size });
+      const text = strict.decode(piece, { stream: more });
+      texts?.push(text);
       if (!seen && text.length < piece.length) { seen = true; garbled = picked !== "utf-8" && readsGarbled(text.slice(0, TELLING_BYTES)); if (garbled) break; }
     } catch {
       return decodedTableFile(file, picked ?? declared ?? likelyEncoding(await tellingBytes(file, at, signal)), picked !== undefined, signal);
@@ -234,6 +240,7 @@ export async function utf8TableFile(file: File, signal?: AbortSignal, declared?:
   }
   if (garbled) return decodedTableFile(file, TWICE, false, signal);
   knownUtf8.add(file);
+  if (texts) keepText(file, texts);
   return file;
 }
 

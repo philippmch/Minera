@@ -66,11 +66,13 @@ const NAMED = /\b([A-Z][A-Z\d]{1,9}|[A-Z](?=-\d{3}))-(\d+)\b|(\p{L}{3,})\s*(?:(?
 const COUNTED = /^(?:record|order|ticket|case|patient|participant|subject|request|claim|issue|incident)$/i;
 /** What the texts are about: the id most of them name, each of several texts; null where they name none. */
 export function aboutTexts(texts: readonly string[]): ((text: string) => string) | null {
-  const named = (text: string) => [...text.matchAll(NAMED)].map((match) => match[1] ? { kind: match[1], id: match[0] } : { kind: match[3].toLowerCase(), id: match[4] }).filter(({ kind, id }) => id.length > 2 || COUNTED.test(kind));
+  const idIn = (match: RegExpExecArray) => match[1] ? { kind: match[1], id: match[0] } : { kind: match[3].toLowerCase(), id: match[4] }, tells = ({ kind, id }: { kind: string; id: string }) => id.length > 2 || COUNTED.test(kind);
+  const named = (text: string) => [...text.matchAll(NAMED)].map(idIn).filter(tells);
   const kinds = new Map<string, string[]>();
   for (const text of texts) for (const [kind, id] of new Map(named(text).reverse().map(({ kind, id }) => [kind, id]))) kinds.set(kind, [...kinds.get(kind) ?? [], id]);
   const [best] = [...kinds].filter(([, ids]) => ids.length >= texts.length * 0.6 && new Set(ids).size > 2 && new Set(ids).size <= ids.length * 0.6).sort((a, b) => b[1].length - a[1].length);
-  return best ? (text) => named(text).find(({ kind }) => kind === best[0])?.id ?? "" : null;
+  // Round NE: no further than to the first one, as this is asked of every row.
+  return best ? (text) => { for (const match of text.matchAll(NAMED)) { const own = idIn(match); if (own.kind === best[0] && tells(own)) return own.id; } return ""; } : null;
 }
 
 /** What stands for the person a text names. */
@@ -145,7 +147,7 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   });
   texts.delete("");
   // "Order … received" of a mail about order 4711 is what was done with it.
-  const named = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean)), about = named && eachOnce(named), told = stepsOf(texts), mail = REPLY_OF.test(plain(names[index]));
+  const named = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean)), about = named, told = stepsOf(texts), mail = REPLY_OF.test(plain(names[index]));
   const steps = eachOnce(about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told), kinds = new Set([...texts].map(steps));
   if (kinds.size > Math.max(MOST_STEPS * 2, 2) || kinds.size * 3 > texts.size) return null;
   let column = `${names[index].trim()} (step)`;
@@ -154,7 +156,8 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   for (let n = 2; names.includes(aboutColumn); n++) aboutColumn = `${names[index].trim()} (id ${n})`;
   const changed = [...texts].find((text) => steps(text) !== text);
   if (changed === undefined) return null;
-  const added = (said: string) => [said.trim() ? steps(said) : "", ...(about ? [about(said)] : [])];
+  // Round NE: both of a text are looked up as one.
+  const added = eachOnce((said: string) => [said.trim() ? steps(said) : "", ...(about ? [about(said)] : [])]);
   const written = await fileRewrittenInPieces(file, (text) => {
     const records = new CellRows(text, delimiter, [index]);
     while (records.next()) {
