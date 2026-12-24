@@ -11,7 +11,7 @@
 // Round LM-C156: where all invoices are paid on Thursdays, a Thursday has six times the work of a Wednesday, and
 // Wednesdays and Fridays were no working days any more. Steps that keep to one or two days say nothing of the others.
 import type { FlatCases } from "./flat-cases";
-import { clockOffset, type LogClock } from "./log-clock";
+import { clockOffset, severalZones, type LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
 import { inChunks, type Slices } from "./slices";
 
@@ -67,6 +67,12 @@ export function* workCalendarSlices({ names, offsets, steps, ends }: Pick<FlatCa
   const others = week.reduce((sum, days, step) => sum + (kept[step] ? total(days) : 0), 0), read = others >= Math.max(FEWEST_EVENTS / 2, WITHOUT_THEM * timed) ? kept : all;
 
   // Cases worked on each day, so that a case with ten steps in an hour is no ten times as busy a day.
+  // Round LM-C160: written on the clocks of several places, a log can have office hours in each and be worked on without a pause: when Berlin goes home, Denver takes over.
+  if (severalZones(clock)) {
+    const everywhere = new Float64Array(24);
+    yield* inChunks(size, (from, to) => { for (let at = offsets[from]; at < offsets[to]; at++) if (!Number.isNaN(ends[at]) && read[steps[at]]) everywhere[Math.floor((ends[at] % DAY) / HOUR)]++; });
+    if (aroundTheClock(everywhere)) return { hours: null, always: true, daysOff: [] };
+  }
   const start = Math.floor(first / DAY), days = Math.floor(last / DAY) - start + 1, counts = new Float64Array(days), hours = Array.from({ length: 7 }, () => new Float64Array(24)), seen = new Int32Array(days).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
     if (Number.isNaN(walls[at]) || !read[steps[at]]) continue;
@@ -114,13 +120,17 @@ function dayHours(hours: ArrayLike<number>): readonly [from: number, to: number]
   return within >= WITHIN * all ? [from, to + 1] : null;
 }
 
+/** Whether no six hours of the day are (nearly) without work. */
+function aroundTheClock(hours: ArrayLike<number>): boolean {
+  let quietest = Infinity;
+  for (let from = 0; from < 24; from++) { let six = 0; for (let at = 0; at < 6; at++) six += hours[(from + at) % 24]; quietest = Math.min(quietest, six); }
+  return quietest >= AWAKE * total(hours);
+}
 const clockHour = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
 /** "Mon-Fri 08:00-18:00, Sat 09:00-13:00", of the days worked. */
 function usualHours(hours: readonly Float64Array[], worked: readonly boolean[]): Pick<WorkCalendar, "hours" | "always"> {
-  const sum = Array.from({ length: 24 }, (_, hour) => hours.reduce((all, day) => all + day[hour], 0)), all = total(sum);
-  let quietest = Infinity;
-  for (let from = 0; from < 24; from++) { let six = 0; for (let at = 0; at < 6; at++) six += sum[(from + at) % 24]; quietest = Math.min(quietest, six); }
-  if (quietest >= AWAKE * all) return { hours: null, always: true };
+  const sum = Array.from({ length: 24 }, (_, hour) => hours.reduce((all, day) => all + day[hour], 0));
+  if (aroundTheClock(sum)) return { hours: null, always: true };
   const common = dayHours(Array.from({ length: 24 }, (_, hour) => hours.reduce((all, day, at) => all + (worked[at] ? day[hour] : 0), 0)));
   if (!common) return { hours: null, always: false };
   const own = hours.map((day, at) => {

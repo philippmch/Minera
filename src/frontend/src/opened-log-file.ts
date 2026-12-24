@@ -38,6 +38,7 @@ import { keepPlainDigits } from "./csv-digits";
 import { keepVersions } from "./csv-versions";
 import { keepOldDates } from "./csv-old-dates";
 import { keepTimeRanges } from "./csv-time-ranges";
+import { keepRowZones } from "./csv-row-zones";
 import { keepDateOrder } from "./csv-date-order";
 import { keepDateParts } from "./csv-date-parts";
 import { keepRelativeTimes } from "./csv-relative-times";
@@ -709,6 +710,7 @@ export function keepSourceNotes(from: File, to: File): File {
   keepPlainDigits(from, to);
   keepVersions(from, to);
   keepTimeRanges(from, to);
+  keepRowZones(from, to);
   keepDateOrder(from, to);
   keepRelativeTimes(from, to);
   // Round LM-C90: a table whose date and time were joined in the picker lost what was said of its amounts and rows.
@@ -761,6 +763,7 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepPlainDigits(from, to);
   keepVersions(from, to);
   keepTimeRanges(from, to);
+  keepRowZones(from, to);
   keepDateOrder(from, to);
   keepRelativeTimes(from, to);
   // Round LM-C86: and the separators read as part of a text.

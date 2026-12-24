@@ -28,6 +28,7 @@ import { plainDigitsText } from "../csv-digits";
 import { versionsText } from "../csv-versions";
 import { oldDatesText } from "../csv-old-dates";
 import { timeRangesText } from "../csv-time-ranges";
+import { rowZonesText } from "../csv-row-zones";
 import { FIRST_ROWS, rowsToGuessBy } from "../csv-guess-rows";
 import {datePartsText} from "../csv-date-parts";
 import {relativeTimesText} from "../csv-relative-times";
@@ -586,6 +587,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {plainDigitsText(file) && <p className="filters-hint">{plainDigitsText(file)}</p>}
     {versionsText(file) && <p className="filters-hint">{versionsText(file)}</p>}
     {timeRangesText(file) && <p className="filters-hint">{timeRangesText(file)}</p>}
+    {rowZonesText(file) && <p className="filters-hint">{rowZonesText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}
     {unknownMarksText(file) && <p className="filters-hint">{unknownMarksText(file)}</p>}

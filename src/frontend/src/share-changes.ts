@@ -613,7 +613,7 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
   if (systems) rest.push(` Since then systems do ${shareText(systems.shares[1], 1)} of ${quoted(systems.step, names)}, ${systems.shares[0] > 0 ? shareText(systems.shares[0], 1) : "none"} before.`);
   if (takes && duration && replaces && instead) take.push(" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average, ${duration(takes[1])} with ${quoted(instead.step, names)}.`);
   else if (takes && duration && deed.kind === "of") take.push(" These take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, the rest of them ${duration(takes[1])}.`);
-  else if (takes && duration) take.push(" Those that do take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
+  else if (takes && duration) take.push(` Those ${instead && !replaces && (deed.kind === "through" || deed.kind === "ends" || deed.kind === "next") ? `with ${quoted(deed.step, names)}` : "that do"} take `, { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
   const from = texts(origins?.length && originShares(origins, names));
   rest.push(...where, ...take, ...from);
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); rest.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }

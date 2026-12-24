@@ -14,6 +14,7 @@ import { fileWithPlainDigits, plainDigitsText } from "./csv-digits";
 import { fileWithVersionsApart, versionsText } from "./csv-versions";
 import { fileWithOldDates, oldDatesText } from "./csv-old-dates";
 import { fileWithTimeRanges, timeRangesText } from "./csv-time-ranges";
+import { fileWithRowZones, fileWithRowZonesTurned, rowZonesOf, rowZonesText } from "./csv-row-zones";
 import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
 import {datePartsText, fileWithDateParts} from "./csv-date-parts";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
@@ -924,7 +925,7 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers];
-      for (const read of [fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
+      for (const read of [fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -1064,7 +1065,7 @@ export default function App() {
         if (!accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : asPicked ?? picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(asPicked ?? picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
-        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), mendedNote(asPicked ?? picked) && mendedText(mendedNote(asPicked ?? picked)!), closingText(closing, !!joined || (workbook?.opened.length ?? 0) > 1), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
+        const made = restored?.made ?? [stepsReadTogether(picked)?.text, rowZonesText(picked), archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), mendedNote(asPicked ?? picked) && mendedText(mendedNote(asPicked ?? picked)!), closingText(closing, !!joined || (workbook?.opened.length ?? 0) > 1), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
         const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result);
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;
@@ -2368,6 +2369,13 @@ export default function App() {
         <div className="lifecycle-steps-notice" role="status">
           <p>{dateOrderText(source.file)}</p>
           <button type="button" className="lifecycle-steps-action" onClick={() => { void readRewritten((file, delimiter, _column, apart) => fileWithDatesTurned(file, delimiter, apart)); }}>Read the {dateOrderOf(source.file)!.dayFirst ? "month" : "day"} first</button>
+        </div>
+      )}
+      {/* Round LM-C160: the times of a table that names a time zone in each row, on those clocks or as they are written. */}
+      {source && !mining && shownTab === "log" && rowZonesText(source.file) && (
+        <div className="lifecycle-steps-notice" role="status">
+          <p>{rowZonesText(source.file)}</p>
+          {!filtersActive && canReadTogether && rowZonesOf(source.file)!.times.some(({time}) => sourceHeader?.includes(time)) && <button type="button" className="lifecycle-steps-action" onClick={() => { void readRewritten((file, delimiter) => fileWithRowZonesTurned(file, delimiter)); }}>{rowZonesOf(source.file)!.applied ? "Read the times as written" : "Use each row's time zone"}</button>}
         </div>
       )}
       {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {

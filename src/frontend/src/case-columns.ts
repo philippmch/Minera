@@ -3,6 +3,7 @@
 // cases (flat-cases.ts): a target can differ by them, also for the cases a
 // filter leaves out and for a log opened earlier, whose own rows are gone.
 
+import { onlyOffsets } from "./zoned-times";
 import { restatesDuration } from "./attribute-breakdown";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -79,7 +80,10 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
   const columns = new Map<string, CaseColumn>();
   for (const [id, column] of found) {
     if (!column) continue;
-    const names = [...column.values.keys()], order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
+    const names = [...column.values.keys()];
+    // Round LM-C160: "+02:00" in place of "+01:00" is summer in Berlin, not another kind of case.
+    if (onlyOffsets(names)) continue;
+    const order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });
     columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))) });

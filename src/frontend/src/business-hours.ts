@@ -195,7 +195,7 @@ export function workingSeconds(slots: WeeklySlots, offsetAt: (time: number) => n
   const weekly = slots.reduce((sum, [from, to]) => sum + to - from, 0);
   const prefix = (offset: number) => slots.reduce((sum, [from, to]) => sum + Math.max(0, Math.min(to, offset) - from), 0);
   // 1970-01-01 was a Thursday: three days on, weeks start on Monday.
-  const wall = (time: number) => (time + offsetAt(time) * 60000) / 1000 + 3 * DAY_SECONDS;
+  const wall = (time: number, offset: number) => (time + offset * 60000) / 1000 + 3 * DAY_SECONDS;
   // The days off, their midnights counted from that Monday, and the hours of all of them up to each.
   const midnights = Float64Array.from(daysOff, (day) => Date.parse(day) / 1000 + 3 * DAY_SECONDS), lost = new Float64Array(midnights.length + 1);
   const within = (index: number, until: number) => { const from = midnights[index] % WEEK_SECONDS; return prefix(from + Math.min(DAY_SECONDS, until - midnights[index])) - prefix(from); };
@@ -207,7 +207,8 @@ export function workingSeconds(slots: WeeklySlots, offsetAt: (time: number) => n
   };
   return (start, end) => {
     if (!(end > start) || !slots.length) return 0;
-    const from = wall(start), to = wall(end), startWeek = Math.floor(from / WEEK_SECONDS), endWeek = Math.floor(to / WEEK_SECONDS);
+    // Round LM-C160: from one place to another it is counted on the clock of the first: ten minutes from Berlin to Denver end before they began.
+    const here = offsetAt(start), there = offsetAt(end), from = wall(start, here), to = wall(end, Math.abs(there - here) > 60 ? here : there), startWeek = Math.floor(from / WEEK_SECONDS), endWeek = Math.floor(to / WEEK_SECONDS);
     const worked = weekly * (endWeek - startWeek) + prefix(to - endWeek * WEEK_SECONDS) - prefix(from - startWeek * WEEK_SECONDS);
     return Math.max(0, midnights.length ? worked - lostUntil(to) + lostUntil(from) : worked);
   };

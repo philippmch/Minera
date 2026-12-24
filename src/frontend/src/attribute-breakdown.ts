@@ -5,6 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
+import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount } from "./case-amounts";
 import { readsAsMeasure } from "./measures";
@@ -112,7 +113,7 @@ export interface AttributeBreakdown {
 }
 
 /** The columns that say more than which step it is, or how long the case took. */
-export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates);
+export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
 
 /**
  * Round LM-C74: what tools write where there is no value ("EMPTY", "n/a", "NULL", pandas' "nan" and Python's "None").
