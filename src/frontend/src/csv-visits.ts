@@ -49,6 +49,8 @@ const punches = (rows: readonly string[][], step: number): boolean => { const sa
 export const hasAWay = (name: string): boolean => HAS_A_WAY.test(plain(name));
 /** What does the steps of its cases itself, where nobody else is named. */
 const DOES_STEPS = /(^|[^a-z])(device|gerat|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot)([^a-z]|$)/;
+/** Whether a column names who or what does the steps of its cases: a person or a machine. */
+export const doesSteps = (name: string): boolean => personNamed(name) || machineNamed(name) || DOES_STEPS.test(plain(name));
 /** What an event was done with or on: never a case, though it comes back too. */
 const PART_OF_STEP = /(^|[^a-z])(application|app|program|programm|anwendung|software|window|fenster|screen|page|seite|url|path|view|site|menu|button|element|ip|address|adresse|category|kategorie|type|typ|art|level|ebene|severity|priority|source|quelle|provider|channel|kanal|module|modul|object|browser|os|platform|country|city|room|raum|door|location)([^a-z]|$)/;
 
@@ -241,7 +243,7 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
   const read: VisitGuess["roles"] = { ...withCases, caseColumn: of ?? WHOLE_TABLE, timestampColumn: roles.timestampColumn };
   if (read.activityColumn === of || !read.activityColumn) read.activityColumn = roles.activityColumn;
   // Round LM-C94: a machine too: the Resources view named nobody.
-  if (of !== null && (personNamed(of) || machineNamed(of) || DOES_STEPS.test(plain(of)))) read.resourceColumn ??= of;
+  if (of !== null && doesSteps(of)) read.resourceColumn ??= of;
   if (read.resourceColumn === read.activityColumn) delete read.resourceColumn;
   if (computer) read.activityColumn = computer.source;
   return { of, pause, comings, roles: read, ...(computer ? { second: computer.number } : {}) };

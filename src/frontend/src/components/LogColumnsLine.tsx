@@ -120,7 +120,7 @@ export function tookColumnOf(names: readonly string[], used: ReadonlySet<string>
   }) ?? null;
 }
 
-export function LogColumnsLine({ file, options, onChange, data, onChooseKept, onPause, filtered, steps, stepBy, stepResource, stepsApart, choice, before }: {
+export function LogColumnsLine({ file, options, onChange, data, onChooseKept, onPause, onRounds, filtered, steps, stepBy, stepResource, stepsApart, choice, before }: {
   /** Round LM-C76: the log whose columns were chosen by hand, which this one was read as. */
   before?: string;
   file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport;
@@ -136,6 +136,8 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, on
   onChooseKept?: () => void;
   /** Round LM-C94: the log is read again with another pause (undefined: none) starting a new case. */
   onPause?: (pause: number | undefined) => void;
+  /** Round LM-C149: or with a step that begins a round. */
+  onRounds?: (step: string) => void;
   /** The data shown is of a filtered log. */
   filtered?: boolean;
 }) {
@@ -162,7 +164,7 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, on
   return (
     <p className="log-columns-line">
       {before ? `${text.replace(/\.$/, "")}, as you chose for ${before}.` : text} {marks && <>{marks} </>}<button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
-      {onPause && choice?.visits && data && <> <PauseSelect key={choice.visits.pause} data={data} pause={choice.visits.pause} of={choice.roles.caseColumn === WHOLE_TABLE ? null : choice.roles.caseColumn} filtered={filtered} onApply={onPause} /></>}
+      {onPause && choice?.visits && data && <> <PauseSelect key={choice.visits.pause} data={data} pause={choice.visits.pause} of={choice.roles.caseColumn === WHOLE_TABLE ? null : choice.roles.caseColumn} filtered={filtered} onApply={onPause} onRounds={onRounds} /></>}
       {took && <> “{took}” looks like how long each step took: choose the columns again to have Timing read it, with its unit.</>}
       {wide && <> {wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the columns to keep…</button></>}
     </p>

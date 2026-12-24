@@ -11,7 +11,7 @@ import { timeWords } from "./compare";
 import { targetHead, targetInLine } from "./case-target";
 import type { GroupOverview } from "./group-overview";
 import type { EndBoard } from "./how-they-end";
-import { brokenLine, CHART_TIMES, endBars, endColor, periodChart, timeColor } from "./period-chart";
+import { axisName, brokenLine, CHART_TIMES, endBars, endColor, periodChart, timeColor } from "./period-chart";
 import type { DurationBucket } from "./timing-overview";
 import { numberFormat } from "./types";
 import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
@@ -98,7 +98,7 @@ export function periodsPicture(overview: GroupOverview, duration: (seconds: numb
   const { bars, top, marks } = periodChart(overview, box, 8), middle = (index: number) => bars[index].x + bars[index].width / 2;
   const tick = (y: number, words: string) => text(box.left - 7, y + 4, words, `text-anchor="end" font-size="11" fill="${SOFT}"`);
   const rule = (y: number, color: string) => `<line x1="${box.left}" x2="${box.right}" y1="${at(y)}" y2="${at(y)}" stroke="${color}"/>`;
-  const labels = (y: number) => marks.map((index) => text(middle(index), y, rows[index].name.short, `text-anchor="middle" font-size="11" fill="${SOFT}"`)).join("");
+  const labels = (y: number) => marks.map((index) => text(middle(index), y, axisName(rows[index].name.short, index), `text-anchor="middle" font-size="11" fill="${SOFT}"`)).join("");
   const parts = [rule(box.top, LINE), tick(box.top, duration(top)), tick(box.floor, "0")];
   bars.forEach((bar, index) => { for (const part of bar.parts) parts.push(`<rect x="${at(bar.x)}" y="${part.y.toFixed(2)}" width="${at(bar.width)}" height="${part.height.toFixed(2)}" fill="${timeColor(part.time)}"${rows[index].unfinished ? ` fill-opacity="0.4"` : ""}/>`); });
   if (overview.change) { const x = at(box.left + overview.change.row * (box.right - box.left) / rows.length); parts.push(`<line x1="${x}" x2="${x}" y1="0" y2="${box.floor}" stroke="${INK}" stroke-dasharray="5 4"/>`); }
@@ -126,7 +126,7 @@ export function endsPicture(board: EndBoard): ReportPicture | null {
   const width = 720, box = { left: 78, right: 712, top: 10, floor: 170 }, { bars, marks } = endBars(board, box, 8), parts: string[] = [];
   for (const [y, words] of [[box.top, "100%"], [box.floor, "0%"]] as const) parts.push(`<line x1="${box.left}" x2="${box.right}" y1="${y}" y2="${y}" stroke="${LINE}"/>`, text(box.left - 7, y + 4, words, `text-anchor="end" font-size="11" fill="${SOFT}"`));
   bars.forEach((bar, index) => { for (const part of bar.parts) parts.push(`<rect x="${at(bar.x)}" y="${part.y.toFixed(2)}" width="${at(bar.width)}" height="${part.height.toFixed(2)}" fill="${endColor(ends, part.end)}"${periods[index].unfinished ? ` fill-opacity="0.4"` : ""}/>`); });
-  for (const index of marks) parts.push(text(bars[index].x + bars[index].width / 2, box.floor + 16, periods[index].name, `text-anchor="middle" font-size="11" fill="${SOFT}"`));
+  for (const index of marks) parts.push(text(bars[index].x + bars[index].width / 2, box.floor + 16, axisName(periods[index].name, index), `text-anchor="middle" font-size="11" fill="${SOFT}"`));
   let y = box.floor + 40;
   ends.forEach(({ name }, end) => { parts.push(`<rect x="${box.left}" y="${y - 9}" width="10" height="10" fill="${endColor(ends, end)}"/>`, text(box.left + 16, y, oneLine(name), `font-size="11.5"`)); y += 17; });
   return picture(width, y - 4, "How the cases ended, by when they started", parts.join(""));

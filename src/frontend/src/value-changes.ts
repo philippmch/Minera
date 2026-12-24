@@ -67,7 +67,7 @@ const ALSO = 2;
 const HALF = 0.5, NEARLY_ALL = 0.02;
 
 /** The middle ones are worth telling: a tenth apart, and a minute for times. */
-const tells = (value: CaseValue, [before, since]: readonly [number, number]) => Math.abs(since - before) >= Math.max(value.kind === "time" ? 60 : 0, 0.1 * Math.abs(before)) && since !== before;
+const tells = (value: CaseValue, [before, since]: readonly [number, number]) => Math.abs(since - before) >= Math.max(value.kind === "time" ? Math.min(60, 0.2 * Math.abs(before)) : 0, 0.1 * Math.abs(before)) && since !== before;
 /** Ranks (0 to 1) this far apart on average. */
 const wide = (before: number, since: number) => Math.abs(since - before) >= 0.03;
 

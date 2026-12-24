@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { besideValue, endShare, type EndBoard } from "../how-they-end";
-import { endBars, endColor } from "../period-chart";
+import { axisName, endBars, endColor } from "../period-chart";
 import { shareText } from "../share-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -29,7 +29,7 @@ export function EndBoardSections({ board, onPick }: { board: EndBoard; /** Compa
           {bars.map((bar, index) => <g key={periods[index].id} className={periods[index].unfinished ? "period-unfinished" : undefined} opacity={hover === null || hover === index ? undefined : 0.75}>
             {bar.parts.map(({ end, y, height }) => <rect key={end} x={bar.x} width={bar.width} y={y} height={height} style={{ fill: endColor(ends, end) }} />)}</g>)}
           <line x1={BOX.left} x2={BOX.right} y1={BOX.floor} y2={BOX.floor} className="work-axis" />
-          {marks.map((index) => <text key={index} x={bars[index].x + bars[index].width / 2} y={BOX.floor + 18} textAnchor="middle" className="work-tick">{periods[index].name}</text>)}
+          {marks.map((index) => <text key={index} x={bars[index].x + bars[index].width / 2} y={BOX.floor + 18} textAnchor="middle" className="work-tick">{axisName(periods[index].name, index)}</text>)}
           {periods.map((period, index) => <rect key={period.id} x={BOX.left + index * step} y={0} width={step} height={BOX.floor} className="work-hit period-hit" onMouseEnter={() => setHover(index)} onClick={() => onPick("start", period.id)}><title>{`Compare the cases started in ${period.name} with the other cases`}</title></rect>)}
         </svg>
         <p className="work-readout" role="status">{shown

@@ -340,6 +340,9 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
     const done = cells(kept.caseColumn), kinds = new Set(done).size;
     const number = names.find(name => name !== kept.caseColumn && caseNamed(name) && !personNamed(name) && !hinted(name, KIND_CODE) && (found => found.length >= rows.length * 0.9 && found.every(cell => /\d/.test(cell) && !looksLikeDate(cell)) && new Set(found).size >= 3 * kinds && new Set(found).size < found.length)(cells(name)));
     if (number && kinds > 1 && !done.some(cell => /\d/.test(cell))) return {...kept, caseColumn: number, activityColumn: kept.caseColumn};
+    // Round LM-C149: or a few words again and again ("Beladen", "Aufheizen") beside the furnace ("Anlage"), which was taken for the step.
+    const machine = names.find(name => name !== kept.caseColumn && machineNamed(name));
+    if (kinds > 1 && kinds <= 20 && kinds <= done.length * 0.2 && !done.some(cell => /\d/.test(cell))) { const {caseColumn: step, ...rest} = kept; return {...rest, activityColumn: step, ...(machine ? {caseColumn: machine} : {})}; }
   }
   return flow && kept.caseColumn && /^vbeln$/i.test(kept.caseColumn.trim()) ? {...kept, caseColumn: flow} : kept;
 }
@@ -505,8 +508,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const score = (column: ColumnProfile) => machine(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
-    const ordered = [...repeating].filter(column => !single.includes(column)).sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
-    guess.caseColumn = ordered[0]?.name ?? notDates()[0]?.name;
+    // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.
+    const ordered = [...repeating].filter(column => !single.includes(column) && !measured(column)).sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
+    guess.caseColumn = ordered[0]?.name ?? notDates().find(column => !measured(column))?.name;
     // Round LM-C134: "Last Name" beside "Username" in a list of what students did: one login each, and two may share a name.
     const login = columns.find(column => column.name === guess.resourceColumn), half = columns.find(column => column.name === guess.caseColumn);
     if (login && half && NAME_PART.test(folded(half.name).trim()) && login.distinct > 1 && login.filled === half.filled && within(rows, login.index, half.index)) { guess.caseColumn = login.name; delete guess.resourceColumn; }

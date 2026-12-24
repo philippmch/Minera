@@ -49,6 +49,18 @@ export function* whoDidSlices({ ids, offsets, steps, names, people }: FlatCases,
   return found.sort((a, b) => Math.abs(gapOf(b)) - Math.abs(gapOf(a)) || a.step - b.step);
 }
 
+/** Round LM-C149: the steps somebody does in the very same cases, on one line: a machine that does every step of its rounds had one for each. */
+export function handsTogether(hands: readonly HandShare[]): (HandShare & { steps: readonly number[] })[] {
+  const lines = new Map<string, HandShare & { steps: number[] }>();
+  for (const item of hands) {
+    const key = JSON.stringify([item.who, item.cases, item.of, item.notable]), line = lines.get(key);
+    if (line) line.steps.push(item.step); else lines.set(key, { ...item, steps: [item.step] });
+  }
+  return [...lines.values()];
+}
+/** "Load, Heat, Press and 2 more". */
+export const handSteps = (steps: readonly number[], names: readonly string[]): string => steps.length <= STEPS_NAMED + 1 ? steps.map((step) => names[step]).join(", ") : `${steps.slice(0, STEPS_NAMED).map((step) => names[step]).join(", ")} and ${steps.length - STEPS_NAMED} more`;
+
 /**
  * "R. Quist does “Claim approved” and “Claim closed” in 45% of them, in 13% of the other cases." Those who do more of the
  * first group's: who does less of it follows. `waited`: the steps the first group waits longer for, the longest first: of all
@@ -61,8 +73,8 @@ export function whoDidLines(hands: readonly HandShare[], cases: Pair<number>, na
   const more = hands.filter((own) => own.notable && !own.own && gapOf(own) > 0 && gapOf(own) < 1 && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
   return [...new Set(more.map(({ who }) => who))].slice(0, TOLD).map((who) => {
     const own = more.filter((item) => item.who === who), lead = waited.flatMap((step) => own.filter((item) => item.step === step && weight(item) >= NEARLY * weight(own[0])))[0] ?? own[0];
-    const items = [lead, ...own.filter((item) => item !== lead && alike(lead.cases, item.cases))].slice(0, STEPS_NAMED);
+    const same = [lead, ...own.filter((item) => item !== lead && alike(lead.cases, item.cases))], items = same.slice(0, same.length > STEPS_NAMED + 1 ? 1 : STEPS_NAMED);
     const [first] = items, all = first.of.every((count, side) => count >= NEARLY_ALL * cases[side]), steps = items.map(({ step }) => `“${names[step]}”`);
-    return [{ b: first.who }, ` does ${steps.join(", ").replace(/, (“[^“]*”)$/, " and $1")} in `, { b: share(first.cases[0], first.of[0]) }, ` of ${all ? "them" : `those that come to ${items.length > 1 ? "that" : "it"}`}, in ${share(first.cases[1], first.of[1])} of ${others}.`];
+    return [{ b: first.who }, ` does ${items.length < 2 && same.length > 1 ? `${steps[0]} and ${same.length - 1} other steps` : steps.join(", ").replace(/, (“[^“]*”)$/, " and $1")} in `, { b: share(first.cases[0], first.of[0]) }, ` of ${all ? "them" : `those that come to ${same.length > 1 ? "that" : "it"}`}, in ${share(first.cases[1], first.of[1])} of ${others}.`];
   });
 }

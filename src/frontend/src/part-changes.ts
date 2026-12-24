@@ -110,7 +110,7 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
     // telephone claims from Brisbane "14 minutes on average" was said of the fifth left once those decided were told.
     const ownAll = found.length ? yield* tally(part.cases, every) : own, restAll = found.length ? without(whole, ownAll) : rest, counted = found.length ? usableOf(ownAll, restAll) : usable;
     const figures = held(ownAll, restAll, counted, start), [before, since] = figures.cases;
-    if (found.length && !(Math.sign(figures.gap) === Math.sign(gap) && Math.sign(gap) * figures.beside < 0.75 * Math.abs(figures.gap) && figures.weight >= ERRORS && Math.abs(figures.gap) >= Math.max(60, 0.1 * figures.mean[0]) && meansDiffer(figures.sums[0], figures.squares[0], before, figures.sums[1], figures.squares[1], since, ERRORS))) return null;
+    if (found.length && !(Math.sign(figures.gap) === Math.sign(gap) && Math.sign(gap) * figures.beside < 0.75 * Math.abs(figures.gap) && figures.weight >= ERRORS && Math.abs(figures.gap) >= Math.max(Math.min(60, 0.2 * figures.mean[0]), 0.1 * figures.mean[0]) && meansDiffer(figures.sums[0], figures.squares[0], before, figures.sums[1], figures.squares[1], since, ERRORS))) return null;
     const row = periods.map((period, at) => ({ name: period.name.short, cases: ownAll.timed[at], mean: ownAll.timed[at] ? ownAll.sums[at] / ownAll.timed[at] : NaN, usable: counted.includes(at) }));
     return { group: part.group, since: periods[start].name, from: periods[start].from ?? "", cases: figures.cases, mean: figures.mean, others: figures.others.mean, periods: row, at: start, ...(part.by === "step" ? { ofStep: true as const } : {}) };
   }

@@ -17,7 +17,7 @@ import type { Trace } from "./types";
 import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./working-hours";
 
 /** What the notices above the Event log look for (each notice's own function): it depends on the cases alone. */
-export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts";
+export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
 /** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts and late-outcomes.ts. */
 export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "steps" | "week" | "late" | CasesJob;
 
@@ -65,7 +65,7 @@ export function useFindingHelpers(starter: (() => HelperThread) | null, { cores,
 interface Ask { job: FindingJob; settings: number; answer: { value: unknown } | null; settled: boolean; over: Promise<void>; settle: (answer: { value: unknown } | null) => void; }
 interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | null; told: Set<number>; columns: Set<number>; }
 
-const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts"];
+const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
 /** What each helper does first; one without work takes the other's. */
 const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "steps", "week", "through", "late", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", ...BY_CASES, "through", "late"]];
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);

@@ -43,7 +43,8 @@ describe("round LM-C66: two groups of cases", () => {
     expect(ids("event:Channel")).toEqual([["Web", 20], ["Partner", 10], ["Phone", 10]]);
     expect(ids("step")).toEqual([["“Check” repeated", 10]]);
     expect(ids("resource")).toEqual([["cy", 10]]);
-    expect(ids("start")).toEqual([["From 21 Jan 2025 on", 20], ["Before 21 Jan 2025", 20], ["Jan 2025", 31], ["Feb 2025", 9]]);
+    expect(ids("start")).toEqual([["From 21 Jan 2025 on", 20], ["Before 21 Jan 2025", 20], ["Jan 2025", 31], ["Feb 2025", 9],
+      ["Week of 30 Dec", 5], ["Week of 6 Jan", 7], ["Week of 13 Jan", 7], ["Week of 20 Jan", 7], ["Week of 27 Jan", 7], ["Week of 3 Feb", 7]]);
     expect(ids("duration").map(([name]) => name)).toEqual(["Slowest quarter", "Slowest tenth", "Fastest quarter"]);
     // Each group holds as many cases as its list says.
     for (const grouping of groupings) for (const group of grouping.groups) expect(traces.filter((_, index) => group.holds(index))).toHaveLength(group.cases!);

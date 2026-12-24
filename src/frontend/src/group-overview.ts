@@ -255,10 +255,11 @@ export interface ChangePoint { at: number; cases: readonly [number, number]; mea
 /**
  * The split of a row of periods (cases, sums and sums of squares of their durations) that explains most of how the
  * durations vary, when the two sides differ by `errors` standard errors and by a tenth or more, and the periods keep to
- * their side, so that one odd month is not a change; else null. `wide` says which differences are worth telling.
+ * their side, so that one odd month is not a change; else null. `wide` says which differences are worth telling:
+ * a minute of cases that take ten, and (round LM-C149) a fifth of a machine's rounds of one or two.
  */
 export function changePoint(timed: readonly number[], sums: readonly number[], squares: readonly number[], errors = 4,
-  wide = (before: number, after: number) => Math.abs(after - before) >= Math.max(60, 0.1 * before)): ChangePoint | null {
+  wide = (before: number, after: number) => Math.abs(after - before) >= Math.max(Math.min(60, 0.2 * before), 0.1 * before)): ChangePoint | null {
   const size = timed.length, total = (values: readonly number[], from: number, to: number) => { let sum = 0; for (let at = from; at < to; at++) sum += values[at]; return sum; };
   let best = 0, most = 0;
   for (let at = CHANGE_PERIODS; at <= size - CHANGE_PERIODS; at++) {

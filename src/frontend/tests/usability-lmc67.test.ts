@@ -65,8 +65,11 @@ describe("round LM-C67: every group side by side", () => {
 
   it("offers it for more than two groups, periods in order, not for how long cases take", () => {
     expect(groupings.filter(manyGroups).map((grouping) => grouping.id)).toEqual(["start", "weekday", "case:Region"]);
-    expect(everyGroup(by("start")).map((group) => group.name.short)).toEqual(["Jan 2025", "Feb 2025", "Mar 2025"]);
-    expect(groupOverview(flat, everyGroup(by("start")), calendarSeconds, true)!.rows.map((row) => row.name.short)).toEqual(["Jan 2025", "Feb 2025", "Mar 2025"]);
+    // Round LM-C149: a quarter's weeks stand side by side, its months are there to pick.
+    const weeks = everyGroup(by("start")).map((group) => group.name.short);
+    expect([weeks.length, weeks[0], weeks.at(-1)]).toEqual([14, "Week of 30 Dec", "Week of 31 Mar"]);
+    expect(by("start").groups.filter((group) => group.whole).map((group) => group.name.short)).toEqual(["Jan 2025", "Feb 2025", "Mar 2025"]);
+    expect(groupOverview(flat, everyGroup(by("start")), calendarSeconds, true)!.rows.map((row) => row.name.short)).toEqual(weeks);
     expect(pickGroups(groupings, { by: "case:Region", a: EVERY, b: OTHERS, since: null })!.every).toBe(true);
     expect(pickGroups(groupings, { by: "resource", a: EVERY, b: OTHERS, since: null })!.every).toBe(false);
   });

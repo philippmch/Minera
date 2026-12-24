@@ -58,6 +58,9 @@ export function periodChart(overview: GroupOverview, box: { left: number; right:
 /** Round LM-C123: an end's colour; those that end elsewhere, and what goes past the colours, share the last one. */
 export const endColor = (ends: EndBoard["ends"], place: number) => ends[place].step === null ? OTHER_TIMES_COLOR : timeColor(place);
 
+/** What stands under a bar. Round LM-C149: "Week of 13 Oct", then "27 Oct": thirteen weeks each named in full ran into each other and out of the picture. */
+export const axisName = (name: string, index: number): string => index ? name.replace(/^Week of /, "") : name;
+
 /** How the cases started in each period ended, as shares of those that are over: a full bar a period. A period without any has no bar. */
 export function endBars({ periods }: EndBoard, box: { left: number; right: number; top: number; floor: number }, labels: number): { bars: { x: number; width: number; parts: { end: number; y: number; height: number }[] }[]; marks: number[] } {
   const step = (box.right - box.left) / Math.max(1, periods.length), gap = Math.min(step * 0.25, 12), every = Math.max(1, Math.ceil(periods.length / labels));

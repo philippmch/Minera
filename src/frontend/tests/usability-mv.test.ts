@@ -232,7 +232,8 @@ describe("what the views read of the cases", () => {
       expect(since.from).toBe(from);
       expect([since.cases, before.cases]).toEqual([known.filter((day) => day >= from).length, known.filter((day) => day < from).length]);
       for (const group of grouping!.groups) expect(days.filter((_, index) => group.holds(index))).toHaveLength(group.cases!);
-      if (periods.length) expect(periods.reduce((sum, group) => sum + group.cases!, 0)).toBe(known.length);
+      // Round LM-C149: the months (or weeks) to pick and the periods side by side each hold every case once.
+      for (const held of [periods.filter((group) => group.whole), periods.filter((group) => !group.whole)]) if (held.length) expect(held.reduce((sum, group) => sum + group.cases!, 0)).toBe(known.length);
     }
     expect(startGrouping({ first: Float64Array.of(NaN) } as unknown as CaseSpans, UTC_CLOCK, null)).toBeNull();
   });

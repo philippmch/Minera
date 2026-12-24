@@ -73,11 +73,14 @@ export function joinedYears<Part>(all: readonly { part: Part; run: Run }[], peri
   return joined;
 }
 
-/** "Aug 2025", "Jul to Sep 2025", "Aug 2024 and Aug 2025". */
+const WEEK = "the week of ";
+/** "Aug 2025", "Jul to Sep 2025", "Aug 2024 and Aug 2025", "the weeks of 15 to 22 Dec 2025" (round LM-C149). */
 export function whenWords(within: readonly number[], periods: readonly CaseGroup[]): string {
   const runs: number[][] = [], name = (at: number) => periods[at].name.words.replace("cases started in ", "");
   for (const at of within) if (runs.at(-1)?.at(-1) === at - 1) runs.at(-1)!.push(at); else runs.push([at]);
-  const words = (run: readonly number[]) => { const first = name(run[0]), last = name(run.at(-1)!), year = / \d{4}$/.exec(last)?.[0]; return run.length === 1 ? first : `${year && first.endsWith(year) ? first.slice(0, -year.length) : first} to ${last}`; };
+  const words = (run: readonly number[]) => { const first = name(run[0]), last = name(run.at(-1)!), year = / \d{4}$/.exec(last)?.[0];
+    if (run.length > 1 && first.startsWith(WEEK)) return `the weeks of ${first.slice(WEEK.length, year && first.endsWith(year) ? -year.length : undefined).replace(first.split(" ").at(-2) === last.split(" ").at(-2) && year && first.endsWith(year) ? / \p{L}+$/u : /$/, "")} to ${last.slice(WEEK.length)}`;
+    return run.length === 1 ? first : `${year && first.endsWith(year) ? first.slice(0, -year.length) : first} to ${last}`; };
   // Round LM-C131: "Dec to Jan of each year", where the log has no other of them.
   const months = runs.map((run) => run.map((at) => periods[at].from!.slice(5)).join()), short = (run: readonly number[]) => words(run).replace(/ \d{4}/g, "");
   if (runs.length > 2 && months.every((each) => each === months[0]) && /^\p{L}+ \d{4}$/u.test(name(within[0]))

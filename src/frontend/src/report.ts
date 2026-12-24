@@ -4,6 +4,7 @@
 // gathers what those views show (the same functions compute it) as blocks
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
+import { handsTogether, handSteps } from "./who-did";
 import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
 import { againstWords, amountText, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
@@ -232,6 +233,12 @@ export function pathWords(names: readonly string[], most = 12, brief = false): s
   return [...words.slice(0, head), `… ${words.length - head - tail} more …`, ...words.slice(-tail)].join(arrow);
 }
 
+/** Round LM-C149: whether the steps (or waits) that hold the time all take about as long as each other: a table of them, or the first of them, says nothing. */
+export function evenTimes(times: readonly { share: number; median: number }[]): { shortest: number; longest: number } | null {
+  const held = times.filter(({ share }) => share >= 0.05), medians = held.map(({ median }) => median), shortest = Math.min(...medians), longest = Math.max(...medians);
+  return held.length >= 3 && held.reduce((sum, { share }) => sum + share, 0) >= 0.85 && longest <= 1.25 * shortest ? { shortest, longest } : null;
+}
+
 /** The variants needed to cover `share` of the cases. */
 export function variantsCovering(data: MineraExport, share: number): number {
   const at = cumulativeCoverage(data.variants, data.trace_count).findIndex((value) => value >= share - 1e-9);
@@ -320,7 +327,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   ]);
   const [wait] = f.waits;
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
-  if (wait && wait.share >= 0.02) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
+  if (wait && wait.share >= 0.02 && !evenTimes(f.waits)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   const [work] = f.stepDurations;
@@ -469,13 +476,14 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...standingBlocks(f),
   ]);
 
-  const waits: ReportBlock[] = [];
+  const waits: ReportBlock[] = [], even = f.stepDurations.length || f.amount && f.tied ? null : evenTimes(f.waits);
   // Round LM-C93: how much of a step's time it was paused, as Timing shows it.
   const held = f.stepDurations.some((step) => step.held);
   if (f.stepDurations.length) waits.push(
     { kind: "subheading", text: "How long each step takes" },
     { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Share of all work", right: true }, ...(held ? [{ header: "On hold", right: true }] : [])],
       rows: f.stepDurations.slice(0, ROWS).map((step) => [step.activity, count(step.count), duration(step.median), duration(step.mean), shareCell(step.share, 1), ...(held ? [step.held ? shareCell(step.held, step.total) : "–"] : [])]) });
+  else if (even) waits.push({ kind: "text", text: ["The time is spread evenly: from each step to the next it is typically ", { b: duration(even.shortest) === duration(even.longest) ? duration(even.longest) : `${duration(even.shortest)} to ${duration(even.longest)}` }, ", and no step stands out."] });
   else if (f.stays?.length) waits.push(
     { kind: "subheading", text: "How long cases stay at each step" },
     { kind: "text", small: true, text: ["From reaching a step to the case's next step, the longest in all first."] },
@@ -483,7 +491,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
       rows: f.stays.slice(0, ROWS).map((stay) => [stay.activity, count(stay.count), duration(stay.median), duration(stay.mean), shareCell(stay.share, 1)]) });
   // Round LM-C95: and what the cases waiting there on an average day are worth.
   const tied = f.amount && f.tied;
-  if (f.waits.length) waits.push(
+  if (f.waits.length && !even) waits.push(
     { kind: "subheading", text: "Where cases wait longest" },
     ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the ${f.amount!.label} of the cases in progress comes to ${amountText(tied.all)}; the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
@@ -619,7 +627,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
     ...(hands.length ? [
       { kind: "subheading" as const, text: "Who does the steps" },
       { kind: "text" as const, small: true, text: ["Of the cases in which somebody is named for the step, the share in which it is this one, where the two differ beyond chance."] },
-      { kind: "table" as const, columns: [{ header: "Step" }, { header: "Who" }, ...heads], rows: hands.map(({ step, who, cases, of }) => [steps[step], who, shareCell(cases[0], of[0]), shareCell(cases[1], of[1])]) },
+      { kind: "table" as const, columns: [{ header: "Step" }, { header: "Who" }, ...heads], rows: handsTogether(hands).map(({ steps: own, who, cases, of }) => [handSteps(own, steps), who, shareCell(cases[0], of[0]), shareCell(cases[1], of[1])]) },
     ] : []),
     ...(ends.steps.some(({ notable }) => notable) ? [
       { kind: "subheading" as const, text: "How they end" },

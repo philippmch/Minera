@@ -14,6 +14,7 @@ import { logClock, sameClock, type LogClock } from "./log-clock";
 import { longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
 import { casePeriodSlices } from "./log-parts";
 import { burstSlices } from "./log-pauses";
+import { roundSlices } from "./log-rounds";
 import { requestTraces } from "./mine-traces";
 import { logCasesSlices } from "./over-time";
 import { lookCountSlices } from "./row-looks";
@@ -48,6 +49,7 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   looks: ({ asked: { traces } }) => lookCountSlices(traces),
   unordered: ({ asked: { traces } }) => unorderedStepsSlices(traces),
   bursts: ({ asked: { traces } }) => burstSlices(traces, findStartSource(traces)),
+  rounds: ({ asked: { traces, activities } }) => roundSlices(traces, activities),
 };
 
 function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks }: FindingSettings): Prepared {

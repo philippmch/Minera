@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { targetHead, targetInLine } from "../case-target";
 import { timeWords } from "../compare";
 import type { GroupOverview } from "../group-overview";
-import { brokenLine, CHART_TIMES, otherTimes, periodChart, timeColor } from "../period-chart";
+import { axisName, brokenLine, CHART_TIMES, otherTimes, periodChart, timeColor } from "../period-chart";
 import { shareText } from "../share-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -24,7 +24,7 @@ export function PeriodChart({ overview, duration, onPick }: {
     .filter((part) => part.seconds >= 60).sort((a, b) => b.seconds - a.seconds).slice(0, 3) : [];
   const hits = (height: number) => rows.map((row, index) => <rect key={row.id} x={BOX.left + index * step} y={0} width={step} height={height} className="work-hit period-hit"
     onMouseEnter={() => setHover(index)} onClick={() => onPick(row.id)}><title>{`Compare ${row.name.words} with the other cases`}</title></rect>);
-  const labels = (y: number) => marks.map((index) => <text key={index} x={middle(index)} y={y} textAnchor="middle" className="work-tick">{rows[index].name.short}</text>);
+  const labels = (y: number) => marks.map((index) => <text key={index} x={middle(index)} y={y} textAnchor="middle" className="work-tick">{axisName(rows[index].name.short, index)}</text>);
   return (
     <div className="period-chart">
       <h3 className="work-title">Average duration by when cases started, and the typical one as a line</h3>

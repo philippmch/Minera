@@ -17,6 +17,9 @@ const MINUTE = 60_000, DAY = 86_400_000;
 /** What `visitNames` writes after whose events they are. */
 const BEGINS = /(?:^| )\d{4}-\d\d-\d\d(?: \d\d:\d\d)?$/;
 
+/** Whose events a case made of pauses has ("Press A 2025-03-03 08:00" is of "Press A"; "" of the table as a whole). */
+export const withoutBeginning = (name: string): string => name.replace(BEGINS, "");
+
 /** The events of an open log as a table's are held to be split; `made`: its cases were made of pauses, and are put together again. */
 export function* tracesComings(traces: readonly Trace[], start: StartSource | null, made: boolean): Slices<Comings> {
   type Event = { from: number; to: number; zone: number; step: string };
@@ -24,7 +27,7 @@ export function* tracesComings(traces: readonly Trace[], start: StartSource | nu
   let clock = false, rows = 0;
   yield* inChunks(traces.length, (first, end) => {
     for (const trace of traces.slice(first, end)) {
-      const of = made ? trace.case_id.replace(BEGINS, "") : trace.case_id;
+      const of = made ? withoutBeginning(trace.case_id) : trace.case_id;
       let list = by.get(of);
       if (!list) by.set(of, list = []);
       // Round NA: the times as they were read for the views before.

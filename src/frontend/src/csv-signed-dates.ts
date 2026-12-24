@@ -51,6 +51,9 @@ export function signedDateColumns(rows: readonly string[][], width: number): num
   });
 }
 
+/** Round LM-C149: "Anna Kern 2025-03-03" under "case" is a day of hers, as cases are named that were made of pauses: read as a signed date, everybody's day was one case. */
+const CASE = /^case(?:[ _-]?(?:id|name|\d+))?$/i;
+
 const signedNames = new WeakMap<File, string[]>();
 export function keepSignedDates(from: File, to: File): void { const names = signedNames.get(from); if (names) signedNames.set(to, names); }
 
@@ -59,7 +62,7 @@ export async function fileWithSignedDates(file: File, sample: string, truncated:
   const header = csvHeaderLine(sample);
   if (!header) return null;
   const records = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, records.slice(0, 200)) ?? ",";
-  const names = csvHeaderNames(header, delimiter), columns = signedDateColumns(records.map((row) => csvHeaderNames(row, delimiter)), names.length);
+  const names = csvHeaderNames(header, delimiter), columns = signedDateColumns(records.map((row) => csvHeaderNames(row, delimiter)), names.length).filter((at) => !CASE.test(names[at].trim()));
   if (!columns.length) return null;
   const taken = new Set(names.map((name) => name.trim().toLowerCase())), made = columns.map((at) => signerName(names[at], taken));
   const cell = (value: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;

@@ -92,8 +92,14 @@ describe("round LM-C100: cases by when they started in a short log", () => {
   it("takes a day's hours, two weeks' days and a month's weeks", () => {
     expect(names([0, 0.5, 1, 3].map((hour) => MONDAY + hour * HOUR))).toEqual([["09:00", 2], ["10:00", 1], ["12:00", 1]]);
     expect(names([0, 1, 1, 8].map((day) => MONDAY + day * DAY))).toEqual([["Mon 3 Mar", 1], ["Tue 4 Mar", 2], ["Tue 11 Mar", 1]]);
-    expect(names([0, 8, 20].map((day) => MONDAY + day * DAY))).toEqual([["Week of 3 Mar", 1], ["Week of 10 Mar", 1], ["Week of 17 Mar", 1]]);
-    expect(names([0, 40, 80].map((day) => MONDAY + day * DAY))).toEqual([["Mar 2025", 1], ["Apr 2025", 1], ["May 2025", 1]]);
+    // Round LM-C149: days up to four weeks and weeks up to four months, the weeks and months of those to pick beside them.
+    const wholes = (days: readonly number[]) => grouping(days.map((day) => MONDAY + day * DAY))!.groups.filter((group) => group.whole).map((group) => [group.name.short, group.cases]);
+    expect(names([0, 8, 20].map((day) => MONDAY + day * DAY))).toEqual([["Mon 3 Mar", 1], ["Tue 11 Mar", 1], ["Sun 23 Mar", 1]]);
+    expect(wholes([0, 8, 20])).toEqual([["Week of 3 Mar", 1], ["Week of 10 Mar", 1], ["Week of 17 Mar", 1]]);
+    expect(names([0, 8, 28].map((day) => MONDAY + day * DAY))).toEqual([["Week of 3 Mar", 1], ["Week of 10 Mar", 1], ["Week of 31 Mar", 1]]);
+    expect(names([0, 40, 80].map((day) => MONDAY + day * DAY))).toEqual([["Week of 3 Mar", 1], ["Week of 7 Apr", 1], ["Week of 19 May", 1]]);
+    expect(wholes([0, 40, 80])).toEqual([["Mar 2025", 1], ["Apr 2025", 1], ["May 2025", 1]]);
+    expect(names([0, 40, 150].map((day) => MONDAY + day * DAY))).toEqual([["Mar 2025", 1], ["Apr 2025", 1], ["Jul 2025", 1]]);
   });
 
   it("parts a day at an hour, picked or in the middle", () => {

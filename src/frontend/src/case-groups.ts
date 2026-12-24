@@ -28,6 +28,8 @@ export interface CaseGroup {
   given?: number;
   /** Round LM-C68: a period's first day ("2025-03-01"); of a log of one day its first hour ("2025-03-01T14:00"). */
   from?: string;
+  /** Round LM-C149: a month (or week) to pick beside the weeks (or days) a change is looked for by; not among those side by side. */
+  whole?: true;
   /** Round LM-C114: the numbers of a range. */
   band?: NumberBand;
 }
@@ -70,7 +72,7 @@ export const NO_CHOICE: CompareChoice = { by: null, a: null, b: OTHERS, since: n
 export const manyGroups = (grouping: Grouping): boolean => grouping.id !== "duration" && grouping.id !== RULES && grouping.id !== HANDS && everyGroup(grouping).length > 2;
 
 /** The groups shown side by side: the periods of when cases started (not the two around a day), every value of a column. */
-export const everyGroup = (grouping: Grouping): readonly CaseGroup[] => grouping.id === "start" ? grouping.groups.filter((group) => group.id.startsWith("period:")) : grouping.groups;
+export const everyGroup = (grouping: Grouping): readonly CaseGroup[] => grouping.id === "start" ? grouping.groups.filter((group) => group.id.startsWith("period:") && !group.whole) : grouping.groups;
 
 /** Each case's first and last time (ms; NaN without one) and its duration in seconds. */
 export interface CaseSpans { first: Float64Array; last: Float64Array; seconds: Float64Array; }
@@ -148,27 +150,32 @@ interface StartPeriods { of: (time: string) => string; name: (period: string) =>
 /** Whether cases started from the first to the last of these moments ("2000-01-03T08:05") are on made-up days. */
 const madeUpLog = (first: string, last: string) => isMadeUp(Date.parse(`${first}Z`), Date.parse(`${last}Z`));
 
+/** The days a log may last to be looked through by its days, and by its weeks. */
+const DAYS_TOLD = 27, WEEKS_TOLD = 124;
+
 /**
  * Months, quarters or years; round LM-C100: of a log of one month its weeks, of two weeks its days, and of a day its
- * hours, which had no periods to look at.
+ * hours, which had no periods to look at. Round LM-C149: `fine` gives the periods shown side by side and looked
+ * through for a change, which takes four of them; three weeks or a quarter had three. So days up to four weeks and
+ * weeks up to four months; the weeks and months stay to be picked.
  */
-function startPeriods(first: string, last: string, byMonth = false): StartPeriods {
+function startPeriods(first: string, last: string, byMonth = false, fine = false): StartPeriods {
   const at = (day: string) => Date.parse(`${day.slice(0, 10)}T00:00:00Z`), dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
   const monthOf = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
   const days = Math.round((at(last) - at(first)) / DAY) + 1, months = monthOf(last) - monthOf(first) + 1;
   // Round LM-C102: on made-up days the third is "day 3" and the fourth week "week 4", not "Wed 5 Jan" and "Week of 24 Jan".
-  if (days > 1 && madeUpLog(first, last)) return days <= 14
+  if (days > 1 && madeUpLog(first, last)) return days <= (fine ? DAYS_TOLD : 14)
     ? { of: (time) => time.slice(0, 10), from: (day) => day, name: (day) => { const words = `day ${madeUpDay(at(day))}`; return { short: `D${words.slice(1)}`, words: `cases started on ${words}`, since: words }; } }
     : { of: (time) => dayOf(at(time) - ((madeUpDay(at(time)) - 1) % 7) * DAY), from: (week) => week, name: (week) => { const words = `week ${madeUpWeek(at(week))}`; return { short: `W${words.slice(1)}`, words: `cases started in ${words}`, since: words }; } };
   if (days === 1) return { of: (time) => time.slice(0, 13), from: (hour) => `${hour}:00`, name: (hour) => {
     const start = `${hour.slice(11)}:00`, end = `${String(Number(hour.slice(11)) + 1).padStart(2, "0")}:00`;
     return { short: start, words: `cases started from ${start} to ${end}` };
   } };
-  if (days <= 14) return { of: (time) => time.slice(0, 10), from: (day) => day, name: (day) => {
+  if (days <= (fine ? DAYS_TOLD : 14)) return { of: (time) => time.slice(0, 10), from: (day) => day, name: (day) => {
     const date = new Date(at(day));
     return { short: `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`, words: `cases started on ${dayWords(day)}` };
   } };
-  if (months === 1) return { of: (time) => dayOf(at(time) - ((new Date(at(time)).getUTCDay() + 6) % 7) * DAY), from: (week) => week, name: (week) => {
+  if (months === 1 || fine && days <= WEEKS_TOLD) return { of: (time) => dayOf(at(time) - ((new Date(at(time)).getUTCDay() + 6) % 7) * DAY), from: (week) => week, name: (week) => {
     const date = new Date(at(week)), words = `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
     return { short: `Week of ${words}`, words: `cases started in the week of ${dayWords(week)}`, since: `the week of ${words}` };
   } };
@@ -205,7 +212,7 @@ function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null, 
     }
   });
   if (!cases) return null;
-  const periods = startPeriods(first, last, byMonth);
+  const periods = startPeriods(first, last, byMonth, !byMonth), larger = startPeriods(first, last, byMonth), wholes = [first, last].every((time) => larger.name(larger.of(time)).short === periods.name(periods.of(time)).short) ? null : new Map<string, number>(), whole: string[] = wholes ? new Array<string>(size).fill("") : [];
   // A day's cases are parted at an hour, longer logs at a day.
   const oneDay = first.slice(0, 10) === last.slice(0, 10), moment = oneDay ? periods.of : (time: string) => time.slice(0, 10);
   if (moment(first) === moment(last)) return null;
@@ -217,19 +224,21 @@ function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null, 
       const period = own[index] = periods.of(time), at = moment(time);
       counts.set(period, (counts.get(period) ?? 0) + 1);
       moments.set(at, (moments.get(at) ?? 0) + 1);
+      if (wholes) { const name = whole[index] = larger.of(time); wholes.set(name, (wholes.get(name) ?? 0) + 1); }
     }
   });
   const from = since && since > first && since <= last ? since : oneDay ? `${middleOf(moments, cases)}:00` : middleOf(moments, cases);
   const madeUp = !oneDay && madeUpLog(first, last), said = (day: string) => madeUp ? `day ${madeUpDay(Date.parse(day))}` : dayWords(day);
   let later = 0;
   for (const time of times) if (time && time >= from) later++;
+  const groupsOf = (counted: ReadonlyMap<string, number>, by: StartPeriods, held: readonly string[], more: Partial<CaseGroup> = {}) => counted.size > 1 ? [...counted].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([period, cases]): CaseGroup => {
+    const name = by.name(period);
+    return { id: `period:${name.short}`, cases, from: by.from(period), holds: (index) => held[index] === period, name, ...more };
+  }) : [];
   return { id: "start", label: "When they started", column: false, groups: [
     { id: "since", from, cases: later, holds: (index) => times[index] !== "" && times[index] >= from, name: { short: `From ${said(from)} on`, words: `cases started from ${said(from)} on` } },
     { id: "before", from, cases: cases - later, holds: (index) => times[index] !== "" && times[index] < from, name: { short: `Before ${said(from)}`, words: `cases started before ${said(from)}` } },
-    ...(counts.size > 1 ? [...counts].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([period, cases]): CaseGroup => {
-      const name = periods.name(period);
-      return { id: `period:${name.short}`, cases, from: periods.from(period), holds: (index) => own[index] === period, name };
-    }) : []),
+    ...(wholes ? groupsOf(wholes, larger, whole, { whole: true }) : []), ...groupsOf(counts, periods, own),
   ] };
 }
 
