@@ -9,6 +9,7 @@
 // from.
 
 import { parseInstant } from "./log-clock";
+import { gzipped } from "./pack";
 import { parseStartTime, type StartSource } from "./step-durations";
 
 export interface XesStartRewrite {
@@ -256,28 +257,21 @@ export function xesStartStream(rewrite: XesStartRewrite): TransformStream<string
  * TextEncoder took seconds more on a 120 MB document.
  */
 export async function rewriteXesBlob(body: ReadableStream<Uint8Array>, rewrite: XesStartRewrite, gzip: boolean): Promise<Blob> {
-  const rewriter = xesStartRewriter(rewrite), decoder = new TextDecoder(), encoder = new TextEncoder();
-  const reader = body.getReader();
-  const gz = gzip ? new CompressionStream("gzip") : null;
-  const writer = gz?.writable.getWriter();
-  const compressed = gz ? new Response(gz.readable).blob() : null;
-  const parts: string[] = [];
-  const emit = async (text: string) => {
-    if (!text) return;
-    if (writer) { await writer.ready; await writer.write(encoder.encode(text)); } else parts.push(text);
-  };
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      await emit(rewriter.push(decoder.decode(value, { stream: true })));
-    }
-    await emit(rewriter.push(decoder.decode()) + rewriter.end());
-  } catch (cause) {
-    await writer?.abort(cause).catch(() => undefined);
-    throw cause;
+  const rewriter = xesStartRewriter(rewrite), decoder = new TextDecoder();
+  async function* rewritten() {
+    const reader = body.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        yield rewriter.push(decoder.decode(value, { stream: true }));
+      }
+      yield rewriter.push(decoder.decode()) + rewriter.end();
+    } finally { await reader.cancel().catch(() => undefined); }
   }
-  if (!writer || !compressed) return new Blob(parts, { type: "application/xml" });
-  await writer.close();
-  return new Blob([await compressed], { type: "application/gzip" });
+  // Round NM: compressed by a helper thread while the next traces are rewritten.
+  if (gzip) return new Blob([(await gzipped(rewritten())).gzip as Uint8Array<ArrayBuffer>], { type: "application/gzip" });
+  const parts: string[] = [];
+  for await (const text of rewritten()) parts.push(text);
+  return new Blob(parts, { type: "application/xml" });
 }

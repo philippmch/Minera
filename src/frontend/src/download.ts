@@ -1,3 +1,5 @@
+import { turnTaker } from "./slices";
+
 // Saves a Blob as a file. The anchor is attached to the document while it is
 // clicked (some browsers ignore clicks on detached anchors) and the object URL
 // stays alive for a while afterwards, because revoking it synchronously can
@@ -31,6 +33,15 @@ export function downloadText(text: string, filename: string, type: string): void
  * reads a CSV without one in the code page of its country, and "Größe" and "Проверка" came out garbled.
  */
 export function csvBlob(parts: readonly string[]): Blob {
-  const foreign = parts.some((part) => /[^\0-\x7f]/.test(part)) && !parts[0].startsWith("\uFEFF");
+  const foreign = parts.some(beyondAscii) && !parts[0].startsWith("\uFEFF");
   return new Blob(foreign ? ["\uFEFF", ...parts] : [...parts], { type: "text/csv;charset=utf-8" });
+}
+const beyondAscii = (part: string) => /[^\0-\x7f]/.test(part);
+
+/** Round NM: the same for a big log's rows, a part at a time: 290 MB made bytes at once held the page for a second. */
+export async function csvBlobInTurns(parts: readonly string[], signal?: AbortSignal): Promise<Blob> {
+  const turn = turnTaker(signal), blobs: Blob[] = [];
+  let foreign = false;
+  for (const part of parts) { foreign ||= beyondAscii(part); blobs.push(new Blob([part])); await turn(); }
+  return new Blob(foreign && !parts[0].startsWith("\uFEFF") ? ["\uFEFF", ...blobs] : blobs, { type: "text/csv;charset=utf-8" });
 }

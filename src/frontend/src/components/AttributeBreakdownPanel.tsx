@@ -41,7 +41,9 @@ const remembered: { picked: string | null; step: number | null; dueSteps: Map<st
  * Round LM-C18: the whole log's counts, kept from the log as opened (unfiltered) for the filtered views of
  * the same log (`id` names the file and how it was read).
  */
-const wholeLog: { id: string | null; counts: WholeLogCounts | null; source: readonly Trace[] | null; activities: readonly string[] } = { id: null, counts: null, source: null, activities: [] };
+const wholeLog: { id: string | null; counts: WholeLogCounts | null; source: readonly Trace[] | null; activities: readonly string[]; lists: WholeLogCounts["lists"] | undefined } = { id: null, counts: null, source: null, activities: [], lists: undefined };
+/** Round NM: the counts under way after a Keep that came before them. The filter goes ahead, and its view says the shares once they are there. */
+let countingWhole: { id: string; done: Promise<void> } | null = null;
 
 /** Values shown before "Show all". */
 const SHOWN = 8;
@@ -110,7 +112,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const colorColumns = useSliced(() => onShowOverTime ? dottedColorColumnSlices(traces) : known(null), [traces, onShowOverTime !== undefined], small, true);
   const overTimeColumns = useMemo(() => colorColumns && new Set(colorColumns.flatMap((column) => column.by.kind === "case" || column.by.kind === "event" ? [`${column.by.kind}\u0000${column.by.key}`] : [])), [colorColumns]);
   // Round LM-C61: a filtered view reads as lists the columns the whole log does (kept to "urgent", no other label may stand alone).
-  const lists = filtered && wholeId !== undefined && wholeLog.id === wholeId ? wholeLog.counts?.lists : undefined;
+  const lists = filtered && wholeId !== undefined && wholeLog.id === wholeId ? wholeLog.lists : undefined;
   // Round LM-C94: what the cases are worth, added up for each value.
   const amounts = useSliced(() => amountsOfLogSlices(traces, activities), [traces, activities], small), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
   // Round NH: a big log's helper threads begin with what is found out below while its amounts are read.
@@ -132,19 +134,32 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C18: the log as opened is counted once, so its filtered views say how common each value is in all cases.
   // Counted when the browser is idle after the panel shows (half a second on 100,000 cases), or at once when a Keep comes first.
   const countsWhole = !filtered && wholeId !== undefined && traces.length > 0;
+  const keptWhole = () => wholeLog.source === traces && wholeLog.id === wholeId;
+  const setWhole = (counts: WholeLogCounts) => { wholeLog.counts = counts; wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities; wholeLog.lists = counts.lists; };
   const keepWhole = () => {
-    if (!countsWhole || (wholeLog.id === wholeId && wholeLog.source === traces)) return;
+    if (!countsWhole || keptWhole()) return;
     // A Keep before the columns were counted (or the whole log's counts kept) counts them now.
-    wholeLog.counts = wholeLogCounts(traces, counted ?? attributeBreakdowns(traces, { measure })); wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities;
+    if (small) { setWhole(wholeLogCounts(traces, counted ?? attributeBreakdowns(traces, { measure }))); return; }
+    // Round NM: beside the filter: on 913,000 events of 24 columns the page stood still for 2.6 s before the filter was even sent.
+    wholeLog.counts = null; wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities;
+    wholeLog.lists = counted ? new Map(counted.flatMap((entry) => entry.list ? [[`${entry.level}:${entry.key}`, entry.list.separator] as const] : [])) : undefined;
+    const mine = { id: wholeId!, done: inSlices(function* () { return yield* wholeLogCountSlices(traces, counted ?? (yield* attributeBreakdownSlices(traces, { measure }))); }())
+      .then((counts) => { if (countingWhole === mine) setWhole(counts); }, () => { if (countingWhole === mine) wholeLog.source = null; }).finally(() => { if (countingWhole === mine) countingWhole = null; }) };
+    countingWhole = mine;
   };
+  const [, setWholeThere] = useState(0);
+  useEffect(() => {
+    if (!filtered || countingWhole?.id !== wholeId) return;
+    let live = true;
+    void countingWhole!.done.then(() => { if (live) setWholeThere((times) => times + 1); });
+    return () => { live = false; };
+  }, [filtered, wholeId, traces]);
   // Round LM-C33: counted in slices once the columns show (the idle task it was took 0.6-2 s on a big log).
   useEffect(() => {
-    if (!countsWhole || counted === null || (wholeLog.id === wholeId && wholeLog.source === traces)) return;
+    if (!countsWhole || counted === null || keptWhole()) return;
     const stop = new AbortController();
-    const handle = window.setTimeout(() => inSlices(wholeLogCountSlices(traces, counted), stop.signal, undefined, "last").then((counts) => {
-      if (wholeLog.id === wholeId && wholeLog.source === traces) return;
-      wholeLog.counts = counts; wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities;
-    }, (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; }), 200);
+    const handle = window.setTimeout(() => inSlices(wholeLogCountSlices(traces, counted), stop.signal, undefined, "last").then((counts) => { if (!keptWhole()) setWhole(counts); },
+      (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; }), 200);
     return () => { stop.abort(); window.clearTimeout(handle); };
   }, [countsWhole, wholeId, traces, counted]); // eslint-disable-line react-hooks/exhaustive-deps
   const wholeCounts = filtered && wholeId !== undefined && wholeLog.id === wholeId && wholeLog.counts && wholeLog.counts.cases > traces.length ? wholeLog.counts : null;

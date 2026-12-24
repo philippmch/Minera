@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NL (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NM (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,66 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NM, the eighty-fifth usability round: big logs' downloads come sooner and no longer stop the
+page, and a log above 128 MB is still there after a reload (big logs/speed/memory line, beside
+LM-C152 and LM-C153). Frontend only.
+
+Every view and download was walked on claims (943,141 events) and wide (913,434 events of 24
+columns) before anything was changed; what stood out was the files the page writes. In a Chrome
+nobody watches (`r.sh dl.js`), old (NL) and new, four cores, one run each after several while
+working; "stop" is the longest time the page did not answer:
+
+| | before | now |
+|---|---|---|
+| claims: Excel | 23.4 s, stop 0.3 s, 3.8 GB, 69 MB | 8.5 s, stop 0.1 s, 1.6 GB, 59 MB |
+| wide: Excel | 37.8 s, stop 0.6 s, 5.4 GB, 129 MB | 14.8 s, stop 0.2 s, 1.5 GB, 107 MB |
+| claims: CSV | 3.9 s, stop 1.1 s | 3.1 s, no stop |
+| wide: CSV | 6.6 s, stop 2.4 s | 5.9 s, stop 0.2 s |
+| claims: Save analysis | 2.1 s, stop 1.7 s | 2.1 s, no stop |
+| wide: Save analysis | 4.8 s, stop 3.9 s | 3.8 s, no stop |
+| wide: "Keep" on a value right after opening (one run) | 4.2 s, stop 1.9 s | 1.3 s, no stop |
+| wide (290 MB): reload of the page | log gone | open again after 8.5 s |
+
+XES is not clearly quicker: claims 14.9 and 12.6 s before, 9.2 to 12.8 s now; wide 9.0 and 8.0 to
+7.9 s. (Memory is that of the page's process at its highest, and the four downloads ran one after
+another in one page.) In Node, writing the Excel file alone: claims 29.4 -> 20.1 s, wide
+49.4 -> 29.2 s.
+
+- `pack.ts` / `pack-worker.ts`: files are compressed in a helper thread, piece by piece, with at
+  most 16 MB waiting; without a helper on the page. A view of a buffer must be copied
+  (`ownBytes`) before it is posted: posting a `subarray` copies its whole buffer each time.
+- `sheet-export.ts` writes a sheet as a stream. Texts that repeat go to `sharedStrings.xml`, up to
+  10,000 different ones a column; further ones stand in the cell.
+- `log-csv.ts`: a log's columns are looked up once and kept; the sheet and the CSV are written in
+  turns with the page.
+- `analysis-file.ts` and `xes-starts.ts` hand their text over in pieces.
+- `last-log.ts`: the last log is kept up to 1 GiB (128 MB before). Where the browser has no room,
+  earlier logs are forgotten and it is tried once more.
+- `attribute-breakdown.ts`: the counts of the whole log beside a filtered one go by the numbered
+  columns (`wholeLogCountSlices`) and are made beside the filter, not before it. The filtered
+  table shows first and gets them when they are there.
+
+Same results: 19,999 rows of the Excel file read with openpyxl equal the old file's, LibreOffice
+reads it, and Minera opens it with the same columns; counts of the whole log equal byte for byte on
+both logs; the XES passes `gzip -t`. How long the logs take to open and what the page holds after
+filters and undos is unchanged. Full vitest: 13,650 of 13,650, with LM-C153; 1,793 tests near the
+change with LM-C154.
+
+Tests: `usability-nm.test.ts`. Harness: `round-nm.tgz` (`r.sh SCRIPT LOG PORT O|N`; `dl.js` times the
+downloads, `crawl.js` and `flows.js` walk the views, `reload.js`, `kp.js` "Keep", `leak.js` memory
+over filters and undos).
+
+Next (NN), what was seen and not taken:
+- Undoing or removing a filter works out all findings again (15 to 17 s until all of "In short" on
+  a million events): keep those of the log before.
+- XES of a log with a start column: the server sends 648 MB of plain text and the page rewrites
+  it. The server alone, compressing, needs 5 s: write the start times in C++, and write and
+  compress in the same thread.
+- Opening a full Excel sheet takes 15 to 19 s, 7 to 8 of them reading cells on the page's thread.
+- "is an end too" 8.3 s; Clustering's "Open these cases" stops the page 1.3 s; Behavior's unusual
+  timing threshold 0.7 s and its CSV 0.9 s.
+- The helper reads the cases a second time (1 to 1.9 s). NL's and NJ's other leads stand.
 
 Round NL, the eighty-fourth usability round: what a big log's page works out by itself takes less
 work again, most of all where the log has many columns (big logs/speed/memory line, beside

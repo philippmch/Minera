@@ -54,8 +54,11 @@ export interface LastLogStore {
   delete(key: string): Promise<void>;
 }
 
-/** Logs above this size are not kept (the backend's upload limit is 128 MB). */
-export const LAST_LOG_MAX_BYTES = 128 * 1024 * 1024;
+/**
+ * Logs above this size are not kept: the largest one that opens (MAX_LOG_BYTES in api.ts). Round NM: it was 128 MB, the
+ * limit of uploads until round ND, so a reload of the page dropped a log of 290 MB with its filters, and the start page did not offer it.
+ */
+export const LAST_LOG_MAX_BYTES = 1024 * 1024 * 1024;
 /** Round LM-C73: the id of a log this browser could not keep a copy of (its storage is blocked, or the log too large). */
 export const UNKEPT_LOG = "unkept";
 const TAB_KEY = "minera.tab-log";
@@ -63,7 +66,7 @@ const TAB_KEY = "minera.tab-log";
 /** Round LM-C72: a log opened before the last one, kept the same way ("file:<id>" and "state:<id>") and listed under "earlier". */
 export interface EarlierLog { id: string; name: string; size: number; savedAt: number; }
 /** How many logs are kept beside the last one, and how much they may take together. */
-export const EARLIER_LOGS = 4, EARLIER_LOGS_BYTES = 256 * 1024 * 1024;
+export const EARLIER_LOGS = 4, EARLIER_LOGS_BYTES = 1024 * 1024 * 1024;
 
 /** Round LM-C76: what is kept of a log goes with it: its file, its filters and view, and its cases to compare a later export with. */
 async function forgetKept(store: LastLogStore, id: string): Promise<void> {
@@ -167,7 +170,14 @@ export async function saveLastLog(store: LastLogStore, entry: Omit<LastLogFile, 
     if (entry.table && entry.table.file.size <= LAST_LOG_MAX_BYTES) record.table = entry.table;
     await keepEarlier(store, entry.file);
     await store.put("state", { id, filters: null, route: null } satisfies LastLogState);
-    await store.put("file", record);
+    // Round NM: where the browser has no room for this log beside the earlier ones, it has the room to itself.
+    try { await store.put("file", record); } catch {
+      const earlier = await readEarlierLogs(store);
+      if (!earlier.length) return null;
+      await store.put("earlier", []);
+      for (const item of earlier) await forgetKept(store, item.id);
+      await store.put("file", record);
+    }
     return id;
   } catch {
     return null;

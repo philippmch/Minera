@@ -11,6 +11,7 @@ import { readChosen, type ChosenColumns } from "./log-setups";
 import { restorableRoute, storableOptions, type LastLog } from "./last-log";
 import type { FilePick } from "./opened-log-file";
 import type { ReportWords } from "./report-words";
+import { bytesOfFile } from "./pack";
 import { zipBlob } from "./sheet-export";
 import { readEndMarks } from "./end-marks";
 import { readSystemMarks, type SystemMarks } from "./system-work";
@@ -77,9 +78,9 @@ export async function analysisBlob(analysis: Analysis, now = new Date()): Promis
   };
   // A log beside a setup of the same name would be one entry over the other.
   const name = file.name === ANALYSIS_ENTRY ? `log-${file.name}` : file.name;
-  return zipBlob([{ name: ANALYSIS_ENTRY, data: [JSON.stringify({ ...setup, log: name }, null, 1)] }, { name, data: [new Uint8Array(await file.arrayBuffer())] },
-    ...(before ? [{ name: before.file, data: [new Uint8Array(await apart.file.arrayBuffer())] }] : []),
-    ...(from ? [{ name: from.file, data: [new Uint8Array(await table.file.arrayBuffer())] }] : [])]);
+  return zipBlob([{ name: ANALYSIS_ENTRY, data: [JSON.stringify({ ...setup, log: name }, null, 1)] }, { name, data: bytesOfFile(file) },
+    ...(before ? [{ name: before.file, data: bytesOfFile(apart.file) }] : []),
+    ...(from ? [{ name: from.file, data: bytesOfFile(table.file) }] : [])]);
 }
 
 type Plain = Record<string, unknown>;

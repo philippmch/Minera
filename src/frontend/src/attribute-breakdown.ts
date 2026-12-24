@@ -1672,7 +1672,9 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
   // Round LM-C19: each event column remembers the case it last counted, that case's first value and any
   // other values it had, so a value is counted once per case without a map of each case's values.
   type State = { target: { values: Map<string, number> }; caseIndex: number; first: string; others: Set<string> | null };
-  const states = new Map<string, State>(), placedKeys: string[] = [], placed: State[] = [];
+  // Round NM: a column whose values are numbered (event-codes.ts) is counted by its numbers below, not by name and text.
+  const numbered = keptCodes(traces);
+  const states = new Map<string, State | null>(), placedKeys: string[] = [], placed: (State | null)[] = [];
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
     const trace = traces[index];
@@ -1685,15 +1687,17 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
       const attributes = event.attributes;
       let place = -1;
       if (attributes) for (const key in attributes) {
-        const value = attributes[key];
         place++;
+        if (placedKeys[place] === key && placed[place] === null) continue;
+        const value = attributes[key];
         if (value === null || value === undefined || value === "") continue;
         let state = placed[place];
         if (placedKeys[place] !== key) {
-          state = states.get(key)!;
-          if (!state) states.set(key, state = { target: column(`event:${key}`), caseIndex: -1, first: "", others: null });
+          const known = states.get(key);
+          if (known !== undefined) state = known; else states.set(key, state = numbered?.has(key) ? null : { target: column(`event:${key}`), caseIndex: -1, first: "", others: null });
           placedKeys[place] = key; placed[place] = state;
         }
+        if (state === null) continue;
         // Not kept: what else it holds need not be counted.
         if (state.target.values.size > WHOLE_VALUES) continue;
         if (state.caseIndex !== index) { state.caseIndex = index; state.first = value; state.others = null; add(state.target, value); }
@@ -1706,6 +1710,13 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
     }
   } });
   for (const [id, column] of columns) if (column.values.size > WHOLE_VALUES) columns.delete(id);
+  const inCases = new Set(breakdowns.filter((entry) => entry.level === "event" && entry.perCase).map((entry) => entry.key)), byStep = new Map<string, Map<number, Map<string, number>>>();
+  if (numbered) for (const key of numbered.keys()) {
+    yield;
+    const found = numberedCounts(codedEvents(traces, [key])!, key, !inCases.has(key));
+    if (found.values.size) columns.set(`event:${key}`, { perCase: perCase.get(`event:${key}`) ?? false, values: found.values });
+    if (found.steps) byStep.set(key, found.steps);
+  }
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && columns.has(`event:${entry.key}`)).map((entry) => entry.key));
   const due: WholeLogCounts["due"] = new Map();
   for (const entry of breakdowns) {
@@ -1715,7 +1726,31 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
     if (rows) due.set(`${entry.level}:${entry.key}`, { by: rows[0].cases, after: rows[1].cases });
   }
   const lists = new Map(breakdowns.flatMap((entry) => entry.list ? [[`${entry.level}:${entry.key}`, entry.list.separator] as const] : []));
-  return { cases: traces.length, columns, steps: yield* stepCounts(traces, varying), due, lists };
+  const steps: WholeLogCounts["steps"] = new Map(), others = new Set<string>();
+  for (const key of varying) { const found = byStep.get(key); if (found) steps.set(key, found); else others.add(key); }
+  for (const [key, found] of yield* stepCounts(traces, others)) steps.set(key, found);
+  return { cases: traces.length, columns, steps, due, lists };
+}
+
+/** Numbers for each step and value, up to which a column's values are counted by step in one array. */
+const STEP_CELLS = 4_000_000;
+/** Cases per value of a numbered column, and (`apart`) per value on each step; null steps where there are too many of both. */
+function numberedCounts({ starts, steps, width, columns }: EventCodes, key: string, apart: boolean): { values: Map<string, number>; steps: Map<number, Map<string, number>> | null } {
+  const { codes, texts } = columns.get(key)!, size = texts.length + 1, wide = apart && width * size <= STEP_CELLS;
+  // The case each was last counted in, counted from 1.
+  const cases = new Int32Array(size), last = new Int32Array(size), onStep = new Int32Array(wide ? width * size : 0), lastOnStep = new Int32Array(onStep.length);
+  for (let c = 1; c < starts.length; c++) for (let e = starts[c - 1]; e < starts[c]; e++) {
+    const code = codes[e];
+    if (code === 0) continue;
+    if (last[code] !== c) { last[code] = c; cases[code]++; }
+    if (!wide) continue;
+    const cell = steps[e] * size + code;
+    if (lastOnStep[cell] !== c) { lastOnStep[cell] = c; onStep[cell]++; }
+  }
+  const counted = (of: Int32Array, from: number) => { const values = new Map<string, number>(); for (let code = 1; code < size; code++) if (of[from + code]) values.set(texts[code - 1], of[from + code]); return values; };
+  const byStep = wide ? new Map<number, Map<string, number>>() : null;
+  if (byStep) for (let step = 0; step < width; step++) { const values = counted(onStep, step * size); if (values.size) byStep.set(step, values); }
+  return { values: counted(cases, 0), steps: byStep };
 }
 
 /**

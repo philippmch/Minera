@@ -6,7 +6,7 @@
 
 import { type Trace } from "./types";
 import { wallClockMs, type SheetCell, type SheetTable } from "./sheet-export";
-import { inChunks, wholly, type Slices } from "./slices";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { logStartSource } from "./attribute-breakdown";
 import { logClock, timeLike } from "./log-clock";
 import { parseStartTime } from "./step-durations";
@@ -44,13 +44,16 @@ function logColumns(traces: readonly Trace[], names?: LogColumnNames | null) {
   return wholly(logColumnSlices(traces, names));
 }
 
+/** Round NM: which columns the events have, looked up once for a log: each download asked twice. */
+const columnsFound = sharedSlices<{ resource: boolean; lifecycle: boolean; eventKeys: string[]; caseKeys: string[] }>();
+
 /**
  * Round LM-C53: the log's own names for its fixed columns ("Ticket ID" for case_id), written in place of Minera's
  * where given and not already a name of another column.
  */
 export type LogColumnNames = Partial<Record<typeof FIXED[number], string>>;
 
-function* logColumnSlices(traces: readonly Trace[], names?: LogColumnNames | null) {
+function* findColumnSlices(traces: readonly Trace[]) {
   let resource = false, lifecycle = false;
   const eventKeys: string[] = [], seenEvent = new Set<string>(FIXED);
   const caseKeys: string[] = [], seenCase = new Set<string>();
@@ -63,6 +66,11 @@ function* logColumnSlices(traces: readonly Trace[], names?: LogColumnNames | nul
       for (const key of Object.keys(event.attributes ?? {})) if (!seenEvent.has(key)) {seenEvent.add(key); eventKeys.push(key);}
     }
   } });
+  return { resource, lifecycle, eventKeys, caseKeys };
+}
+
+function* logColumnSlices(traces: readonly Trace[], names?: LogColumnNames | null) {
+  const { resource, lifecycle, eventKeys, caseKeys } = yield* columnsFound(traces, [], () => findColumnSlices(traces));
   // A case attribute named like a fixed or event column keeps its "case:" prefix, so no two columns share a name.
   const others = new Set([...eventKeys, ...caseKeys.map((key) => `case:${key}`)]);
   const own = (fixed: typeof FIXED[number]) => { const name = names?.[fixed]; return name && !others.has(name) ? name : fixed; };
@@ -144,11 +152,14 @@ const FULL_TIME = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?\s*(?:Z|[+-]
  */
 export function zeroLedKeys(traces: readonly Trace[]): Set<string> {
   const keys = new Set<string>();
+  wholly(zeroLedSlices(traces, keys));
+  return keys;
+}
+function* zeroLedSlices(traces: readonly Trace[], keys: Set<string>): Slices<void> {
   const look = (attributes: Readonly<Record<string, string | null | undefined>> | undefined) => {
     for (const key in attributes) { const value = attributes[key]; if (value && value.length > 1 && value.charCodeAt(0) === 48 && !keys.has(key) && /^\d+$/.test(value)) keys.add(key); }
   };
-  for (const trace of traces) { look(trace.attributes); for (const event of trace.events) look(event.attributes); }
-  return keys;
+  yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) { look(traces[c].attributes); for (const event of traces[c].events) look(event.attributes); } });
 }
 
 /**
@@ -173,21 +184,41 @@ export function attributeCell(value: string | null | undefined, asText = false):
  * amounts as numbers, ids and names as text.
  */
 export function logSheet(traces: readonly Trace[], activityNames: readonly string[], names?: LogColumnNames | null): SheetTable {
-  const { resource, lifecycle, eventKeys, caseKeys, header } = logColumns(traces, names);
-  const start = startCells(traces), ids = zeroLedKeys(traces);
+  return wholly(logSheetSlices(traces, activityNames, names));
+}
+
+/** Different texts of a column whose cells are kept (round NM): most columns have few, read as numbers or dates again on every event. */
+const KEPT_CELLS = 4_000;
+/** A column's texts as cells. */
+function cellsOf(asText: boolean, written?: (raw: string) => string): (value: string | null | undefined) => SheetCell {
+  const known = new Map<string, SheetCell>();
+  return (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    let cell = known.get(value);
+    if (cell !== undefined) return cell;
+    cell = attributeCell(written ? written(value) : value, asText);
+    if (known.size < KEPT_CELLS) known.set(value, cell);
+    return cell;
+  };
+}
+
+/** The sheet as sliced work: what is looked up before its first row takes a second on a million events. */
+export function* logSheetSlices(traces: readonly Trace[], activityNames: readonly string[], names?: LogColumnNames | null): Slices<SheetTable> {
+  const { resource, lifecycle, eventKeys, caseKeys, header } = yield* logColumnSlices(traces, names);
+  const start = startCells(traces), ids = new Set<string>();
+  yield* zeroLedSlices(traces, ids);
+  const ofEvent = eventKeys.map((key) => cellsOf(ids.has(key), key === start?.key ? start.text : undefined)), ofCase = caseKeys.map((key) => cellsOf(ids.has(key)));
   function* rows(): Generator<SheetCell[]> {
     for (const trace of traces) {
-      const caseCells = caseKeys.map((key) => attributeCell(trace.attributes?.[key], ids.has(key)));
+      const caseCells = caseKeys.map((key, k) => ofCase[k](trace.attributes?.[key]));
       for (const event of trace.events) {
         const wall = wallClockMs(event.timestamp);
         const row: SheetCell[] = [trace.case_id, activityNames[event.activity] ?? "", wall !== null ? { date: wall } : event.timestamp || null];
         if (resource) row.push(event.resource ?? null);
         if (lifecycle) row.push(event.lifecycle ?? null);
-        for (const key of eventKeys) {
-          const value = event.attributes?.[key];
-          row.push(attributeCell(value && key === start?.key ? start.text(value) : value, ids.has(key)));
-        }
-        row.push(...caseCells);
+        const values = event.attributes;
+        for (let k = 0; k < eventKeys.length; k++) row.push(ofEvent[k](values?.[eventKeys[k]]));
+        for (const cell of caseCells) row.push(cell);
         yield row;
       }
     }

@@ -9,10 +9,11 @@
 // Excel splits on semicolons, so a comma CSV lands in one column).
 //
 // The workbook is written here, without a library: an .xlsx is a zip of a few
-// XML parts. Text goes in inline strings, every part is deflated where the
-// browser offers CompressionStream (stored otherwise).
+// XML parts, each deflated where the browser offers CompressionStream (stored
+// otherwise).
 
-import { nextTurn } from "./slices";
+import { bytesOf, pack, type Pieces } from "./pack";
+import { turnTaker } from "./slices";
 
 /** How a column's values are written and shown. */
 export type SheetColumnKind = "text" | "count" | "number" | "hours" | "percent" | "date";
@@ -100,21 +101,50 @@ export function wallClockMs(timestamp: string | null | undefined): number | null
   return Number.isFinite(time) ? time : null;
 }
 
-function cellXml(reference: string, value: SheetCell, kind: SheetColumnKind): string {
-  if (value === null || value === undefined || value === "") return "";
-  if (typeof value === "object") return Number.isFinite(value.date) ? `<c r="${reference}" s="${STYLE.date}"><v>${excelSerial(value.date)}</v></c>` : "";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) return "";
-    const number = kind === "date" ? excelSerial(value) : value;
-    return `<c r="${reference}" s="${STYLE[kind]}"><v>${number}</v></c>`;
+/**
+ * Round NM: the workbook's texts, each kept once and named by its number in the cells: a million events have a few
+ * hundred steps, people and teams, and writing each out in every row made the file four times as long before it was
+ * compressed. A column with more different texts than this (times, remarks) has the further ones in its cells.
+ */
+const MOST_SHARED = 10_000;
+class SharedTexts {
+  readonly #cells = new Map<string, string>();
+  /** The rest of a cell that holds the text; null where the column has too many already. */
+  cell(text: string, column: { shared: number }): string | null {
+    let cell = this.#cells.get(text);
+    if (cell === undefined) {
+      if (column.shared >= MOST_SHARED) return null;
+      column.shared++;
+      this.#cells.set(text, cell = `" t="s"><v>${this.#cells.size}</v></c>`);
+    }
+    return cell;
   }
-  return `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
+  *xml(): Generator<string> {
+    yield `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" uniqueCount="${this.#cells.size}">`;
+    for (const text of this.#cells.keys()) yield `<si><t xml:space="preserve">${xmlEscape(text)}</t></si>`;
+    yield "</sst>";
+  }
+}
+
+/** A column as its cells are written: how many texts of its own it shares, and its last cell, which often comes again (a case's values on each of its events). */
+interface ColumnCells { kind: SheetColumnKind; shared: number; value: SheetCell; cell: string; }
+
+/** A cell from its reference on (`<c r="B7` and this), or "" for an empty one. */
+function cellRest(value: SheetCell, column: ColumnCells, texts: SharedTexts): string {
+  if (value === null || value === undefined || value === "") return "";
+  if (value === column.value) return column.cell;
+  let cell = "";
+  if (typeof value === "object") { if (Number.isFinite(value.date)) cell = `" s="${STYLE.date}"><v>${excelSerial(value.date)}</v></c>`; }
+  else if (typeof value === "number") { if (Number.isFinite(value)) cell = `" s="${STYLE[column.kind]}"><v>${column.kind === "date" ? excelSerial(value) : value}</v></c>`; }
+  else cell = texts.cell(value, column) ?? `" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
+  column.value = value;
+  return column.cell = cell;
 }
 
 const WIDTH: Record<SheetColumnKind, number> = { text: 12, count: 10, number: 12, hours: 12, percent: 10, date: 20 };
 
 /** The sheet's XML, in parts (a big log is millions of cells). */
-function* sheetXml(table: SheetTable, written: { rows: number } = { rows: 0 }): Generator<string> {
+function* sheetXml(table: SheetTable, written: { rows: number }, texts: SharedTexts): Generator<string> {
   const kinds = table.columns.map((column) => column.kind ?? "text");
   let widths = table.columns.map((column, i) => Math.max(WIDTH[kinds[i]], Math.min(60, column.header.length + 2)));
   // Column widths from the first rows: text columns as wide as their longer values (up to 60).
@@ -132,13 +162,14 @@ function* sheetXml(table: SheetTable, written: { rows: number } = { rows: 0 }): 
     + `<sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>`;
   const letters = table.columns.map((_, i) => columnLetters(i));
   yield `<row r="1">${table.columns.map((column, i) => `<c r="${letters[i]}1" t="inlineStr" s="${HEADER_STYLE}"><is><t xml:space="preserve">${xmlEscape(column.header)}</t></is></c>`).join("")}</row>`;
+  const columns = kinds.map((kind): ColumnCells => ({ kind, shared: 0, value: null, cell: "" })), opens = letters.map((letter) => `<c r="${letter}`);
   let r = 1, chunk = "";
   const write = (row: readonly SheetCell[]) => {
     r++;
     if (r - 1 > EXCEL_MAX_ROWS) throw new Error(`“${table.name}” has more than ${EXCEL_MAX_ROWS.toLocaleString("en-US")} rows, more than an Excel sheet holds. Download it as CSV instead.`);
-    let cells = "";
-    for (let i = 0; i < letters.length; i++) cells += cellXml(letters[i] + r, row[i], kinds[i]);
-    chunk += `<row r="${r}">${cells}</row>`;
+    chunk += `<row r="${r}">`;
+    for (let i = 0; i < columns.length; i++) { const rest = cellRest(row[i], columns[i], texts); if (rest) chunk += opens[i] + r + rest; }
+    chunk += "</row>";
     written.rows++;
   };
   for (const row of sample) write(row);
@@ -167,70 +198,8 @@ export function crc32(parts: readonly Uint8Array[]): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** A file of the archive: its bytes, or text written as UTF-8. */
-export interface ZipPart { name: string; data: (Uint8Array | string)[]; }
-
-/** Characters encoded and compressed at a time. */
-const PACKED_TEXT = 1 << 20;
-
-/** The part's bytes, about a megabyte at a time. */
-function* partBytes(data: readonly (Uint8Array | string)[]): Generator<Uint8Array<ArrayBuffer>> {
-  const encoder = new TextEncoder();
-  let pieces: string[] = [], length = 0;
-  for (const piece of data) {
-    if (typeof piece === "string") {
-      pieces.push(piece);
-      if ((length += piece.length) < PACKED_TEXT) continue;
-    }
-    if (pieces.length) yield encoder.encode(pieces.join(""));
-    pieces = []; length = 0;
-    if (typeof piece !== "string") yield piece as Uint8Array<ArrayBuffer>;
-  }
-  if (pieces.length) yield encoder.encode(pieces.join(""));
-}
-
-/**
- * The part through a compression stream, and its size. Round MM: handed over a megabyte at a time with the page's turn
- * in between: the browser compresses on the page's own thread, and Timing's 64 MB sheet at once froze it for 0.6 s.
- */
-async function compressed(data: readonly (Uint8Array | string)[], format: "gzip" | "deflate-raw"): Promise<{ bytes: Uint8Array; size: number }> {
-  const stream = new CompressionStream(format), writer = stream.writable.getWriter();
-  const read = new Response(stream.readable).arrayBuffer();
-  const write = async () => {
-    let size = 0;
-    for (const bytes of partBytes(data)) {
-      await writer.write(bytes);
-      if ((size += bytes.length) >= PACKED_TEXT) await nextTurn();
-    }
-    await writer.close();
-    return size;
-  };
-  const [packed, size] = await Promise.all([read, write()]);
-  return { bytes: new Uint8Array(packed), size };
-}
-
-/**
- * The part deflated, with its CRC-32 and size, or null where the browser has
- * no CompressionStream. Round LM-C14: a gzip stream is a deflate stream between
- * a 10-byte header and a trailer holding the CRC-32 and the size, so the
- * browser computes both: no pass over hundreds of megabytes in script.
- */
-async function deflate(data: readonly (Uint8Array | string)[]): Promise<{ packed: Uint8Array; crc: number; size: number } | null> {
-  if (typeof CompressionStream === "undefined") return null;
-  try {
-    const { bytes: gzip, size } = await compressed(data, "gzip");
-    // A plain header (no name, comment or extra field) and a trailer; anything else: deflate in the other way.
-    if (gzip.length >= 18 && gzip[0] === 0x1f && gzip[1] === 0x8b && gzip[2] === 8 && gzip[3] === 0) {
-      const tail = new DataView(gzip.buffer, gzip.byteOffset + gzip.length - 8, 8);
-      if (tail.getUint32(4, true) === size % 0x1_0000_0000)
-        return { packed: gzip.subarray(10, gzip.length - 8), crc: tail.getUint32(0, true), size };
-    }
-    const { bytes: raw } = await compressed(data, "deflate-raw");
-    return { packed: raw, crc: crc32([...partBytes(data)]), size };
-  } catch {
-    return null;
-  }
-}
+/** A file of the archive: its bytes, or text written as UTF-8 (see pack.ts). */
+export interface ZipPart { name: string; data: Pieces; }
 
 /** A zip archive of the parts (deflated where the browser can, stored otherwise). */
 export async function zipBlob(parts: readonly ZipPart[], type = "application/zip"): Promise<Blob> {
@@ -239,8 +208,8 @@ export async function zipBlob(parts: readonly ZipPart[], type = "application/zip
   let offset = 0;
   for (const part of parts) {
     const name = encoder.encode(part.name);
-    const deflated = await deflate(part.data);
-    const plain = deflated ? [] : part.data.map((piece) => typeof piece === "string" ? encoder.encode(piece) : piece);
+    const deflated = await pack(part.data), plain: Uint8Array[] = [];
+    if (!deflated) for await (const bytes of bytesOf(part.data)) plain.push(bytes);
     const size = deflated ? deflated.size : plain.reduce((sum, bytes) => sum + bytes.length, 0);
     const crc = deflated ? deflated.crc : crc32(plain);
     const method = deflated ? 8 : 0;
@@ -284,28 +253,24 @@ export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptio
   // tab for 13 seconds under a "Writing…" that could not change.
   const total = tables.every((table) => table.size !== undefined) ? tables.reduce((sum, table) => sum + (table.size ?? 0), 0) : null;
   const written = { rows: 0 };
-  let breath = Date.now();
-  const sheets: ZipPart[] = [];
-  for (const [i, table] of tables.entries()) {
-    const data: string[] = [];
-    for (const xml of sheetXml(table, written)) {
-      data.push(xml);
-      if (Date.now() - breath > 60) {
-        onProgress?.({ rows: written.rows, total });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        signal?.throwIfAborted();
-        breath = Date.now();
-      }
+  // Round NM: and each piece is compressed while the next one is written (see pack.ts), never all of them held.
+  const shared = new SharedTexts(), turn = turnTaker(signal);
+  let told = Date.now();
+  async function* sheet(table: SheetTable) {
+    for (const xml of sheetXml(table, written, shared)) {
+      yield xml;
+      if (Date.now() - told > 60) { onProgress?.({ rows: written.rows, total }); told = Date.now(); }
+      await turn();
     }
-    sheets.push({ name: `xl/worksheets/sheet${i + 1}.xml`, data });
+    if (table === tables[tables.length - 1]) onProgress?.({ rows: written.rows, total });
+    signal?.throwIfAborted();
   }
-  onProgress?.({ rows: written.rows, total });
-  signal?.throwIfAborted();
-  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${tables.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
+  const sheets = tables.map((table, i): ZipPart => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheet(table) }));
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>${tables.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
   const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>`;
   const app = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Minera</Application></Properties>`;
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>${names.map((name, i) => `<sheet name="${xmlEscape(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`;
-  const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${tables.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${tables.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${tables.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${tables.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId${tables.length + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>`;
   const about = options.about === undefined ? null : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="${ABOUT}"><vt:lpwstr>${xmlEscape(options.about)}</vt:lpwstr></property></Properties>`;
   return zipBlob([
     { name: "[Content_Types].xml", data: text(about ? contentTypes.replace("</Types>", `<Override PartName="/${CUSTOM_PROPERTIES}" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>`) : contentTypes) },
@@ -316,6 +281,8 @@ export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptio
     { name: "xl/_rels/workbook.xml.rels", data: text(workbookRels) },
     { name: "xl/styles.xml", data: text(STYLES_XML) },
     ...sheets,
+    // After the sheets, whose texts these are.
+    { name: "xl/sharedStrings.xml", data: shared.xml() },
   ], XLSX_TYPE);
 }
 

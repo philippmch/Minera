@@ -4,7 +4,7 @@ import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } fro
 import type { StartSource } from "../step-durations";
 import { type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { readStored, writeStored } from "../storage";
-import { csvBlob, downloadBlob } from "../download";
+import { csvBlob, csvBlobInTurns, downloadBlob } from "../download";
 import { caseSearchIndex } from "../app-logic";
 import { columnValues, findCases, latestWall, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
 import type { FilterOptions, TimeFilterMode } from "../api";
@@ -36,7 +36,7 @@ import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet, type LogColumnNames } from "../log-csv";
+import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheetSlices, type LogColumnNames } from "../log-csv";
 import { keepDownload, type Download } from "../log-setups";
 import { shownLogName } from "../opened-log-file";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
@@ -317,14 +317,15 @@ function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
   const [progress, setProgress] = useState<number | null>(null);
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
-  const save = (parts: string[]) => { downloadBlob(csvBlob(parts), `${exportBaseName(dataset, filtered)}.csv`); rememberDownload(dataset, traces, names); };
+  const save = (blob: Blob) => { downloadBlob(blob, `${exportBaseName(dataset, filtered)}.csv`); rememberDownload(dataset, traces, names); };
   const download = () => {
-    if (traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS) return save(wholly(logCsvSlices(traces, activities, undefined, names)));
+    if (traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS) return save(csvBlob(wholly(logCsvSlices(traces, activities, undefined, names))));
     const controller = new AbortController();
     stop.current = controller;
     setProgress(0);
     inSlices(logCsvSlices(traces, activities, setProgress, names), controller.signal)
-      .then(save, (cause: unknown) => { if (!(cause instanceof SlicesStopped)) throw cause; })
+      .then((parts) => csvBlobInTurns(parts, controller.signal)).then(save)
+      .catch((cause: unknown) => { if (!(cause instanceof SlicesStopped) && !controller.signal.aborted) throw cause; })
       .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };
   return (
@@ -371,11 +372,11 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events, nam
     setError(null);
     // Round LM-C105: a workbook is sent on: it says itself which of its columns are which, in whatever browser it is opened.
     const own = downloadOf(dataset, traces, names);
-    xlsxBlob([logSheet(traces, activities, names)], {
+    inSlices(logSheetSlices(traces, activities, names), controller.signal).then((sheet) => xlsxBlob([sheet], {
       ...(own ? { about: JSON.stringify(own) } : {}),
       signal: controller.signal,
       onProgress: ({ rows, total }) => setProgress(total ? Math.min(1, rows / total) : 0),
-    })
+    }))
       .then((blob) => { downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xlsx`); rememberDownload(dataset, traces, names); })
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(`Could not write the workbook: ${cause.message}`); })
       .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
