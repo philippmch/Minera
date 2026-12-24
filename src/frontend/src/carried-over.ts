@@ -12,6 +12,8 @@ export interface CarriedOver {
   cases: Int32Array;
   /** When the export's time begins (ms): the first moment at which any of its cases ends. */
   at: number;
+  /** Round LM-C153: how long the cases typically take (seconds), with them and without. */
+  typical: readonly [number, number];
 }
 
 /** Cases before and after that moment, at least, to tell by. */
@@ -29,7 +31,7 @@ const MISSING = 0.7;
 export const carriedOverSlices = (spans: CaseSpans): Slices<CarriedOver | null> => carriedOf(spans, [], () => findCarried(spans));
 const carriedOf = sharedSlices<CarriedOver | null>();
 
-function* findCarried({ first, last }: CaseSpans): Slices<CarriedOver | null> {
+function* findCarried({ first, last, seconds }: CaseSpans): Slices<CarriedOver | null> {
   const size = first.length;
   if (size < CARRIED + AFTER) return null;
   let at = Infinity, latest = -Infinity;
@@ -48,5 +50,9 @@ function* findCarried({ first, last }: CaseSpans): Slices<CarriedOver | null> {
     sum -= Math.log(1 - low / (took.length + 1));
   }
   const usual = after.length / (latest - at) * (at - earliest);
-  return sum > UNLIKELY && before.length < MISSING * usual ? { cases: Int32Array.from(before), at } : null;
+  if (sum <= UNLIKELY || before.length >= MISSING * usual) return null;
+  // As the median case duration of the log.
+  const median = (places: Iterable<number>) => { const taken = ascending(Array.from(places, (index) => seconds[index]).filter((value) => !Number.isNaN(value))), half = taken.length >> 1; return taken.length % 2 ? taken[half] : (taken[half - 1] + taken[half]) / 2; };
+  const old = new Set(before);
+  return { cases: Int32Array.from(before), at, typical: [median(seconds.keys()), median([...seconds.keys()].filter((index) => !old.has(index)))] };
 }

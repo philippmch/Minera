@@ -12,7 +12,7 @@ import type { CaseGroup } from "./case-groups";
 import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, type TargetResult } from "./case-target";
 import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
-import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { A_FEW, FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
@@ -372,6 +372,9 @@ const KINDS = 2;
 /** A column whose values mostly last this share of the periods or less (a quarter, a campaign, a version) follows the calendar. */
 const PASSING = 1 / 3;
 
+/** Round LM-C153: a column that some periods hardly have (nearly all of their cases without a value), and others mostly do. */
+const HARDLY = 0.9, MOSTLY = 0.5;
+
 /**
  * Round LM-C105: the values of the columns that more or fewer of the cases have since some period: "cases with Channel
  * “Broker” make up 48% of all since September, 20% before". Nothing any case does need have changed for the log as a
@@ -388,17 +391,26 @@ export function* kindChangeSlices(cases: Pick<LogCases, "table" | "running">, co
 
 /** The values the cases have, but for those of columns that follow the calendar. */
 export function* kindDeedSlices({ table, running }: Pick<LogCases, "table" | "running">, columns: readonly LogPart[], when: CasePeriods): Slices<Deeds | null> {
-  const count = when.periods.length, size = table.ids.length, byColumn = new Map<string, { part: LogPart; lasts: number }[]>();
+  const count = when.periods.length, size = table.ids.length, byColumn = new Map<string, { part: LogPart; lasts: number }[]>(), all = new Float64Array(count);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (when.of[index] >= 0) all[when.of[index]]++; });
+  // Round LM-C153: nor does a column that the export has from some month on: "since July cases with Channel “Web” make up 52% of all, none before".
+  const begins = new Set<string>();
   for (const part of columns) {
     // A value that is missing says something of the records, not of the business.
-    if (part.group.id === "\u0000none") continue;
+    if (part.group.id === "\u0000none") {
+      const without = new Float64Array(count);
+      yield* inChunks(part.cases.length, (from, to) => { for (let at = from; at < to; at++) { const period = when.of[part.cases[at]]; if (period >= 0) without[period]++; } });
+      const asked = [...without.keys()].filter((period) => all[period] >= A_FEW);
+      if (asked.some((period) => without[period] >= HARDLY * all[period]) && asked.some((period) => without[period] <= MOSTLY * all[period])) begins.add(part.by);
+      continue;
+    }
     const own = new Float64Array(count);
     yield* inChunks(part.cases.length, (from, to) => { for (let at = from; at < to; at++) { const period = when.of[part.cases[at]]; if (period >= 0) own[period]++; } });
     // The periods with a quarter of an even share of its cases or more.
     const lasts = own.reduce((total, cases) => total + (cases > 0 && cases >= part.cases.length / count / 4 ? 1 : 0), 0);
     byColumn.set(part.by, [...byColumn.get(part.by) ?? [], { part, lasts }]);
   }
-  const kept = [...byColumn.values()].filter((values) => {
+  const kept = [...byColumn].filter(([by]) => !begins.has(by)).map(([, values]) => values).filter((values) => {
     const all = values.reduce((total, { part }) => total + part.cases.length, 0), passing = values.reduce((total, { part, lasts }) => total + (lasts <= PASSING * count ? part.cases.length : 0), 0);
     return passing < 0.5 * all;
   }).flat().map(({ part }) => part);

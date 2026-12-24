@@ -42,7 +42,7 @@ import { incompleteRowsText, untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
 import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
-import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
+import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, SAMPLED_NOTE, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { TextEncodingNotice } from "./components/TextEncodingNotice";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole, type PreparedTable } from "./components/CsvColumnPicker";
@@ -131,6 +131,7 @@ import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "
 import { downloadBlob } from "./download";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
 import { keepEarlierLog, otherLogs } from "./flat-cases";
+import { exportsBeside, exportsTogether, fileBefore, keptExports } from "./exports-together";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords } from "./report-words";
 import { keepWorkCalendar, setWorkingHours, shownCalendar, showWorkCalendar, workingHours } from "./working-hours";
@@ -306,7 +307,6 @@ import { dataClock, logSpan, type LogClock } from "./log-clock";
 
 /** The choices a file's steps were put together with, as the column picker starts from them. */
 /** How `sampleNotice` begins. */
-const SAMPLED_NOTE = /^This is (part of|the most recent part of|a sample)/;
 const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initialJoin: made.join, initialSteps: made.steps, initialStepBy: made.stepBy, initialStepsApart: made.stepsApart, initialTook: made.took ?? null, initialStatuses: made.statuses?.columns, initialPause: made.visits?.pause});
 /** The file opened at the part of it chosen in the one before, or null where it has no such part. */
 /** Round LM-C79: the file a log's steps were read together from, to keep beside it. */
@@ -1747,7 +1747,18 @@ export default function App() {
   const compareMonths = () => { setCompareChoice({ ...NO_CHOICE, by: "start", a: EVERY }); selectView("compare"); };
   // Its two groups under "How long they take" (case-groups.ts).
   const compareLate = (target: string) => { const own = target === "0" ? "" : target; setCompareChoice({ ...NO_CHOICE, by: "duration", a: `over${own}`, b: `within${own}` }); selectView("compare"); };
-  const comparesCarried = (carried: CarriedFilters) => source !== null && carried.from !== shownLogName(source.file.name) && otherLogs(wholeId).some((log) => log.name === carried.from);
+  const comparesCarried = (carried: CarriedFilters) => source !== null && carried.from !== shownLogName(source.file.name) && !source.combined?.files.some((part) => shownLogName(part.name) === carried.from) && otherLogs(wholeId).some((log) => log.name === carried.from);
+  // Round LM-C153: the exports opened before that can be put together with this one, by name.
+  const [filesBefore, setFilesBefore] = useState<ReadonlyMap<string, File>>(new Map());
+  useEffect(() => {
+    let live = true;
+    if (lastLogStore.current && lastLogSaved) void keptExports(lastLogStore.current).then((files) => { if (live) setFilesBefore(files); });
+    return () => { live = false; };
+  }, [lastLogSaved]);
+  const openTogether = (names: readonly string[]) => {
+    const others = source && !source.sample && !source.narrowed ? exportsBeside(names, filesBefore, wholeId, source.combined) : null;
+    return others && source ? () => loadFile(exportsTogether(fileBefore({ file: source.kept ?? source.file, ...keptApart(source.kept ?? source.file), ...keptTable(source.kept ?? source.file) }), others)) : undefined;
+  };
   /** Round LM-C110: the cases that break a rule beside those that keep it. */
   const compareRule = (rule: CaseRule) => { setCompareChoice({ ...NO_CHOICE, by: RULES, a: brokenGroup(rule), b: keptGroup(rule) }); selectView("compare"); };
   /** Round LM-C112: the cases without a person beside those with one; or those that needed one for a single step beside those that needed none. */
@@ -2246,6 +2257,7 @@ export default function App() {
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} span={source.span} clock={source.clock}
           onCompare={comparesCarried(carriedFilters) && !comparingLogs ? () => { setCompareChoice({ ...NO_CHOICE, by: LOGS }); selectView("compare"); } : undefined}
+          onTogether={comparesCarried(carriedFilters) ? openTogether([carriedFilters.from]) : undefined}
           onApply={(filters) => {
             const setup = carriedFilters.setup;
             if (setup?.targets.length) setCaseTargets(shownLogName(data.dataset), setup.targets);
@@ -2569,7 +2581,7 @@ export default function App() {
       {shownTab === "compare" && (
         <main className="layout-log">
           <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")}
-            onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} />
+            onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} onTogether={source ? openTogether : undefined} />
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}

@@ -41,7 +41,7 @@ function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?
 }
 
 /** Round LM-C66: two groups of cases side by side: how long they take, where the difference comes from, what each does. */
-export function CompareView({ data, filtered, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther }: {
+export function CompareView({ data, filtered, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther, onTogether }: {
   data: MineraExport;
   /** The cases shown are a filtered part of the log. */
   filtered: boolean;
@@ -51,6 +51,8 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
   onShowReport?: () => void;
   /** Round LM-C67: opens another log in place of this one and comes back here with the two compared. */
   onOpenOther?: (file: File) => void;
+  /** Round LM-C153: opens this log and the others of these names as one, or undefined where that cannot be done. */
+  onTogether?: (names: readonly string[]) => (() => void) | undefined;
 }) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready";
   const choice = useCompareChoice(), [working, setWorking] = useWorkingHours();
@@ -72,6 +74,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
   // Round LM-C124: a group clicked where all stood side by side, and the way back there.
   const pickFrom = (next: Partial<CompareChoice>) => choose({ ...now, b: OTHERS, back: picked?.grouping.id, ...next });
   const backTo = !picked?.every && choice.back ? choice.back === LOGS ? logs : groupings?.find(({ id }) => id === choice.back) : null;
+  const compared = !byLog || !picked ? [] : picked.every ? everyGroup(picked.grouping) : picked.b ? [picked.a, picked.b] : [], openTogether = compared.some(({ id }) => id === "this") ? onTogether?.(compared.filter(({ id }) => id !== "this").map(({ name }) => name.short)) : undefined;
   const own = groupings?.filter((item) => !item.column) ?? [], columns = groupings?.filter((item) => item.column) ?? [];
   const since = picked?.grouping.id === "start" && !picked.every && (picked.a.id === "since" || picked.a.id === "before") ? picked.a.name.words : null;
   const optionOf = (item: Grouping) => <option key={item.id} value={item.id}>{item.label}</option>;
@@ -111,6 +114,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
           {(result || overview) && onShowReport && <button type="button" className="btn-ghost" title="The report holds this comparison as a section, to print or open in Word" onClick={() => { setCompareChoice(now); onShowReport(); }}>Show in the report</button>}
           {(result || overview) && <TableExport copy={false} label="the comparison" file={`${exportBaseName(data.dataset, false)} - comparison`}
             tables={() => [...(result ? comparisonTables(result.compared, result.names, state.schedule !== null) : overviewTables(overview!.value, overview!.label, state.schedule !== null)), ...(state.since ? sinceTables(state.since.rows, state.since.table) : [])]} />}
+          {openTogether && <button type="button" className="btn-ghost" disabled={busy} title="Put these logs together in one, to see the process over all of their time. A case that is in several is read once, as the latest one has it" onClick={openTogether}>Open them as one log</button>}
           {onOpenOther && <label className={busy ? "btn-ghost compare-other disabled" : "btn-ghost compare-other"} title="Pick another log, such as last year's export of the same process. It opens in place of this one, and the two are compared here">
             Compare with another log…<input type="file" className="visually-hidden" accept={LOG_FILE_ACCEPT} multiple disabled={busy} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; openOther(files); }} /></label>}
         </div>}

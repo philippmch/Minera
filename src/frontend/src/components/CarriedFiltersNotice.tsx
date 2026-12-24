@@ -7,7 +7,7 @@ import type { LogClock } from "../log-clock";
  * them this log does not have. Round LM-C76: also those of an earlier export
  * of the same process, with its targets and what was compared on it.
  */
-export function CarriedFiltersNotice({ carried, dataset, activities, resources, span, clock, onApply, onCompare, onDismiss }: {
+export function CarriedFiltersNotice({ carried, dataset, activities, resources, span, clock, onApply, onCompare, onTogether, onDismiss }: {
   carried: CarriedFilters;
   dataset: string;
   activities: readonly string[];
@@ -17,6 +17,8 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   onApply: (filters: CarriedFilters["filters"]) => void;
   /** Puts the two logs side by side, while the earlier one is still held by the page. */
   onCompare?: () => void;
+  /** Round LM-C153: opens the two as one log, while the browser still has the earlier one's file. */
+  onTogether?: () => void;
   onDismiss: () => void;
 }) {
   const offer = carriedFiltersOffer(carried, { activities, resources, span, dataset, clock });
@@ -44,6 +46,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
           : !(offer.keepsNothing && moved) && button(more ? "Set this log up the same way" : "Apply the same filters", carried.filters, `${as}${shown}`)}
         {!offer.keepsNothing && moved}
         {onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}
+        {onTogether && <button type="button" className="lifecycle-steps-action" onClick={onTogether} title={`Put ${carried.from} and ${dataset} together in one log. A case that is in both is read once, as the later one has it`}>Open both as one log</button>}
         <button type="button" className="btn-ghost" onClick={onDismiss}>Not now</button>
       </span>
     </div>

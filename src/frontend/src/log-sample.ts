@@ -423,3 +423,6 @@ function startText(text: string): string {
   const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)/.exec(text.trim());
   return match ? `${match[1]} ${match[2]}` : text.trim();
 }
+
+/** Whether a note says that the log is a part of its file. */
+export const SAMPLED_NOTE = /^This is (part of|the most recent part of|a sample)/;

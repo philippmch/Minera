@@ -28,6 +28,7 @@ import { inSlices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
 import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-archive";
 import { keepMended, mendedNote, mendedTable, noteMended, tableFaults } from "./csv-mended";
+import { caseVersions, goesOn, versionsText, type ExportPart } from "./export-versions";
 import { partColumns, underOneHeader, unionTells, unionText, type UnionNote } from "./csv-union";
 
 export interface CombinedLog {
@@ -37,6 +38,8 @@ export interface CombinedLog {
   duplicates: number;
   /** XES: cases found in more than one file, joined into one. */
   joinedCases: number;
+  /** Round LM-C153: cases that a later file has further on, read as that one has them. */
+  versions?: number;
   kind: "table" | "xes" | "lines" | "messages" | "mails";
   /** Round LM-C29: the tables whose columns were added to the events by an id. */
   lookups?: LookupInfo;
@@ -85,7 +88,9 @@ export function combinedName(files: readonly File[]): string {
   const first = files[0].name;
   const xes = files.every(file => /\.(?:xes|mxml)(?:\.gz)?$/i.test(file.name));
   const base = first.replace(/\.(?:csv|tsv|txt)\.gz$|\.xes\.gz$|\.[^.]+$/i, "");
-  return `${base} and ${files.length - 1} more${xes ? ".xes" : /\.tsv(?:\.gz)?$/i.test(first) ? ".tsv" : ".csv"}`;
+  // Round LM-C153: "claims_Q1 and 1 more.csv" with the third quarter is "claims_Q1 and 2 more.csv".
+  const put = / and (\d+) more$/, others = files.reduce((sum, {name}) => sum + 1 + Number(put.exec(name.replace(/\.[^.]+$/, ""))?.[1] ?? 0), -1);
+  return `${base.replace(put, "")} and ${others} more${xes ? ".xes" : /\.tsv(?:\.gz)?$/i.test(first) ? ".tsv" : ".csv"}`;
 }
 
 const isTable = (name: string) => /\.(?:csv|tsv|txt)$/i.test(name);
@@ -211,7 +216,7 @@ async function joinedFiles(files: readonly File[], signal?: AbortSignal): Promis
     // Round LM-C120: a file for each step ("received.csv", "packed.csv"), as a workbook has a sheet for each.
     const steps = cases ? null : ownParts(ordered.map(file => file.name)), byStep = steps && await tablesByFile(opened, steps, (names, files) => stepTab(names, files));
     signal?.throwIfAborted();
-    const log = await combinedTables(ordered, (cases ?? byStep)?.files ?? opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
+    const log = await combinedTables(ordered, (cases ?? byStep)?.files ?? opened, name, signal, !cases && !byStep), filled = opened.find(file => filledDownColumns(file).length > 0);
     if (filled) keepFilledDown(filled, log);
     for (const file of opened) { keepNumberedSteps(file, log); keepStepsAcross(file, log); }
     if (byStep) markSheetLayout(log, {beside: [], tabs: {column: byStep.column, names: steps!, files: true}});
@@ -233,11 +238,13 @@ async function headsOf(tables: readonly File[]): Promise<Array<{header: string; 
   return heads;
 }
 
-async function combinedTables(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal): Promise<File> {
+/** `whole`: each file holds cases of the process, not a case, or a step, of its own. */
+async function combinedTables(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal, whole = true): Promise<File> {
   const parts: string[] = [], seen = new Set<number>(), info: CombinedLog = {files: [], duplicates: 0, joinedCases: 0, kind: "table"};
   // Round LM-C87: a row of a file with more or fewer columns is the same row where the columns both have say so.
   const shared = new Map<number, number>();
   let first: {name: string; header: string; names: string[]} | null = null;
+  const read: ExportPart[] = [];
   for (let index = 0; index < opened.length; index += 1) {
     let file = opened[index];
     let sample = await file.slice(0, 1 << 16).text();
@@ -247,6 +254,15 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
     const names = headerNames(given[index].name, header, sample);
     if (!first) { first = {name: given[index].name, header, names}; parts.push(header, "\n"); }
     else if (header !== first.header) throw new Error(columnsDiffer(first, {name: given[index].name, names}));
+    const rows = csvDataRows(sample, file.size > 1 << 16), delimiter = delimiterForHeader(given[index].name, header, rows) ?? ",";
+    read.push({file, names, delimiter, rows: rows.map(row => csvHeaderNames(row, delimiter))});
+  }
+  // Round LM-C153: a case still open in one export comes again in the next, with its status and amounts of that day.
+  const versions = whole ? await caseVersions(read, signal) : null;
+  signal?.throwIfAborted();
+  if (versions) info.versions = versions.cases;
+  for (let index = 0; index < opened.length; index += 1) {
+    const {file} = read[index], drop = versions?.drop[index];
     // Only rows an earlier file held are left out: a file's own repeated rows are its data.
     let rows = 0, skippedHeader = false, carry = "";
     const own: number[] = [], columns = partColumns(opened[index]), ownShared: number[] = [];
@@ -255,6 +271,7 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
       for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY)) {
         if (!skippedHeader) { skippedHeader = true; continue; }
         rows += 1;
+        if (drop?.has(rows - 1)) continue;
         const hash = rowHash(record);
         if (seen.has(hash)) { info.duplicates += 1; continue; }
         if (columns) {
@@ -441,8 +458,40 @@ function joinedTrace(trace: string, added: readonly string[]): string {
   return `${trace.slice(0, first)}${events.map(entry => entry.event).join("\n")}${trace.slice(lastEnd)}`;
 }
 
+const EVENT_NAME = /<string\s[^>]*?key\s*=\s*["']concept:name["'][^>]*?>/;
+const nameOf = (tag: string | undefined) => tag ? DATE_VALUE.exec(tag)?.[2] ?? "" : "";
+const spelled = (event: string) => event.replace(/\s+/g, " ");
+const ATTRIBUTE = /<\w+\s[^>]*?key\s*=\s*(["'])([\s\S]*?)\1[^>]*?\/>/g;
+
+/**
+ * Round LM-C153: a trace's attributes as the file with its latest event has them ("status: Closed", not the "In progress"
+ * of the month before), with those only the other one has.
+ */
+function latestHead(trace: string, latest: string, other: string): string {
+  const headOf = (text: string) => { const first = text.search(FIRST_EVENT); return text.slice(0, first < 0 ? text.lastIndexOf("</trace>") : first); };
+  const head = headOf(latest), before = headOf(other), nested = /<\/(?!trace)\w+>/;
+  const has = new Set([...head.matchAll(ATTRIBUTE)].map(found => found[2]));
+  const only = nested.test(before) ? [] : [...before.matchAll(ATTRIBUTE)].filter(found => !has.has(found[2])).map(found => found[0]);
+  return `${head}${only.map(attribute => `${attribute}\n`).join("")}${trace.slice(headOf(trace).length)}`;
+}
+
+/** Round LM-C153: two files' traces of one case: the one that goes on from the other as it is, else the events of both. */
+function oneTrace(earlier: string, block: string): {trace: string; alike: number; replaced: boolean} {
+  const read = (trace: string) => (trace.match(EVENT_BLOCK) ?? []).map(event => ({text: spelled(event), event, name: nameOf(EVENT_NAME.exec(event)?.[0]), time: eventTime(event)}));
+  const one = read(earlier), two = read(block), held = new Set(one.map(event => event.text));
+  const added = two.filter(event => !held.has(event.text)), alike = two.length - added.length;
+  const last = (events: typeof one) => events.reduce((latest, {time}) => time > latest ? time : latest, -Infinity);
+  const [latest, other] = last(one) > last(two) ? [earlier, block] : [block, earlier];
+  const marks = (events: typeof one) => events.map(({name, time}) => ({step: `${time}\u0001${name}`, time: String(time)}));
+  const [fewer, more] = one.length < two.length ? [one, two] : [two, one];
+  if (alike < fewer.length && one.length !== two.length && fewer.every(({time}) => Number.isFinite(time)) && goesOn(marks(fewer), marks(more)))
+    return {trace: latestHead(more === one ? earlier : block, latest, other), alike, replaced: true};
+  return {trace: latestHead(joinedTrace(earlier, added.map(({event}) => event)), latest, other), alike, replaced: false};
+}
+
 async function combinedXes(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal): Promise<File> {
   const traces: string[] = [], byCase = new Map<string, number>(), info: CombinedLog = {files: [], duplicates: 0, joinedCases: 0, kind: "xes"};
+  const versions = new Set<string>();
   let head = "", tail = "</log>\n";
   for (let index = 0; index < opened.length; index += 1) {
     let rows = 0;
@@ -456,11 +505,11 @@ async function combinedXes(given: readonly File[], opened: readonly File[], name
       const earlier = at === undefined ? null : traces[at];
       const close = earlier ? earlier.lastIndexOf("</trace>") : -1;
       if (earlier && close >= 0 && FIRST_EVENT.test(block)) {
-        const held = new Set((earlier.match(EVENT_BLOCK) ?? []).map(event => event.replace(/\s+/g, " ")));
-        const added = events.filter(event => !held.has(event.replace(/\s+/g, " ")));
-        info.duplicates += events.length - added.length;
+        const both = oneTrace(earlier, block);
+        info.duplicates += both.alike;
+        if (both.replaced) versions.add(id);
         if (!joined.has(id)) { joined.add(id); info.joinedCases += 1; }
-        traces[at!] = joinedTrace(earlier, added);
+        traces[at!] = both.trace;
       } else {
         if (named && !byCase.has(id)) byCase.set(id, traces.length);
         traces.push(block);
@@ -475,6 +524,7 @@ async function combinedXes(given: readonly File[], opened: readonly File[], name
     }
     info.files.push({name: given[index].name, rows});
   }
+  if (versions.size) info.versions = versions.size;
   const result = new File([head, ...traces.flatMap(trace => [trace, "\n"]), tail], name, {type: "application/xml"});
   combined.set(result, info);
   return result;
@@ -507,6 +557,7 @@ function combinedText(log: CombinedLog, left: readonly string[]): string {
     ? `${log.files.slice(0, 3).map(listed).join(", ")}, … ${log.files.length - 5} more …, ${log.files.slice(-2).map(listed).join(", ")}; ${one(log.files.reduce((sum, file) => sum + file.rows, 0), unit)} in all`
     : log.files.map(listed).join(", ");
   const kept = log.duplicates ? ` ${one(log.duplicates, unit)} that an earlier file held as well ${log.duplicates === 1 ? "was" : "were"} kept once.` : "";
+  const versions = log.versions ? ` ${versionsText(log.versions)}` : "";
   const joined = log.joinedCases ? ` ${count(log.joinedCases)} ${log.joinedCases === 1 ? "case runs" : "cases run"} across files and ${log.joinedCases === 1 ? "is" : "are"} one case here.` : "";
   // Round LM-C32: columns left out when the log's columns were chosen are not named as added.
   const out = new Set(left);
@@ -515,5 +566,5 @@ function combinedText(log: CombinedLog, left: readonly string[]): string {
   if (log.kind === "lines" || log.kind === "messages" || log.kind === "mails") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : log.kind}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
-  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${log.fileCases ? ` ${log.fileCases}` : ""}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
+  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${log.fileCases ? ` ${log.fileCases}` : ""}${versions}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
 }

@@ -890,7 +890,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     {renamed && <RenamedStepsNote renamed={renamed} names={activityNames} day={(time) => dayWords(clockDay(clock, time))} onMerge={onMergeSteps} busy={busy} />}
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
-    {carried && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} day={dayWords(clockDay(clock, carried.at))} onFilter={filterIds} busy={busy} />}
+    {carried && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
     {endings && manyRounds === false && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} />}
     {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filtered={logFiltered} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}

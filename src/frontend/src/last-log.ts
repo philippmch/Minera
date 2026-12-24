@@ -118,6 +118,16 @@ export async function takeEarlierLog(store: LastLogStore, id: string, now = Date
   }
 }
 
+/** Round LM-C153: an earlier log's file and how it was opened, left where it is. */
+export async function readKeptLog(store: LastLogStore, id: string): Promise<LastLogFile | null> {
+  try {
+    const record = await store.get(`file:${id}`) as LastLogFile | undefined;
+    return record && isFile(record.file) ? record : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function forgetEarlierLog(store: LastLogStore, id: string): Promise<void> {
   try {
     await store.put("earlier", (await readEarlierLogs(store)).filter((item) => item.id !== id));

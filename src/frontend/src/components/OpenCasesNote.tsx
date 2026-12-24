@@ -174,13 +174,13 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
 }
 
 /** Round LM-C152: an export of all cases that were touched in a quarter holds of those started before it only the ones still open then. */
-export function CarriedCasesNote({ ids, day, onFilter, busy = false }: { ids: readonly string[]; day: string; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
+export function CarriedCasesNote({ ids, day, typical, onFilter, busy = false }: { ids: readonly string[]; day: string; /** Round LM-C153: how long a case typically takes with them and without, in words. */ typical?: readonly [string, string]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
   const [dismissed, setDismissed] = useState("");
   if (dismissed === day) return null;
   return (
     <div className="lifecycle-steps-notice open-cases-note carried-cases-note" role="note" aria-label="Cases carried over into the log">
       <p><strong>{numberFormat.format(ids.length)} cases are older than the log's own time</strong>: they started before {day} and seem to be in it because they were still open then, while those already over are missing.
-        They are the slow ones of their time, so what changed over time is told without them.</p>
+        They are the slow ones of their time, so what changed over time is told without them.{typical && typical[0] !== typical[1] && <> The figures of all cases count them: a case typically takes {typical[0]}, without them <strong>{typical[1]}</strong>.</>}</p>
       <span className="carried-filters-actions">
         {onFilter && <button type="button" className="lifecycle-steps-action" disabled={busy} title={`Leave out the cases started before ${day}, on every view`} onClick={() => onFilter([...ids], false, `cases started before ${day}`)}>Leave them out</button>}
         <button type="button" className="btn-ghost" onClick={() => setDismissed(day)}>Not now</button>

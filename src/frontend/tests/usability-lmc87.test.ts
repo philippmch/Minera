@@ -44,7 +44,9 @@ describe("LM-C87: parts of one export whose columns differ", () => {
   it("keeps a row once that two parts with different columns both hold", async () => {
     const again = month("orders_02.csv", "01", "Order,Activity,Timestamp,Channel,User", (r) => [r.id, r.step, r.time, "Web", r.user].join(), 4);
     const log = await combinedLogFile([january, again]);
-    expect(combinedLogOf(log)!.duplicates).toBe(8);
+    // Round LM-C153: as the later file has them, with its channel.
+    expect(combinedLogOf(log)).toMatchObject({ duplicates: 0, versions: 2 });
+    expect((await lines(log)).filter((line) => line.includes("Web"))).toHaveLength(24);
     expect(await lines(log)).toHaveLength(1 + 24 + 16);
   });
 
