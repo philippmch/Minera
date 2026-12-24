@@ -24,7 +24,7 @@ export interface RoundStart { step: number; cases: number; }
 export interface Rounds { whole: number; /** The likeliest first. */ starts: RoundStart[]; }
 
 /** The steps of one machine (person, line) in order; `at`: when each came (NaN where unknown). */
-interface Run { steps: readonly number[]; at: readonly number[]; }
+interface Run { steps: readonly number[]; at: ArrayLike<number>; }
 
 /** Rounds there are at least, in all and for each case; steps of a round; how many of its steps come in (nearly) every round; how few come again in one (a tour has several stops), and how few lie before the first. */
 const ENOUGH = 20, EACH = 5, STEPS = 3, REGULAR = 0.7, TWICE = 0.65, BEFORE = 0.1;
@@ -35,27 +35,34 @@ const BEGINS_BY_NAME = /(^|[^a-z])(start|begin|beginn|load|laden|open|login|log 
 
 function* runsOf(traces: readonly Trace[], made: boolean): Slices<Run[]> {
   const by = new Map<string, Trace[]>(), out: Run[] = [];
-  for (const trace of traces) {
-    const of = made ? withoutBeginning(trace.case_id) : trace.case_id, list = made ? by.get(of) : undefined;
-    if (list) list.push(trace); else by.set(made ? of : `${by.size}`, [trace]);
+  if (made) for (const trace of traces) {
+    const of = withoutBeginning(trace.case_id), list = by.get(of);
+    if (list) list.push(trace); else by.set(of, [trace]);
   }
-  const lists = [...by.values()];
-  yield* inChunks(lists.length, (from, to) => {
-    for (const list of lists.slice(from, to)) {
-      const events = list.flatMap((trace) => { const times = eventInstants(trace.events); return trace.events.map(({ activity }, i) => ({ step: activity, at: times[i] })); });
-      if (list.length > 1) events.sort((a, b) => a.at - b.at || 0);
-      if (events.length) out.push({ steps: events.map(({ step }) => step), at: events.map(({ at }) => at) });
+  const lists = [...by.values()], events = traces.reduce((sum, trace) => sum + trace.events.length, 0);
+  // Round NP: of 400,000 cases of eight steps each a list was made of the steps and one of the times, 3 s of work, to find that they are too short.
+  if (tooFew(events, made ? lists.filter((list) => list.some((trace) => trace.events.length)).length : traces.reduce((sum, trace) => sum + Number(trace.events.length > 0), 0))) return [];
+  yield* inChunks(made ? lists.length : traces.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (!made) {
+      const own = traces[index].events;
+      if (own.length) out.push({ steps: own.map(({ activity }) => activity), at: eventInstants(own) });
+      continue;
     }
-  });
+    const list = lists[index], events = list.flatMap((trace) => { const times = eventInstants(trace.events); return trace.events.map(({ activity }, i) => ({ step: activity, at: times[i] })); });
+    if (list.length > 1) events.sort((a, b) => a.at - b.at || 0);
+    if (events.length) out.push({ steps: events.map(({ step }) => step), at: events.map(({ at }) => at) });
+  } });
   return out;
 }
+/** Whether so many runs have too few events for several rounds each. */
+const tooFew = (events: number, runs: number) => events < runs * EACH * STEPS || events < ENOUGH * STEPS;
 
 const median = (values: number[]) => values.length ? values.sort((a, b) => a - b)[values.length >> 1] : 0;
 
 /** Which steps begin a round, where nearly all the cases are is one round after another; null where a case is one (a ticket reworked five times has its own beginning and end). */
 export function* roundsOfRuns(runs: readonly Run[], names: readonly string[]): Slices<Rounds | null> {
   const events = runs.reduce((sum, run) => sum + run.steps.length, 0);
-  if (events < runs.length * EACH * STEPS || events < ENOUGH * STEPS) return null;
+  if (tooFew(events, runs.length)) return null;
   const counts = new Map<number, number>(), first = new Map<number, number>();
   yield* inChunks(runs.length, (from, to) => {
     for (const { steps } of runs.slice(from, to)) {

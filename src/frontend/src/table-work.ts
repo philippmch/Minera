@@ -13,7 +13,7 @@ import { ownPart, type Answered, type Asked, type TableJob, type Written } from 
 
 /** The part of a Worker used here. */
 export interface HelperThread {
-  postMessage(message: unknown): void;
+  postMessage(message: unknown, handedOver?: Transferable[]): void;
   terminate(): void;
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;

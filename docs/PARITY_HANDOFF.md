@@ -17502,6 +17502,59 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NP, the eighty-eighth usability round: a big log's attribute table comes sooner, most of all on 3
+million events, where "In short" now also comes by itself (big logs/speed/memory line, beside LM-C159
+and LM-C160). Frontend only.
+
+In a Chrome nobody watches, old (NO) and new page, four cores, one to three runs each; seconds from picking the
+file, the page's process at its highest:
+
+| | before | now |
+|---|---|---|
+| big (3,142,882 events): "Cases by attribute" | 52.4 s | 34.5 s |
+| the same: first lines of "In short" | only on a click | 23.1 s, all of it after 91.7 s |
+| the same: page memory | 3.1 GB (without "In short") | 3.7 GB (with it) |
+| claims (943,141 events): "Cases by attribute" | 10.5-12.5 s | 8.7-9.5 s |
+| the same: all of "In short" | 17.8-20.4 s | 17.6-19.4 s, one run 20.6 |
+| wide (826,559 events, 24 columns): table; "In short"; memory | 15.5 s; 22.4 s; 2.57 GB | 14.4 s; 20.9 s; 2.44 GB |
+| hospital (646,666 events): table; "In short"; memory | 6.4 s; 9.2 s; 1.76 GB | 5.6 s; 8.2 s; 1.64 GB |
+
+The list of cases comes when it came before (big 20.3 and 20.7 s, one run each).
+
+- **Helpers read along** (`helpersAhead` in `finding-help.ts`, `loadTraces` in `mine-traces.ts`): the page hands the
+  bytes of `/api/traces` to its helper threads as they come, instead of each asking the server for them once
+  the page is done. They have the cases when the page has them, 2 to 3 s sooner on 900,000 events. A helper that is
+  alone counts the columns first (`ALONE`), for the Event log's table.
+- **What stands on the page still empty** comes before the rest: priority `"next"` in `slices.ts`, after `"first"`
+  (the first lines of "In short"), used by "Cases by attribute".
+- **Rounds** (`log-rounds.ts`): the lists of each case's steps are no longer made where the cases are too short
+  for rounds; 3 s of the page's work on 400,000 cases.
+- **"In short" by itself up to 4 million events** (2 before): `AT_ONCE_EVENTS`.
+
+Tried and left out:
+- Helper threads above 2 million events. **All JavaScript memory of a tab, its page and its workers together, is held
+  in one area of 4 GB in Chrome**: a test page with 2.5 GB in the page and 2.5 GB in a worker crashed. big's page
+  has 2.3 GB, a helper 1.5 GB. It ran once, but with nothing to spare, and the table was later (40.7 s).
+- A second helper from 700,000 to 2 million events: 0.5 to 0.9 GB more for about no gain.
+- A filtered view that shares the whole log's cases: of the 4.1 s until a filter on claims (264,862 events left) shows its
+  table, reading the cases is 0.6 s. Only on 3 million events could it be worth it, for the memory; the numbers of the
+  activities may differ between the two.
+
+Same texts as before the rebase on LM-C159: Event log, Timing and report of claims (in working hours too), wide and
+hospital, and on hospital every view after a filter and Undo; the findings of all three worked out in Node are equal byte
+for byte. Full vitest: 13,760 of 13,760, with LM-C160.
+
+Tests: `usability-np.test.ts`. Harness: `round-np.tgz` (README.np; `raw1.sh` and `mtq.sh` one timing run, `keepcpu.js` what a
+filter spends, `cage.js` the 4 GB of a tab).
+
+Leads for NQ, biggest first: on big all of "In short" takes 91.7 s, as the page works alone: helpers would need cases held in a
+smaller form (typed arrays should lie outside the 4 GB area; not tested). big's process map 14.8 s (its models), Compare 12.4 s, Resources
+7.4 s (handover network 6.7 s on the server, 1.8 s on claims, C++), report 6.7 s; Clustering of claims 4.0 s (server 3.6).
+On claims the page's own `logChangeSlices` 2.3 s and board 1.4 s, the helper's week 1.9 s and steps 1.2 s. A filter on big
+reads all its cases again. Still open from NO: a log that fits only without its models could open with its overview alone;
+Excel's 10 s of reading; `held_session_bytes` twice the real size; "is an end too" 8.3 s; XES with a start column in
+C++; the page stops named there.
+
 Round NO, the eighty-seventh usability round: 3 million events open on a 16 GB computer, a full Excel
 sheet is read beside the page, and a log too large for a browser tab says so (big logs/speed/memory
 line, beside LM-C156 to LM-C158). C++ (`mine_limits.hpp` only) and frontend.

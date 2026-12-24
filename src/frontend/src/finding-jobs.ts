@@ -68,9 +68,9 @@ function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given
 }
 
 /** Reads a log's cases as the page does, and names it as the page does: another tab may have opened another one since. */
-async function read({ names, run_id, counts, ...log }: HelpedLog): Promise<Trace[]> {
+async function read({ names, run_id, counts, ...log }: HelpedLog, body?: ReadableStream<Uint8Array>): Promise<Trace[]> {
   showPageLog(log.source_id, run_id);
-  const traces = await requestTraces({ ...log, event_attributes: counts, activities: new Array(names.length), trace_summary: { run_id } as never }, undefined, "compact");
+  const traces = await requestTraces({ ...log, event_attributes: counts, activities: new Array(names.length), trace_summary: { run_id } as never }, undefined, "compact", { given: body });
   logClock(traces);
   return traces;
 }
@@ -88,9 +88,12 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     return made;
   };
   showEndMarksOf(MARKS);
-  const answer = async (asked: HelpAsked) => {
+  // Round NP: what the page hands on of the server's answer, as the answer itself.
+  let pieces: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const handedOn = () => new ReadableStream<Uint8Array>({ start: (controller) => { pieces = controller; } });
+  const answer = async (asked: Exclude<HelpAsked, { piece: unknown }>, body?: ReadableStream<Uint8Array>) => {
     if ("log" in asked) {
-      traces = readLog(asked.log).catch(() => null);
+      traces = readLog(asked.log, body).catch(() => null);
       if (!await traces) reply({ ask: -1 });
       return;
     }
@@ -104,5 +107,10 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
       try { value = wholly(jobs[asked.job](ready(cases, asked.settings))); reply({ ask: asked.ask, answer: { value } }); } catch { reply({ ask: asked.ask }); }
     }
   };
-  return (message) => { turn = turn.then(() => answer(message as HelpAsked)); };
+  return (message) => {
+    const asked = message as HelpAsked;
+    if ("piece" in asked) { if (asked.piece) pieces?.enqueue(new Uint8Array(asked.piece)); else { pieces?.close(); pieces = null; } return; }
+    const body = "log" in asked && asked.follows ? handedOn() : undefined;
+    turn = turn.then(() => answer(asked, body));
+  };
 }

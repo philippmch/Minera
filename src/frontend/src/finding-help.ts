@@ -37,7 +37,10 @@ export interface FindingSettings {
 export interface HelpedLog { source_id: string; run_id: string; trace_count: number; event_count: number; names: readonly string[]; /** Round NL: what the server counted of its columns. */ counts?: readonly ColumnCount[]; }
 
 export type HelpAsked =
-  | { log: HelpedLog }
+  /** `follows`: the server's answer with its cases comes piece by piece, else the helper asks for it. */
+  | { log: HelpedLog; follows?: true }
+  /** The next bytes of that answer, null after the last. */
+  | { piece: ArrayBuffer | null }
   | { settings: number; are: FindingSettings }
   | { ask: number; job: FindingJob; settings: number }
   /** The columns another thread counted for these settings. */
@@ -72,6 +75,8 @@ interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | n
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
 /** What each helper does first; one without work takes the other's. Round NL: how long the steps take comes after what needs no columns: with their values numbered (event-codes.ts) it takes half as long. */
 const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "week", "people", "hands", "through", "late", "queues", "steps", "longer", "outcomes"], ["columns", "waits", "outcomes", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues"]];
+/** Round NP: and one alone: the columns first, which the Event log shows as a table and most of the others go by. */
+const ALONE: readonly FindingJob[] = ["columns", ...FIRST[0].filter((job) => job !== "columns")];
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
 const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["outcomes", "longer", "waits"];
@@ -89,14 +94,18 @@ class Crew {
   private broken = false;
   /** Whether no helper has read the cases yet. */
   private reading = false;
+  /** Round NP: whether the page is handing on what it reads. */
+  private handing = false;
+  /** Whether they were given the cases as the page read them, and have them when it does. */
+  along = false;
   /** The settings by which the page counts the columns, or did. */
   private byPage = new Set<number>();
   private ends: (() => void)[] = [];
 
   constructor(public log: HelpedLog) {}
 
-  /** Starts the helpers, which begin to read the cases. */
-  hire(): boolean {
+  /** Starts the helpers, which begin to read the cases (`follows`: those the page gives them, see `give`). */
+  hire(follows = false): boolean {
     if (this.broken || !start) return false;
     try {
       if (!this.helpers.length) this.reading = true;
@@ -105,12 +114,21 @@ class Crew {
         thread.onmessage = ({ data }: MessageEvent) => this.take(helper, data as HelpAnswered);
         thread.onerror = thread.onmessageerror = (event: Event) => { event.preventDefault(); this.fail((event as ErrorEvent).message ?? event.type); };
         this.helpers.push(helper);
-        thread.postMessage({ log: this.log } satisfies HelpAsked);
+        thread.postMessage({ log: this.log, ...(follows ? { follows } : {}) } satisfies HelpAsked);
       }
+      if (!this.broken) this.handing = this.along = follows;
     } catch (error) { this.fail(String(error)); return false; }
     this.rest();
     return true;
   }
+
+  /** The next bytes of the server's answer, null after the last: only good until this returns, so each helper gets a copy. */
+  give(piece: Uint8Array | null): void {
+    for (const { thread } of this.helpers) if (piece) { const { buffer } = piece.slice(); thread.postMessage({ piece: buffer } satisfies HelpAsked, [buffer]); } else thread.postMessage({ piece: null } satisfies HelpAsked);
+    if (!piece) { this.handing = false; this.rest(); }
+  }
+  /** Whether they were started for this log before its cases were read. */
+  reads({ source_id, run_id }: HelpedLog): boolean { return this.along && this.helpers.length > 0 && this.log.source_id === source_id && this.log.run_id === run_id; }
 
   /** The number of these settings: helpers are told them once. */
   private settingsOf(are: FindingSettings): number {
@@ -168,7 +186,7 @@ class Crew {
    * Round NI: whether the page had best count the columns itself: the helpers are still reading the cases, and with every
    * other finding of the page waiting for the columns it had nothing to do for four seconds. They get what it counted.
    */
-  leavesColumns(): boolean { return this.reading; }
+  leavesColumns(): boolean { return this.reading && !this.along; }
   /** The page counts the columns for these settings, which gives them once it has. */
   pageCounts(hours: WorkingNow | null, clock: LogClock, picks: readonly AmountPick[]): (columns: unknown) => void {
     const settings = this.alike(hours, clock, picks);
@@ -205,7 +223,7 @@ class Crew {
   private next(): void {
     this.helpers.forEach((helper, place) => {
       if (helper.doing || !this.waiting.length) return;
-      const ask = FIRST[place].map((job) => this.waiting.find((other) => other.job === job)).find((found) => found) ?? this.waiting[this.waiting.length - 1];
+      const ask = (this.helpers.length === 1 ? ALONE : FIRST[place]).map((job) => this.waiting.find((other) => other.job === job)).find((found) => found) ?? this.waiting[this.waiting.length - 1];
       this.waiting = this.waiting.filter((other) => other !== ask);
       const number = this.count++, { are } = this.known[ask.settings], counted = this.columnsBy(ask.settings), { columns } = this.known[counted];
       if (!helper.told.has(ask.settings)) { helper.told.add(ask.settings); helper.thread.postMessage({ settings: ask.settings, are } satisfies HelpAsked); }
@@ -227,7 +245,7 @@ class Crew {
     this.next();
   }
 
-  private resting = () => !this.waiting.length && this.helpers.every(({ doing }) => !doing);
+  private resting = () => !this.handing && !this.waiting.length && this.helpers.every(({ doing }) => !doing);
   /** Lets the helpers go once they have had nothing to do for a while; what they answered is kept. */
   private rest(): void {
     clearTimeout(this.idle);
@@ -248,6 +266,7 @@ class Crew {
     clearTimeout(this.idle);
     const ended = this.helpers, left = [...this.waiting, ...ended.flatMap(({ doing }) => doing ? [doing.ask] : [])];
     this.helpers = [];
+    this.handing = false;
     for (const { thread } of ended) thread.terminate();
     for (const ask of left) this.drop(ask);
     this.over();
@@ -258,17 +277,35 @@ class Crew {
 let crew: Crew | null = null;
 const crews = new WeakMap<readonly Trace[], Crew>();
 
-/** Starts helpers for a log whose cases the page has just read, where it is worth it; they are let go with `signal`. */
-export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogClock, signal: AbortSignal): void {
-  if (!start || log.event_count < fewest || log.event_count > MOST_EVENTS) return;
+/** New helpers for a log where they are worth it, let go with `signal`; null without. */
+function crewFor(log: HelpedLog, signal: AbortSignal, follows = false): Crew | null {
+  if (!start || log.event_count < fewest || log.event_count > MOST_EVENTS) return null;
   crew?.letGo();
-  const own = crew = new Crew(log), setting = workingHours(), hours = workingSchedule(setting, clock);
-  if (!own.hire()) return;
-  crews.set(traces, own);
+  const own = crew = new Crew(log);
+  if (!own.hire(follows)) return null;
   signal.addEventListener("abort", () => own.letGo(), { once: true });
-  // What every view of the cases begins with.
+  return own;
+}
+
+/**
+ * Round NP: starts helpers for a log whose cases the page is about to read: it gives them the server's answer as it comes
+ * (null after the last piece), so that they have the cases when the page has. They asked for them once the page had them,
+ * and began 2 to 3 s later on 900,000 events. `stop`: where the page cannot read them. Null where no helper is worth it.
+ */
+export function helpersAhead(log: HelpedLog, signal: AbortSignal): { give: (piece: Uint8Array | null) => void; stop: () => void } | null {
+  const own = crewFor(log, signal, true);
+  return own && { give: (piece) => own.give(piece), stop: () => own.letGo() };
+}
+
+/** Lets helpers work on a log whose cases the page has just read: those started before (helpersAhead), or new ones. */
+export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogClock, signal: AbortSignal): void {
+  const own = crew?.reads(log) ? crew : crewFor(log, signal), setting = workingHours(), hours = workingSchedule(setting, clock);
+  if (!own) return;
+  crews.set(traces, own);
+  // What every view of the cases begins with, and the Event log's table.
   const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks() };
   own.ask("cases", first);
+  if (own.along) own.ask("columns", first);
 }
 
 /** Round NN: cases shown once more, by the names the backend has them under now: helpers are started again only for what they have not answered yet. */

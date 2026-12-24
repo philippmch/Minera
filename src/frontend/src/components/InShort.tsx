@@ -13,8 +13,8 @@ import { useSliced } from "./useSliced";
 
 /** Kept in the browser: whoever closes it once has it closed for the next log too. */
 const CLOSED_KEY = "minera.inShortClosed";
-/** A log of more events has it worked out on a click: it goes through every case a dozen times. */
-const AT_ONCE_EVENTS = 2_000_000;
+/** A log of more events has it worked out on a click: it goes through every case a dozen times. Round NP: 3.1 million events have its first lines 3 s after their cases. */
+const AT_ONCE_EVENTS = 4_000_000;
 /** Round NG: on a log of more events than this it comes after all else the page works out (it waited for a click, and was not seen). */
 const QUIET_EVENTS = 250_000;
 /** What the page itself works out comes first on a log of some size (ms); most of it is used again here. */

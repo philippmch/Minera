@@ -17,7 +17,7 @@ import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
 import { tellColumnCounts, type ColumnCount } from "./event-codes";
-import { helpersAgain, helpersFor } from "./finding-help";
+import { helpersAgain, helpersAhead, helpersFor, type HelpedLog } from "./finding-help";
 import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
 import { dataClock } from "./log-clock";
 import { warmLaterSlices, warmTraceSlices } from "./warm-traces";
@@ -353,8 +353,8 @@ export function casesMustFit(events: number, textPerEvent: number, limit = (perf
   throw new CasesTooLarge(`The ${events.toLocaleString("en-US")} events of this log are too many for one browser tab: their cases would take about ${gigabytes(needed)} GB of the ${gigabytes(limit)} GB it may use. Keep a part of the log with a filter, such as a time frame, to see its cases. The process map, the models and the figures here are of the whole log.`);
 }
 
-/** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. */
-async function compactCases(body: ReadableStream<Uint8Array>, activities: number, events: number, signal?: AbortSignal): Promise<CompactCases | string> {
+/** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. `copy` gets its bytes, too, and null after the last. */
+async function compactCases(body: ReadableStream<Uint8Array>, activities: number, events: number, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void): Promise<CompactCases | string> {
   const cases = new CompactCases(activities), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
   let told = events < MANY_EVENTS, text = 0;
   let pieces: string[] = [], length = 0;
@@ -362,6 +362,7 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
   for (;;) {
     const value = await next(), done = value === null;
     signal?.throwIfAborted();
+    copy?.(value);
     const piece = done ? decoder.decode() : decoder.decode(value, { stream: true });
     pieces.push(piece);
     length += piece.length;
@@ -380,18 +381,18 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
   return cases.end() || cases.head ? cases : cases.rest();
 }
 
-/** GET /api/traces for the source of `data`, checked against its summary. */
-export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count"> & { event_attributes?: readonly ColumnCount[] }, signal?: AbortSignal, shape: TraceShape = "full"): Promise<Trace[]> {
+/** GET /api/traces for the source of `data`, checked against its summary. Round NP: `given` is its answer where another thread asked for it, `copy` gets the bytes of a compact one as they come. */
+export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count"> & { event_attributes?: readonly ColumnCount[] }, signal?: AbortSignal, shape: TraceShape = "full", { given, copy }: { given?: ReadableStream<Uint8Array>; copy?: (piece: Uint8Array | null) => void } = {}): Promise<Trace[]> {
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
   // Ended by the log's end, or here where its cases are too many for the page.
   const reading = new AbortController(), stop = () => reading.abort(signal?.reason);
   signal?.throwIfAborted();
   signal?.addEventListener("abort", stop, { once: true });
-  const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal: reading.signal });
+  const response = given ? new Response(given) : await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal: reading.signal });
   const activities = data.activities.length;
   let value: unknown = null;
-  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, data.event_count ?? 0, signal).catch((cause: unknown) => {
+  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, data.event_count ?? 0, signal, copy).catch((cause: unknown) => {
     if (!(cause instanceof CasesTooLarge)) return "";
     reading.abort();
     throw cause;
@@ -452,14 +453,16 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
   entry = current;
   // Round LM-C70: a big log's times, clock and search index are read before the views draw, the page answering meanwhile.
   const names = data.activities.map((activity) => activity.name), large = (data.event_count ?? 0) >= SLICED_EVENTS;
-  current.promise = requestTraces(data, controller.signal, shape).then(async (traces) => {
+  const log: HelpedLog = { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names, counts: data.event_attributes?.map(({ key, events, distinct_values }) => ({ key, events, distinct_values })) };
+  // Round NH: helper threads read the cases too, to find out what stands out in them beside the page. Round NP: of what the page reads, as it comes.
+  const helpers = shape === "compact" ? helpersAhead(log, controller.signal) : null;
+  current.promise = requestTraces(data, controller.signal, shape, { copy: helpers?.give }).then(async (traces) => {
     if (large) await inSlices(warmTraceSlices(traces, names), controller.signal);
     return traces;
   }).then(
     (traces) => {
       if (entry !== current) return;
-      // Round NH: helper threads read the cases too, to find out what stands out in them beside the page. Not sooner: the list, which is waited for, came a second later beside them.
-      if (shape === "compact") helpersFor(traces, { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names, counts: data.event_attributes?.map(({ key, events, distinct_values }) => ({ key, events, distinct_values })) }, dataClock(data, traces), controller.signal);
+      if (shape === "compact") helpersFor(traces, log, dataClock(data, traces), controller.signal);
       current.state = { status: "ready", traces };
       emit();
       // Stopped with the log; whoever asks sooner works them out then.
@@ -467,6 +470,7 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
     },
     (cause: unknown) => {
       if (entry !== current || controller.signal.aborted) return;
+      helpers?.stop();
       current.state = { status: "error", error: cause instanceof Error ? cause.message : String(cause), ...(cause instanceof CasesTooLarge ? { tooLarge: true as const } : {}) };
       current.controller = null;
       emit();

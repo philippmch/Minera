@@ -114,10 +114,10 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C61: a filtered view reads as lists the columns the whole log does (kept to "urgent", no other label may stand alone).
   const lists = filtered && wholeId !== undefined && wholeLog.id === wholeId ? wholeLog.lists : undefined;
   // Round LM-C94: what the cases are worth, added up for each value.
-  const amounts = useSliced(() => amountsOfLogSlices(traces, activities), [traces, activities], small), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
+  const amounts = useSliced(() => amountsOfLogSlices(traces, activities), [traces, activities], small, "next"), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
   // Round NH: a big log's helper threads begin with what is found out below while its amounts are read.
   useEffect(() => { askAhead({ traces, activities, logSpan, measure }); }, [traces, activities, logSpan, measure]);
-  const counted = useSliced(function* () { return amounts && (yield* attributeBreakdownSlices(traces, { measure, lists, amounts: worths })); }, [traces, measure, lists, amounts, worths], small);
+  const counted = useSliced(function* () { return amounts && (yield* attributeBreakdownSlices(traces, { measure, lists, amounts: worths })); }, [traces, measure, lists, amounts, worths], small, "next");
   const worth = useMemo(() => worths && amountFigures(worths), [worths]);
   const wholeAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined;
   const wholeWorth = useMemo(() => { // A log of several currencies has no total to be a share of.

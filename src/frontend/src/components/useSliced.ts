@@ -11,7 +11,7 @@ export const sameList = (a: DependencyList, b: DependencyList) => a.length === b
  * it after the page painted. The work starts again when `deps` change, and
  * stops when they change again first or the component goes away.
  * Round LM-C118: also when a step is marked as an end: what is finished, still running or stopped is part of most answers.
- * Round NG: `quietly` after all else the page works out (round NI: "first": before it).
+ * Round NG: `quietly` after all else the page works out (round NI: "first": before it; round NP: "next": after that, before the rest).
  */
 export function useSliced<T>(make: () => Slices<T>, given: DependencyList, now: boolean, quietly: Quietly = false): T | null {
   const ends = useShownEndMarks(), deps = [ends, ...given];
