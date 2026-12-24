@@ -5,7 +5,7 @@
 
 import { oneLine } from "./display-label";
 import { placeMapLabels } from "./edge-labels";
-import { type GraphLayout } from "./layout";
+import { figureY, nameY, type GraphLayout } from "./layout";
 import { xmlEscape } from "./sheet-export";
 import { timeWords } from "./compare";
 import { targetHead, targetInLine } from "./case-target";
@@ -37,8 +37,8 @@ export function mapPicture(layout: GraphLayout): ReportPicture {
   for (const terminal of layout.terminals) parts.push(`<rect x="${at(terminal.x - terminal.w / 2)}" y="${at(terminal.y - terminal.h / 2)}" width="${at(terminal.w)}" height="${at(terminal.h)}" rx="${at(terminal.h / 2)}" fill="${INK}"/>`
     + text(terminal.x, terminal.y + 3.5, terminal.label === "START" ? "Start" : "End", `text-anchor="middle" font-size="10.5" fill="#fff"`));
   for (const node of layout.nodes) parts.push(`<rect x="${at(node.x - node.w / 2)}" y="${at(node.y - node.h / 2)}" width="${at(node.w)}" height="${at(node.h)}" rx="6" fill="${PALE}" stroke="${INK}" stroke-width="1"/>`
-    + text(node.x, node.y - 3, oneLine(node.name), `text-anchor="middle" font-size="12" font-weight="600"`)
-    + text(node.x, node.y + 13, numberFormat.format(node.count), `text-anchor="middle" font-size="10.5" fill="${SOFT}"`));
+    + node.lines.map((line, index) => text(node.x, nameY(node, index), line, `text-anchor="middle" font-size="12" font-weight="600"`)).join("")
+    + text(node.x, figureY(node), numberFormat.format(node.count), `text-anchor="middle" font-size="10.5" fill="${SOFT}"`));
   // The figures last, with a pale edge so a path crossing one does not strike it through.
   const spots = layout.showLabels ? placeMapLabels(layout, layout.edges, (key) => figures.get(key) ?? null) : null;
   if (spots) for (const edge of edges) parts.push(text(spots.get(edge.key)?.x ?? edge.label.x, (spots.get(edge.key)?.y ?? edge.label.y) + 3.5, numberFormat.format(edge.count), `font-size="10" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke"`));

@@ -2183,7 +2183,7 @@ export default function App() {
       {columnPicker}
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}
       {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {shownLogName(data.dataset)}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
-      {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
+      {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} wholeLog onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters)) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} span={source.span} clock={source.clock}

@@ -1,4 +1,4 @@
-import { type ViewBox } from "./layout";
+import { NAME_LINE_H, nameLines, type ViewBox } from "./layout";
 import { oneLine } from "./display-label";
 import { type PetriNetModel } from "./types";
 
@@ -13,6 +13,8 @@ export interface PetriPlaceLayout {
 export interface PetriTransitionLayout {
   id: number;
   label: string;
+  /** Round LM-C147: the label as its box shows it, a long name on up to three lines. */
+  lines: readonly string[];
   silent: boolean;
   /** True for activities the Alpha Miner could not place (short loops). */
   disconnected: boolean;
@@ -74,9 +76,11 @@ const LANE_GAP = 88; // distance from the main net down to the unconnected lane
 const measureCtx = document.createElement("canvas").getContext("2d")!;
 const transFont = '600 12.5px "Familjen Grotesk", sans-serif';
 
-function transitionWidth(label: string): number {
+function transitionBox(activity: number | null, label: string): { w: number; h: number; lines: readonly string[] } {
+  if (activity === null) return { w: TRANS_H, h: TRANS_H, lines: [label] };
   measureCtx.font = transFont;
-  return Math.max(72, Math.ceil(measureCtx.measureText(label).width) + 34);
+  const width = (text: string) => measureCtx.measureText(text).width, lines = nameLines(label, width);
+  return { w: Math.max(72, Math.ceil(Math.max(...lines.map(width))) + 34), h: TRANS_H + (lines.length - 1) * NAME_LINE_H, lines };
 }
 
 interface ActivityLabels { activities: readonly { name: string }[]; }
@@ -151,16 +155,18 @@ export function computePetriLayout(
       y: 0,
     });
   }
+  const boxes = new Map<number, ReturnType<typeof transitionBox>>();
   net.transitions.forEach((transition, index) => {
     if (!connected(index)) return;
     const label = activityLabel(transition.activity, data);
-    const w = transition.activity === null ? TRANS_H : transitionWidth(label);
+    const box = transitionBox(transition.activity, label);
+    boxes.set(index, box);
     nodes.set(transKey(index), {
       key: transKey(index),
       isPlace: false,
       ref: index,
-      halfW: w / 2,
-      halfH: TRANS_H / 2,
+      halfW: box.w / 2,
+      halfH: box.h / 2,
       layer: -1,
       order: 0,
       x: 0,
@@ -277,12 +283,15 @@ export function computePetriLayout(
         ? 0
         : layerX[l - 1] + layerHalfW[l - 1] + COL_GAP + layerHalfW[l];
   }
+  // Boxes of several lines keep the distance those of one line have.
+  let rowH = ROW_H;
+  for (const box of boxes.values()) rowH = Math.max(rowH, ROW_H + box.h - TRANS_H);
   for (let l = 0; l <= maxLayer; l++) {
     const layer = layers[l];
-    const offset = ((layer.length - 1) * ROW_H) / 2;
+    const offset = ((layer.length - 1) * rowH) / 2;
     layer.forEach((node, index) => {
       node.x = layerX[l];
-      node.y = index * ROW_H - offset;
+      node.y = index * rowH - offset;
     });
   }
 
@@ -307,6 +316,7 @@ export function computePetriLayout(
       transitions.push({
         id: node.ref,
         label: activityLabel(transition.activity, data),
+        lines: boxes.get(node.ref)!.lines,
         silent: transition.activity === null,
         disconnected: false,
         x: node.x,
@@ -364,16 +374,17 @@ export function computePetriLayout(
     let cursor = b.minX;
     for (const { transition, index } of orphans) {
       const label = activityLabel(transition.activity, data);
-      const w = transition.activity === null ? TRANS_H : transitionWidth(label);
+      const { w, h, lines } = transitionBox(transition.activity, label);
       transitions.push({
         id: index,
         label,
+        lines,
         silent: transition.activity === null,
         disconnected: true,
         x: cursor + w / 2,
-        y: laneY,
+        y: laneY + (h - TRANS_H) / 2,
         w,
-        h: TRANS_H,
+        h,
       });
       cursor += w + 24;
     }

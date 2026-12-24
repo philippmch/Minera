@@ -48,6 +48,16 @@ const SHOWN = 8;
 /** Round LM-C134: columns named in "The same in every case" before "N more". */
 const SAME_SHOWN = 8;
 
+/** Round LM-C147: columns offered at first where a log has many. */
+const COLUMNS_SHOWN = 12;
+
+/** Round LM-C147: 56 columns took ten lines above the table. The first ones, with the one picked and those the lines above tell of; a few more than that are all shown. */
+export function columnsAtFirst<T extends { level: string; key: string }>(columns: readonly T[], picked: T | undefined, told: readonly { level: string; key: string }[]): readonly T[] {
+  if (columns.length <= COLUMNS_SHOWN + 4) return columns;
+  const named = new Set(told.map((item) => `${item.level}:${item.key}`));
+  return columns.filter((item, index) => index < COLUMNS_SHOWN || item === picked || named.has(`${item.level}:${item.key}`));
+}
+
 const shortValue = (text: string) => text.length > 40 ? `${text.slice(0, 38)}…` : text;
 
 const NO_BREAKDOWNS: readonly AttributeBreakdown[] = [];
@@ -177,7 +187,10 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // columns in exports where the others hold ids and texts: told in one line, the one picked still among the columns.
   const [sameAll, setSameAll] = useState(false);
   const sameEverywhere = breakdowns.filter((item) => item !== whole && sameInEveryCase(item, traces.length));
-  const columnsShown = breakdowns.filter((item) => !sameEverywhere.includes(item));
+  const [columnsAll, setColumnsAll] = useState(false);
+  const columnsOffered = breakdowns.filter((item) => !sameEverywhere.includes(item));
+  const columnsFirst = columnsAtFirst(columnsOffered, whole, [...(outcomes ?? []), ...(longer ?? []), ...(waits ?? [])]);
+  const columnsShown = columnsAll ? columnsOffered : columnsFirst;
   // Round LM-C20: a column with one value per case too, to read the waits around one step by its values.
   // Round LM-C21: a case attribute (an XES trace attribute) too.
   const steps = useMemo(() => whole && (whole.level === "event" && !whole.perCase || (whole.values.length > 0 && !whole.dates)) ? columnSteps(traces, whole.key, whole.level) : [], [traces, whole]);
@@ -458,10 +471,11 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           return (
             <button key={id} type="button" role="tab" aria-selected={current} className={current ? "filter-chip active" : "filter-chip"} onClick={() => { setPicked(id); setAll(false); setStep(null); }}
               title={`${item.key}: ${item.list ? `${count(item.list.items)} different item${item.list.items === 1 ? "" : "s"} listed` : `${count(item.distinct)} different value${item.distinct === 1 ? "" : "s"}`} in ${count(item.cases)} cases (${scopeText(item)})`}>
-              {item.key}<span className="attribute-breakdown-distinct">{count(item.list?.items ?? item.distinct)}</span>
+              <bdi>{item.key}</bdi><span className="attribute-breakdown-distinct">{count(item.list?.items ?? item.distinct)}</span>
             </button>
           );
         })}
+        {columnsFirst.length < columnsOffered.length && <button type="button" className="link-button attribute-breakdown-more" aria-expanded={columnsAll} onClick={() => setColumnsAll(!columnsAll)}>{columnsAll ? "Fewer columns" : `${count(columnsOffered.length - columnsFirst.length)} more columns`}</button>}
       </div>
       {sameEverywhere.length > 0 && (
         <p className="filters-hint attribute-breakdown-same">
@@ -485,8 +499,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       )}
       <p className="filters-hint">
         {stepName !== null
-          ? <>{entry.key} on “{stepName}”: {count(entry.distinct)} different value{entry.distinct === 1 ? "" : "s"} in the {count(entry.cases)} cases with that step. Each row counts the cases {caseOnStep ? "with the step and the value" : `where “${stepName}” had the value`}; durations are of the whole case; “Before it” and “To the next step” are the typical waits around “{stepName}” (its first time in each case).</>
-          : <>{entry.key}: {count(entry.distinct)} different value{entry.distinct === 1 ? "" : "s"} in {count(entry.cases)} of {count(total)} cases ({scopeText(entry)})
+          ? <><bdi>{entry.key}</bdi> on “<bdi>{stepName}</bdi>”: {count(entry.distinct)} different value{entry.distinct === 1 ? "" : "s"} in the {count(entry.cases)} cases with that step. Each row counts the cases {caseOnStep ? "with the step and the value" : `where “${stepName}” had the value`}; durations are of the whole case; “Before it” and “To the next step” are the typical waits around “{stepName}” (its first time in each case).</>
+          : <><bdi>{entry.key}</bdi>: {count(entry.distinct)} different value{entry.distinct === 1 ? "" : "s"} in {count(entry.cases)} of {count(total)} cases ({scopeText(entry)})
             {entry.values.length > 0 && entry.values[0].band ? ", grouped into ranges of about as many cases each."
               : entry.datePeriod ? `, dates counted per ${entry.datePeriod} they fall in (as written, on their own clock).`
               : entry.list ? <>{`. The values are lists, read item by item (${count(entry.list.items)} item${entry.list.items === 1 ? "" : "s"}): a case counts under each item it holds${entry.values.length > 1 ? `, “${listExample(entry)}” under both` : ""}.`}</> : "."}

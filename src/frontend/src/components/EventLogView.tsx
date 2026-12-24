@@ -275,15 +275,15 @@ export function XesButton({ dataset, available = true, filtered = false, events 
   return (
     <span className="pnml-export">
       {/* Round LM-C85: the button first, what it can be set to after it. */}
-      <button className="btn-ghost" onClick={download} disabled={busy || !available} title={available ? undefined : UNAVAILABLE_EXPORT} aria-describedby={available ? undefined : EXPORT_NOTE_ID}>
-        {busy ? "Exporting…" : "Download log as XES"}
+      <button className="btn-ghost" onClick={download} disabled={busy || !available} title={available ? "The standard format of process mining tools (ProM, Disco, pm4py)" : UNAVAILABLE_EXPORT} aria-label={busy ? undefined : "Download log as XES"} aria-describedby={available ? undefined : EXPORT_NOTE_ID}>
+        {busy ? "Exporting…" : "XES"}
       </button>
-      <label title="Download a .xes.gz: ProM, Disco and pm4py read it as it is, at a 20th of the size"><input type="checkbox" checked={compress} onChange={(event) => setCompress(event.target.checked)} /> gzip</label>
       {startColumn !== null && <label title={`Each step as a start event at “${startColumn}” and a complete event at its timestamp, the form ProM and Disco measure how long a step took from. Unticked, each event carries “${startColumn}” as a date.`}><input type="checkbox" checked={stepEvents} onChange={(event) => chooseStepEvents(event.target.checked)} /> start + complete events</label>}
       {/* The writer's own settings rarely matter; they stay folded beside the download. */}
       <details className="dfg-options">
         <summary>XES options</summary>
         <div className="dfg-options-grid">
+          <label title="Download a .xes.gz: ProM, Disco and pm4py read it as it is, at a 20th of the size"><input type="checkbox" checked={compress} onChange={(event) => setCompress(event.target.checked)} /> compressed (.xes.gz)</label>
           <label>
             Writer
             <select aria-label="XES export variant" value={variant} onChange={(event) => setVariant(event.target.value as "line_by_line" | "etree")}>
@@ -320,8 +320,8 @@ function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
       .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };
   return (
-    <button className="btn-ghost" onClick={download} disabled={!ready || progress !== null} title={ready ? `One row per event: ${exportColumnsText(names)} and the other columns` : "The cases are still loading"}>
-      {progress !== null ? `Writing… ${Math.floor(progress * 100)} %` : "Download log as CSV"}
+    <button className="btn-ghost" onClick={download} disabled={!ready || progress !== null} aria-label={progress === null ? "Download log as CSV" : undefined} title={ready ? `One row per event: ${exportColumnsText(names)} and the other columns` : "The cases are still loading"}>
+      {progress !== null ? `Writing… ${Math.floor(progress * 100)} %` : "CSV"}
     </button>
   );
 }
@@ -376,8 +376,8 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events, nam
     : ready ? "One row per event, as the CSV: times as dates on the log's own clock, amounts as numbers, ids as text" : "The cases are still loading";
   return (
     <span className="pnml-export">
-      <button className="btn-ghost" onClick={download} disabled={!ready || busy || tooMany} title={title}>
-        {busy ? (progress ?? 0) < 1 ? `Writing… ${Math.floor((progress ?? 0) * 100)} %` : "Packing…" : "Download log as Excel"}
+      <button className="btn-ghost" onClick={download} disabled={!ready || busy || tooMany} aria-label={busy ? undefined : "Download log as Excel"} title={title}>
+        {busy ? (progress ?? 0) < 1 ? `Writing… ${Math.floor((progress ?? 0) * 100)} %` : "Packing…" : "Excel"}
       </button>
       {busy && <button className="btn-ghost" onClick={() => { stop.current?.abort(); stop.current = null; setProgress(null); }}>Stop</button>}
       {error && <span className="pnml-error" role="alert">{error}</span>}
@@ -560,7 +560,7 @@ function CaseTableLine({ shown, total, query, order, orders, worth, busy, tables
   const what = all ? `${count === 1 ? "The case" : `The ${numberFormat.format(count)} cases`}` : `${count === 1 ? "The case" : `The ${numberFormat.format(count)} cases`} found`;
   return (
     <div className="case-table-line">
-      <span title="One row per case: start, end, duration, events, first and last step, path, resources and the columns with one value per case">{what}{ordered}{!all && worth ? `, ${worth}` : ""}, one row each:</span>
+      <span title="One row per case: start, end, duration, events, first and last step, path, resources and the columns with one value per case">{what}{ordered}{!all && worth ? `, ${worth}` : ""}{count === 1 ? " as a row" : ", a row per case"}:</span>
       <TableExport tables={tables} file={file} label={`${all ? "the cases" : `the ${numberFormat.format(count)} cases found`}, one row per case`}
         names={{ copy: "Copy cases", excel: "Cases as Excel" }} />
       {picker}
@@ -891,15 +891,6 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
             ` · ${spanTime(timeSpan.min, timeSpan.max, dateOnly, wholeMinutes)} — ${spanTime(timeSpan.max, timeSpan.min, dateOnly, wholeMinutes)}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
-        {/* Round LM-C117: on a phone the downloads took half the screen before the first case; they are a press away there. */}
-        <details className="log-downloads" open={!onPhone}>
-          <summary>Download the log</summary>
-          <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} names={columnNames} />
-          <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} names={columnNames} />
-          <XesButton dataset={data.dataset} available={available} filtered={logFiltered} events={data.event_count} startSource={startSource} />
-          <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
-        </details>
-        {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
         <input
           className="case-search"
           type="search"
@@ -918,6 +909,17 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
           {orders.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
         </select>
       </div>
+      {/* Round LM-C147: on a line of their own, as short as their names: between the heading and the search they broke over two lines. */}
+      {/* Round LM-C117: on a phone the downloads took half the screen before the first case; they are a press away there. */}
+      <details className="log-downloads" open={!onPhone}>
+        <summary>Download the log</summary>
+        <span className="log-downloads-what">{logFiltered ? "Download the filtered log, a row per event:" : "Download the log, a row per event:"}</span>
+        <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} names={columnNames} />
+        <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} names={columnNames} />
+        <XesButton dataset={data.dataset} available={available} filtered={logFiltered} events={data.event_count} startSource={startSource} />
+        <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
+      </details>
+      {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
       {waiting && <TraceLoadNote load={load} cases={data.trace_count} />}
       {/* Round LM-C54: what the search understood, and a name before a colon that is no column. */}
       {load.status === "ready" && !pinned && deferredQuery.trim() && (reading || (filtered.length === 0 && parsedQuery.unknown.length > 0)) && (

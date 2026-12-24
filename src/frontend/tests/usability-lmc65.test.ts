@@ -42,7 +42,7 @@ const data = {
   resources: { resources: [{ name: "ana", event_count: 80 }, { name: "ben", event_count: 50 }] }, traces,
 } as unknown as MineraExport;
 const layout: GraphLayout = {
-  nodes: NAMES.map((name, id) => ({ id, name, count: 40, x: 0, y: id * 120, w: 140, h: 46 })), terminals: [{ id: -1, label: "START", x: 0, y: -80, w: 64, h: 24 }],
+  nodes: NAMES.map((name, id) => ({ id, name, lines: [name], count: 40, x: 0, y: id * 120, w: 140, h: 46 })), terminals: [{ id: -1, label: "START", x: 0, y: -80, w: 64, h: 24 }],
   edges: [{ key: "0>1", source: 0, target: 1, count: 40, back: false, path: "M 0 23 C 0 50, 0 70, 0 97", headPoints: "0,97 -3,90 3,90", label: { x: 7, y: 60 }, width: 5.5, opacity: 0.95 }],
   fit: { x: -130, y: -150, w: 260, h: 480 }, showLabels: true,
 };

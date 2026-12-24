@@ -1,3 +1,4 @@
+import { BoxName } from "./NodeName";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
 import { outOfView, outOfViewWords, panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
@@ -189,15 +190,8 @@ export function ProcessTree({ layout, title, actions }: ProcessTreeProps) {
                     height={node.h}
                     rx={3}
                   />
-                  <text
-                    className="tree-leaf-name"
-                    x={node.x}
-                    y={node.y}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                  >
-                    {node.label}
-                  </text>
+                  {node.lines[node.lines.length - 1].endsWith("…") && <title>{node.label}</title>}
+                  <BoxName box={node} className="tree-leaf-name" />
                 </g>
               );
             })}

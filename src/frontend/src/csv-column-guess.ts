@@ -394,6 +394,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.resourceColumn ??= native(["resource", "org:resource"].filter(name => !names.includes(name) || !calledForItsKind(names, rows, name)));
   const columns = profile(names, rows);
   guess.caseColumn = wholeCase(names, rows, suggested.caseColumn) ?? guess.caseColumn;
+  guess.caseColumn ??= linkedCase(columns, rows.length);
   const taken = () => new Set(Object.values(guess).filter((value): value is string => !!value));
   const free = () => columns.filter(column => !taken().has(column.name) && column.filled > 0);
   // Round LM-C139: "Ende" is when the holiday ends that was asked for, where "Aktion am" stands beside "Aktion".
@@ -616,6 +617,16 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
 }
 
 /** Whether each value of a column stands on one row, or on two of which one starts and the other ends a step. */
+/**
+ * Round LM-C147: the column that names each case by its address ("Case URL", "Ticket link"). Addresses are never taken for a
+ * case otherwise, so "Type of request" beside it was, and a log of 858 requests opened with 3 cases.
+ */
+function linkedCase(columns: readonly ColumnProfile[], rows: number): string | undefined {
+  const ending = /[ _-]*(?:url|uri|href|web ?link|link|address|adresse|permalink)$/i, own = (name: string) => name.replace(/([a-z\d])(?=(?:Url|URL|Uri|URI|Link|Href)$)/, "$1 ").replace(ending, "");
+  const link = columns.find(({ name, filled, coded, distinct }) => ending.test(name) && own(name) !== "" && (whichCase(own(name)) || aboutSubject(own(name))) && filled >= 0.9 * rows && coded >= 0.9 * filled && distinct > 1 && distinct <= 0.8 * filled);
+  return link && !columns.some((other) => other !== link && other.coded < 0.5 * other.filled && whichCase(other.name) && other.distinct >= 0.5 * link.distinct) ? link.name : undefined;
+}
+
 function stepOfItsOwn(rows: readonly string[][], index: number, marks: number): boolean {
   const seen = new Map<string, Array<ReturnType<typeof stepMark>>>();
   for (const row of rows) { const id = (row[index] ?? "").trim(); if (id) seen.set(id, [...seen.get(id) ?? [], stepMark(row[marks] ?? "")]); }

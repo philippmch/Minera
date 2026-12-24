@@ -18935,6 +18935,23 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C147, the import/filter/statistics/export line after LM-C146: logs whose steps are named by whole sentences can be read, a case named by its address is found, and the log's downloads stand together.
+Tried on logs of odd shapes rather than of another trade: steps of 60 to 110 letters with cases as web addresses, 56 columns, Arabic, Hebrew and Chinese names, one case, one step, two events; and permits and orders (Excel) as usual ones. Frontend only, on LM-C146's 4c730f3f.
+
+- **Long step names** (`nameLines` in `layout.ts`): boxes up to 700 px wide could only be read one at a time. A name wider than 215 px takes up to three lines of about the same length, cut with "…" where that is not enough (whole on pointing at it). On the Process map, the dependency graph, process trees, Petri nets and the report's map; rows are as high as their highest box. Short names look as before.
+- **The same names in tables**: Timing's two menus no longer make the page wider than the window, its waits keep their figures and "Why?" in sight, "Main steps" on Resources cuts each name at 40 letters (rows were a page high), the most common path in "In short" at 48.
+- **"Case URL", "Ticket link"** (`linkedCase` in `csv-column-guess.ts`): addresses are the case where the column is named for one, they recur and no other column is the case; "Type of request" was, with 3 cases for 858. Of 390 older files none is guessed otherwise.
+- **Downloads**: CSV, Excel and XES of the log on a line of their own on the Event log ("Download the log, a row per event:"), above those of the case table ("a row per case:"). "Export or explain" says in plain words that it makes pictures, and leads to those downloads.
+- **Many columns** (`columnsAtFirst`): above 16, "Cases by attribute" offers the first 12, the one picked and those told of, then "44 more columns".
+- **Filters** begin with the time frame and the columns; variants come after them.
+- **Names read from the right**: the arrows of a path keep the order of its steps, and "المدينة: 5 different values" reads in order.
+- Chance findings with 50 columns need no change: on 200 random logs 10 told of a change and 15 of something that stands out.
+
+Checks: `tests/usability-lmc147.test.ts` (12); full vitest (13,482), tsc, vite build; the logs walked in the browser, two of them downloaded as CSV, Excel and XES and opened again (same figures), Event log, Timing and Resources looked at on a phone's width. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness:
+`review-harness/round-lm-c147/round-lm-c147.tgz`.
+
+Next round (LM-C148): cases named by addresses take two lines each on the Event log, most of it the part they all share; notes that quote three step names of a sentence each are long ("38 cases were probably still running"); POWL and BPMN pictures with long names were not looked at. Still open from before: a line about a filtered log can repeat the filter (vet, Dr. Falk); UiPath's "Robot" is nobody; X12 files; and the older ones named under LM-C146.
+
 Round LM-C146, the import/filter/statistics/export line after LM-C145: a filtered log begins with what sets its cases apart from the rest, a second outcome as strong as the first is told as well, and so is with whom a step itself takes longer.
 Looked at as their owners would, with something planted in five of six: job applications, traffic fines, a vet (Excel, German), a car leasing company's returns (JSON), a telescope's observation requests, a repair café (nothing planted); and exports of 26 programs. Frontend only, on LM-C145's bddd9193 and pushed on NG's 9d517cbf.
 

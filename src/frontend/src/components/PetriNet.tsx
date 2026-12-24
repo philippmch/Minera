@@ -1,3 +1,4 @@
+import { BoxName } from "./NodeName";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
 import { outOfView, outOfViewWords, panViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
@@ -306,15 +307,7 @@ export function PetriNet({ layout, title, actions, decoration, annotations,
                     height={transition.h}
                     rx={3}
                   />
-                  <text
-                    className="petri-trans-label"
-                    x={transition.x}
-                    y={transition.y}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                  >
-                    {transition.label}
-                  </text>
+                  <BoxName box={transition} className="petri-trans-label" />
                   {count !== null && (
                     <text
                       className="petri-count-label"

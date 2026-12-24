@@ -46,6 +46,8 @@
 .query-table-wrap { width: 100%; overflow-x: auto; }
 .query-table-wrap table { min-width: 100%; width: max-content; }
 .query-table-wrap td { max-width: 380px; overflow-wrap: anywhere; }
+/* Round LM-C147: two steps named by whole sentences pushed the figures and "Why?" out of the table's right edge. */
+.query-table-wrap .timing-waits td:nth-child(-n+2) { max-width: 260px; }
 .anonymization-workspace { min-width: 0; padding-bottom: 24px; }
 .anonymization-workspace legend { font-weight: 600; padding-top: 20px; }
 .anonymization-workspace fieldset { border-top: 1px solid var(--line-soft); }
@@ -1370,14 +1372,15 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .layout-log { display: block; }
 
 .log-panel .panel-head { flex-wrap: wrap; }
-.log-downloads { display: contents; }
+.log-downloads { margin: 0 0 8px; font-size: 12.5px; color: var(--ink-70); }
 .log-downloads[open] > summary { display: none; }
-.log-downloads::details-content { display: contents; }
+.log-downloads::details-content { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.log-downloads-what { margin-right: 4px; }
+.log-downloads .btn-ghost, .case-table-line .btn-ghost, .case-columns > summary { padding: 4px 10px; font-size: 11px; }
 .rule-targets { margin-top: 14px; }
 @media (max-width: 600px) {
-  .log-downloads { display: block; flex-basis: 100%; }
   .log-downloads > summary, .log-downloads[open] > summary { display: list-item; cursor: pointer; font-size: 13px; }
-  .log-downloads::details-content { display: flex; flex-wrap: wrap; gap: 8px; }
+  .log-downloads-what { display: none; }
   .log-downloads:not([open])::details-content { display: none; }
   .log-downloads[open] > summary { margin-bottom: 8px; }
   .log-panel .case-search { margin-left: 0; width: 100%; }
@@ -1925,6 +1928,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .activity-table .bar-col { width: 26%; }
 .activity-table.compact { margin-top: 10px; }
 .attribute-breakdown-keys { margin: 4px 0 8px; }
+.attribute-breakdown-more { align-self: center; margin-left: 4px; font-size: 12px; }
 .attribute-breakdown-distinct { margin-left: 6px; color: var(--ink-45); font-variant-numeric: tabular-nums; }
 .attribute-breakdown-table td.attribute-breakdown-value { overflow-wrap: anywhere; max-width: 40ch; }
 .attribute-breakdown-actions { white-space: nowrap; text-align: right; }
@@ -2386,6 +2390,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
   width: auto;
   min-width: 120px;
 }
+/* Round LM-C147: a step named by a whole sentence made the page wider than the window. */
+.step-span-pick .filters-field select, .attribute-breakdown-step select { max-width: min(100%, 48ch); }
+.filters-field { min-width: 0; max-width: 100%; }
 /* The settings panel shows full field names and defaults (time:timestamp, case:concept:name, "0 = unlimited"). */
 .filters-body .filters-field input:not([type]),
 .filters-body .filters-field input[type="text"],
@@ -3158,7 +3165,7 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .layout-resources > .resources-wide { grid-column: 1 / -1; }
 .resource-table th .resource-sort { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
 .resource-table th .resource-sort[aria-pressed="true"] { color: var(--accent); }
-.resource-table .resource-steps { font-size: 12px; color: var(--muted); }
+.resource-table .resource-steps { font-size: 12px; color: var(--muted); min-width: 170px; }
 /* Round LM-C114: how long the cases typically wait for a resource, under their share. */
 .resource-table .resource-wait { display: block; font-size: 12px; color: var(--muted); }
 .resource-waits { margin-top: 12px; font-size: 14px; }
@@ -3174,11 +3181,11 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 /* Round LM-C53: the cases shown as a table, Keep / Leave out the cases a search found. */
 .case-table-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; font-size: 12.5px; color: var(--ink-70); }
 .case-table-line > span:first-child { margin-right: 4px; }
-.case-table-line .btn-ghost { padding: 2px 10px; font-size: 12.5px; }
+.case-table-line .table-export { margin-left: 0; }
 /* Round LM-C54: what the search understood; the case table's columns and step times. */
 .case-search-reading { margin: 0 0 8px; font-size: 12.5px; color: var(--ink-70); }
 .case-columns { position: relative; }
-.case-columns > summary { cursor: pointer; padding: 2px 10px; border: 1px solid var(--line); font-family: var(--font-mono); font-size: 12.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-70); list-style: none; }
+.case-columns > summary { cursor: pointer; border: 1px solid var(--line); font-family: var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-70); list-style: none; }
 .case-columns > summary:hover { border-color: var(--ink); color: var(--ink); }
 .case-columns > summary::-webkit-details-marker { display: none; }
 .case-columns[open] > summary { border-color: var(--copper); }
@@ -3327,7 +3334,7 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .target-why .link-button { font-size: .86rem; }
 .compare-other.disabled { opacity: .5; pointer-events: none; }
 .compare-other:has(input:focus-visible) { outline: 2px solid var(--copper); outline-offset: 2px; }
-@media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } }
+@media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } .activity-table td:first-child { min-width: 100px; } }
 /* Round LM-C87: the value beside its links made each row 130 px tall on a phone. */
 @media (max-width: 600px) { .attribute-breakdown-table td.attribute-breakdown-value { min-width: 150px; } }
 /* Round LM-C73: on a phone a long step name no longer widens its list past the page, and a case's

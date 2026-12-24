@@ -18,7 +18,7 @@ and tracks every family as complete, partial, or missing.
   reading and writing the common `concept:name` / `time:timestamp` /
   `org:resource` attribute subset — so a log can be cleaned and filtered in
   Minera, then handed to any other XES-speaking tool (CLI `--xes`, or the
-  frontend's **Download log as XES** button). Null attributes are omitted by
+  frontend's **Download the log**, **XES**). Null attributes are omitted by
   default; `--xes-preserve-nulls true` or the download's **preserve null markers**
   option retains Minera's explicit-null extension. Scalar log-level, case-level, and
   generic event attributes retain their XES types through import/export
@@ -497,8 +497,8 @@ defined once in `src/frontend/src/tools.ts`.
 An opened log shows the raw events first; the views are:
 
 - **Event log** — the imported cases with their event sequences, timestamps,
-  and case attributes, filterable by case id, with a **Download log as XES**
-  button that exports the log exactly as mined (filters included),
+  and case attributes, filterable by case id; **Download the log** saves it as
+  CSV, Excel or XES, a row per event, exactly as mined (filters included),
 - **Timeline** — a dotted chart (one row per case ordered by start
   instant, one dot per event colored by activity) exposing arrival patterns,
   batching, and drift at a glance, and the **performance spectrum**: choose
@@ -954,8 +954,8 @@ behavior and per-call endpoint conventions remain independent parity gates.
 
 ### Automatic visualization explanations
 
-Open a diagram, chart or table and select it in **Visualization to explain**.
-**Prepare visualization explanation** renders that selected panel into a PNG
+Open a diagram, chart or table, press **Export or explain** and select it under
+**Picture of**. **Ask a model about it** renders that selected panel into a PNG
 and opens it with an editable prompt in **Ask a model**. OCEL views open their
 own question section. The image reflects the displayed filters, annotations,
 pan/zoom and scroll state; review it before sending.

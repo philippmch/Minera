@@ -2663,52 +2663,6 @@ export function Filters({
               <button type="button" className="btn-ghost" disabled={mining} onClick={() => { setCarried((current) => carriedWithoutFilters(current)); setClearPending(true); }}>Remove these</button>
             </div>
           )}
-          <div className="filters-subhead">Variants</div>
-          {variantLists.length > 0 && (
-            <div className="filters-variant-pick">
-              <span>
-                {variantListsKeep ? "Only the cases of " : "Without the cases of "}
-                {variantLists.length === 1 ? `the variant ${variantLists[0].join(" → ") || "(no events)"}` : `${variantLists.length} variants`}
-              </span>
-              <button type="button" className="btn-ghost" onClick={() => {setVariantLists([]); setVariantListsKeep(true);}}>Forget</button>
-            </div>
-          )}
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Most common variants</span>
-              <input
-                type="number"
-                min={1}
-                placeholder="all"
-                title="Keep the cases of this many most common variants"
-                value={topVariants}
-                onChange={(e) => setTopVariants(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Min cases per variant</span>
-              <input
-                type="number"
-                min={2}
-                placeholder="none"
-                value={minFrequency}
-                onChange={(e) => setMinFrequency(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Variant coverage %</span>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                placeholder="all"
-                title="Keep the most frequent variants that together cover this share of cases"
-                value={variantCoverage}
-                onChange={(e) => setVariantCoverage(e.target.value)}
-              />
-            </label>
-          </div>
-
           <div className="filters-subhead">Time frame{clock.utc ? "" : ` (${clockCaption(clock)})`}</div>
           {logStart && logEnd && <TimeFrameSpan start={logStart} end={logEnd} utc={clock.utc} onFrom={setTimeFrom} onTo={setTimeTo} />}
           <div className="filters-row">
@@ -2820,6 +2774,52 @@ export function Filters({
               </label>
             </div>
           )}
+
+          <div className="filters-subhead">Variants</div>
+          {variantLists.length > 0 && (
+            <div className="filters-variant-pick">
+              <span>
+                {variantListsKeep ? "Only the cases of " : "Without the cases of "}
+                {variantLists.length === 1 ? `the variant ${variantLists[0].join(" → ") || "(no events)"}` : `${variantLists.length} variants`}
+              </span>
+              <button type="button" className="btn-ghost" onClick={() => {setVariantLists([]); setVariantListsKeep(true);}}>Forget</button>
+            </div>
+          )}
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Most common variants</span>
+              <input
+                type="number"
+                min={1}
+                placeholder="all"
+                title="Keep the cases of this many most common variants"
+                value={topVariants}
+                onChange={(e) => setTopVariants(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Min cases per variant</span>
+              <input
+                type="number"
+                min={2}
+                placeholder="none"
+                value={minFrequency}
+                onChange={(e) => setMinFrequency(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Variant coverage %</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                placeholder="all"
+                title="Keep the most frequent variants that together cover this share of cases"
+                value={variantCoverage}
+                onChange={(e) => setVariantCoverage(e.target.value)}
+              />
+            </label>
+          </div>
 
           <div className="filters-subhead">Case length</div>
           {startColumn && <small className="filters-hint start-column-hint">The duration counts from each case's first step start (“{startColumn}”) to its last end, as Timing measures it.</small>}

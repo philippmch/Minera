@@ -41,6 +41,9 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
+/** Round LM-C147: a step named by a whole sentence made each row a page high; the whole name is told on pointing at it. */
+const shortName = (name: string) => { const letters = [...name]; return letters.length > 40 ? `${letters.slice(0, 39).join("").trimEnd()}…` : name; };
+
 export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime, logSpan, onFilterCases, onCompareHands, onChooseColumns }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
@@ -182,7 +185,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                 {work && <td className="num">{row ? numberFormat.format(row.cases) : "—"}</td>}
                 {work && <td className="num">{formatDuration(row?.caseTime)}{row?.versus && <span className="tag" title={`Cases ${resource.name} worked on typically take ${formatDuration(row.versus.median)}, the other cases ${formatDuration(row.versus.othersMedian)}`}>{row.versus.median > row.versus.othersMedian ? "longer" : "shorter"}</span>}</td>}
                 {waits && (() => { const wait = waitOf(resource.name); return <td className="num" title={wait?.steps.slice(0, 5).map((item) => `Before “${activityNames[item.step]}”: typically ${duration(item.typical)} (${numberFormat.format(item.times)} times)`).join("\n")}>{wait ? <>{shareText(wait.sum, waits.total)}<span className="resource-wait">{duration(wait.typical)}</span></> : "–"}</td>; })()}
-                {work && <td className="resource-steps" title={row?.steps.map((step) => `${step.name}: ${numberFormat.format(step.events)}`).join("\n")}>{row?.steps.map((step) => step.name).join(" · ") ?? "—"}</td>}
+                {work && <td className="resource-steps" title={row?.steps.map((step) => `${step.name}: ${numberFormat.format(step.events)}`).join("\n")}>{row?.steps.map((step) => shortName(step.name)).join(" · ") ?? "—"}</td>}
                 <td className="bar-col">
                   <div className="freq-bar">
                     <i

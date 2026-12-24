@@ -266,7 +266,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
             emptyText={`Nothing stands out: the wait from “${w.from}” to “${w.to}” is about as long whichever steps came before, whoever did “${w.from}” and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></div>
     </>}
-    {slowest.length > 0 && <details className="timing-slowest"><summary>Slowest {slowest.length} cases</summary>
+    {slowest.length > 0 && <details className="timing-slowest"><summary>{slowest.length === 1 ? "The slowest case" : `Slowest ${slowest.length} cases`}</summary>
       <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Duration</th><th>Events</th></tr></thead><tbody>{slowest.map(c => <tr key={c.caseId}><td><CaseLink id={c.caseId} from="Timing's slowest cases" /></td><td title={`${Math.round(c.seconds)} s`}>{shown(c.seconds)}</td><td>{count(c.events)}</td></tr>)}</tbody></table></div>
     </details>}
   </section>;

@@ -1,4 +1,4 @@
-import { type ViewBox } from "./layout";
+import { NAME_LINE_H, nameLines, type ViewBox } from "./layout";
 import { oneLine } from "./display-label";
 import {
   type MineraExport,
@@ -11,6 +11,8 @@ export interface TreeNodeLayout {
   kind: "operator" | "activity" | "tau";
   /** Operator glyph, activity name, or "τ". */
   label: string;
+  /** Round LM-C147: the label as its box shows it, a long name on up to three lines. */
+  lines: readonly string[];
   operator: ProcessTreeOperator;
   x: number;
   y: number;
@@ -52,9 +54,10 @@ const OPERATOR_GLYPH: Record<ProcessTreeOperator, string> = {
 const measureCtx = document.createElement("canvas").getContext("2d")!;
 const leafFont = '600 12.5px "Familjen Grotesk", sans-serif';
 
-function leafWidth(name: string): number {
+function leafBox(name: string): { w: number; h: number; lines: readonly string[] } {
   measureCtx.font = leafFont;
-  return Math.max(64, Math.ceil(measureCtx.measureText(name).width) + 26);
+  const width = (text: string) => measureCtx.measureText(text).width, lines = nameLines(name, width);
+  return { w: Math.max(64, Math.ceil(Math.max(...lines.map(width))) + 26), h: LEAF_H + (lines.length - 1) * NAME_LINE_H, lines };
 }
 
 function linkPath(x1: number, y1: number, x2: number, y2: number): string {
@@ -71,6 +74,7 @@ interface Subtree {
   h: number;
   kind: TreeNodeLayout["kind"];
   label: string;
+  lines: readonly string[];
   children: Subtree[];
   offsets: number[];
   left: number[];
@@ -97,8 +101,8 @@ export function computeTreeLayout(
     if (children.length === 0) {
       const isTau = node.operator === "tau";
       const label = isTau ? "τ" : oneLine(data.activities[node.activity ?? -1]?.name ?? "?");
-      const w = isTau ? TAU_W : leafWidth(label);
-      return {node, w, h: isTau ? TAU_H : LEAF_H, kind: isTau ? "tau" : "activity", label,
+      const { w, h, lines } = isTau ? { w: TAU_W, h: TAU_H, lines: [label] } : leafBox(label);
+      return {node, w, h, kind: isTau ? "tau" : "activity", label, lines,
         children: [], offsets: [], left: [-w / 2], right: [w / 2]};
     }
     const built = children.map(build);
@@ -125,7 +129,7 @@ export function computeTreeLayout(
       });
     });
     const middle = (offsets[0] + offsets[offsets.length - 1]) / 2;
-    return {node, w: OP_R * 2, h: OP_R * 2, kind: "operator", label: OPERATOR_GLYPH[node.operator],
+    return {node, w: OP_R * 2, h: OP_R * 2, kind: "operator", label: OPERATOR_GLYPH[node.operator], lines: [OPERATOR_GLYPH[node.operator]],
       children: built, offsets: offsets.map((offset) => offset - middle),
       left: [-OP_R, ...left.map((value) => value - middle)],
       right: [OP_R, ...right.map((value) => value - middle)]};
@@ -134,7 +138,7 @@ export function computeTreeLayout(
   const place = (subtree: Subtree, x: number, depth: number): { id: number; topY: number } => {
     const id = nextId++;
     const y = depth * LEVEL_Y;
-    nodes.push({id, kind: subtree.kind, label: subtree.label, operator: subtree.node.operator,
+    nodes.push({id, kind: subtree.kind, label: subtree.label, lines: subtree.lines, operator: subtree.node.operator,
       x, y, w: subtree.w, h: subtree.h});
     subtree.children.forEach((child, index) => {
       const childX = x + subtree.offsets[index];

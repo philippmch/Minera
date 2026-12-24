@@ -1,3 +1,4 @@
+import { NodeName } from "./NodeName";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
 import { panViewBox, zoomViewBoxAt } from "../graph-viewport";
@@ -204,12 +205,7 @@ export function DependencyGraph({ data, title, actions }: DependencyGraphProps) 
                     height={node.h}
                     rx={3}
                   />
-                  <text className="node-name" x={node.x} y={node.y - 3} textAnchor="middle">
-                    {node.name}
-                  </text>
-                  <text className="node-count" x={node.x} y={node.y + 13} textAnchor="middle">
-                    {numberFormat.format(node.count)}
-                  </text>
+                  <NodeName node={node} figure={numberFormat.format(node.count)} />
                 </g>
               );
             })}

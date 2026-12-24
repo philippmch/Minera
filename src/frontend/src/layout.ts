@@ -1,9 +1,12 @@
 import { type MineraExport, START, END, numberFormat } from "./types";
+import { oneLine } from "./display-label";
 import { variantSteps } from "./variant-steps";
 
 export interface NodeLayout {
   id: number;
   name: string;
+  /** Round LM-C147: the name as the box shows it: a long one on two or three lines, the last one cut with "…" where that is not enough. */
+  lines: readonly string[];
   count: number;
   x: number;
   y: number;
@@ -94,6 +97,57 @@ function textWidth(text: string, font: string): number {
   measureCtx.font = font;
   return measureCtx.measureText(text).width;
 }
+
+/** A name wider than this (px) takes several lines, at most this many. */
+const NAME_WIDEST = 215;
+const NAME_LINES = 3;
+export const NAME_LINE_H = 15;
+
+/**
+ * Round LM-C147: a step's name in as many lines as it needs. "Back office checks whether the request is complete and all of the
+ * mandatory attachments are readable" made a box 700 px wide, and a map of a dozen such steps could only be read a box at a time.
+ * The lines are about as long as each other; a word too long for one (or a name without spaces) is parted.
+ */
+export function nameLines(name: string, width: (text: string) => number): string[] {
+  const label = oneLine(name);
+  if (width(label) <= NAME_WIDEST) return [label];
+  const fill = (widest: number): string[] => {
+    const lines: string[] = [];
+    let line = "";
+    for (const word of label.split(/\s+/)) {
+      let rest = word;
+      const longer = line ? `${line} ${rest}` : rest;
+      if (width(longer) <= widest) { line = longer; continue; }
+      if (line) lines.push(line);
+      while (width(rest) > widest) {
+        const letters = [...rest];
+        let fits = 1;
+        while (fits < letters.length && width(letters.slice(0, fits + 1).join("")) <= widest) fits += 1;
+        lines.push(letters.slice(0, fits).join(""));
+        rest = letters.slice(fits).join("");
+      }
+      line = rest;
+    }
+    return line ? [...lines, line] : lines;
+  };
+  let lines = fill(NAME_WIDEST);
+  if (lines.length > NAME_LINES) {
+    const last = [...lines[NAME_LINES - 1]];
+    while (last.length > 1 && width(`${last.join("").trimEnd()}…`) > NAME_WIDEST) last.pop();
+    return [...lines.slice(0, NAME_LINES - 1), `${last.join("").trimEnd()}…`];
+  }
+  // No line of a single word below a full one.
+  for (let widest = NAME_WIDEST - 10; widest >= NAME_WIDEST / 2; widest -= 10) {
+    const narrower = fill(widest);
+    if (narrower.length > lines.length) break;
+    lines = narrower;
+  }
+  return lines;
+}
+
+/** Where the lines of a box are written: the baseline of its name's line `line`, and of the figure below them. */
+export const nameY = ({ y, h }: Pick<NodeLayout, "y" | "h">, line = 0): number => y - h / 2 + 20 + line * NAME_LINE_H;
+export const figureY = ({ y, h }: Pick<NodeLayout, "y" | "h">): number => y + h / 2 - 10;
 
 function cubicPoint(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Point {
   const u = 1 - t;
@@ -199,12 +253,19 @@ function activityOrder(data: MineraExport, hidden?: ReadonlySet<number>): Map<nu
 const NAME_FONT = '600 12.5px "Familjen Grotesk", sans-serif';
 const COUNT_FONT = '10.5px "Spline Sans Mono", monospace';
 
-/** Width of an activity's box (START and END are narrow). */
-function boxWidth(data: MineraExport, id: number): number {
-  if (id === START || id === END) return 64;
-  const activity = data.activities[id];
-  const label = Math.max(textWidth(activity.name, NAME_FONT), textWidth(numberFormat.format(activity.count), COUNT_FONT));
-  return Math.max(96, Math.ceil(label) + 32);
+/** The activities' boxes: the lines of each name, and the box around them (START and END are narrow). */
+function activityBoxes(data: MineraExport): (id: number) => { w: number; h: number; lines: readonly string[] } {
+  const known = new Map<number, { w: number; h: number; lines: readonly string[] }>();
+  return (id) => {
+    if (id === START || id === END) return { w: 64, h: TERMINAL_H, lines: [] };
+    let box = known.get(id);
+    if (!box) {
+      const { name, count } = data.activities[id], lines = nameLines(name, (text) => textWidth(text, NAME_FONT));
+      const label = Math.max(...lines.map((line) => textWidth(line, NAME_FONT)), textWidth(numberFormat.format(count), COUNT_FONT));
+      known.set(id, box = { w: Math.max(96, Math.ceil(label) + 32), h: NODE_H + (lines.length - 1) * NAME_LINE_H, lines });
+    }
+    return box;
+  };
 }
 
 /** A row wider than this (px) and than 1.6 times the next widest row wraps. */
@@ -278,6 +339,7 @@ export function edgeKey(source: number, target: number): string {
 
 /** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone); `gapY` px lie between two rows. */
 export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, gapY = GAP_Y): GraphLayout {
+  const boxOf = activityBoxes(data);
   const ids = [START, ...data.activities.map((_, id) => id).filter((id) => !hidden?.has(id)), END];
 
   const edges: WorkEdge[] = data.edges.map((edge) => ({ ...edge }));
@@ -373,7 +435,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
   // to a new row just below it (no path runs between activities of one row,
   // so none turns into rework); the paths of the busier ones skip the new row
   // through thin waypoints.
-  balanceRows(ids, layer, out, (id) => boxWidth(data, id), (id) => data.activities[id]?.count ?? 0);
+  balanceRows(ids, layer, out, (id) => boxOf(id).w, (id) => data.activities[id]?.count ?? 0);
 
   // A rework path into an activity placed that way may now run downwards:
   // it is drawn as an ordinary path then.
@@ -451,17 +513,18 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
   const beside = edges.length <= MOST_LABELLED ? LABELLED_GAP : WAYPOINT_GAP;
   let y = 0;
   for (const row of layers) {
-    const widths = row.map((id) => id <= WAYPOINT_BASE ? WAYPOINT_W : boxWidth(data, id));
+    const widths = row.map((id) => id <= WAYPOINT_BASE ? WAYPOINT_W : boxOf(id).w);
     // Waypoints sit closer to each other than boxes do.
     const gap = (i: number) => row[i] <= WAYPOINT_BASE && row[i + 1] <= WAYPOINT_BASE ? beside : GAP_X;
     const total = widths.reduce((a, b) => a + b, 0) + row.slice(1).reduce((sum, _, i) => sum + gap(i), 0);
     let x = -total / 2;
     const rowH = row.length === 1 && (row[0] === START || row[0] === END)
       ? TERMINAL_H
-      : NODE_H;
+      : Math.max(NODE_H, ...row.map((id) => id <= WAYPOINT_BASE ? 0 : boxOf(id).h));
     row.forEach((id, i) => {
-      const boxH = id === START || id === END ? TERMINAL_H : NODE_H;
-      boxes.set(id, { x: x + widths[i] / 2, y: y + boxH / 2, w: widths[i], h: boxH });
+      // A path that skips the row passes the whole of it; lower boxes stand in the middle of it.
+      const terminal = id === START || id === END, boxH = id <= WAYPOINT_BASE ? rowH : boxOf(id).h;
+      boxes.set(id, { x: x + widths[i] / 2, y: y + (terminal ? boxH : rowH) / 2, w: widths[i], h: boxH });
       x += widths[i] + gap(i);
     });
     y += rowH + gapY;
@@ -563,7 +626,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
 
   const nodes: NodeLayout[] = data.activities.flatMap((activity, id) => {
     const box = boxes.get(id);
-    return box ? [{ id, name: activity.name, count: activity.count, ...box }] : [];
+    return box ? [{ id, name: activity.name, lines: boxOf(id).lines, count: activity.count, ...box }] : [];
   });
 
   const terminals: TerminalLayout[] = [

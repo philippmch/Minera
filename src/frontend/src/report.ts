@@ -210,17 +210,25 @@ export function mainDifference(items: readonly DurationStandOut[]): DurationStan
   return items.reduce<DurationStandOut | undefined>((best, item) => best && weight(best) >= weight(item) ? best : item, undefined);
 }
 
-/** A path in words, the steps between left out where it is long, a step several times in a row said once. */
-export function pathWords(names: readonly string[], most = 12): string {
+/** Letters read from right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko). */
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
+/** Round LM-C147: the letters of a step's name in a line that has the path only by the way. */
+const SHORT_NAME = 48;
+
+/** A path in words, the steps between left out where it is long, a step several times in a row said once; `brief`: names as long as sentences cut. */
+export function pathWords(names: readonly string[], most = 12, brief = false): string {
+  // Two Arabic names beside each other are one run read from the right, the arrow between them with it: the second step stood first. A mark after the arrow parts them.
+  const arrow = names.some((name) => RIGHT_TO_LEFT.test(name)) ? " \u200e→\u200e " : " → ";
   const runs: { name: string; times: number }[] = [];
   for (const name of names) {
     const last = runs[runs.length - 1];
     if (last?.name === name) last.times++; else runs.push({ name, times: 1 });
   }
-  const words = runs.map((run) => run.times > 1 ? `${run.name} (${run.times}×)` : run.name);
-  if (words.length <= most) return words.join(" → ");
+  const cut = (name: string) => { const letters = brief ? [...name] : []; return letters.length > SHORT_NAME ? `${letters.slice(0, SHORT_NAME - 1).join("").trimEnd()}…` : name; };
+  const words = runs.map((run) => run.times > 1 ? `${cut(run.name)} (${run.times}×)` : cut(run.name));
+  if (words.length <= most) return words.join(arrow);
   const head = Math.ceil((most - 1) / 2), tail = most - 1 - head;
-  return [...words.slice(0, head), `… ${words.length - head - tail} more …`, ...words.slice(-tail)].join(" → ");
+  return [...words.slice(0, head), `… ${words.length - head - tail} more …`, ...words.slice(-tail)].join(arrow);
 }
 
 /** The variants needed to cover `share` of the cases. */
@@ -298,7 +306,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
     const covering = variantsCovering(data, 0.8);
     tell({ view: "dfg", kind: "path", part: "Variants" }, top.count > 1 ? [
-      { b: `${shareText(top.count, data.trace_count)} of the cases` }, ` take the most common path (${pathWords(names, 8)})`,
+      { b: `${shareText(top.count, data.trace_count)} of the cases` }, ` take the most common path (${pathWords(names, 8, true)})`,
       `; ${count(covering)} of the ${count(data.variants.length)} different paths ${covering === 1 ? "covers" : "cover"} ${covering === data.variants.length ? "all cases" : "80%"}.`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
   } else if (top) tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);

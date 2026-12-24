@@ -1,3 +1,4 @@
+import { NodeName } from "./NodeName";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StepRenameAction } from "./StepRenameFields";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
@@ -555,12 +556,7 @@ export function ProcessMap({
                     height={node.h}
                     rx={3}
                   />
-                  <text className="node-name" x={node.x} y={node.y - 3} textAnchor="middle">
-                    {node.name}
-                  </text>
-                  <text className="node-count" x={node.x} y={node.y + 13} textAnchor="middle">
-                    {focusCount(node)}
-                  </text>
+                  <NodeName node={node} figure={focusCount(node)} />
                 </g>
               );
             })}
