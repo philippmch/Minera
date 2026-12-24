@@ -18881,6 +18881,26 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C143, the import/filter/statistics/export line after LM-C142: findings that only said a case is still running or repeated a step are gone, a few different amounts have a limit too, and work slow at the weekend only is told so on the Event log.
+Looked at as their owners would, with something planted in five of six: an airport's ground handling, a German town's naturalisations (Excel), an online print shop, a tax office's objections, an energy supplier's switches, a tailor (nothing planted); and exports of 28 programs. Frontend only, on NF's 561c331c.
+
+- **Cases still running** (`leaveOutRunning` in `attribute-breakdown.ts`): "Cases with Station “Carrier” take longer: typically 4 days, the others 1.2" was the first thing said of the print shop, and the others were its 36 orders not shipped yet; "Wished start in July 2025", "in October
+  2025" and "in January 2026" took three of five lines of the energy supplier for the same reason. Where many of the others still run, a value has to stand out among the cases that are over as well.
+- **A step by another name** (`leaveOutSteps`): "Station “Bindery”", written on every "Finished" and nothing else, is left to the lines about the steps cases take.
+- **A few different amounts** (`severalAmounts`): a column of 4 or more different numbers that say how much ("Copies" 100 to 20,000) was a list of values and never asked for a limit. It becomes ranges only where one is found: "29% of the cases with Copies of 5,000 or more go through
+  “Rejected at inspection”, 5% of the others" (`allFrom` in `outcomes.ts` tells all ranges on that side of the jump as one). Of 300 random logs without a limit none turned to ranges; of 100 with one all were told, 90 with the exact number.
+- **Middle times between two days** (`rankScore`, `RANKED`): cases done in office hours take one day, two or three, hardly any two and a half, and a middle one on the near side of such a gap read "3.1 days, the others 4". The times have to lie apart in rank, too. Of 150 random logs 1
+  still says something false of cases (4 before) and 1 of waits (3 before); what was planted is found as often as before.
+- **Slow at the weekend only** (`longerStepSlices` in `log-findings.ts`): the Event log says "“Picked” typically takes 22 minutes with Robot B at the weekend, 6.4 on other days", its Keep takes those cases, and the report says it once. It said 7.3 minutes with Robot B before.
+- **Columns**: HL7's 14-digit times are the time whatever their column is called; "0812" under a time's name and "Mon 03/03/2025" are read; URN is the case; caseworker, handler, officer and owner numbers are people; Octopus Deploy's CompletedTime goes before StartTime. Of 260 files only
+  these are guessed otherwise.
+
+Checks: `tests/usability-lmc143.test.ts` (14); full vitest (13,410), tsc, vite build; the six logs walked in the browser. No C++ change, so no native tests or fixture replay. No part of this reads a saved model. Harness: `review-harness/round-lm-c143/round-lm-c143.tgz`.
+
+Next round (LM-C144): where steps run side by side the wait is counted from the step that ended before, so a fuel company slow in the mornings is not found (turnaround.csv); "Of the cases still undecided more than 7 days after “Welcome letter”" reads oddly where the end itself comes weeks
+later; GitLab's "stage" is taken before "job_name"; "Station" is not taken for who did it. Still open from before: a theatre whose first operation starts late; a change since April that is mostly one centre's since November; how cases end in the report beside a target; the same few lines
+on Resources; "Position (count)" beside "more than once"; ends of a target on the board; Coupa's approvers.
+
 Round LM-C142, the import/filter/statistics/export line after LM-C141: work that is slow at some hours or on some days only is found and said with whom, after whose work a step comes later more often is told, and the plainest finding is no longer pushed out of "In short".
 Looked at as their owners would, with something planted in each: customs declarations, a hospital pharmacy's robots, admissions, change requests, operating theatres, a clinic; and exports of 26 programs. Frontend only, on LM-C141's ef19de8c.
 

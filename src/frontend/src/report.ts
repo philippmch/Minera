@@ -471,7 +471,9 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.waitingLonger.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: f.waitingLonger.map((item) => [
     { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)}).${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]) });
-  if (f.stepsLonger?.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: f.stepsLonger.map(({ step, reason, too }) => [
+  // Round LM-C143: who is slow at some hours or days only is told of with those, above.
+  const stepsLonger = f.stepsLonger?.filter(({ when }) => !when || !f.weekTimes?.length) ?? [];
+  if (stepsLonger.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: stepsLonger.map(({ step, reason, too }) => [
     { b: reason.short }, `: “${name(step)}” typically takes ${duration(reason.median)} (${counted(reason.times, "time")}), its other times ${duration(reason.othersMedian)} (${count(reason.others)})`,
     too ? `, and so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), data.activities.map((activity) => activity.name))}.` : ".",
   ]) });

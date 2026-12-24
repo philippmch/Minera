@@ -12,6 +12,7 @@
 // before it, and the map shows that already). Who did the first step, the
 // columns it carried and the case's own columns are compared the same way.
 
+import type { WeekFinding } from "./week-times";
 import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseSteps, type StartSource, type StepInstance } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
@@ -360,6 +361,8 @@ export interface StepDurationStandOut {
   step: number; reason: PathWaitReason;
   /** Round LM-C77: the other steps that take longer (shorter) with the value too, the most time first: an order's quantity makes every step longer, which is one finding. */
   too?: { step: number; reason: PathWaitReason }[];
+  /** Round LM-C143: the hours or days at which it does, where whoever it is with (or the only other one) is as quick as the others at any other time (week-times.ts). */
+  when?: WeekFinding & { kind: "work" };
 }
 
 /**

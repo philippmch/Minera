@@ -17,6 +17,11 @@ import {fileRewrittenBy} from "./table-work";
 // Round LM-C58: SAP tables write a date as eight digits ("20250422", CDHDR's UDATE) and a time as six ("134338", UTIME).
 const COMPACT_DATE = /^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
 const COMPACT_CLOCK = /^([01]\d|2[0-3])([0-5]\d)([0-5]\d)$/;
+// Round LM-C143: and as offices write one, without a colon ("0812"; "812" where Excel dropped the zero).
+const SHORT_CLOCK = /^(\d|[01]\d|2[0-3])([0-5]\d)$/;
+// Round LM-C143: "Mon 03/03/2025", "Mo, 03.03.2025", "Monday, March 3, 2025": the weekday says nothing the date does not.
+const WEEKDAY_AHEAD = /^\p{L}{2,12}\.?,?\s+(?=\S)/u;
+const withoutWeekday = (value: string): string => { const text = value.trim(); if (looksLikeDateOnly(text)) return text; const rest = text.replace(WEEKDAY_AHEAD, ""); return looksLikeDateOnly(rest) ? rest : text; };
 // Round LM-C89: a month by name, as Excel shows a date by itself in English ("5-May-25") and carriers write it: the time
 // beside it was taken for the whole timestamp, so no step had a date.
 const NAMED_MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
@@ -73,11 +78,13 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
     const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
     return values.length > 0 && values.filter(test).length >= values.length * 0.8;
   };
-  const dates = names.flatMap((_, index) => share(index, looksLikeDateOnly) ? [index] : []);
+  const dates = names.flatMap((_, index) => share(index, value => looksLikeDateOnly(withoutWeekday(value))) ? [index] : []);
   // Six digits are a time of day only under a time's name ("UTIME", "Uhrzeit"): an order number looks the same.
   const timeNamed = (index: number) => new RegExp(TIME_WORD.source).test(fold(names[index]));
   const worded = (index: number) => /heure(?!s)|hora(?!s)|(?:^|[^a-z])ora(?:[^a-z]|$)/.test(fold(names[index])) ? WORDED_CLOCK : /^\d+:\d+\s?(?:uhr|h|hrs?)$/i;
-  const times = names.flatMap((_, index) => !dates.includes(index) && (share(index, looksLikeTimeOfDay) || timeNamed(index) && share(index, value => COMPACT_CLOCK.test(value) || looksLikeTimeOfDay(value) || worded(index).test(value) && WORDED_CLOCK.test(value))) ? [index] : []);
+  // Four digits, or three, only where they all are: of twenty numbers of anything else some would have more than 59 "minutes".
+  const short = (index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length >= 20 && new Set(values).size > 5 && values.every(value => SHORT_CLOCK.test(value)); };
+  const times = names.flatMap((_, index) => !dates.includes(index) && (share(index, looksLikeTimeOfDay) || timeNamed(index) && !spanName(names[index]) && short(index) || timeNamed(index) && share(index, value => COMPACT_CLOCK.test(value) || looksLikeTimeOfDay(value) || worded(index).test(value) && WORDED_CLOCK.test(value))) ? [index] : []);
   // Round LM-C64: "Handle Time 0:54:48" beside "Start 07:19 AM" is how long the call took, not when it was.
   const clocks = times.filter(index => !spanName(names[index]));
   if (clocks.length) times.splice(0, times.length, ...clocks);
@@ -130,6 +137,8 @@ export function clockSeconds(text: string): number {
   if (compact) return Number(compact[1]) * 3600 + Number(compact[2]) * 60 + Number(compact[3]);
   const worded = WORDED_CLOCK.exec(text);
   if (worded) return Number(worded[1]) * 3600 + Number(worded[2] ?? worded[3] ?? 0) * 60;
+  const short = SHORT_CLOCK.exec(text);
+  if (short) return Number(short[1]) * 3600 + Number(short[2]) * 60;
   const match = CLOCK.exec(text);
   if (!match) return NaN;
   let hour = Number(match[1]);
@@ -142,9 +151,9 @@ export function clockSeconds(text: string): number {
  * the CSV reader reads as a time.
  */
 export function joinedDayClock(date: string, time: string): string {
-  const compactDay = COMPACT_DATE.exec(date), compactClock = COMPACT_CLOCK.exec(time), worded = WORDED_CLOCK.exec(time);
-  const day = compactDay ? `${compactDay[1]}-${compactDay[2]}-${compactDay[3]}` : date;
-  const clock = compactClock ? `${compactClock[1]}:${compactClock[2]}:${compactClock[3]}` : worded ? `${worded[1].padStart(2, "0")}:${worded[2] ?? worded[3] ?? "00"}` : time;
+  const compactDay = COMPACT_DATE.exec(date), compactClock = COMPACT_CLOCK.exec(time), worded = WORDED_CLOCK.exec(time), short = SHORT_CLOCK.exec(time);
+  const day = compactDay ? `${compactDay[1]}-${compactDay[2]}-${compactDay[3]}` : withoutWeekday(date);
+  const clock = compactClock ? `${compactClock[1]}:${compactClock[2]}:${compactClock[3]}` : worded ? `${worded[1].padStart(2, "0")}:${worded[2] ?? worded[3] ?? "00"}` : short ? `${short[1].padStart(2, "0")}:${short[2]}` : time;
   return day ? clock ? `${day} ${clock}` : day : "";
 }
 

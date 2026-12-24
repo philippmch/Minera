@@ -230,7 +230,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
   const twins = new Map<number, number | undefined>();
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }
-  return [...limited.filter((item, at) => limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.map((item): OutcomeStandOut => ({
+  return [...limited.filter((item, at) => limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.map((item): OutcomeStandOut => allFrom(item) ?? ({
     key: item.column.entry.key, level: item.column.entry.level, row: item.column.entry.values[item.row], label: labelOf(item), step: asked[item.step], cases: item.cases, held: item.held,
     others: item.column.all - item.cases, othersHeld: item.column.allHeld[item.step] - item.held, ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
     ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) ? { within: within.get(item) } : {}), ...came.get(item),
@@ -253,6 +253,24 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (forOneSide(held[1], cases[1], held[0], cases[0], since === undefined ? undefined : MOVING)) out.push({ key, level, row, label: `${key} ${bandWords(row.label)}`, step, cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], ...(twin === undefined ? {} : { twin }), limit: true, ...(since === undefined ? {} : { moved: { was: was === undefined ? null : `${limitText(was)}${first ? ` from ${movedWords(first.since)} on and ${limitText(first.was)} until then` : ""}`, since: movedWords(since) } }) });
     }
     return out;
+  }
+
+  /**
+   * Round LM-C143: every range from the number on at which the share jumps, where that says at least as much: "29% of the
+   * cases with Copies in 10,000 – 20,000 are rejected, 11% of the others" was said of an inspection that rejects 28% from
+   * 5,000 on and 5% below.
+   */
+  function allFrom(item: Found): OutcomeStandOut | null {
+    const { column, step } = item, { entry } = column, band = entry.values[item.row].band, from = entry.jump;
+    if (from === undefined || !band || within.has(item) || came.has(item)) return null;
+    const above = band.min >= from, rows = entry.values.flatMap((row, at) => row.band && row.band.min >= from === above ? [at] : []), row = limitRow(entry, from, above);
+    if (rows.length < 2 || !row) return null;
+    const of = (asking: number): OutcomeShares => { const held = rows.reduce((sum, at) => sum + column.held[at * asked.length + asking], 0), cases = rows.reduce((sum, at) => sum + column.cases[at], 0); return { cases, held, others: column.all - cases, othersHeld: column.allHeld[asking] - held }; };
+    const gap = ({ cases, held, others, othersHeld }: OutcomeShares) => held / cases - othersHeld / others, all = of(step), twin = twins.get(asked[step]);
+    if (all.others < FEWEST || gap(all) * Math.sign(item.held / item.cases - (column.allHeld[step] - item.held) / (column.all - item.cases)) < apart(item)) return null;
+    const next = further.get(item), also = next && of(next.step), nextTwin = next && twins.get(asked[next.step]);
+    return { key: entry.key, level: entry.level, row, label: `${entry.key} ${bandWords(row.label)}`, step: asked[step], ...all, ...(twin === undefined ? {} : { twin }),
+      ...(next && also && !more.has(item) && Math.abs(gap(also)) >= FURTHER ? { further: { step: asked[next.step], ...(nextTwin === undefined ? {} : { twin: nextTwin }), held: also.held, othersHeld: also.othersHeld } } : {}) };
   }
 
   /** How far its share is from the others'. */

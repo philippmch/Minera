@@ -1,3 +1,4 @@
+import { weekSentence, windowWords } from "../week-times";
 import { bandWords } from "../number-bands";
 import { dottedColorColumns } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -219,10 +220,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     onFilter!({ key: names.difference, level: "case", keep: true, row: { label: text, value: text, cases: far.cases.length, events: 0, median: null, mean: null, picked: { ids: far.cases.map((index) => traces[index].case_id), text } }, shown: traces });
   };
   // Round LM-C29: a step-time stand-out's Keep / Leave out: the cases where the step had the value, by id.
-  const timeKeep = ({ step, reason: lead, too }: StepDurationStandOut) => {
+  const timeKeep = ({ step, reason: found, too, when }: StepDurationStandOut) => {
     if (!onFilter) return null;
+    // Round LM-C143: of whoever is slow at the weekend only, the cases of a weekend.
+    const slow = when && `Resource “${when.by?.name}” ${windowWords(when.window)}`, lead = when ? { ...found, value: when.by?.name ?? found.value, label: slow!, short: slow!, ids: Array.from(when.ids, (index) => traces[index].case_id) } : found;
     // Round LM-C77: a value several steps take longer with: the cases where any of them had it.
-    const reason = too ? { ...lead, label: lead.short, ids: [...new Set([lead, ...too.map((other) => other.reason)].flatMap(({ ids }) => ids))] } : lead;
+    const reason = too && !when ? { ...lead, label: lead.short, ids: [...new Set([lead, ...too.map((other) => other.reason)].flatMap(({ ids }) => ids))] } : lead;
     const words = `with ${reason.label}`;
     const send = (keep: boolean) => {
       keepWhole();
@@ -239,7 +242,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     <div className="attribute-breakdown-standout attribute-breakdown-step-times">
       <p className="filters-hint">Steps take notably longer or shorter{filtered ? " (among these cases)" : ""} with:</p>
       <ul>
-        {ownTimes.map((item) => { const { step, reason, too } = item; return (
+        {ownTimes.map((item) => { const { step, reason, too, when } = item; return when ? (
+          <li key={`${step}:${reason.label}`}>{weekSentence(when, activities, inWords).map((part, at) => typeof part === "string" ? part : <strong key={at}>{part.b}</strong>)}{timeKeep(item)}</li>
+        ) : (
           <li key={`${step}:${reason.label}`}>
             <span className="attribute-breakdown-step-label">{reason.short}</span>
             {reason.also && <span className="attribute-breakdown-also">{` (also ${reason.also.join(", ")})`}</span>}

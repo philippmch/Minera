@@ -11,9 +11,11 @@ import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { logCasesSlices } from "./over-time";
 import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
 import { turnedOrderSlices } from "./turned-orders";
+import { logClock } from "./log-clock";
 import { sharedSlices, type Slices } from "./slices";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
+import { weekTimeSlices, type WeekFinding } from "./week-times";
 
 /** The cases read: their columns by value (attributeBreakdownSlices), the names of their steps, the first and last time of the log as opened, and how time is counted. */
 export interface FindingsAsked {
@@ -53,8 +55,18 @@ export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> =
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }),
   () => waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure));
 
-/** The values with which a step itself takes longer or shorter; none where the log does not say when steps start. */
-export const longerStepSlices = (asked: FindingsAsked): Slices<StepDurationStandOut[]> => steps(asked.traces, keyOf({ ...asked, breakdowns: [], logSpan: null }), function* () {
-  const source = logStartSource(asked.traces);
-  return source ? yield* stepDurationStandOutSlices(asked.traces, asked.activities, source, asked.measure ?? calendarSeconds, TOLD) : [];
+/** Whether all but the times a finding is told of are of the one who is slow at some hours or days: of two robots, the other one is the quicker. */
+const othersOf = ({ cases: [inside, outside] }: WeekFinding, { name, others }: StepDurationStandOut["reason"]) => name === "org:resource" && Math.abs(inside + outside - others) <= 0.02 * others;
+
+/**
+ * The values with which a step itself takes longer or shorter; none where the log does not say when steps start. Round LM-C143:
+ * a robot that is slow at weekends only read "7.3 minutes, its other times 6.2" as if it always were: `when` says it.
+ */
+export const longerStepSlices = (asked: FindingsAsked): Slices<StepDurationStandOut[]> => steps(asked.traces, keyOf({ ...asked, breakdowns: [] }), function* () {
+  const source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
+  if (!source) return [];
+  const found = yield* stepDurationStandOutSlices(asked.traces, asked.activities, source, measure, TOLD);
+  if (!found.some(({ reason }) => reason.kind === "value")) return found;
+  const week = yield* weekTimeSlices(yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), logClock(asked.traces), measure, measure !== calendarSeconds);
+  return found.map((item) => { const when = week.find((other) => other.kind === "work" && other.step === item.step && other.by && (other.by.name === item.reason.value || othersOf(other, item.reason))); return when?.kind === "work" ? { ...item, when } : item; });
 });

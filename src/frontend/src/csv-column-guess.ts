@@ -1,7 +1,7 @@
 import { stepMark } from "./csv-step-marks";
 import {looksLikeLooseTime} from "./loose-times";
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
-import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn} from "./csv-date-time";
+import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
 import {milestoneColumns} from "./csv-milestones";
@@ -109,8 +109,9 @@ const STEP_PERSON = /(?:task|step|event|action|aktion|activity|status|stage)[ _-
 export const stepNamed = (name: string) => !hinted(name, STEP_PERSON) && (hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP) || hinted(name, MILESTONE_WORD));
 const MILESTONE_WORD = /(^|[^a-z])(?:milestone|meilenstein|jalon|hito|mijlpaal)([^a-z]|$)/;
 /** Round LM-C139: "Retourennr.", "Sendungsnr" as well as "Retourennummer": beside a "Vorgang", which says the step there, it was no id. */
+/** Round LM-C143: "URN", the unique reference number of British offices. */
 /** Round LM-C118: "N° retour", "Nº pedido", "№ заказа", "Numéro de colis". Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
-const CASE_HINT = /case|^pidm$|(?:execution|correlation)id$|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
+const CASE_HINT = /case|^pidm$|(?:execution|correlation)id$|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
 /** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
@@ -226,8 +227,8 @@ const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|st
 const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
 /** Teams at most, and rows of ten that must name one. */
 const TEAMS = 40, TEAM_ROWS = 0.7;
-/** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). */
-const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|worker|personnel|clinician|nurse|performer)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
+/** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). Round LM-C143: a "Caseworker ID" is no case, for all its name. */
+const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|(?:case|social)?[ _-]?worker|case[ _-]?(?:manager|handler|officer|owner)|personnel|clinician|nurse|performer)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
 /** Round LM-C135: SAP's personnel number and the badge scanned at a machine, where no other column says who it was. */
 const BADGE = /^pernr$|(^|[^a-z])badge([ _-]?(id|no|nr|num|number))?$/;
 /** Round LM-C135: who did a step beside whom it was given to ("Completed By" beside "Assigned To"). */
@@ -428,6 +429,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     }
     // Round LM-C28: columns without names (JSON rows of values, numbered "Column 1", "Column 2"…) take Unix times unhinted.
     guess.timestampColumn ??= free().find(column => /^Column \d+$/.test(column.name) && unixTimeUnit(rows, column.index) !== null)?.name;
+    // Round LM-C143: fourteen digits that are a day and a time on every row are nothing else, whatever the column is called (HL7's "EVN-2").
+    guess.timestampColumn ??= free().find(column => column.filled >= rows.length * 0.5 && column.filled >= 3 && rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || /^(?:19|20)\d{12}$/.test(value) && writtenTimeText(value) !== null; }))?.name;
   }
   // Round LM-C4: a Parquet map column ("{prio: high}") has long, varied labels and was taken for the activity.
   // Round LM-C37: nor is a time of day ("04:05", the "Uhrzeit" beside an ERP export's "Datum") a case or an activity.

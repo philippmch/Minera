@@ -102,6 +102,8 @@ export interface AttributeBreakdown {
   restates?: "step" | "duration";
   /** Round LM-C126: the numbers from which on, or below which, the cases go through a step (step-limits.ts). */
   limits?: readonly StepLimit[];
+  /** Round LM-C143: the number at which the share of a step, or the wait for one, jumps, where the column has no limit. */
+  jump?: number;
 }
 
 /** The columns that say more than which step it is, or how long the case took. */
@@ -488,10 +490,10 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     let limits: readonly StepLimit[] = [], jump: number | null = null;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
+    // On one step only, or for a filter's own column, the ranges stay those of all.
+    if (list === null && numeric && !idLike && perCase && activity === undefined && (tallies.length > 12 || severalAmounts(key, tallies.map(([value]) => Number(value))))) ({ limits, jump } = yield* stepLimitSlices(traces, entry));
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
-    else if (numeric && !idLike && tallies.length > 12) {
-      // On one step only, or for a filter's own column, the ranges stay those of all.
-      if (perCase && activity === undefined) ({ limits, jump } = yield* stepLimitSlices(traces, entry));
+    else if (numeric && !idLike && (tallies.length > 12 || limits.length > 0 || jump !== null)) {
       const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
@@ -509,7 +511,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
       .flatMap((group) => group.names.map((name) => ({ name, count: entry.values.get(name)!.cases })));
     built.push(() => {
       const { values, more, period: datePeriod } = build();
-      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}),
+      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}), ...(jump === null ? {} : { jump }),
         ...(list !== null && values.length ? { list: { separator: list, items: values.length + (more?.values ?? 0) } } : {}) };
     });
   }
@@ -529,6 +531,17 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
   const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || sameInEveryCase(entry, traces.length) ? 3 : entry.values[0].band || entry.datePeriod ? 1 : REMARKS.test(plainWords(entry.key).trim()) ? 2.5 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
+}
+
+/**
+ * Round LM-C143: whether a few different numbers say how much and not which one: runs of 100, 250, 1,000, 5,000 or 20,000
+ * copies. Each was a value by itself, so that every second run of 5,000 or more came back from inspection was told as
+ * "Copies “5000”: 29%, 11% of the others". Not the numbers of shops or priorities.
+ */
+export function severalAmounts(key: string, numbers: readonly number[]): boolean {
+  const kind = amountKind(key), sorted = [...numbers].sort((a, b) => a - b);
+  if (sorted.length < 4 || kind === null) return false;
+  return kind > 0 || sorted[0] > 0 && sorted[sorted.length - 1] >= 10 * sorted[0] && sorted.some((value, at) => at > 1 && value - sorted[at - 1] !== sorted[1] - sorted[0]) && sorted.every((value) => String(value).replace(/0+$/, "").length <= 2);
 }
 
 /** A case's value in a column that keeps one through the case: its attribute, or the first event's that has it. */
@@ -1816,7 +1829,32 @@ export function compareMedians(all: Float64Array, part: Float64Array | undefined
   // Round LM-C137: office hours part the waits into those within a day and those over a night, and a middle one that lies
   // between the two jumps by 16 hours on a few cases: of staff dealt the cases at random every second log called somebody slow.
   if (!apart(all, part, looked)) return null;
+  if (rankScore(all, part) * Math.sign(gap) < RANKED) return null;
   return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
+}
+
+/** How far, in standard errors, a value's times must also lie from the others' all in all. */
+const RANKED = 3;
+/**
+ * Round LM-C143: how much further up in order the times of `part` stand than the others (both sorted, equal ones sharing
+ * their place), in standard errors. Cases done in office hours take one day, two or three and few of them two and a half:
+ * a middle one that falls on the near side of such a gap read "3.1 days, the others 4", though the quicker and the slower
+ * half of both took the same.
+ */
+function rankScore(all: Float64Array, part: Float64Array): number {
+  const size = part.length, rest = all.length - size;
+  let places = 0, tied = 0;
+  for (let at = 0, own = 0; own < size && at < all.length;) {
+    if (all[at] < part[own]) { at++; continue; }
+    let to = at + 1, held = own;
+    while (to < all.length && all[to] === part[own]) to++;
+    while (held < size && part[held] === part[own]) held++;
+    places += (held - own) * (at + to + 1) / 2;
+    if (to - at > 1) tied += (to - at) ** 3 - (to - at);
+    at = to; own = held;
+  }
+  const error = Math.sqrt(size * rest / 12 * (all.length + 1 - tied / (all.length * (all.length - 1))));
+  return error > 0 ? (places - size * (all.length + 1) / 2) / error : 0;
 }
 
 /** Round LM-C20: the sorted values of `all` without those of `part` (a sorted sub-multiset of it). */
@@ -1939,7 +1977,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     found.push(item); parts.set(item, part); bases.set(item, base);
   }
   yield* leaveOutChance(traces, found, breakdowns, varying, durationsOf);
-  if (running && found.some((item) => item.step === null && item.median < item.othersMedian)) yield* leaveOutRunning(traces, found, yield* running());
+  yield* leaveOutSteps(traces, found, varying);
+  if (running && found.some((item) => item.step === null)) yield* leaveOutRunning(traces, found, yield* running(), durationsOf);
   // A value written on one step only is named once, with its step.
   const sameCases = (item: DurationStandOut) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.median}`;
   const onStep = new Set(found.filter((item) => item.step !== null).map(sameCases));
@@ -2012,19 +2051,49 @@ const STILL_RUNNING = 0.1;
 
 /**
  * Round LM-C103: leaves out the values that go with shorter cases because many of theirs still run when the log ends:
- * "Requested delivery in January 2026: typically 7.0h" was said of orders placed the day before.
+ * "Requested delivery in January 2026: typically 7.0h" was said of orders placed the day before. Round LM-C143: and those
+ * that go with longer ones only because many of the others still run: a print shop's orders "with Station “Carrier”" took
+ * 4 days and "the others" 1.2, which were the 36 not shipped yet. These must stand out among the cases that are over, too.
  */
-function* leaveOutRunning(traces: readonly Trace[], found: DurationStandOut[], running: ReadonlySet<string>): Slices<void> {
+function* leaveOutRunning(traces: readonly Trace[], found: DurationStandOut[], running: ReadonlySet<string>, durations: readonly (number | null)[]): Slices<void> {
   if (!running.size) return;
   const still = Uint8Array.from(traces, (trace) => running.has(trace.case_id) ? 1 : 0);
+  const mostly = (open: number, cases: number, openOthers: number, others: number) => open >= STILL_RUNNING * cases && open * others >= 2 * openOthers * cases;
   for (let at = found.length - 1; at >= 0; at--) {
     const item = found[at];
-    if (item.step !== null || item.median >= item.othersMedian) continue;
-    const holds = requestTest({ key: item.key, level: item.level, row: item.row });
-    let cases = 0, open = 0;
-    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (holds(traces[index])) { cases++; open += still[index]; } });
-    if (open >= STILL_RUNNING * cases && open * (traces.length - cases) >= 2 * (running.size - open) * cases) found.splice(at, 1);
+    if (item.step !== null) continue;
+    const holds = requestTest({ key: item.key, level: item.level, row: item.row }), over: number[] = [], own: number[] = [];
+    let cases = 0, open = 0, others = 0, openOthers = 0;
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      const held = holds(traces[index]), took = durations[index];
+      if (!held && item.among && saysNothing(valueInCase(traces[index], item) ?? "")) continue;
+      if (held) { cases++; open += still[index]; } else { others++; openOthers += still[index]; }
+      if (still[index] || took === null) continue;
+      over.push(took);
+      if (held) own.push(took);
+    } });
+    if (item.median < item.othersMedian) { if (mostly(open, cases, openOthers, others)) found.splice(at, 1); continue; }
+    if (!mostly(openOthers, others, open, cases)) continue;
+    const again = compareMedians(Float64Array.from(over).sort(), Float64Array.from(own).sort());
+    if (!again || again.median < again.othersMedian) found.splice(at, 1);
   }
+}
+
+/**
+ * Round LM-C143: leaves out the values that are a step by another name: "Station “Bindery”" is written on every "Finished"
+ * and on nothing else, and that cases through "Finished" take longer is told by the steps they take.
+ */
+function* leaveOutSteps(traces: readonly Trace[], found: DurationStandOut[], varying: ReadonlySet<string>): Slices<void> {
+  const asked = found.filter((item) => item.step === null && item.level === "event" && varying.has(item.key));
+  if (!asked.length) return;
+  // The one step each value is written on: -1 for none yet, -2 for several.
+  const on = asked.map(() => -1), written = asked.map(() => 0), times = new Map<number, number>();
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) for (const { activity, attributes } of traces[index].events) {
+    times.set(activity, (times.get(activity) ?? 0) + 1);
+    for (const [at, item] of asked.entries()) if (attributes?.[item.key] === item.value) { on[at] = on[at] === -1 || on[at] === activity ? activity : -2; written[at]++; }
+  } });
+  const steps = new Set(asked.filter((_, at) => on[at] >= 0 && written[at] === times.get(on[at])));
+  if (steps.size) found.splice(0, found.length, ...found.filter((item) => !steps.has(item)));
 }
 
 /**
