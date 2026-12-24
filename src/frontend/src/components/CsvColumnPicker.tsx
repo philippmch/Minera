@@ -22,6 +22,8 @@ import {fileWithOpenEnds, hasOpenEnds} from "../csv-open-ends";
 import {jsonCellsText} from "../csv-json-cells";
 import {unknownMarksText} from "../csv-unknown-marks";
 import {dayClocksText} from "../csv-day-clocks";
+import {fileWithStepLinesTogether, MOST_LINE_BYTES, sampledStepLines} from "../csv-step-lines";
+import {keepStepsTogether, stepsReadTogether} from "../csv-step-marks";
 import { plainDigitsText } from "../csv-digits";
 import { versionsText } from "../csv-versions";
 import { oldDatesText } from "../csv-old-dates";
@@ -260,6 +262,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const [preview, setPreview] = useState<CsvPreview | null>(null), [picked, setPicked] = useState<Partial<Record<CsvPickerRole, string>>>({});
   const [split, setSplit] = useState<DateTimeColumns | null>(null), [joining, setJoining] = useState<string | null>(null);
   // Round LM-C39: the sampled rows, to say which column Timing reads as each step's start.
+  // Round LM-C133: whether the rows of one step are read together; undefined: where they are the items of an order.
+  const [linesTogether, setLinesTogether] = useState<boolean>();
   const [sampleRows, setSampleRows] = useState<string[][]>([]);
   // Round LM-C57: the activity joined from a second column, and (a change history) one field's changes alone.
   const [second, setSecond] = useState<string | undefined>(undefined), [only, setOnly] = useState<string | undefined>(undefined);
@@ -339,6 +343,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       // Round LM-C57: a change history reads the field and its new value as the activity, a state field's changes alone.
       const history = result ? changeLogColumns(result.names, rows) : null;
       setChangeLog(history);
+      setLinesTogether(undefined);
       if (initialJoin) {
         setSecond(initialJoin.second);
         setOnly(initialJoin.only);
@@ -480,11 +485,19 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // The date and time columns are joined in the browser into a new column, which opens as the timestamp.
   // Round LM-C72: the names typed for numbered columns go into the header of the file as it opens.
   const named = Object.entries(columnNames).some(([, name]) => name.trim() !== "");
-  const asIs = (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !(numbered && named);
+  // Round LM-C133: rows that each hold an item of a step (an order's, a delivery's) are read as one event, unless told otherwise.
+  const linesOf = stepsFromDates || stepsFromStatuses || visiting || took || history || picked.timestampColumn === ROW_ORDER || !picked.caseColumn || !activity || !timeColumns.length ? null
+    : sampledStepLines(preview.names, sampleRows, [picked.caseColumn, activity, timeColumns[0], ...timeColumns.slice(1), ...[joinWith, picked.resourceColumn, picked.lifecycleColumn, startColumn, combined ? split?.start?.date : undefined, combined ? split?.start?.time : undefined].filter((name): name is string => !!name)]);
+  const gathered = !!linesOf && file.size <= MOST_LINE_BYTES && (linesTogether ?? linesOf.sure);
+  const asGathered = async (opened: File, options: MineOptions) => gathered ? fileWithStepLinesTogether(opened, preview.delimiter ?? ",", {caseColumn: options.caseColumn ?? picked.caseColumn, activityColumn: options.activityColumn ?? activity, timestampColumn: options.timestampColumn ?? picked.timestampColumn,
+    ...(picked.resourceColumn ? {resourceColumn: picked.resourceColumn} : {}), ...(picked.lifecycleColumn ? {lifecycleColumn: picked.lifecycleColumn} : {}), ...(startColumn ?? split?.start?.name ? {startColumn: startColumn ?? split!.start!.name} : {})}, opened) : opened;
+  const asIs = (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !gathered && !(numbered && named);
   const withNames = async (opened: File, options: MineOptions): Promise<PreparedTable> => {
     if (!numbered || !named) return {file: keepSourceNotes(file, opened), options};
     const renamed = await fileWithColumnNames(opened, preview.delimiter ?? ",", columnNames);
     const roles = Object.fromEntries(CSV_PICKER_ROLES.flatMap(role => options[role.key] ? [[role.key, columnNames[options[role.key]!]?.trim() || options[role.key]]] : []));
+    const read = stepsReadTogether(opened);
+    if (read) keepStepsTogether(renamed, read);
     return {file: keepSourceNotes(file, renamed), options: {...options, ...roles}};
   };
   // The file and options the choices made open the log with.
@@ -521,11 +534,12 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     }
     // Round LM-C58: "Choose other columns" goes back to the file as picked, with its fields and the choices made.
     // Round LM-C76: and a date and a time column joined, so the next export with these two is read the same way.
-    if (join || took || openEnds || visiting || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
+    if (gathered) opened = await asGathered(opened, options);
+    if (gathered || join || took || openEnds || visiting || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
     return withNames(opened, options);
   };
   // Round MW: a table prepared while the choices stood is opened as it is.
-  const choices = JSON.stringify([outcome, picked, join, split, startColumn, openEnds, took, timeName, visiting, String(pause), owner, position, stepColumns, usedBy, apart, statusColumns, columnNames]);
+  const choices = JSON.stringify([outcome, picked, join, split, startColumn, openEnds, gathered, took, timeName, visiting, String(pause), owner, position, stepColumns, usedBy, apart, statusColumns, columnNames]);
   const prepared = (outcome: {options: MineOptions}): Promise<PreparedTable> => {
     if (ahead.current?.key !== choices) ahead.current = {key: choices, table: prepare(outcome)};
     return ahead.current.table;
@@ -616,6 +630,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         <div className="csv-milestone-list">{milestones.dates.map(date => <label key={date.name} className="csv-carry-toggle"><input type="checkbox" checked={stepColumns.includes(date.name)}
           onChange={event => setStepColumns(current => event.target.checked ? preview.names.filter(name => name === date.name || current.includes(name)) : current.filter(name => name !== date.name))} />{date.name}{readAs(date.name) && <em>{readAs(date.name)}</em>}{date.notes && <em> (each entry a step)</em>}{date.why === "empty" && <em> (empty in the first rows)</em>}</label>)}</div>
         <small>each {milestones.dates.some(date => date.day) ? "time" : "date"} filled in is a step named after its column{milestones.dates.some(date => date.notes) ? "; a column of dated entries, a step for each entry by its author" : ""}</small></div>}
+      {linesOf && file.size <= MOST_LINE_BYTES && <div className="filters-field csv-activity-carry csv-step-lines"><span>Several rows for one step</span>
+        <label className="csv-carry-toggle"><input type="checkbox" checked={gathered} onChange={event => setLinesTogether(event.target.checked)} />Read them as one step</label>
+        <small>{linesOf.item ? `each “${linesOf.item}” has a row of its own` : `in the first rows ${linesOf.again} of ${linesOf.rows} tell of a step that another row tells of`}: amounts are added up, other values listed</small></div>}
       {pairsFound.length > 0 && <div className="filters-field csv-activity-carry csv-step-pairs"><span>A start and an end</span>
         <label className="csv-carry-toggle"><input type="checkbox" checked={!apart} onChange={event => setApart(!event.target.checked)} />Read as one step</label>
         <small>{pairsFound.slice(0, 6).map(pair => `“${pair.name}”`).join(", ")}{pairsFound.length > 6 ? ` and ${pairsFound.length - 6} more` : ""}: from its start to its end, so Timing shows how long {pairsFound.length === 1 ? "it" : "each"} took</small></div>}

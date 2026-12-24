@@ -12,7 +12,7 @@ import { spanName } from "./csv-durations";
 import { localDates, persianDate, type LocalDates } from "./local-dates";
 import { looksLikeLooseTime, monthOf } from "./loose-times";
 
-export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock" | "persian" | "local";
+export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock" | "persian" | "time-first" | "local";
 export interface OldDateColumn { at: number; kind: OldDate; /** Round LM-C131: of "local", the language and how it is read. */ local?: LocalDates }
 
 const DATE_NAME = /dat(?:e|um|a)?s?(?:[^a-z]|$)|date|datum|fecha|dato(?:[^a-z]|$)|(?:^|[^a-z])(?:dt|day|tag)(?:[^a-z]|$)|(?:upmj|trdj|dgj|drqj|addj|ivd)$/i;
@@ -54,6 +54,8 @@ const READ: Record<Exclude<OldDate, "local">, (value: string) => string | null> 
     return found && date ? date + value.slice(found[0].length).replace(/^,/, "").replace(/ *(?:น\.?)$/, "") : null;
   },
   persian: persianDate,
+  // Round LM-C133: "08:57:29 CET 2025-03-03", as Automation Anywhere's audit log has it.
+  "time-first": (value) => { const found = /^(\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?: ?[AP]M)?)(?: ([A-Z]{3,5}|[+-]\d\d:?\d\d))?,? (\d{4}-\d\d?-\d\d?|\d\d?([/.-])\d\d?\4\d{4})$/i.exec(value); return found && `${found[3]} ${found[1]}${found[2] ? ` ${found[2]}` : ""}`; },
   clock: (value) => {
     if (!/^\d{1,6}(?:\.0+)?$/.test(value)) return null;
     const digits = value.replace(/\..*/, "").padStart(6, "0"), hour = Number(digits.slice(0, 2));
@@ -80,6 +82,7 @@ export function oldDateColumns(names: readonly string[], rows: readonly (readonl
     if (reads("buddhist")) return [{ at, kind: "buddhist" }];
     if (reads("no-colon")) return [{ at, kind: "no-colon" }];
     if (reads("persian")) return [{ at, kind: "persian" }];
+    if (reads("time-first") && !values.every((value) => looksLikeDate(value))) return [{ at, kind: "time-first" }];
     // Round LM-C131: "3 мар. 2025 г., 08:12", where the readers of the western languages leave some or all of a column.
     const readable = values.filter((value) => looksLikeDate(value) || looksLikeLooseTime(value)).length, local = values.length >= 3 && readable < values.length ? localDates(values) : null;
     if (local && values.filter((value) => local.read(value) !== null).length > readable) return [{ at, kind: "local", local }];
@@ -134,6 +137,7 @@ const HOW: Record<OldDate, string> = {
   buddhist: "years of the Buddhist calendar",
   clock: "times of day without their leading zeros",
   persian: "dates of the Persian calendar",
+  "time-first": "times with the time of day ahead of the date",
   local: "dates",
 };
 /** What is said of a table read so, or null. */

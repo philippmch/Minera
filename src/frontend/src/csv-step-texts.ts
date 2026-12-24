@@ -9,17 +9,17 @@
 // table are now too, in a column beside the texts, which stay as they are.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
-import { looksLikeDate } from "./csv-column-guess";
+import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
 import { mergedSteps, stepOf } from "./program-log";
 
-const TEXT_NAME = /(?:^|[^a-z])(?:subject|betreff|onderwerp|asunto|objet|oggetto|message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving)(?:$|[^a-z])/;
+const TEXT_NAME = /(?:^|[^a-z])(?:subject|summary|betreff|onderwerp|asunto|objet|oggetto|message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving)(?:$|[^a-z])/;
 const plain = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
 const REPLY_OF = /subject|betreff|onderwerp|asunto|objet|oggetto/;
 /** Different texts from which on they are read without their values, and how many steps may be left. */
 const MANY_TEXTS = 40, MOST_STEPS = 60;
 const SAMPLE_ROWS = 400;
 
-export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; texts: number; steps: number; /** A text and the step it is read as. */ example: [string, string] }
+export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; texts: number; steps: number; /** Round LM-C133: only the persons are left out. */ persons?: true; /** A text and the step it is read as. */ example: [string, string] }
 
 /** Whether a column's texts are sentences that differ in the values they name, not names, codes or free comments. */
 function tellsSteps(name: string, values: readonly string[]): boolean {
@@ -72,6 +72,27 @@ export function aboutTexts(texts: readonly string[]): ((text: string) => string)
   return best ? (text) => named(text).find(({ kind }) => kind === best[0])?.id ?? "" : null;
 }
 
+/** What stands for the person a text names. */
+const WHO = "…";
+/**
+ * Round LM-C133: the texts of a table in which most name the person of their own row ("Acknowledged by Tom Reiter."
+ * beside an agent "Tom Reiter", PagerDuty), and the column of the persons. A team of four made such a step four, and
+ * there were too few texts to be read as sentences.
+ */
+function textsNaming(names: readonly string[], rows: readonly string[][]): { index: number; who: number } | null {
+  const who = names.indexOf(guessCsvRoles(names, rows).resourceColumn ?? "");
+  if (who < 0) return null;
+  const index = names.findIndex((name, at) => at !== who && TEXT_NAME.test(plain(name)) && rows.length >= 10 && rows.filter((row) => withoutPerson(row[at] ?? "", row[who] ?? "") !== null).length >= rows.length * 0.4);
+  return index < 0 ? null : { index, who };
+}
+/** The text without the person, or null where it does not name them, or says nothing else. */
+function withoutPerson(text: string, who: string): string | null {
+  const person = who.trim(), at = person.length < 3 || !/\p{L}{2}/u.test(person) ? -1 : text.indexOf(person);
+  if (at < 0 || /[\p{L}\d]/u.test(text[at - 1] ?? "") || /[\p{L}\d]/u.test(text[at + person.length] ?? "")) return null;
+  const left = `${text.slice(0, at)}${WHO}${text.slice(at + person.length)}`.trim().replace(/\.$/, "").replace(/ (?:by|von|durch|door|par|por|da) …$/i, "").replace(/^… (?=\p{L})/u, "");
+  return /\p{L}{3}/u.test(left) ? left.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : null;
+}
+
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
 /** Round MZ: a function of a text worked out once for each of the texts, which come back on row after row. */
@@ -92,6 +113,34 @@ export function keepStepTexts(from: File, to: File): void { const found = read.g
 /** The column of steps made from a file's texts, and the column of the texts. */
 export const stepTexts = (file: File | null | undefined): StepTexts | undefined => file ? read.get(file) : undefined;
 
+/** The table with a column of its texts without the persons they name, or null where that leaves too many. */
+async function fileWithoutPersons(file: File, delimiter: string, names: readonly string[], { index, who }: { index: number; who: number }): Promise<File | null> {
+  const texts = new Set<string>(), persons = new Map<string, Set<string>>();
+  await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) {
+    if (texts.size > 20_000) return;
+    const values = csvHeaderNames(record, delimiter), said = (values[index] ?? "").trim(), left = withoutPerson(said, values[who] ?? "");
+    if (said) texts.add(said);
+    if (left) persons.set(left, (persons.get(left) ?? new Set()).add(values[who].trim()));
+  } });
+  // "Triggered through the API." names no person: nothing but the one value ever stands there.
+  const step = (text: string, person: string) => { const left = withoutPerson(text, person); return left && persons.get(left)!.size > 1 ? left : text; };
+  const kinds = new Set<string>();
+  let example: [string, string] | undefined, column = `${names[index].trim()} (step)`;
+  for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
+  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
+    const values = csvHeaderNames(record, delimiter);
+    if (row > 0 && values.length === 1) return record;
+    while (values.length <= index) values.push("");
+    const said = values[index].trim(), own = row === 0 ? column : said && step(said, values[who] ?? "");
+    if (row > 0 && own) { if (kinds.size <= MOST_STEPS) kinds.add(own); if (!example && own !== said) example = [said, own]; }
+    values.splice(index + 1, 0, own);
+    return values.map((value) => cell(value, delimiter)).join(delimiter);
+  }).join("\n") + "\n");
+  if (!example || texts.size > 20_000 || kinds.size < 2 || kinds.size > MOST_STEPS || kinds.size * 2 > texts.size) return null;
+  read.set(written, { index, name: names[index].trim(), column, texts: texts.size, steps: kinds.size, example, persons: true });
+  return written;
+}
+
 /** The table with a column of its texts' steps beside them, or null for one whose texts are steps as they are. */
 export async function fileWithStepTexts(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
@@ -99,7 +148,7 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   const lines = csvDataRows(sample, truncated, SAMPLE_ROWS), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
   const names = csvHeaderNames(header, delimiter), rows = lines.map((row) => csvHeaderNames(row, delimiter));
   const index = names.findIndex((name, at) => tellsSteps(name, rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)));
-  if (index < 0) return null;
+  if (index < 0) { const naming = textsNaming(names, rows); return naming && await fileWithoutPersons(file, delimiter, names, naming); }
   // Every text decides what changes: a value may come back on the first rows only.
   const texts = new Set<string>();
   await forEachPieceOf(file, (text) => { if (texts.size < 200_000) for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[index] ?? "").trim()); });
@@ -132,5 +181,5 @@ export function stepTextsText(file: File | null | undefined): string | null {
   const found = stepTexts(file);
   if (!found) return null;
   const short = (text: string) => text.length > 90 ? `${text.slice(0, 89)}…` : text;
-  return `The ${found.texts.toLocaleString("en-US")} different texts in “${found.name}” say ${found.steps} kind${found.steps === 1 ? "" : "s"} of step with changing values in them. “${found.column}” holds them without the values: “${short(found.example[0])}” is “${short(found.example[1])}”.${found.about ? ` “${found.about}” holds the number most of them name.` : ""}`;
+  return `The ${found.texts.toLocaleString("en-US")} different texts in “${found.name}” say ${found.steps} kind${found.steps === 1 ? "" : "s"} of step ${found.persons ? "and who did each" : "with changing values in them"}. “${found.column}” holds them without the ${found.persons ? "names" : "values"}: “${short(found.example[0])}” is “${short(found.example[1])}”.${found.about ? ` “${found.about}” holds the number most of them name.` : ""}`;
 }

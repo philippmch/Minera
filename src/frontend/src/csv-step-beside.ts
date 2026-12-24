@@ -52,12 +52,26 @@ function stateOf(names: readonly string[], rows: readonly string[][], caseIndex:
   });
 }
 
+/** Round LM-C133: "Moved to step", "Stage changed" on every row but a case's first: where to stands beside it ("Step": "1st Interview"). */
+const MOVED = /^(?:(?:moved|advanced|changed|transitioned|sent|set)(?: to| into)?(?: (?:the|a|an|new|next))* (?:step|stage|status|state|phase)|(?:step|stage|status|state|phase) (?:changed|change|moved|updated|set))$/i, MADE = /^(?:\S+ )?(?:created|submitted|opened|added|received)$/i;
+const WHERE_TO = /^(?:(?:new|to|current|recruiting|workflow|hiring)[ _-]?)?(?:step|stage|status|state|phase)(?:[ _-]?(?:name|to))?$/;
+function movedTo(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  const values = rows.map((row) => (row[at] ?? "").trim()), moved = values.filter((value) => MOVED.test(value)).length;
+  if (moved < rows.length * 0.4 || !values.every((value) => MOVED.test(value) || MADE.test(value))) return undefined;
+  return names.map((name, index) => {
+    const steps = new Set(rows.map((row) => (row[index] ?? "").trim())), fits = index !== at && index !== caseIndex && WHERE_TO.test(folded(name).trim()) && !steps.has("") && steps.size > 2 && steps.size <= Math.min(40, rows.length * 0.5);
+    return { name, changed: fits ? changes(rows, index, caseIndex) : 0 };
+  }).sort((a, b) => b.changed - a.changed).find(({ changed }) => changed > 0)?.name;
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   if (at >= 0 && caseIndex >= 0 && rows.length >= 10 && !DECIDED.test(folded(activity!)) && rows.every((row) => VERDICT.test((row[at] ?? "").trim()))) return decidedAt(names, rows, at, caseIndex);
   const state = at >= 0 && caseIndex >= 0 && rows.length >= 10 && rows.every((row) => DONE_TO_ROW.test((row[at] ?? "").trim())) ? stateOf(names, rows, caseIndex) : undefined;
   if (state) return state;
+  const step = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? movedTo(names, rows, at, caseIndex) : undefined;
+  if (step) return step;
   // Round LM-C106: nor is "PASS" of a product's tests or "success" of a job's models a step, beside the station or the model.
   const tested = at >= 0 && caseIndex >= 0 && tellsResults(rows, at) ? decidedAt(names, rows, at, caseIndex) : undefined;
   if (tested) return tested;

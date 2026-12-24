@@ -18,7 +18,7 @@ import { caseNamed, personNamed, looksLikeDate, plannedColumnName, surelyStep } 
 import { clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
-import { DATE_WORD, isStageDate, nameWords, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
+import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
 
 /** The picker's Activity and Timestamp choices for "each date column is a step" (never a column's name). */
 export const MILESTONE_ACTIVITY = "\u0000steps from date columns";
@@ -344,7 +344,8 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // Two steps a case at least: a single date and a due date make no process.
   if (common < 2) {
     // Round LM-C61: unless each case's dated entries (its comments) follow the one date (issues still open).
-    const notes = dates.filter((date) => date.notes);
+    const notes = dates.filter((date) => date.notes), over = notes.length ? undefined : lastOfClosed(names, rows, dates, ids);
+    if (over) return { caseColumn: over.caseColumn, dates: dates.map((date) => date.name === over.last ? { name: date.name, filled: date.filled, step: true, ...(date.days ? { days: true } : {}) } : date), dayFirst, ...filler };
     // Round LM-C120: a history written into a cell by hand, a line a day, is all of the case.
     if (!notes.length || common < 1 && !notes.some((date) => date.said)) return null;
     for (const date of notes) { date.step = true; delete date.why; }
@@ -397,6 +398,22 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
+}
+
+const STATUS_COLUMN = /(^|[^a-z])(status|state|zustand|statut|estado|stato)$/;
+const OVER = /^(?:closed|resolved|done|completed?|finished|fulfilled|cancell?ed|archived|geschlossen|erledigt|abgeschlossen|gelost|cerrado|resuelto|ferme|resolu|chiuso|afgesloten|gesloten)\b/;
+/**
+ * Round LM-C133: a list of requests with one date of its own and the time each was last changed ("requested_datetime",
+ * "updated_datetime" of a city's service requests): once most of them are closed, that is when they were. Such a list
+ * opened with the kind of request as its cases and the address as their steps.
+ */
+function lastOfClosed(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], ids: ReturnType<typeof sampledColumns>["ids"]): { caseColumn: string; last: string } | null {
+  const cells = (index: number) => rows.map((row) => (row[index] ?? "").trim());
+  const last = dates.find((date) => date.why === "last" && date.filled >= rows.length * 0.5), id = ids.find((column) => column.unique && !column.name.includes(".") && column.filled >= rows.length * 0.95);
+  if (rows.length < 10 || !last || !id || !dates.some((date) => date.step && date.filled >= rows.length * 0.9) || suggestCsvColumns(names).activityColumn) return null;
+  // Events have an id of their own as well, beside that of the case they belong to.
+  if (ids.some((column) => !column.unique && column.distinct > 3 && column.filled >= column.distinct * 1.5)) return null;
+  return names.some((name, index) => STATUS_COLUMN.test(plain(name.trim())) && cells(index).filter((value) => OVER.test(plain(value))).length >= rows.length * 0.5) ? { caseColumn: id.name, last: last.name } : null;
 }
 
 /** When an event happened, and when whoever keeps it got it. */
@@ -500,7 +517,7 @@ export function stepNameOf(name: string): string {
   // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
   // Round LM-C83: and what was done without the word that it is a date ("Approved Date", Salesforce's "Closed Date"); "Ship Date" stays.
   // Round LM-C91: "On Scene DtTm", "Arrival DateTime": no word of the step.
-  const trimmed = zoneless(name).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
+  const trimmed = oneDateWord(zoneless(name)).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);

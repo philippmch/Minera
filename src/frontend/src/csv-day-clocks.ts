@@ -10,6 +10,8 @@ import { spanName } from "./csv-durations";
 
 const TIME_NAME = /time|tim$|zeit|clock|hora|heure|tijd|(?:^|[^a-z])(?:tm|start|begin|end|ende|arrival|departure|arr|dep|in|out|on|off|von|bis|from|to)(?:[^a-z]|$)/i;
 const SPAN_NAME = /delay|elapsed|durat|dauer|spent|worked|minutes|mins?(?:[^a-z]|$)|hours|total|sum|air[ _]?time|taxi|wait|lead|cycle|setup|handl/i;
+/** Where a number with a point is a time of day: when somebody clocked in, when work began. */
+const HOUR_NAME = /clock|^\W*(?:(?:actual|act|labou?r|work|shift)[ _]?)?(?:start|begin|end|stop|finish|in|out|beginn|ende|von|bis|kommen|gehen)(?:[ _]?(?:time|zeit|hour|uhrzeit))?\W*$/i;
 /** "1455", "905", "5" (five past midnight), "2400"; pandas adds ".0" to a column with gaps. */
 const DIGITS = /^(\d{1,4})(?:\.0+)?$/;
 const MIDNIGHT = /[ T]+(?:0?0:00(?::00(?:\.0+)?)?|12:00(?::00)? ?AM)Z?$/i;
@@ -20,10 +22,22 @@ export function digitClock(value: string): string | null {
   if (digits === undefined || minute > 59 || hour > 24 || hour === 24 && minute > 0) return null;
   return `${String(hour % 24).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
+/** Round LM-C133: hours as a labour or payroll table counts them ("8.20", "13.75": twelve past eight, a quarter to two). */
+const HOURS = /^(\d{1,2})[.,](\d{1,4})$/;
+/** A time of day written in hours and parts of an hour, as "13:45"; `minutes`: what follows the point are minutes ("8.30"). Null for any other text. */
+export function hoursClock(value: string, minutes = false): string | null {
+  const found = HOURS.exec(value.trim());
+  if (!found) return null;
+  const total = minutes ? Number(found[1]) * 60 + Number(found[2].padEnd(2, "0")) : Math.round(Number(`${found[1]}.${found[2]}`) * 60);
+  if (total > 24 * 60 || minutes && (found[2].length > 2 || Number(found[2].padEnd(2, "0")) > 59)) return null;
+  return `${String(Math.floor(total / 60) % 24).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+/** Whether a column's parts of an hour are minutes: none of its values passes ".59". */
+const inMinutes = (values: readonly string[]) => values.every((value) => hoursClock(value, true) !== null);
 /** The day of a date at midnight, null for a time or a date without one. */
 export const midnightDay = (value: string): string | null => MIDNIGHT.test(value.trim()) ? value.trim().replace(MIDNIGHT, "") : null;
 
-export interface DayClocks { /** Columns of days written with a midnight. */ days: number[]; /** Columns of times written as bare numbers. */ clocks: number[] }
+export interface DayClocks { /** Columns of days written with a midnight. */ days: number[]; /** Columns of times written as bare numbers. */ clocks: number[]; /** Columns of times written in hours and parts of an hour; whether these are minutes. */ hours: Array<{ at: number; minutes: boolean }> }
 
 /** The columns to write as days and as times of day, or null where the table has not both, or has them as they should be. */
 export function dayClocks(names: readonly string[], rows: readonly (readonly string[])[]): DayClocks | null {
@@ -37,8 +51,11 @@ export function dayClocks(names: readonly string[], rows: readonly (readonly str
   // Most times of a day have an hour, and there are more than a few of them; a count of minutes or a room number passes 59 soon.
   const clocks = names.flatMap((_, at) => timed(at) && !midnights.includes(at) && cells[at].length >= rows.length * 0.2 && most(cells[at], (value) => digitClock(value) !== null)
     && cells[at].filter((value) => Number(value) >= 100).length >= cells[at].length * 0.7 && new Set(cells[at]).size >= Math.min(8, rows.length * 0.5) ? [at] : []);
-  if (!clocks.length && !(midnights.length && names.some((_, at) => timed(at) && most(cells[at], looksLikeTimeOfDay, 0.9)))) return null;
-  return { days: midnights, clocks };
+  // A name must say so as well: a price or a weight has as many places after its point.
+  const hours = names.flatMap((name, at) => timed(at) && HOUR_NAME.test(name) && !midnights.includes(at) && !clocks.includes(at) && cells[at].length >= rows.length * 0.2 && cells[at].every((value) => hoursClock(value) !== null)
+    && new Set(cells[at]).size >= Math.min(8, rows.length * 0.5) && cells[at].filter((value) => parseFloat(value) >= 5).length >= cells[at].length * 0.7 ? [{ at, minutes: inMinutes(cells[at]) }] : []);
+  if (!clocks.length && !hours.length && !(midnights.length && names.some((_, at) => timed(at) && most(cells[at], looksLikeTimeOfDay, 0.9)))) return null;
+  return { days: midnights, clocks, hours };
 }
 
 const read = new WeakMap<File, { columns: string[]; example: [string, string] }>();
@@ -57,11 +74,13 @@ export async function fileWithDayClocks(file: File, sample: string, truncated: b
     const values = csvHeaderNames(record, delimiter);
     for (const at of found.days) if (values[at]) values[at] = midnightDay(values[at]) ?? values[at];
     for (const at of found.clocks) if (values[at]) values[at] = digitClock(values[at]) ?? values[at];
+    for (const { at, minutes } of found.hours) if (values[at]) values[at] = hoursClock(values[at], minutes) ?? values[at];
     return values.map(cell).join(delimiter);
   }).join("\n") + "\n");
-  if (found.clocks.length) {
-    const example = rows.map((row) => (row[found.clocks[0]] ?? "").trim()).find((value) => Number(value) >= 1000) ?? rows.map((row) => (row[found.clocks[0]] ?? "").trim()).find(Boolean)!;
-    read.set(written, { columns: found.clocks.map((at) => names[at]), example: [example, digitClock(example) ?? example] });
+  const told = [...found.clocks.map((at) => ({ at, as: digitClock })), ...found.hours.map(({ at, minutes }) => ({ at, as: (value: string) => hoursClock(value, minutes) }))];
+  if (told.length) {
+    const { at, as } = told[0], values = rows.map((row) => (row[at] ?? "").trim()), example = values.find((value) => found.clocks.length ? Number(value) >= 1000 : !/[.,]0+$/.test(value) && value !== "") ?? values.find(Boolean)!;
+    read.set(written, { columns: told.map((column) => names[column.at]), example: [example, as(example) ?? example] });
   }
   return written;
 }

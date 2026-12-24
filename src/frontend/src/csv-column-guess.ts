@@ -229,6 +229,25 @@ function cloudRoles(names: readonly string[]): CsvRoleColumns | null {
 }
 
 /**
+ * Round LM-C133: the tables of two workflow engines whose columns are called for what the engine calls them: Oracle's
+ * item key (each activity's NOTIFICATION_ID was the case), and Pega's history of a work object, told in pyMessageKey.
+ */
+function engineRoles(names: readonly string[], rows: readonly string[][]): CsvRoleColumns | null {
+  const find = (pattern: RegExp) => names.find(name => pattern.test(name.trim())), filled = (name: string) => rows.every(row => (row[names.indexOf(name)] ?? "").trim() !== "");
+  const key = find(/^item[_ ]key$/i), step = find(/^(?:activity[_ ](?:label|name|display[_ ]name)|process[_ ]activity)$/i);
+  if (key && find(/^item[_ ]type$/i) && step && filled(key)) return {caseColumn: key, activityColumn: names.find(name => /^activity[_ ](?:label|name|display[_ ]name)$/i.test(name.trim())) ?? step};
+  const of = find(/^pxHistoryForReference$/i), told = find(/^pyMessageKey$/i);
+  return of && told && filled(of) && filled(told) ? {caseColumn: of, activityColumn: told} : null;
+}
+
+/** Round LM-C133: "resource" of a payment service's answer says what each record is ("payment" on every row), not who did it. */
+const RECORD_KIND = /^(?:payment|order|refund|invoice|customer|subscription|charge|capture|mandate|settlement|shipment|event|ticket|issue|contact|deal|record|item)s?$/i;
+function calledForItsKind(names: readonly string[], rows: readonly string[][], column: string): boolean {
+  const at = names.indexOf(column), first = (rows[0]?.[at] ?? "").trim();
+  return /^(?:resource|object)$/i.test(column.trim()) && RECORD_KIND.test(first) && rows.every(row => (row[at] ?? "").trim() === first);
+}
+
+/**
  * Round LM-C112: "TRANSITION" of an on-call report ("TRIGGERED", "PAGED", "ACKED") is what happened, not whether a step
  * began or ended; and in SAP's document flow every row leads from a document (VBELV) to the one that followed it (VBELN),
  * another one on each row: the case is the one they all follow.
@@ -242,6 +261,9 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
     const step = /^(?:folder|\w*[_ ]?table)/i.test(job) ? names.find(name => /^job[_ ]?name$/i.test(name.trim())) : undefined, rest = Object.fromEntries(Object.entries(roles).filter(([, name]) => name !== step)) as CsvRoleColumns;
     return {...rest, caseColumn: runs, ...(step ? {activityColumn: step} : {})};
   }
+  const engine = engineRoles(names, rows);
+  if (engine) return {...roles, ...engine};
+  if (roles.resourceColumn && calledForItsKind(names, rows, roles.resourceColumn)) { const {resourceColumn: _, ...rest} = roles; roles = rest; }
   const {lifecycleColumn: lifecycle, ...others} = roles, at = lifecycle === undefined ? -1 : names.indexOf(lifecycle);
   const own = at >= 0 && rows.length >= 3 && /^transition$/i.test(lifecycle!.trim()) && !rows.some(row => LIFECYCLE_VALUE.test((row[at] ?? "").trim()) || stepMark(row[at] ?? "") !== null);
   const flow = names.find(name => /^vbelv$/i.test(name.trim()));
@@ -307,7 +329,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.caseColumn ??= native(["case_id"]) ?? toldSubject(names, rows);
   guess.activityColumn ??= native(["activity", "concept:name"]);
   guess.timestampColumn ??= native(["timestamp", "time:timestamp"]);
-  guess.resourceColumn ??= native(["resource", "org:resource"]);
+  guess.resourceColumn ??= native(["resource", "org:resource"].filter(name => !names.includes(name) || !calledForItsKind(names, rows, name)));
   const columns = profile(names, rows);
   guess.caseColumn = wholeCase(names, rows, suggested.caseColumn) ?? guess.caseColumn;
   const taken = () => new Set(Object.values(guess).filter((value): value is string => !!value));
@@ -443,7 +465,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C86: with no text for the step, a number named like one that comes back ("status_id"), before the row's own number.
     const codes = () => { const back = notDates().filter(column => !measures(rows, column.index, column.name) && column.distinct > 1 && column.distinct <= column.filled * 0.5); return back.find(column => stepNamed(column.name)) ?? back.find(column => !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))); };
     // Round LM-C101: a free text, another one on every row, is less of a step than the number of its kind ("Text" beside "PostHistoryTypeId").
-    const kindCode = (best: ColumnProfile | undefined) => best && eachItsOwn(best) && score(best) < 2 ? notDates().find(column => column.numbers > column.filled * 0.5 && column.distinct > 1 && column.distinct <= Math.min(60, column.filled * 0.2) && hinted(column.name, KIND_CODE) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))) : undefined;
+    // Round LM-C133: so is a text whose name says nothing of a step (a warehouse's "TO_LOCN" beside "TRAN_TYPE" 300).
+    const kindCode = (best: ColumnProfile | undefined) => best && (eachItsOwn(best) && score(best) < 2 || score(best) <= 1 && notDates().some(column => column.numbers > column.filled * 0.5 && hinted(column.name, EVENT_KIND) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)))) ? notDates().find(column => column.numbers > column.filled * 0.5 && column.distinct > 1 && column.distinct <= Math.min(60, column.filled * 0.2) && hinted(column.name, KIND_CODE) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))) : undefined;
     const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.

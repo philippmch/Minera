@@ -11,7 +11,9 @@
 // tells how long each step took from the waits between the steps.
 
 const plain = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-const camelApart = (name: string) => name.replace(/([a-z\u00e0-\u00ff])([A-Z])/g, "$1 $2");
+/** Round LM-C133: "Start Date & Time" (Calendly) is one word for when, not a step called "&". */
+export const oneDateWord = (name: string) => name.replace(/\b(date|datum|fecha|data)\s*(?:&|\+|\/|and|und|y|e)\s*(?:time|uhrzeit|zeit|hora|ora)\b/i, "$1");
+const camelApart = (name: string) => oneDateWord(name).replace(/([a-z\u00e0-\u00ff])([A-Z])/g, "$1 $2");
 
 /** The words of a column's name: "sys_created_on" -> sys, created, on; "CreatedDate" -> created, date; "Ship Date" -> ship, date. */
 export const nameWords = (name: string): string[] => camelApart(name).split(/[\s_\-.]+/).map(plain).filter(Boolean);
@@ -38,8 +40,12 @@ const IN_OUT_VERB = /^(check|clock|log|sign|punch|move|badge)$/;
 
 /** HubSpot's stage dates: 'Date entered "Contract Sent (Sales Pipeline)"'. Round LM-C100: and Pipefy's: "First time enter phase Review". */
 const STAGE_DATES = [/^(?:(?:date|time)\s+)?(entered|exited)\s+["\u201c'](.+)["\u201d']$/i, /^(?:first|last)\s+time\s+(enter|left)(?:ed)?\s+phase\s+(.+)$/i];
+/** Round LM-C133: when a run came to each status, as a service's answer lists them ("status-timestamps.planned-at"): "Planned" is no plan there. */
+const STATUS_DATE = /^(?:\S+\.)?(?:status|state|stage)[-_]?(?:timestamps?|times|dates)\.([a-z][a-z_-]*?)(?:[-_]?at)?$/i;
 /** The stage a column's name dates, and whether it was left then; null for another column. */
 function stageOf(name: string): { label: string; end: boolean } | null {
+  const status = STATUS_DATE.exec(name.trim());
+  if (status) return { label: status[1].replace(/[-_]+/g, " ").replace(/^./, (first) => first.toUpperCase()), end: false };
   for (const form of STAGE_DATES) { const found = form.exec(name.trim()); if (found) return { label: found[2].trim(), end: /^(exited|left)$/i.test(found[1]) }; }
   return null;
 }

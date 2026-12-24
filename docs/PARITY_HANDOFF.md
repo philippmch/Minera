@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NB (2026-11-05 to 2026-12-23, cloud container)
+## Review-fix loop, rounds T–NB (2026-11-05 to 2026-12-24, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -18612,6 +18612,25 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C133, the import/filter/statistics/export line after LM-C132: exports of 38 more programs, orders listed item by item read as steps from the column picker on, and Compare saying each thing once.
+Looked at as their owners would: a dental practice (planted: more missed appointments since August 2025; crowns go to a lab), 30,829 SAP order item rows of a German buyer (planted: one plant slower since October 2025),
+credit applications in Polish with nothing planted, and exports of Oracle EBS, Pega, Epicor, Manhattan, Taleo, Terraform, Mollie, PagerDuty, Calendly, Automation Anywhere, a city's Open311 and others. Frontend only.
+
+- **Several rows for one step in the column picker** (`CsvColumnPicker.tsx`, `sampledStepLines` in `csv-step-lines.ts`): a checkbox "Read them as one step", ticked where a column numbers the items or a good part of the rows
+  share a moment to the minute, and left open otherwise. The item number becomes "Position (count)". The notice above the log undoes it.
+- **Who did it in the text** (`csv-step-texts.ts`): "Acknowledged by Tom Reiter." beside an agent "Tom Reiter" is "Acknowledged", in a column beside the texts. Only names that change are left out. DocuSign's history gains by it too.
+- **Hours as decimals** (`csv-day-clocks.ts`): "8.25" under "Clock In" is 08:15, or 8:25 where no value passes ".59". **Time ahead of the date** (`csv-old-dates.ts`): "08:57:29 CET 2025-03-03".
+- **Requests with one date and the last change** (`lastOfClosed` in `csv-milestones.ts`): where most are closed, the last change is the second step. `status-timestamps.planned-at` are steps; "Start Date & Time" is no step called "&".
+- Column choices: Oracle's ITEM_KEY, Pega's pyMessageKey, a warehouse's TRAN_TYPE before TO_LOCN, Taleo's "Step" where the event says "Moved to step", no "payment" on every row as a person, no plant or store number as an amount.
+- **Compare** (`compare.ts`): the steps only cases of one kind go through are told with that kind ("33% of them are cases with Kind “Crown”, 11% of the other cases. It is these that go through ..."), and a step that the others
+  have only not come to yet, as they still run, is no difference. **Timing** (`share-changes.ts`) names the missed appointment rather than the second booking it brings.
+
+Tests: `usability-lmc133.test.ts` (22); full vitest 13,047 of 13,047 (four shards). Column choices compared with main over about 150 files: only the intended ones differ. No C++ change, so no native tests and no fixture replay.
+
+LM-C134 ideas: Canvas submissions without an id open by the assignment; Coupa's approval chain has the approvers as its steps; DPD's and Manhattan's steps are numbers with no words for them (rename from a pasted list of codes);
+the ends of a target on the board; a target in working days that is met or missed only because of holidays; the grid of waits starts its shades at zero, so hours that differ by a fifth look alike; "Position (count) 4 on
+Wareneingang" beside "Wareneingang more than once" says one thing twice.
 
 Round LM-C132, the import/filter/statistics/export line after LM-C131: exports of 41 programs that no round had tried, rows that together tell of one step, dates that say there is none, and waits by the hour of the week.
 Looked at as their owners would: a German body shop (planted: parts for one make slow since June 2025, one insurer slow to approve), a visa office (planted: no interview for renewals since September 2025), leak repairs with

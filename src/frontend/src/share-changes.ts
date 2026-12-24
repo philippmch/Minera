@@ -143,7 +143,8 @@ function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, 
   /** How far the share of other cases went the same way as a finding. */
   const change = (tally: Tally, { deed, gap, before, after }: Candidate) => Math.sign(gap) * (shareOf(tally, deed, after, gap < 0) - shareOf(tally, deed, before, gap < 0));
   // What more cases do says more than what fewer do in its place, a step they come to more than one they come back to.
-  const telling = ({ deed, gap, weight }: Candidate) => weight * (gap > 0 ? deeds.deeds[deed].kind === "again" ? 1.03 : 1.05 : 1);
+  // Round LM-C133: of fewer, too: "Appointment missed" says why appointments were booked again.
+  const telling = ({ deed, gap, weight }: Candidate) => weight * (1 + (gap > 0 ? 0.03 : 0) + (deeds.deeds[deed].kind === "again" ? 0 : 0.02));
   const clearest = (among: readonly Candidate[]) => among.reduce<Candidate | null>((best, item) => !best || telling(item) > telling(best) ? item : best, null);
   while (found.length < most && candidates.length) {
     const first = clearest(candidates)!;
