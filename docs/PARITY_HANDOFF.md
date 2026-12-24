@@ -18684,6 +18684,26 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C134, the import/filter/statistics/export line after LM-C133: columns headed as offices and databases head them, steps that are only codes, and columns that say nothing in Cases by attribute.
+Looked at as their owners would: a German laboratory's 20,711 rows whose steps are "10", "20", "35" (planted: one device measures again more often), travel expenses (planted: medical cases ask for more documents since October 2025,
+broker cases checked later), a town hall's requests, and exports of 25 more programs (Accela, Banner, Blackboard, Canvas, Clio, Guidewire, SAP EWM, ServiceTitan, ShipStation, Square, UPS, Yardi and others). Frontend only.
+
+- **Column choices by header sets** (`csv-column-guess.ts`): tables made for some 380 header lines of offices and databases in nine languages, a second and third set written only after the first was right. Wrong ones: 34 of 152
+  before, 0 now; 42 of 124 before, 2 now; 27 of 100 before, 6 now (two of them a wrong expectation). People called by their profession ("Mechaniker", "Underwriter", "Perito"), "Task Owner", columns whose values read as people's
+  names under whatever header (`peopleBeside`), "Vorgangscode" and "MILESTONE_CD" as steps, "line_no", "DECISION_CODE" and "Last Name" as no case. 184 of the lines are a test (`import-office-headers.test.ts`).
+- "StartTime" beside "StopTime": the end is the step's time, and the picker asks first (`CsvColumnPicker.tsx`). SAP's times of day, all headed "Um", are named by the date before them (`clocksNamedByDates` in `csv-repeated.ts`).
+- **A pasted list of names for the steps** (`step-name-list.ts`, `StepRenameFields.tsx`): where the steps are codes, the Event log offers "Paste the list...", and the Filters' renaming "Take the names from a list..." (steps and
+  people). It takes rows as copied from Excel, CSV or "10 = Received", says which steps it names and which not, and renames them all at once.
+- **Cases by attribute** (`AttributeBreakdownPanel.tsx`): columns with one value for every case led the list; they are one line now, "The same in every case: Department (Building), Record Type (Residential Permit)", each still a click.
+- The week grid on Timing begins its shades at the shortest wait and says which is palest and darkest (`weekShades` in `week-times.ts`).
+
+Tests: `usability-lmc134.test.ts` (20) and `import-office-headers.test.ts` (184); full vitest 13,258 of 13,258 (four shards, on NC's base). Column choices compared with main over 418 older files: only the intended ones differ. The careers
+test of LM-C102 caught that staff numbers were no longer taken for the case of a table of careers. No C++ change, so no native tests and no fixture replay.
+
+LM-C135 ideas: Coupa's approval chain has the approvers as its steps; Workable's "Stage" beside "Action"; a target in working days that is met or missed only because of holidays; the ends of a target on the board; "Position (count) 4
+on Wareneingang" beside "Wareneingang more than once" says one thing twice; "Badge" as who did it, and SAP's AUFNR with the date and time in two columns (ISDD, ISDZ); header sets, tried as here, for milestones across the page and
+for more languages. On big logs the models now come with a second answer (round NC, `data.models_pending`): see that no finding of this line reads a model that is still on its way.
+
 Round LM-C133, the import/filter/statistics/export line after LM-C132: exports of 38 more programs, orders listed item by item read as steps from the column picker on, and Compare saying each thing once.
 Looked at as their owners would: a dental practice (planted: more missed appointments since August 2025; crowns go to a lab), 30,829 SAP order item rows of a German buyer (planted: one plant slower since October 2025),
 credit applications in Polish with nothing planted, and exports of Oracle EBS, Pega, Epicor, Manhattan, Taleo, Terraform, Mollie, PagerDuty, Calendly, Automation Anywhere, a city's Open311 and others. Frontend only.

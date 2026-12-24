@@ -140,6 +140,8 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   if (whole && !Object.values(named).includes(whole)) picked.caseColumn = whole;
   const split = splitDateTimeColumns(names, rows);
   if (split && (!picked.timestampColumn || joinedColumns(split).includes(picked.timestampColumn))) picked.timestampColumn = COMBINED_TIMESTAMP;
+  // Round LM-C134: a login by its usual name ("Username") whose events the table lists is the case, not who did them.
+  if (!picked.caseColumn && guessed.caseColumn !== undefined && guessed.caseColumn === picked.resourceColumn) { picked.caseColumn = guessed.caseColumn; delete picked.resourceColumn; }
   const used = new Set(Object.values(picked));
   if (picked.timestampColumn === COMBINED_TIMESTAMP && split) for (const column of joinedColumns(split)) used.add(column);
   for (const role of CSV_PICKER_ROLES) {
@@ -167,6 +169,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   const made = picked.timestampColumn, caseAt = picked.caseColumn ? names.indexOf(picked.caseColumn) : -1;
   if (made && !named.timestampColumn && /creat|open|activat|assign/i.test(made) && !milestoneColumns(names, rows)?.caseColumn) picked.timestampColumn = names.find((name, at) => name !== made && /(?:^|[^a-z])(?:clos|complet|finish|resolv|approv|decision|decided)/i.test(name) && !plannedColumnName(name) && !(caseAt >= 0 && caseLevelDate(rows, caseAt, at)) &&
     2 * rows.filter(row => (row[at] ?? "").trim() !== "").length >= rows.length && sampleStartColumn(names, rows, name, picked.caseColumn) === made) ?? made;
+  // Round LM-C134: "StartTime" is a usual name for the time and "StopTime" is none, so steps with both opened without how long they took.
+  const until = picked.timestampColumn === undefined || picked.timestampColumn === COMBINED_TIMESTAMP || milestoneColumns(names, rows)?.caseColumn ? null : sampleEndColumn(names, rows, picked.timestampColumn, picked.caseColumn);
+  if (until !== null && !plannedColumnName(until) && !Object.values(picked).includes(until) && 2 * rows.filter(row => (row[names.indexOf(until)] ?? "").trim() !== "").length >= rows.length) picked.timestampColumn = until;
   // Round LM-C71: app analytics (Amplitude's "user_id" beside "device_id" and "session_id"): the user is the case, not who did it.
   if (picked.resourceColumn && picked.caseColumn && /^(?:device|session|anonymous)[ _]?id$/i.test(picked.caseColumn) && /^user[ _]?id$/i.test(picked.resourceColumn)) {
     const user = names.indexOf(picked.resourceColumn);

@@ -57,7 +57,8 @@ describe("round LM-C36: Cases by attribute opens on a column that splits the cas
     }));
     const html = renderToStaticMarkup(createElement(AttributeBreakdownPanel, { traces, activities: ["Create", "Pay"] }));
     expect(html).toMatch(/aria-selected="true"[^>]*>region/);
-    expect(html).toMatch(/aria-selected="false"[^>]*>dismissal/);
+    // Since round LM-C134 the others with one value are told in one line.
+    expect(html).toMatch(/The same in every case: <span><button [^>]*>dismissal</);
   });
 });
 

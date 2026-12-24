@@ -1,6 +1,7 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { lookalikeSteps, renamedSteps, resourceSpelling, type LookalikeSteps } from "../step-names";
 import { codedSteps } from "../sap-codes";
+import { listedGroups, namesFromList, stepsAreCodes, withListedNames } from "../step-name-list";
 import { numberFormat } from "../types";
 import type { AttributeCondition } from "../api";
 import { conditionPhrases } from "../filter-summary";
@@ -32,7 +33,7 @@ export function StepRenameFields({ base, renames, onChange, kind = "step" }: {
   onChange: (renames: [string, string][]) => void;
   kind?: RenamedKind;
 }) {
-  const listId = useId();
+  const listId = useId(), [listing, setListing] = useState(false);
   const words = WORDS[kind];
   if (!base.length) return null;
   const taken = new Set(renames.map(([from]) => from));
@@ -60,7 +61,29 @@ export function StepRenameFields({ base, renames, onChange, kind = "step" }: {
       <button type="button" className="btn-ghost" aria-label={`Keep the name ${from}`} title="Keep its own name" onClick={() => onChange(renames.filter((_, at) => at !== index))}>×</button>
       {mergesWith(index).length > 0 && <small className="filters-chip-note">merges with {mergesWith(index).map(name => `“${name}”`).join(", ")}</small>}
     </div>)}
-    {free.length > 0 && <div><button type="button" className="btn-ghost" onClick={() => onChange([...renames, [free[0], ""]])}>{words.add}</button></div>}
+    <div className="step-rename-row">{free.length > 0 && <button type="button" className="btn-ghost" onClick={() => onChange([...renames, [free[0], ""]])}>{words.add}</button>}
+      {base.length > 2 && !listing && <button type="button" className="btn-ghost" title={`Where a sheet or a manual says what each ${kind} is called`} onClick={() => setListing(true)}>Take the names from a list…</button>}</div>
+    {listing && <NameListForm steps={base} kind={kind} action="Use these names" onNames={(named) => { onChange(withListedNames(renames, named)); setListing(false); }} onCancel={() => setListing(false)} />}
+  </div>;
+}
+
+/** Round LM-C134: names for many steps at once, from a list pasted as it is; says what it found before anything changes. */
+function NameListForm({ steps, kind, action, busy = false, onNames, onCancel }: {
+  steps: readonly string[]; kind: RenamedKind; action: string; busy?: boolean;
+  onNames: (named: [string, string][]) => void; onCancel: () => void;
+}) {
+  const [text, setText] = useState(""), found = useMemo(() => text.trim() ? namesFromList(text, steps) : null, [text, steps]);
+  const some = (names: readonly string[], most: number) => `${names.slice(0, most).join(", ")}${names.length > most ? ` and ${numberFormat.format(names.length - most)} more` : ""}`;
+  return <div className="name-list" role="group" aria-label={`Names of the ${kind}s from a list`}>
+    <textarea aria-label={`List of ${kind}s and their names`} rows={5} value={text} autoFocus placeholder={`Paste two columns from a sheet, or a line each:\n${steps[0]} = Its name\n${steps[1]} = Its name`} onChange={(event) => setText(event.target.value)} />
+    <p role="status">{!text.trim() ? `More columns and more codes than this log has do no harm.`
+      : !found?.named.length ? `No line of it names a ${kind} of this log (${some(steps, 4)}).`
+      : <><strong>{found.named.length === steps.length ? `All ${numberFormat.format(steps.length)} ${kind}s are named` : `${numberFormat.format(found.named.length)} of ${numberFormat.format(steps.length)} ${kind}s are named`}</strong>: {some(found.named.map(([step, name]) => `“${step}” is “${name}”`), 4)}.
+        {found.missing.length > 0 && ` Not in the list, and kept as they are: ${some(found.missing, 6)}.`}</>}</p>
+    <span className="carried-filters-actions">
+      <button type="button" className="lifecycle-steps-action" disabled={busy || !found?.named.length} onClick={() => onNames(found!.named)}>{action}</button>
+      <button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button>
+    </span>
   </div>;
 }
 
@@ -139,9 +162,18 @@ export function CodedStepsNote({ activities, column, onName, busy = false }: {
   column?: string;
   onName?: (groups: LookalikeSteps[]) => void; busy?: boolean;
 }) {
-  const [dismissed, setDismissed] = useState(false);
-  const coded = codedSteps(activities.map((activity) => activity.name), column);
-  if (!coded || !onName || dismissed) return null;
+  const [dismissed, setDismissed] = useState(false), [listing, setListing] = useState(false);
+  const steps = useMemo(() => activities.map((activity) => activity.name), [activities]), coded = codedSteps(steps, column);
+  if (!onName || dismissed) return null;
+  // Round LM-C134: codes nobody but their owner knows: the list that says what they mean can be pasted.
+  if (!coded) return !stepsAreCodes(steps) ? null : <div className="lifecycle-steps-notice lookalike-steps-note reveal" role="note" aria-label="Steps written as codes">
+    <p><strong>The steps are codes</strong> ({steps.slice(0, 4).map((step) => `“${step}”`).join(", ")}{steps.length > 4 ? " …" : ""}). With a list of what they stand for, every view, download and report uses the words.</p>
+    {listing ? <NameListForm steps={steps} kind="step" action="Use these names" busy={busy} onNames={(named) => onName(listedGroups(named))} onCancel={() => setListing(false)} />
+      : <span className="carried-filters-actions">
+        <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => setListing(true)}>Paste the list…</button>
+        <button type="button" className="btn-ghost" onClick={() => setDismissed(true)}>Keep the codes</button>
+      </span>}
+  </div>;
   const { what, groups, unknown } = coded, shown = groups.slice(0, 4), more = groups.length - shown.length;
   return <div className="lifecycle-steps-notice lookalike-steps-note reveal" role="note" aria-label="Steps written as codes">
     <p><strong>The steps are {what}</strong>: {shown.map((group) => `“${group.names[0]}” is “${group.target}”`).join(", ")}{more > 0 ? ` and ${numberFormat.format(more)} more` : ""}.

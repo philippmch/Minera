@@ -4,7 +4,7 @@ import type { LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
 import { known } from "../slices";
-import { evenWeek, FEW_TIMES, weekCasesWords, weekCountSlices, WEEKDAYS, weekLengthSlices, weekSentence, weekUnits, type WeekFinding } from "../week-times";
+import { evenWeek, FEW_TIMES, weekCasesWords, weekCountSlices, WEEKDAYS, weekLengthSlices, weekSentence, weekShades, weekUnits, type WeekFinding } from "../week-times";
 import { daysOffWords } from "../work-calendar";
 import { useWorkCalendar } from "../working-hours";
 import { useSliced } from "./useSliced";
@@ -49,11 +49,12 @@ function WeekGrid({ cases, names, clock, small, measure, duration, working }: { 
   const most = useMemo(() => { let found: [number, number] = [0, 0]; shown?.forEach((hours, day) => hours.forEach((value, hour) => { if ((value ?? -1) > (shown[found[0]][found[1]] ?? -1)) found = [day, hour]; })); return found; }, [shown]);
   const all = counts?.flat().reduce((sum, times) => sum + times, 0) ?? 0, even = !long && evenWeek(counts ?? []), [day, hour] = over ?? most;
   // One hour of a few very long times would leave all others pale.
-  const top = useMemo(() => { const values = (shown?.flat() ?? []).filter((value): value is number => value !== null && value > 0).sort((a, b) => a - b); return values.length ? long ? values[Math.floor((values.length - 1) * 0.95)] : values[values.length - 1] : 0; }, [shown, long]);
+  // Round LM-C134: how long starts at the shortest, not at none: 4 days beside 5 looked alike.
+  const [low, top] = useMemo(() => { const values = (shown?.flat() ?? []).filter((value): value is number => value !== null && value > 0).sort((a, b) => a - b); return !values.length ? [0, 0] : long ? weekShades(values) : [0, values[values.length - 1]]; }, [shown, long]);
   const when = `${WEEKDAYS[day]}s from ${hour}:00 to ${hour + 1}:00`;
   const lengthText = () => {
     const value = shown?.[day][hour] ?? null, times = lengths?.times[day][hour] ?? 0, what = step === null ? "cases that start then typically take" : `from “${picked}” to the next step it typically takes`;
-    if (value !== null) return `${over ? when : `Longest on ${when}`}: ${what} ${duration(value)} (${count(times)} times${working ? ", working hours only" : ""}). Hours with fewer than ${FEW_TIMES} are left blank.`;
+    if (value !== null) return `${over ? when : `Longest on ${when}`}: ${what} ${duration(value)} (${count(times)} times${working ? ", working hours only" : ""}). Palest at ${duration(low)}, darkest from ${duration(top)}; hours with fewer than ${FEW_TIMES} are left blank.`;
     if (over) return `${when}: ${times ? `only ${count(times)}, too few to say how long` : "none"}.`;
     return lengths?.times.flat().some(Boolean) ? "Too few in each hour of the week to say how long it takes." : "Nothing comes after this step.";
   };
@@ -64,7 +65,7 @@ function WeekGrid({ cases, names, clock, small, measure, duration, working }: { 
       <table onPointerLeave={() => setOver(null)}><caption className="visually-hidden">{long ? `How long ${step === null ? "cases take" : `it takes from “${picked}” to the next step`}, by the hour of the week` : `How often ${step === null ? "cases start" : `“${picked}” is done`} in each hour of the week`}</caption>
         <thead><tr><td />{HOURS.filter((at) => at % 3 === 0).map((at) => <th key={at} colSpan={3} scope="colgroup">{at}:00</th>)}</tr></thead>
         <tbody>{shown.map((hours, at) => <tr key={WEEKDAYS[at]}><th scope="row" title={WEEKDAYS[at]}>{WEEKDAYS[at].slice(0, 3)}</th>{hours.map((held, from) => <td key={from} className={over && over[0] === at && over[1] === from ? "over" : undefined}
-          style={held ? { background: `color-mix(in srgb, var(--copper) ${Math.round(8 + 92 * Math.min(1, held / top))}%, var(--paper))` } : undefined} onPointerEnter={() => setOver([at, from])} onPointerDown={() => setOver([at, from])}><span className="visually-hidden">{held === null ? "" : long ? duration(held) : held}</span></td>)}</tr>)}</tbody>
+          style={held ? { background: `color-mix(in srgb, var(--copper) ${Math.round(8 + 92 * Math.max(0, Math.min(1, (held - low) / (top - low))))}%, var(--paper))` } : undefined} onPointerEnter={() => setOver([at, from])} onPointerDown={() => setOver([at, from])}><span className="visually-hidden">{held === null ? "" : long ? duration(held) : held}</span></td>)}</tr>)}</tbody>
       </table>
       {long ? <p className="query-intro">{lengthText()}</p>
         : !over && even ? <p className="query-intro">Spread evenly over the week: no hour of it stands out.</p> : <p className="query-intro">{over ? "" : "Most often on "}{when}: {count(counts![day][hour])} of {count(all)} ({shareText(counts![day][hour], all)})</p>}

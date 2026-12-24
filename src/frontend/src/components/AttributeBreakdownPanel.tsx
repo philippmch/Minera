@@ -2,7 +2,7 @@ import { bandWords } from "../number-bands";
 import { dottedColorColumns } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
-  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, standOutSlices, wholeCases, wholeLogCounts,
+  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
@@ -43,6 +43,11 @@ const wholeLog: { id: string | null; counts: WholeLogCounts | null; source: read
 
 /** Values shown before "Show all". */
 const SHOWN = 8;
+
+/** Round LM-C134: columns named in "The same in every case" before "N more". */
+const SAME_SHOWN = 8;
+
+const shortValue = (text: string) => text.length > 40 ? `${text.slice(0, 38)}…` : text;
 
 const NO_BREAKDOWNS: readonly AttributeBreakdown[] = [];
 
@@ -160,7 +165,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const setStep = (value: number | null) => { remembered.step = value; setStepState(value); };
   // Round LM-C36: until one is picked, the first column that splits the cases (Road Traffic Fines opened on
   // "dismissal", one value in every case).
-  const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns.find((item) => item.distinct > 1 && item.values.length > 1) ?? breakdowns[0];
+  const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns.find((item) => item.distinct > 1 && item.values.length > 1) ?? breakdowns.find((item) => !sameInEveryCase(item, traces.length)) ?? breakdowns[0];
+  // Round LM-C134: columns that say the same of every case ("Billable: Yes", "Currency: EUR") led the list of
+  // columns in exports where the others hold ids and texts: told in one line, the one picked still among the columns.
+  const [sameAll, setSameAll] = useState(false);
+  const sameEverywhere = breakdowns.filter((item) => item !== whole && sameInEveryCase(item, traces.length));
+  const columnsShown = breakdowns.filter((item) => !sameEverywhere.includes(item));
   // Round LM-C20: a column with one value per case too, to read the waits around one step by its values.
   // Round LM-C21: a case attribute (an XES trace attribute) too.
   const steps = useMemo(() => whole && (whole.level === "event" && !whole.perCase || (whole.values.length > 0 && !whole.dates)) ? columnSteps(traces, whole.key, whole.level) : [], [traces, whole]);
@@ -431,7 +441,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       )}
       {stepTimesBlock}
       <div className="filter-chips attribute-breakdown-keys" role="tablist" aria-label="Column">
-        {breakdowns.map((item) => {
+        {columnsShown.map((item) => {
           const id = `${item.level}:${item.key}`;
           const current = item === whole;
           return (
@@ -442,6 +452,16 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           );
         })}
       </div>
+      {sameEverywhere.length > 0 && (
+        <p className="filters-hint attribute-breakdown-same">
+          The same in every case{filtered ? " shown" : ""}: {sameEverywhere.slice(0, sameAll ? undefined : SAME_SHOWN).map((item, index) => (
+            <span key={`${item.level}:${item.key}`}>{index > 0 ? ", " : ""}
+              <button type="button" className="link-button" title={`Show ${item.key}`} onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{item.key}</button>
+              {` (${shortValue(item.values[0].label)})`}</span>
+          ))}
+          {!sameAll && sameEverywhere.length > SAME_SHOWN && <>{" and "}<button type="button" className="link-button" onClick={() => setSameAll(true)}>{count(sameEverywhere.length - SAME_SHOWN)} more</button></>}.
+        </p>
+      )}
       {steps.length > 1 && (
         <label className="attribute-breakdown-step">
           <span>On</span>

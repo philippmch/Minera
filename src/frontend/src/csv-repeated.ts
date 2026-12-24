@@ -15,7 +15,7 @@
 
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, CSV_ROLE_NAMES, suggestCsvColumns } from "./app-logic";
 import { looksLikeDate } from "./csv-column-guess";
-import { fileRewrittenInPieces } from "./csv-date-time";
+import { fileRewrittenInPieces, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { areDatedNotes, NOTE_JOIN } from "./csv-notes";
 
 /** A name the header gives several columns, read as one, and how many. */
@@ -46,6 +46,27 @@ export function repeatedColumnGroups(names: readonly string[], rows: readonly st
     groups.push({ name, indices, ...(areDatedNotes(values) ? { notes: true } : {}) });
   }
   return groups;
+}
+
+/**
+ * Round LM-C134: SAP's lists head every time of day "Um", each beside its own date ("Angelegt am; Um; Quittiert am; Um"),
+ * and were read as one column of "08:47:04, 09:12:04", which left the steps without a time of day. The header with each
+ * named after the date before it ("Angelegt Um", "Quittiert Um"); null where a time stands beside no date.
+ */
+export function clocksNamedByDates(names: readonly string[], rows: readonly string[][]): string[] | null {
+  const held = (index: number) => rows.map((row) => (row[index] ?? "").trim()).filter(Boolean);
+  const each = (index: number, test: (value: string) => boolean) => { const cells = held(index); return cells.length > 0 && cells.filter(test).length >= 0.8 * cells.length; };
+  const next = [...names], taken = new Set(names.map((name) => name.trim()));
+  for (const name of new Set(names.map((entry) => entry.trim()))) {
+    const places = names.flatMap((entry, index) => entry.trim() === name ? [index] : []);
+    if (!name || places.length < 2 || !places.every((index) => index > 0 && each(index - 1, looksLikeDateOnly) && (each(index, looksLikeTimeOfDay) || !held(index).length))) continue;
+    for (const index of places) {
+      const date = names[index - 1].trim(), own = `${date.replace(/[ _-]*(?:am|on|date|datum|dat\.?)$/i, "") || date} ${name}`;
+      if (taken.has(own)) return null;
+      taken.add(own); next[index] = own;
+    }
+  }
+  return next.some((name, index) => name !== names[index]) ? next : null;
 }
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -88,9 +109,13 @@ export async function fileWithRepeatedColumnsJoined(file: File, sample: string, 
   const delimiter = delimiterForHeader(file.name, header, rowsText) ?? ",";
   const names = csvHeaderNames(header, delimiter);
   if (new Set(names.map((name) => name.trim())).size === names.length) return null;
-  const groups = repeatedColumnGroups(names, rowsText.map((row) => csvHeaderNames(row, delimiter)));
-  if (!groups.length) return null;
-  const rewritten = await fileRewrittenInPieces(file, (text) => withRepeatedColumnsJoined(text, delimiter, groups));
+  const rows = rowsText.map((row) => csvHeaderNames(row, delimiter)), clocks = clocksNamedByDates(names, rows);
+  const groups = repeatedColumnGroups(clocks ?? names, rows);
+  if (!groups.length && !clocks) return null;
+  const rewritten = await fileRewrittenInPieces(file, (text) => {
+    const [first] = clocks ? csvRecords(text, false, 1) : [];
+    return withRepeatedColumnsJoined(first === undefined ? text : clocks!.map((name) => cell(name, delimiter)).join(delimiter) + text.slice(text.indexOf(first) + first.length), delimiter, groups);
+  });
   return { file: rewritten, joined: groups.map((group) => ({ name: group.name, count: group.indices.length })) };
 }
 

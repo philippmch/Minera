@@ -526,7 +526,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
-  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || (entry.distinct === 1 && entry.values[0].cases >= traces.length) ? 3 : entry.values[0].band || entry.datePeriod ? 1 : REMARKS.test(plainWords(entry.key).trim()) ? 2.5 : entry.perCase ? 0 : 2;
+  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || sameInEveryCase(entry, traces.length) ? 3 : entry.values[0].band || entry.datePeriod ? 1 : REMARKS.test(plainWords(entry.key).trim()) ? 2.5 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 
@@ -2923,4 +2923,9 @@ export function logDateOnly(traces: readonly Trace[], clock: LogClock): boolean 
   const result = any && dateOnly;
   dateOnlyLogs.set(traces, result);
   return result;
+}
+
+/** Whether a column says the same of every case (one currency, one plant), so it tells no case from another. */
+export function sameInEveryCase(entry: AttributeBreakdown, cases: number): boolean {
+  return entry.distinct === 1 && entry.values.length > 0 && !entry.list && entry.values[0].cases >= cases;
 }

@@ -3117,6 +3117,11 @@ td.attribute-breakdown-more-common { font-weight: 600; }
 
 /* Round LM-C43: the Filters form's "Rename or merge steps" rows. */
 .step-rename-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* Round LM-C134: names of many steps from a pasted list. */
+.name-list { display: grid; gap: 8px; margin-top: 8px; }
+.name-list textarea { width: 100%; max-width: 640px; font: inherit; font-size: 13px; padding: 8px; }
+.name-list p { margin: 0; }
+.name-list .carried-filters-actions { margin-left: 0; justify-content: flex-start; }
 .step-rename-row select, .step-rename-row input { min-width: 180px; max-width: 320px; }
 .step-rename-row .filters-chip-note { flex-basis: 100%; }
 /* Round LM-C44: a name's "Rename…" in the Resources and Timing tables shows on the row under the pointer (always on touch). */

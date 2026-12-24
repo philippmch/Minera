@@ -292,6 +292,12 @@ export function* weekLengthSlices({ table: { offsets, steps, ends, starts }, run
   return { typical: held.map((hours) => hours.map((found) => found.length >= FEW_TIMES ? median(Float64Array.from(found)) : null)), times: held.map((hours) => hours.map((found) => found.length)) };
 }
 
+/** Round LM-C134: the times the palest and the darkest hour of the week stand for, of all in order: the few longest share the darkest. Hours that hardly differ stay pale. */
+export function weekShades(values: readonly number[]): [low: number, top: number] {
+  const top = values[Math.floor((values.length - 1) * 0.95)], low = values[Math.floor((values.length - 1) * 0.05)];
+  return [Math.min(low, 0.8 * top), top];
+}
+
 /** The counts of the week as a sheet: when cases start, then each step, the most common first. */
 export function* weekCountTableSlices(table: Pick<FlatCases, "names" | "offsets" | "steps" | "ends" | "starts">, clock: LogClock): Slices<SheetTable> {
   const often = new Float64Array(table.names.length), rows: SheetCell[][] = [];
