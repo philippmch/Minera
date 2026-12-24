@@ -18748,6 +18748,31 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C137, the import/filter/statistics/export line after LM-C136: a change is told with the step it comes from even where all cases take it, nobody is called slow for what a night adds, and what a robot does is told as its doing.
+Looked at as their owners would, with something planted in each: an IT desk (a new approval for one category since December 2025, a robot whose tickets are opened again), a clinic (MRI later at one site), loans, a factory's orders (more
+corrective ones in one hall), a German town's tenders, a laboratory (automatic validation that is questioned more), a manufacturer's warranty claims (a phone call dropped), the logs of LM-C135 and LM-C136 beside main, and receipt.csv, reviewing.csv and
+roadtraffic100traces.csv. Frontend only, on ND's bf077683.
+
+- **A step that is new for all, or gone for all** (`newStepOrigin` in `change-origins.ts`): beside those that go through it there is nobody left to hold them against, so "4.2 days longer" and "all go through “Security approval”" stood as two or
+  three findings. It is the origin of the change now, for the log and for a part, where the times to and from it are most of the change: "That comes from more cases going through “Security approval requested” (all of them, under 1% before)."
+  Of a dropped step the times to and from it are not told as well (`gone`).
+- **The part most of a change lies in** (`mainPart` in `log-changes.ts`, from 55% on) is told in the same line, also in a filtered view: "Most of that comes from cases with Claim type “Total loss”, which take 13.2 days longer."
+- **More of a kind within a part** (`kindChangeSlices`, `fromTheStart`): "Since Jan 2026 66% of the cases with Hall “Hall 3” have Order type “Corrective”, 34% before." Whole-log findings go before those of a part. Values a case has from its start count
+  for running cases too. LM-C136's second planted effect that was not told (total losses in region North) is told now. Over 400 logs with columns dealt at random none had such a finding.
+- **Nobody slow by chance** (`compareMedians` in `attribute-breakdown.ts`): with office hours waits are either within a day or over a night, and a median between the two jumps by 16 hours on a few cases. Of 360 logs with staff dealt at random 175 called
+  somebody slow; now 4. Mood's median test must hold as well, and where most times are the same (whole days) it sets those at the median beside the shorter ones. Dana Hill on the permits and Anne in reviewing.csv, dealt or not, no longer stand out.
+- **What comes of a system's work** (`hands-next.ts`): "After “Resolved” “Reopened” comes next more often where it is done by Assist Bot (22% of the times) than by the others (5%)." Told of systems only where the cases come back to the step; in "In short" from ten
+  points on. Of two mirror findings at a step (one clerk sends more back, two others go on more often) the wider one is told.
+- **What long waits lead to** (`late-outcomes.ts`) holds late cases against quick ones of the same doer: a robot that resolves within the hour and gets more questions made every quick case look bad.
+- Resources of a table without a resource offers to choose the column instead of naming the format; "Bearbeitung" is who did it where its values are no states ("offen", "erledigt").
+
+Tests: `usability-lmc137.test.ts` (13). Full vitest in four shards: 13,289 of 13,291, two older tests on times in whole days failed and showed the case of equal times above; after that fix the 12,261 tests that reach the changed file pass. No C++ change, so no
+native tests and no fixture replay. No part of this reads a saved model.
+
+LM-C138 ideas: where a kind grows in one part alone and that part is a third of the log or more, only the whole log's change is said, not where it is. Tenders over an amount going to a committee were told by procurement type (the amount's own limit was not found: look
+at why). The same few lines could open Resources. How cases end could stay in the report when a target is set. "Position (count)" beside "more than once"; the ends of a target on the board; Coupa's approvers as steps.
+Import has had no look at new programs' exports since LM-C135. The way that works: plant something, open the page its owner would, and deal the same values at random to count what is told by chance.
+
 Round LM-C136, the import/filter/statistics/export line after LM-C135: a change is told once and with the change first, Compare says in whose hands the cases are, and a deadline the log names is told as the log opens.
 Looked at as their owners would, on a server built from 8656be9b: an insurer's 2,794 car claims (planted: total losses wait for an outside assessor since September 2025, one handler slow at decisions all along), a German company's
 new employees (planted: IT accounts later in one plant since October 2025), a town's 887 event permits with a "Decide by", a web shop's returns with nothing planted, LM-C135's invoices, repairs and deliveries, and receipt.csv. Frontend only.

@@ -1785,7 +1785,7 @@ export const DURATION_CASES = 10;
  * The typical times of `part` against those of the rest of `all` (both
  * sorted; `part` a sub-multiset of `all`): their medians when 10 % or more
  * apart, at least a minute, and beyond chance (three standard errors of the
- * two medians, from their spreads; more among many looked at, chance.ts); else null.
+ * two medians, from their spreads, and by Mood's test; more among many looked at, chance.ts); else null.
  */
 export function compareMedians(all: Float64Array, part: Float64Array | undefined, spreads = true, looked = 1): { cases: number; median: number; others: number; othersMedian: number } | null {
   if (!part || part.length < DURATION_CASES || all.length - part.length < DURATION_CASES) return null;
@@ -1799,6 +1799,9 @@ export function compareMedians(all: Float64Array, part: Float64Array | undefined
   const spread = (q1: number, q3: number, size: number) => 1.2533 * ((q3 - q1) / 1.349) / Math.sqrt(size);
   const error = Math.hypot(spread(quantile(part, 0.25), quantile(part, 0.75), part.length), spread(others[0], others[2], all.length - part.length));
   if (Math.abs(gap) < errorsAmong(looked) * error) return null;
+  // Round LM-C137: office hours part the waits into those within a day and those over a night, and a middle one that lies
+  // between the two jumps by 16 hours on a few cases: of staff dealt the cases at random every second log called somebody slow.
+  if (!apart(all, part, looked)) return null;
   return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
 }
 
@@ -2402,11 +2405,14 @@ function moodScore(all: Float64Array, part: ArrayLike<number>): number {
   if (size < DURATION_CASES || rest < DURATION_CASES) return 0;
   const middle = median(all)!;
   // Waits above the median of all: in `all` by binary search, in `part` by counting.
-  let low = 0, high = all.length;
-  while (low < high) { const mid = (low + high) >> 1; if (all[mid] > middle) high = mid; else low = mid + 1; }
-  const above = all.length - low;
+  const upTo = (past: (value: number) => boolean) => { let low = 0, high = all.length; while (low < high) { const mid = (low + high) >> 1; if (past(all[mid])) high = mid; else low = mid + 1; } return low; };
+  let above = all.length - upTo((value) => value > middle);
+  // Round LM-C137: of dates without a time, two thirds may take the same 6 days, the median, and none more: those at it are
+  // then set beside the shorter ones, whichever parts the cases more evenly.
+  const from = all.length - upTo((value) => value >= middle), atIt = Math.abs(from - all.length / 2) < Math.abs(above - all.length / 2);
+  if (atIt) above = from;
   let partAbove = 0;
-  for (let index = 0; index < size; index++) if (part[index] > middle) partAbove++;
+  for (let index = 0; index < size; index++) if (atIt ? part[index] >= middle : part[index] > middle) partAbove++;
   const share = above / all.length;
   const error = Math.sqrt(share * (1 - share) * (1 / size + 1 / rest));
   return error > 0 ? Math.abs(partAbove / size - (above - partAbove) / rest) / error : 0;

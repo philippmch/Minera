@@ -9,7 +9,7 @@
 import type { CasePeriods } from "./log-parts";
 import { meansDiffer, sharesApart } from "./compare";
 import { MET, NOT_FOR, OPEN, type TargetResult } from "./case-target";
-import type { GroupOverview } from "./group-overview";
+import { timeOf, type GroupOverview } from "./group-overview";
 import type { LogCases } from "./over-time";
 import type { PartChange } from "./part-changes";
 import { deedSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
@@ -69,6 +69,29 @@ export function* originsOf(values: Float64Array, sides: Int8Array, causes: reado
   return found;
 }
 
+/** Of the cases on either side, the share that goes through a step where hardly any does, and where nearly all do. */
+const HARDLY = 0.05, NEARLY = 0.8;
+/**
+ * Round LM-C137: a step that is new for all of them, or that none goes through any more. Since December every request for
+ * access waits for an approval: beside those that go through it there is nobody left to hold them against, so the 4 days
+ * more and the new step stood as two findings. What the times to and from such steps make up of the change is theirs.
+ */
+function* newStepOrigin({ offsets, steps, names, ids }: LogCases["table"], sides: Int8Array, shares: readonly ShareChange[], group: CaseGroup | null, at: number, gap: number, reasons: readonly { from: number | null; to: number; gap: number }[]): Slices<ChangeOrigin[]> {
+  const asked = shares.filter((share) => share.deed.kind === "through" && !share.limit && (share.group?.id ?? null) === (group?.id ?? null) && share.group?.name.words === group?.name.words && Math.abs(share.at - at) <= 1);
+  if (!asked.length || !reasons.length) return [];
+  const cases = [0, 0], through = [new Int32Array(names.length), new Int32Array(names.length)], seen = new Int32Array(names.length).fill(-1);
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
+    const side = sides[index];
+    if (side < 0) continue;
+    cases[side]++;
+    for (let event = offsets[index]; event < offsets[index + 1]; event++) if (seen[steps[event]] !== index) { seen[steps[event]] = index; through[side][steps[event]]++; }
+  } });
+  // Longer with a new step, shorter without an old one.
+  const [without, by] = gap > 0 ? [0, 1] : [1, 0], turned = (step: number | null) => step !== null && through[without][step] <= HARDLY * cases[without] && through[by][step] >= NEARLY * cases[by];
+  const found = asked.find(({ deed }) => deed.kind === "through" && turned(deed.step)), part = reasons.reduce((total, reason) => total + (turned(reason.from) || turned(reason.to) ? reason.gap : 0), 0);
+  return found && part / gap >= MOST ? [{ deed: found.deed, more: gap > 0, part, of: part / gap, ...(gap > 0 ? {} : { gone: true as const }) }] : [];
+}
+
 /** The findings with where each comes from: which cases come (`kinds`), or what more of them do (`steps`); and the origins of the whole log's longer or shorter cases. */
 export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?: readonly ShareChange[]; ends?: readonly ShareChange[]; kinds: readonly ShareChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; parts: readonly PartChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[] }>(changes: Changes, { table }: Pick<LogCases, "table">, when: CasePeriods, periods: GroupOverview | null, results: readonly TargetResult[], { amounts, measure, ranges }: ChangeSources): Slices<Changes & { whole: readonly ChangeOrigin[] }> {
   const { of, seconds } = when, size = of.length, kinds: Cause[] = [], steps: Cause[] = [], whole = periods?.change;
@@ -86,7 +109,11 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
   let origins: readonly ChangeOrigin[] = [];
   if (periods && whole) {
     const counted = new Set(periods.rows.filter((row) => !row.unfinished).map((row) => row.from)), since = when.periods.findIndex((period) => period.from === whole.from);
-    if (since > 0) origins = yield* originsOf(seconds, sidesOf((at) => counted.has(when.periods[at].from), since, timed), causes, NAMED);
+    if (since > 0) {
+      const sides = sidesOf((at) => counted.has(when.periods[at].from), since, timed);
+      origins = yield* originsOf(seconds, sides, causes, NAMED);
+      if (!origins.length) origins = yield* newStepOrigin(table, sides, changes.steps, null, since, whole.mean[1] - whole.mean[0], whole.reasons.map(({ time, gap }) => ({ ...timeOf(periods, time), gap })));
+    }
   }
   const share = function* (change: ShareChange, values: Float64Array, counts: (index: number) => boolean, among: readonly Cause[]): Slices<ShareChange> {
     const { group } = change, own = yield* originsOf(values, sidesOf((at) => change.periods[at].usable, change.at, (index) => counts(index) && (!group || group.holds(index))), among, NAMED);
@@ -99,7 +126,9 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
     kept.push(result ? yield* share(change, Float64Array.from(result.met, (met) => met === MET ? 1 : 0), (index) => result.met[index] !== OPEN && result.met[index] !== NOT_FOR, causes) : change);
   }
   for (const change of changes.parts) {
-    const own = yield* originsOf(seconds, sidesOf((at) => change.periods[at].usable, change.at, (index) => timed(index) && change.group.holds(index)), causes.filter(({ deed }) => deed.kind !== "of" || deed.group !== change.group), NAMED);
+    const sides = sidesOf((at) => change.periods[at].usable, change.at, (index) => timed(index) && change.group.holds(index));
+    let own = yield* originsOf(seconds, sides, causes.filter(({ deed }) => deed.kind !== "of" || deed.group !== change.group), NAMED);
+    if (!own.length) own = yield* newStepOrigin(table, sides, changes.steps, change.group, change.at, change.mean[1] - change.mean[0], change.reasons ?? []);
     slower.push(own.length ? { ...change, origins: own } : change);
   }
   // Round LM-C106: a longer wait, by what each case is among all of them (value-changes.ts); an amount only by which cases come, as what they do follows from it.

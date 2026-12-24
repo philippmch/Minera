@@ -21,7 +21,7 @@ import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices,
 import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { sharedSlices, type Slices } from "./slices";
-import { shareText } from "./share-words";
+import { amongCases } from "./share-words";
 import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
@@ -76,8 +76,8 @@ function* findLogChanges(traces: readonly Trace[], cases: LogCases, breakdowns: 
   steps.push(...limits);
   for (const change of replacedSteps(joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns))) if (!ofLimit(change, limits)) steps.push(yield* shareTakesSlices(change, cases, when));
   const ends = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns), kinds: ShareChange[] = [];
-  // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step.
-  for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => !step.group && sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, when));
+  // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step. Round LM-C137: of a part's cases as well.
+  for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, when));
   const found: LogChanges = yield* withHandsSlices(yield* withOriginsSlices({
     parts: slower, steps, kinds, ...(ends.length ? { ends } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, when) } : {}), targets: yield* targetChangeSlices(results, columns, when),
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
@@ -142,7 +142,7 @@ const allPassed = ({ busy, spells, passed }: LogChanges, names: readonly string[
 const said = (told: Told) => ({ told, text: inFull(told) });
 
 /** How much of the whole change lies in the part told of it alone, how little the other cases may have changed, and how many of all cases a step's are for a change of them to be the log's. */
-const ALONE = 0.65, STILL = 0.25, NEARLY_ALL = 0.6;
+const ALONE = 0.65, STILL = 0.25, NEARLY_ALL = 0.6, MAINLY = 0.55;
 /**
  * Round LM-C129: "Since Aug 2025 cases take 1 day longer" over "Since Aug 2025 cases with Category “Travel” take 2.6 days longer, the others 5.7 days as before": the first
  * is the second. And of the nine in ten cases that come to an offer it was said once more what was said of all.
@@ -154,6 +154,19 @@ function onlyPart({ parts, whole }: LogChanges, periods: GroupOverview | null, d
   const kept = parts.filter((part) => !(steps.has(part.group) && near(part) && Math.sign(part.mean[1] - part.mean[0]) === Math.sign(gap) && part.cases[1] >= NEARLY_ALL * change.cases[1] && (whole.length ? part.origins?.[0]?.deed === whole[0].deed : !part.origins?.length)));
   const only = kept.find((part) => near(part) && part.cases[1] < NEARLY_ALL * change.cases[1] && (part.mean[1] - part.mean[0]) * part.cases[1] / change.cases[1] / gap >= ALONE && Math.abs(part.others[1] - part.others[0]) <= STILL * Math.abs(gap));
   return only ? { parts: [only, ...kept.filter((part) => part !== only)], only } : { parts: kept };
+}
+
+/**
+ * Round LM-C137: the part of the log that most of the whole change lies in, though the others changed as well: "cases take
+ * 8.5 days longer" and "cases with Claim type “Total loss” take 13.2 days longer" are told as one in short. Not where the
+ * whole change is said to come from something else already.
+ */
+function mainPart(periods: GroupOverview | null | undefined, { parts, only, whole }: LogChanges): PartChange | undefined {
+  const change = periods?.change;
+  if (!change || only || whole.length) return undefined;
+  const start = periods.rows[change.row].name.short, gap = change.mean[1] - change.mean[0];
+  return parts.find((part) => Math.abs(part.periods.findIndex(({ name }) => name === start) - part.at) <= 1
+    && (part.mean[1] - part.mean[0]) * part.cases[1] / change.cases[1] / gap >= MAINLY);
 }
 
 /** Whether two lists of cases, in order, are nearly the same. */
@@ -169,7 +182,7 @@ export const wholeChangeSentence = (periods: GroupOverview | null | undefined, c
 export function wholeChangeTold(periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined, names: readonly string[], duration: (seconds: number) => string, shares?: (deed: CaseDeed) => string): Told | null {
   // Where its time goes and what it comes from is said of the part it lies in.
   const only = changes?.only, alone = only && periods?.change?.reasons.every(({ time }) => { const of = timeOf(periods, time); return only.reasons?.some(({ from, to }) => from === of.from && to === of.to); });
-  const line = periods ? changeTold(alone ? { ...periods, change: { ...periods.change!, reasons: [] } } : periods, duration) : null;
+  const line = periods ? changeTold(alone || changes?.whole?.[0]?.gone ? { ...periods, change: { ...periods.change!, reasons: [] } } : periods, duration) : null;
   if (line && only) { const from = [" That comes from ", { b: `${only.group.name.words} alone` }, "."]; return { ...line, rest: [...line.rest, ...from], why: from }; }
   const from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration, shares), hands = handsText(changes?.wholeHands, names, false);
   return line && { ...line, rest: [...line.rest, ...texts(from, hands)], why: from ? [from] : line.why.length ? line.why : texts(hands) };
@@ -191,12 +204,17 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
     const share = all.find((change) => change.deed === deed && change.group === group && !change.limit && Math.abs(change.at - at(change)) <= 1);
     if (!share) return "";
     within.add(share); named.add(deed);
-    return ` (${shareText(share.held[1], share.cases[1])}, ${shareText(share.held[0], share.cases[0])} before)`;
+    return ` (${amongCases(share.held[1], share.cases[1])}, ${amongCases(share.held[0], share.cases[0])} before)`;
   };
   const start = periods?.change ? periods.rows[periods.change.row].name.short : "";
-  if (!changes.only) tell(true, wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start))));
+  const main = mainPart(periods, changes), partTold = (part: PartChange) => partChangeTold(part, duration, names, originTimes(part.origins, part.mean[1] - part.mean[0], names, duration, sharesOf(part.group, () => part.at)));
+  if (!changes.only) {
+    const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
+    const more = main && main.mean[1] > main.mean[0];
+    tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole);
+  }
   for (const share of limitMoves(changes)) tell(true, shareChangeTold(share, names, duration));
-  for (const part of changes.parts) tell(true, partChangeTold(part, duration, names, originTimes(part.origins, part.mean[1] - part.mean[0], names, duration, sharesOf(part.group, () => part.at))));
+  for (const part of changes.parts) if (part !== main) tell(true, partTold(part));
   for (const { told } of passedSpells(changes, names, duration)) tell(true, told);
   // The first two in short; "What changed" has them all.
   for (const change of furtherTimes(periods, changes).slice(0, 2)) tell(true, valueChangeTold(change, names, duration));

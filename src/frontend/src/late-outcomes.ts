@@ -39,7 +39,7 @@ const EITHER_WAY = 0.1;
 const LEFT = 0.6, BESIDE = 0.5;
 /** Standard errors the difference among cases of the same kind must have. */
 const SURE = 3;
-const MOST_KINDS = 60;
+const MOST_KINDS = 60, MOST_DOERS = 2000;
 /** Findings looked at more closely. */
 const CLOSER = 40;
 
@@ -61,7 +61,7 @@ interface Way { from: number | null; to: number; cases: Int32Array; seconds: Flo
 interface Found { way: Way; cut: RoundTime; then: number; late: { cases: number; held: number }; soon: { cases: number; held: number }; weight: number; }
 
 export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | "running">, when: CasePeriods | null, measure: Measure, dayHours: number | null = null): Slices<LateOutcome[]> {
-  const { names, offsets, steps, ends, starts, columns } = table, size = table.ids.length, width = names.length;
+  const { names, offsets, steps, ends, starts, columns, people } = table, size = table.ids.length, width = names.length;
   if (width < 3 || size < 4 * FEWEST) return [];
   // Of the cases started last only the quick ones are over: a period is asked once most of its cases are.
   const open = when?.periods.map(() => [0, 0]);
@@ -219,8 +219,20 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     // Where nearly every case has other steps behind it, how many they are stands for them.
     if (!(stands(sets.size, (at) => behind[at]) ?? stands(21, (at) => length[at]))) return false;
     for (const { count, of } of kinds) { yield; if (!stands(count, (at) => of(way.cases[at]))) return false; }
+    // Round LM-C137: tickets a robot resolves within the hour come back more often than those of people, who take longer: that
+    // is the robot's doing, and no wait's. So those who do much of it are held to themselves, and all others together.
+    if (people && people.names.length <= MOST_DOERS) {
+      const doers = way.cases.map((index) => 1 + people.of[reachedAt(index, way.to)]), done = new Int32Array(people.names.length + 1), place = new Int32Array(people.names.length + 1);
+      for (const who of doers) done[who]++;
+      let count = 1;
+      done.forEach((cases, who) => { if (cases >= HOLDERS) place[who] = count++; });
+      if (count > 1 && !stands(count, (at) => place[doers[at]])) return false;
+    }
     return true;
   }
+
+  /** The event with which a case first comes to a step it goes through. */
+  function reachedAt(index: number, step: number): number { let at = offsets[index]; while (steps[at] !== step) at++; return at; }
 
   /** Whether a finding says what one told already does: of the same late cases, or that they do the one thing instead of the other. */
   function sameTold(a: Found, b: Found): boolean {

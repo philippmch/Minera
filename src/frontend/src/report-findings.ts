@@ -39,7 +39,7 @@ import { activityTable, caseDurationTable, pathTable, resourceTable, stepDuratio
 import { caseDurationsWithStarts, caseDurationWithStartSlices, caseSteps, stepTiming, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStays, stepStaySlices, stepStayTable } from "./step-stays";
-import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
+import { aloneChangeSlices, outsideAmong, plainName, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
 import { calendarSeconds, caseDurations, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaits, workingSchedule, type WorkingNow } from "./working-hours";
@@ -160,7 +160,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const spans = yield* stepSpansSlices(cases.table, measure);
   const plan = amount && cases.table.amounts ? againstPlan(cases.table.amounts, amount) : null;
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
-  const waitedFor = data.resources?.resources.length ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map((name) => name.trim().toLowerCase())) : null;
+  const waitedFor = data.resources?.resources.length ? yield* resourceWaitSlices(cases, measure, [...named, ...outsiders].map(plainName), named.map(plainName)) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);

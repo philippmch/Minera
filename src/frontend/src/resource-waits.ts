@@ -46,7 +46,7 @@ const STEPS_TOLD = 3, PEOPLE_TOLD = 3;
 /** The part of all the cases' time that goes by for their being slower, at least. */
 const LEAST_LOST = 0.003;
 
-function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>): Slices<ResourceWaits | null> {
+function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>, systems: ReadonlySet<string>): Slices<ResourceWaits | null> {
   const { people, steps, names } = table;
   if (!people) return null;
   const lists = new Map<number, number[]>(), width = names.length;
@@ -92,7 +92,7 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
     if (weight < LEAST_LOST * total) continue;
     slow.push({ step, others, weight, people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ name: people.names[who], typical, times: sorted.length })) });
   }
-  return { total, nobody, of, next: yield* handsNextSlices(table, running, apart), slow: slow.sort((a, b) => b.weight - a.weight).slice(0, STEPS_TOLD).map(({ step, people: told, others, weight }) => ({ step, people: told, others, lost: weight / total })) };
+  return { total, nobody, of, next: yield* handsNextSlices(table, running, apart, systems), slow: slow.sort((a, b) => b.weight - a.weight).slice(0, STEPS_TOLD).map(({ step, people: told, others, weight }) => ({ step, people: told, others, lost: weight / total })) };
 }
 
 function joined(parts: readonly Float64Array[]): Float64Array {
@@ -103,9 +103,9 @@ function joined(parts: readonly Float64Array[]): Float64Array {
 }
 
 const shared = sharedSlices<ResourceWaits | null>();
-/** `apart`: the systems and those outside, whose times are not held against the staff's (names in small letters). */
-export const resourceWaitSlices = (cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: readonly string[] = []): Slices<ResourceWaits | null> =>
-  shared(cases.table, [measure, cases.running.reduce((sum, value) => sum + (value ? 1 : 0), 0), [...apart].sort().join("\n")], () => waitsOf(cases, measure, new Set(apart)));
+/** `apart`: the systems and those outside, whose times are not held against the staff's (names in small letters); `systems`: of them the systems, whose work may have to be done again. */
+export const resourceWaitSlices = (cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: readonly string[] = [], systems: readonly string[] = []): Slices<ResourceWaits | null> =>
+  shared(cases.table, [measure, cases.running.reduce((sum, value) => sum + (value ? 1 : 0), 0), [...apart].sort().join("\n"), [...systems].sort().join("\n")], () => waitsOf(cases, measure, new Set(apart), new Set(systems)));
 
 /** Shares of the time a resource must have to be named, the first one and the next. */
 const FIRST = 0.15, NEXT = 0.1, NAMED = 3;

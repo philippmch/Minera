@@ -2545,7 +2545,7 @@ export default function App() {
       {shownTab === "resources" && (
         <main className="layout-log">
           <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined}
-            onShowOnMap={showOnMap} onShowOverTime={showOverTime} logSpan={source?.nearSpan ?? source?.span} onFilterCases={source ? filterCases : undefined} onCompareHands={compareHands} />
+            onShowOnMap={showOnMap} onShowOverTime={showOverTime} logSpan={source?.nearSpan ?? source?.span} onFilterCases={source ? filterCases : undefined} onCompareHands={compareHands} onChooseColumns={source?.picked && sourceHeader && !source.sample ? () => chooseColumnsAgain(logColumnRoles(sourceHeader, source.options)) : undefined} />
         </main>
       )}
       {shownTab === "embeddings" && (

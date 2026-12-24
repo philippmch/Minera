@@ -350,7 +350,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   return {
     names, groups: [figures[0], figures[1]], kinds, hands, next, ends: byEnd(by) ? { ...ended, steps: [] } : ended,
     // Round LM-C129: as the Event log tells it of the cases through a step, which said "7.1 days, the others 8.2: shorter" of what was "no more apart than chance would have them" here.
-    durationsApart: compareMedians(together, sorted[0]) !== null || compareMedians(together, sorted[0], false) !== null && apart(together, sorted[0]),
+    durationsApart: compareMedians(together, sorted[0], false) !== null && apart(together, sorted[0]),
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
     steps: shares, times, overlapping, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })), rules: ruled.map((item) => ({ ...item, notable: brokenApart(...item.kept, ruled.length) })),
     ...(amount && worth && worth[0].cases && worth[1].cases ? { amount: { label: amount.label, groups: [worth[0], worth[1]] as const, apart: worthApart(amount.values, sides) } } : {}),

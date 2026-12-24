@@ -142,7 +142,7 @@ export const partChangeSentence = (change: PartChange, duration: (seconds: numbe
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
 export function partChangeTold({ group, since, mean, others, reasons, origins, hands }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], causes: string = originTimes(origins, mean[1] - mean[0], names, duration)): Told {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration);
-  const where = reasons && names.length ? reasonsText(reasons, names, duration) : "", who = names.length ? handsText(hands, names, true) : "";
+  const where = reasons && names.length && !origins?.[0]?.gone ? reasonsText(reasons, names, duration) : "", who = names.length ? handsText(hands, names, true) : "";
   return { head: [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
     rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(causes || where || who) };
 }

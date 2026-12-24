@@ -292,6 +292,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C136: who keeps a step waiting longer than the others who do it.
   const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0 }) => lost >= HOLDS_UP), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
   if (slow) tell({ view: "resources" }, slow);
+  // Round LM-C137: and after whose work something else follows, where that is ten points or more.
+  const next = f.resourceWaits?.next.find(({ people: [first], others }) => first.times / first.of - others.times / others.of >= 0.1);
+  if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
   const value = mainDifference(f.longer), [step] = f.byStep;
   if (value) tell(null, [
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,

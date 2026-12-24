@@ -38,7 +38,7 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
-export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime, logSpan, onFilterCases, onCompareHands }: {
+export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime, logSpan, onFilterCases, onCompareHands, onChooseColumns }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
@@ -64,6 +64,8 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   logSpan?: readonly [number, number] | null;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
   onCompareHands?: (group: string) => void;
+  /** Round LM-C137: a table's columns chosen again, where none was read as who did it. */
+  onChooseColumns?: () => void;
 }) {
   const groups = <GroupWorkPanel data={data} mining={mining} fileBase={fileBase} onFilter={onFilterGroup} onKeepCases={onKeepCases} onShowOnMap={onShowOnMap} onShowOverTime={onShowOverTime} />;
   const network = data.resources;
@@ -85,9 +87,10 @@ export function Resources({ data, available = false, mining = false, fileBase, o
     return (
       <div className="layout-resources"><section className="panel map-panel reveal resources-empty">
         <div className="model-empty">
-          No resource information in this log. Add a <code>resource</code> column
-          (CSV) or an <code>org:resource</code> attribute (XES) to see who
-          performs each activity and how work is handed over.
+          {onChooseColumns ? <>
+            <p>No column of this table was read as who did each step. If one says it, choose it as the resource to see who does what and how work is handed over.</p>
+            <button type="button" className="btn-ghost" onClick={onChooseColumns}>Choose the resource column</button>
+          </> : <>This log does not say who did each step. With a resource on its events (<code>org:resource</code> in XES) this page shows who does what and how work is handed over.</>}
         </div>
       </section>{groups}<SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} fileBase={fileBase} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
     );
