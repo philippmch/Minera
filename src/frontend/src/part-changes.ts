@@ -7,7 +7,7 @@ import { handsText, type NewHands } from "./change-hands";
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { partGroupingSlices, type CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
-import { gapWords, meansDiffer, timeWords, type ComparisonText, type GroupName } from "./compare";
+import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
@@ -137,8 +137,12 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
   return when ? yield* partChangeSlices(cases, yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length), when) : [];
 }
 
+export const partChangeSentence = (change: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] => inFull(partChangeTold(change, duration, names));
+
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeSentence({ group, since, mean, others, reasons, origins, hands }: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] {
+export function partChangeTold({ group, since, mean, others, reasons, origins, hands }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], causes: string = originTimes(origins, mean[1] - mean[0], names, duration)): Told {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration);
-  return [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before${reasons?.length && names.length ? `: ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}` : ""}.${originTimes(origins, gap, names, duration)}${names.length ? handsText(hands, names, true) : ""} The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`];
+  const where = reasons && names.length ? reasonsText(reasons, names, duration) : "", who = names.length ? handsText(hands, names, true) : "";
+  return { head: [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
+    rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(causes || where || who) };
 }

@@ -2,13 +2,14 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { shownEndMarks } from "./end-marks";
-import { attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable } from "./attribute-breakdown";
+import { attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, type SpanMeasure } from "./attribute-breakdown";
 import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountValues, chosenAmount, otherSide, type CaseAmounts } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
 import { ruleResultSlices, type CaseRule } from "./case-rules";
 import { casesOfLogSlices } from "./flat-cases";
-import { caseTargets, countTarget, MISSED, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
+import { caseTargets, countTarget, MISSED, MOST_TARGETS, NO_TARGET, targetByValue, targetColumns, targetLateness, withDueTarget, type TargetSetting } from "./case-target";
+import { stepOfDate } from "./case-dates";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
@@ -30,7 +31,7 @@ import { resourceWorkSlices } from "./resource-work";
 import { resourceWaitSlices } from "./resource-waits";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
-import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "./over-time";
+import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
 import { changeTables, logChangeSlices } from "./log-changes";
 import { wholly, type Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
@@ -74,6 +75,18 @@ const LATEST = 5;
 /** The cases as arrays, read already for the findings. */
 const casesOf = (traces: readonly Trace[], activities: readonly string[]) => wholly(casesOfLogSlices(traces, activities));
 
+/** Cases that have the date and are over for it to be told, the part of all they must be, and of them that must keep it: a date hardly any case keeps is no deadline of theirs. */
+const DATED = 20, OF_ALL = 0.3, ANY_KEPT = 0.05;
+/** Round LM-C136: the log names a deadline of each case ("Decide by") and no target is set by it: how many keep it, and the targets with it. */
+function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting[], measure: SpanMeasure): Slices<ReportFindings["ownDate"]> {
+  const [first] = [...cases.table.dates ?? []].filter(([, { named }]) => named);
+  if (!first || settings.some(({ due }) => due) || settings.length >= MOST_TARGETS) return null;
+  const set = withDueTarget(settings.length ? settings : [NO_TARGET], first[0], stepOfDate(first[1], cases.table)), [result] = yield* targetsOfLogSlices(cases, caseTargets(set.slice(-1), null), measure);
+  if (!result) return null;
+  const kept = countTarget(result), of = kept.met + kept.missed;
+  return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set } : null;
+}
+
 export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindings> {
   const { data, traces } = request;
   const activities = data.activities.map((activity) => activity.name);
@@ -112,6 +125,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const lateOutcomes = yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null);
   const weekTimes = yield* weekTimeSlices(cases, clock, measure, schedule !== null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
+  const ownDate = yield* ownDateSlices(cases, request.targets ?? [], measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
   const marks = request.systemMarks ?? {}, everyone = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), named = systemsAmong(everyone, marks), outsiders = outsideAmong(everyone, marks), nobodyIs = marks[""] === true;
@@ -135,7 +149,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     rules.push({ result, often: brokenMostOften(result, traces, cases.table), over: yield* brokenOverTimeSlices(result, cases.table, clock), latest: latest.map(({ index, what, at }) => ({ id: traces[index].case_id, what, when: Number.isNaN(at) ? "" : sentenceTime(clock, at, dateOnly) })) });
   }
   return {
-    data, clock, dateOnly, duration, fromStarts, rules, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    data, clock, dateOnly, duration, fromStarts, rules, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, changes, standing, tied, worth,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workingHours: schedule ? `${request.working.text.trim()}${request.working.daysOff?.length ? `, without the ${request.working.daysOff.length === 1 ? "day" : `${request.working.daysOff.length} days`} nobody worked` : ""}` : null,

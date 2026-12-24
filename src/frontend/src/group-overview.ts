@@ -8,7 +8,7 @@ import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountShare, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
-import { AN_END, brokenShare, endedEarly, gapWords, meansDiffer, sharesApart, timeWords, type ComparisonText, type GroupName } from "./compare";
+import { AN_END, brokenShare, endedEarly, gapWords, inFull, meansDiffer, reasonsText, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { errorsAmong } from "./chance";
 import { brokenApart, brokenSince, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
@@ -316,15 +316,15 @@ export const reasonWords = (overview: GroupOverview, row: OverviewRow, index: nu
 /** A period as a sentence names it: "Jun 2025", "the week of 3 Mar". */
 const sinceName = (row: OverviewRow): string => row.name.since ?? row.name.short;
 
-/** "Since Jun 2025 cases take 24 hours shorter: 30 hours on average, 2.2 days before: 24 hours less between …"; null without a change. */
-export function changeSentence(overview: GroupOverview, duration: (seconds: number) => string): ComparisonText[] | null {
+/** "Since Jun 2025 cases take 24 hours shorter: 30 hours on average, 2.2 days before. They spend 24 hours less between …"; null without a change. */
+export const changeSentence = (overview: GroupOverview, duration: (seconds: number) => string): ComparisonText[] | null => { const told = changeTold(overview, duration); return told && inFull(told); };
+
+export function changeTold(overview: GroupOverview, duration: (seconds: number) => string): Told | null {
   const { change, rows } = overview;
   if (!change) return null;
   const gap = change.mean[1] - change.mean[0];
-  const line: ComparisonText[] = [{ b: `Since ${sinceName(rows[change.row])}` }, " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before`];
-  change.reasons.forEach(({ time, gap: part }, place) => line.push(place ? " and " : ": ", `${gapWords([part, 0], duration)} ${timeWords(timeOf(overview, time), overview.names)}`));
-  line.push(".");
-  return line;
+  const where = texts(reasonsText(change.reasons.map(({ time, gap: part }) => ({ ...timeOf(overview, time), gap: part })), overview.names, duration));
+  return { head: [{ b: `Since ${sinceName(rows[change.row])}` }, " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: where, why: where };
 }
 
 /** The groups that stand out by how long their cases take, a sentence each; of periods, first when that changed; with a target, who keeps it. */

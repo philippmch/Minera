@@ -1018,7 +1018,7 @@ function dateStartWall(text: string, dayFirst: boolean): number | null {
 }
 
 /** Words of a column's name that say it is a deadline ("Due date", "Requested delivery", "SLA"). */
-const DEADLINE_NAME = /(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close)[ _-]?by(?:[^a-z]|$)/;
+const DEADLINE_NAME = /(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close|decide|answer|approve|review|submit|return|pay|fix|send|act|arrive|use|sell)[ _-]?by(?:[^a-z]|$)/;
 /** Words of the end of a case, which a start word beside them does not make a start ("Order delivery date"). */
 const END_NAME = /deliver|ship|dispatch|clos|(?:^|[^a-z])end|complet|finish|resolv|(?:^|[^a-z])pa(?:y|id)|liefer|versand/;
 /** Words that say it is when the case began ("order_date", "Created", "Received on", "Posting date"). */

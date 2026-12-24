@@ -31,7 +31,7 @@ export function* caseWaitPieces({ offsets, ends, starts, ids }: FlatCases, runni
 export interface StepWait { step: number; times: number; /** Seconds in all, and of the middle one. */ sum: number; typical: number; }
 export interface ResourceWait { times: number; sum: number; typical: number; /** The steps waited for, the most time first. */ steps: readonly StepWait[]; }
 /** Who keeps a step waiting longer than the others who do it: the slowest first. */
-export interface SlowHands { step: number; people: readonly { name: string; typical: number; times: number }[]; others: number; }
+export interface SlowHands { step: number; people: readonly { name: string; typical: number; times: number }[]; others: number; /** Round LM-C136: the part of all the cases' time that goes by for that. */ lost?: number; }
 export interface ResourceWaits {
   /** The time of all finished cases (seconds), what of it goes by before steps that name nobody, and by the resource's name in small letters. */
   total: number; nobody: number;
@@ -92,7 +92,7 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
     if (weight < LEAST_LOST * total) continue;
     slow.push({ step, others, weight, people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ name: people.names[who], typical, times: sorted.length })) });
   }
-  return { total, nobody, of, next: yield* handsNextSlices(table, running, apart), slow: slow.sort((a, b) => b.weight - a.weight).slice(0, STEPS_TOLD).map(({ step, people: told, others }) => ({ step, people: told, others })) };
+  return { total, nobody, of, next: yield* handsNextSlices(table, running, apart), slow: slow.sort((a, b) => b.weight - a.weight).slice(0, STEPS_TOLD).map(({ step, people: told, others, weight }) => ({ step, people: told, others, lost: weight / total })) };
 }
 
 function joined(parts: readonly Float64Array[]): Float64Array {
@@ -125,6 +125,18 @@ export function longestWaitedSentence(waits: ResourceWaits, resources: readonly 
     ...rest.map((item): ComparisonText[] => [`${share(item.share)} for `, { b: item.name }, ` ${long(item.wait, "")}`]),
   ]), "."];
 }
+
+/** Whether two findings are of the same people: "“Claim approved” waits longer for R. Quist", and so does "“Claim rejected”". */
+const samePeople = (a: SlowHands, b: SlowHands) => a.people.length === b.people.length && a.people.every(({ name }) => b.people.some((other) => other.name === name));
+
+/** Round LM-C136: who keeps which steps waiting, a sentence for the same people at several steps: "R. Quist also keeps “Claim rejected” waiting longer (typically 5.8 days, the others 2 days)." */
+export function slowHandsSentences(slow: readonly SlowHands[], resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[][] {
+  const out: { first: SlowHands; more: SlowHands[] }[] = [];
+  for (const item of slow) { const same = item.people.length === 1 ? out.find(({ first }) => samePeople(first, item)) : undefined; if (same) same.more.push(item); else out.push({ first: item, more: [] }); }
+  return out.map(({ first, more }) => [...slowHandsSentence(first, resources, names, duration),
+    ...(more.length ? [` So does ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${names[step]}” (${duration(typical)}, the others ${duration(others)})`))}.`] : [])]);
+}
+const listedText = (parts: readonly string[]) => parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
 
 /** "“Approved by manager” waits for Hayes (typically 2.9 days) and Imrie (2.8 days) longer than for the others who do it (1.3 days)." */
 export function slowHandsSentence({ step, people, others }: SlowHands, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {

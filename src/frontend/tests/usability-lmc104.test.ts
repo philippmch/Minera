@@ -71,7 +71,7 @@ describe("round LM-C104: how long cases wait at one place", () => {
 
   it("is named with the longer duration of a part, and not a second time", () => {
     const traces = orders({ gaps: ({ i, day, plant }) => [1 + spread(i), 2 + (plant === "Lyon" && day >= 181 ? 6 : 0) + spread(i, 53), 5 + 3 * spread(i, 71)] }), found = changes(traces);
-    expect(plainText(partChangeSentence(found.parts[0], longDuration, NAMES))).toMatch(/^Since Jul 2025 cases with Plant “Lyon” take .* longer: .* on average, .* before: \S+ days more between “Check” and “Ship”\. The other cases take /);
+    expect(plainText(partChangeSentence(found.parts[0], longDuration, NAMES))).toMatch(/^Since Jul 2025 cases with Plant “Lyon” take .* longer: .* on average, .* before\. They spend \S+ days more between “Check” and “Ship”\. The other cases take /);
     expect(furtherTimes(periods(traces), found).filter((item) => item.value.kind === "time" && item.value.from === 1)).toEqual([]);
   });
 

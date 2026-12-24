@@ -217,6 +217,13 @@ function Findings({ compared, rulesLeft, names, both, given, byDuration, byEnd, 
         row={(item) => <tr key={`${item.id}\u0000${item.value}`} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "No more apart than chance would have them"}>
           <td>{item.label}</td><td className="compare-label">{item.value}</td><td className="num compare-a">{shareCell(item.cases[0], item.of[0])}</td><td className="num">{shareCell(item.cases[1], item.of[1])}</td>
           <td className="compare-shares"><i style={{ width: `${100 * item.cases[0] / item.of[0]}%` }} /><i style={{ width: `${100 * item.cases[1] / item.of[1]}%` }} /></td></tr>} />
+      {/* Round LM-C136: in whose hands the cases of each are. */}
+      <More title="Who does the steps" meta="share of the cases with the step" rows={compared.hands}
+        intro="Of the cases in which somebody is named for the step, those in which it is this one, the widest difference first. Whoever has more of the slow cases may hold them up, or be the one the hard cases go to."
+        head={<tr><th>Step</th><th>Who</th>{heads}<th aria-label="Shares as bars" /></tr>}
+        row={({ step, who, cases, of, notable }) => <tr key={`${step}\u0000${who}`} className={notable ? undefined : "compare-chance"} title={notable ? undefined : "No more apart than chance would have them"}>
+          <td>{steps[step]}</td><td className="compare-label">{who}</td>{cases.map((own, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(own)} of ${counted(of[side])}`}>{shareCell(own, of[side])}</td>)}
+          <td className="compare-shares">{cases.map((own, side) => <i key={side} style={{ width: `${100 * own / of[side]}%` }} />)}</td></tr>} />
       {/* Round LM-C121: what comes of the cases of each. */}
       {ends.steps.length > 1 && ends.over[0] > 0 && ends.over[1] > 0 && <More title="How they end" meta="share of the cases that are over" rows={ends.steps}
         intro={`The step cases end with, the widest difference first.${ends.running[0] + ends.running[1] ? " Cases that probably still run are not counted." : ""}${ends.early ? ` More of ${ends.running[0] / a.cases > ends.running[1] / b.cases ? names[0].words : names[1].words} still run: what ends quickly came first there, so the shares may change.` : ""}`}

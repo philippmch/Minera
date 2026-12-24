@@ -33,7 +33,7 @@ export interface FlatCases {
   /** Round LM-C94: and what it is worth. */
   amounts?: CaseAmounts;
   /** Round LM-C110: who did each step, by its place in `names`, -1 for nobody (names in small letters: people are told apart by them, not shown); absent where the log names nobody. */
-  people?: { names: readonly string[]; of: Int32Array };
+  people?: { names: readonly string[]; of: Int32Array; /** Round LM-C136: as the log first writes them. */ spelled?: readonly string[] };
   /** Round LM-C110: the cases already under way when the log starts, 1 each; kept with a log whose cases are compared later. */
   begun?: Uint8Array;
 }
@@ -46,12 +46,12 @@ export function* flatCaseSlices(traces: readonly Trace[], names: readonly string
   const offsets = new Int32Array(traces.length + 1), steps = new Int32Array(events), ends = new Float64Array(events);
   const starts = source ? new Float64Array(events) : null;
   const near = (time: number) => within && (time < within[0] || time > within[1]) ? NaN : time;
-  const known = new Map<string, number>(), who = new Int32Array(events).fill(-1);
+  const known = new Map<string, number>(), spelled: string[] = [], who = new Int32Array(events).fill(-1);
   const person = (name: string | undefined) => {
     const plain = name?.trim().toLowerCase();
     if (!plain) return -1;
     let place = known.get(plain);
-    if (place === undefined) known.set(plain, place = known.size);
+    if (place === undefined) { known.set(plain, place = known.size); spelled.push(name!.trim()); }
     return place;
   };
   let at = 0;
@@ -74,7 +74,7 @@ export function* flatCaseSlices(traces: readonly Trace[], names: readonly string
     names, ids: traces.map((trace) => trace.case_id), offsets,
     steps: at < events ? steps.slice(0, at) : steps, ends: at < events ? ends.slice(0, at) : ends,
     starts: starts && at < events ? starts.slice(0, at) : starts,
-    ...(known.size ? { people: { names: [...known.keys()], of: at < events ? who.slice(0, at) : who } } : {}),
+    ...(known.size ? { people: { names: [...known.keys()], of: at < events ? who.slice(0, at) : who, spelled } } : {}),
   };
 }
 
@@ -205,10 +205,10 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
 
 /** Who did the steps of two logs, one after the other. */
 function joinPeople(a: NonNullable<FlatCases["people"]>, b: NonNullable<FlatCases["people"]>): NonNullable<FlatCases["people"]> {
-  const names = [...a.names], known = new Map(names.map((name, place) => [name, place])), place = b.names.map((name) => known.get(name) ?? names.push(name) - 1), of = new Int32Array(a.of.length + b.of.length);
+  const names = [...a.names], spelled = [...a.spelled ?? a.names], known = new Map(names.map((name, place) => [name, place])), place = b.names.map((name, at) => known.get(name) ?? (spelled.push(b.spelled?.[at] ?? name), names.push(name) - 1)), of = new Int32Array(a.of.length + b.of.length);
   of.set(a.of);
   b.of.forEach((who, at) => { of[a.of.length + at] = who < 0 ? -1 : place[who]; });
-  return { names, of };
+  return { names, of, spelled };
 }
 
 /** Round LM-C71: several logs' cases as one table, each log's after those of the one before it, on the first one's clock. */

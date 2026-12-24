@@ -6,7 +6,7 @@
 
 import type { FarDates } from "./far-dates";
 import { againstWords, amountText, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
-import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
+import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { brokenSentences, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
 import { ruleWords, type RuleResult } from "./case-rules";
 import { lateSentences, type LateWhy } from "./target-late";
@@ -27,7 +27,7 @@ import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import { mostStop, type CaseEndings } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
-import { longestWaitedSentence, slowHandsSentence, type ResourceWaits } from "./resource-waits";
+import { longestWaitedSentence, slowHandsSentences, type ResourceWaits } from "./resource-waits";
 import { handsNextSentence } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
@@ -37,7 +37,7 @@ import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-over
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { standingTotal, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
-import { furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
+import { changesInBrief, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
 import { shareChangeSentence, type ShareChange } from "./share-changes";
 import { valueChangeSentence, valueText, type ValueChange } from "./value-changes";
@@ -141,6 +141,8 @@ export interface ReportFindings {
     why?: LateWhy | null; bands?: ReportPicture | null;
     /** Round LM-C94: what the late cases are worth. */
     lateAmount?: AmountFigures }[];
+  /** Round LM-C136: a deadline the log names for each case, which no target is set by yet: how many keep it, and the targets with it added. */
+  ownDate?: { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[] } | null;
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
   /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
@@ -231,7 +233,10 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
 interface ToldAt { view: "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor"; /** The heading it stands under there. */ part?: string }
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
-export interface SummaryItem { at: ToldAt | null; text: ReportText[] }
+export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[] }
+
+/** Round LM-C136: of all the cases' time, what must go by for somebody's being slower for it to be told among the first things. */
+const HOLDS_UP = 0.02;
 
 function summaryItems(f: ReportFindings): SummaryItem[] {
   const { data, duration } = f, items: SummaryItem[] = [];
@@ -254,21 +259,15 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) tell(null, [`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
-  const board = f.overview?.value.board, activityNames = data.activities.map((activity) => activity.name), changed = wholeChangeSentence(f.periods, f.changes, activityNames, duration);
+  const board = f.overview?.value.board, activityNames = data.activities.map((activity) => activity.name), news = f.changes ? changesInBrief(f.periods, f.changes, activityNames, duration) : [];
   if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames));
-  if (changed) tell(CHANGED, changed);
-  for (const share of f.changes ? limitMoves(f.changes) : []) tell(CHANGED, shareChangeSentence(share, activityNames, duration));
-  for (const part of f.changes?.parts ?? []) tell(CHANGED, partChangeSentence(part, duration, activityNames));
-  for (const { text } of f.changes ? passedSpells(f.changes, activityNames, duration) : []) tell(CHANGED, text);
-  // The first two in short; "What changed" has them all.
-  for (const change of f.changes ? furtherTimes(f.periods, f.changes).slice(0, 2) : []) tell(CHANGED, valueChangeSentence(change, activityNames, duration));
+  tell(CHANGED, ...news.filter(({ first }) => first).map(({ text }) => text));
   const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration) : null;
   if (alone) tell({ view: "resources" }, alone);
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) tell({ view: "timing", kind: "held" }, line); }
+  if (f.ownDate) { const { target, kept, lateness, set } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: "held" }, text: line, hold: set }); }
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) tell({ view: "rules", kind: "held" }, ruleSentence(result)!);
-  for (const share of f.changes ? shareChanges(f.changes) : []) tell(CHANGED, shareChangeSentence(share, activityNames, duration));
-  for (const change of f.changes?.amounts ?? []) tell(CHANGED, valueChangeSentence(change, activityNames, duration));
-  for (const { text } of f.changes ? passedShares(f.changes, activityNames, duration) : []) tell(CHANGED, text);
+  tell(CHANGED, ...news.filter(({ first }) => !first).map(({ text }) => text));
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
@@ -290,6 +289,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C93: a step that mostly rests is no work.
   if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
   else if (work) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
+  // Round LM-C136: who keeps a step waiting longer than the others who do it.
+  const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0 }) => lost >= HOLDS_UP), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
+  if (slow) tell({ view: "resources" }, slow);
   const value = mainDifference(f.longer), [step] = f.byStep;
   if (value) tell(null, [
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
@@ -318,7 +320,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
   } else if (stopped) tell(null, [{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]);
   if (f.endMarks?.length) tell(null, [`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
-  return items;
+  // "over 99%" begins a sentence like any other word.
+  return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
 
 /** Findings the Event log opens with. */
@@ -463,7 +466,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
     const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
-    const mostWaited = waits && longestWaitedSentence(waits, all, names, f.duration), said = waits ? [...(mostWaited ? [mostWaited] : []), ...waits.slow.map((slow) => slowHandsSentence(slow, all, names, f.duration)), ...waits.next.map((next) => handsNextSentence(next, all, names))] : [];
+    const mostWaited = waits && longestWaitedSentence(waits, all, names, f.duration), said = waits ? [...(mostWaited ? [mostWaited] : []), ...slowHandsSentences(waits.slow, all, names, f.duration), ...waits.next.map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
       // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.
       ...(said.length ? [{ kind: "list" as const, items: said }] : []),
@@ -502,7 +505,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
   const times = timed ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
-  const next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
+  const hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd }) },
@@ -529,6 +532,11 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "subheading" as const, text: "What kind of cases they are" },
       { kind: "text" as const, small: true, text: ["The share of the cases with a column's value, where the two differ beyond chance."] },
       { kind: "table" as const, columns: [{ header: "Column" }, { header: "Value" }, ...heads], rows: kinds.map((item) => [item.label, item.value, shareCell(item.cases[0], item.of[0]), shareCell(item.cases[1], item.of[1])]) },
+    ] : []),
+    ...(hands.length ? [
+      { kind: "subheading" as const, text: "Who does the steps" },
+      { kind: "text" as const, small: true, text: ["Of the cases in which somebody is named for the step, the share in which it is this one, where the two differ beyond chance."] },
+      { kind: "table" as const, columns: [{ header: "Step" }, { header: "Who" }, ...heads], rows: hands.map(({ step, who, cases, of }) => [steps[step], who, shareCell(cases[0], of[0]), shareCell(cases[1], of[1])]) },
     ] : []),
     ...(ends.steps.some(({ notable }) => notable) ? [
       { kind: "subheading" as const, text: "How they end" },

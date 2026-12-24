@@ -199,7 +199,7 @@ export const caseTargets = (settings: readonly TargetSetting[], schedule: DayHou
 
 /** What a case does ("finish", "get from “Open” to “Reply”", "get to “Ship”"), and in what time ("within the target of 5 days", "by their Due date"). */
 export const targetDoes = ({ span, due }: CaseTarget) => span ? `get from “${span[0]}” to “${span[1]}”` : due?.step ? `get to “${due.step}”` : "finish";
-export const targetGoal = ({ by, due, words }: CaseTarget) => due ? `by their ${due.label}` : by ? `within the target for their ${by.label} (${words})` : `within the target of ${words}`;
+export const targetGoal = ({ by, due, words }: CaseTarget) => due ? `by their ${/\bby$/i.test(due.label) ? `“${due.label}”` : due.label}` : by ? `within the target for their ${by.label} (${words})` : `within the target of ${words}`;
 /** In a line: "within 5 days", "“Open” to “Reply” within 4 hours", "in time by Priority", "“Ship” by Due date"; and as a column heads it. */
 export function targetInLine({ span, by, due, words }: CaseTarget): string {
   if (due) return `${due.step ? `“${due.step}” ` : ""}by ${due.label}`;

@@ -3,27 +3,29 @@
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
-import { busySpellCases, busySpellSentence, busySpellSlices, type BusySpell } from "./busy-spells";
+import { busySpellCases, busySpellSlices, busySpellTold, type BusySpell } from "./busy-spells";
 import { calendarSeconds } from "./calendar-seconds";
+import type { CaseGroup } from "./case-groups";
 import { originsOf, withOriginsSlices, type Cause } from "./change-origins";
 import { amountCell, amountKey, furtherAmounts, type ChosenAmount } from "./case-amounts";
 import { partGroupingSlices } from "./case-groups";
 import type { TargetResult } from "./case-target";
-import type { ComparisonText } from "./compare";
-import { changeSentence, timeOf, type GroupOverview } from "./group-overview";
+import { inBrief, inFull, texts, type ComparisonText, type Told } from "./compare";
+import { changeTold, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
-import { partChangeSentence, partChangeSlices, partReasonSlices, type PartChange } from "./part-changes";
-import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, replacedSteps, shareChangeSentence, shareTakesSlices, stepChangeSlices, targetChangeSlices, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
+import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { sharedSlices, type Slices } from "./slices";
-import { shareSpellCases, shareSpellSentence, shareSpellSlices, type ShareSpell } from "./share-spells";
-import { slowSpellCases, slowSpellSentence, slowSpellSlices, withDaysOffSlices, type SlowSpell } from "./slow-spells";
+import { shareText } from "./share-words";
+import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } from "./share-spells";
+import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
-import { amountChangeSlices, timeChangeSlices, valueChangeSentence, type CaseTime, type ValueChange } from "./value-changes";
+import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
 import { workCalendarSlices, type WorkCalendar } from "./work-calendar";
 
 export interface LogChanges { parts: readonly PartChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[];
@@ -122,7 +124,7 @@ function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPa
 
 /** One finding of months that passed: its sentence, its cases as the filters name them, and its periods. */
 export interface PassedSpell {
-  text: ComparisonText[]; cases: string; from: string; behind: Int32Array;
+  text: ComparisonText[]; told: Told; cases: string; from: string; behind: Int32Array;
   figure: "cases" | "time" | "share"; of: readonly [number, number]; values: readonly [number, number];
   /** What its bars show. */
   what: string;
@@ -132,10 +134,12 @@ export interface PassedSpell {
 export const passedSpells = (changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): readonly PassedSpell[] => allPassed(changes, names, duration, true);
 export const passedShares = (changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): readonly PassedSpell[] => allPassed(changes, names, duration, false);
 const allPassed = ({ busy, spells, passed }: LogChanges, names: readonly string[], duration: (seconds: number) => string, first: boolean): PassedSpell[] => [
-  ...(first && busy || []).map((spell): PassedSpell => ({ text: busySpellSentence(spell), cases: busySpellCases(spell), from: spell.from, behind: spell.behind, figure: "cases", of: spell.cases, values: spell.mean, what: "Cases started", periods: spell.periods.map((row) => ({ ...row, value: row.cases })) })),
-  ...(first && spells || []).map((spell): PassedSpell => ({ text: slowSpellSentence(spell, names, duration), cases: slowSpellCases(spell), from: spell.from, behind: spell.behind, figure: "time", of: spell.cases, values: spell.mean, what: `Average duration of the ${spell.group?.name.words ?? "cases"}, by when they started`, periods: spell.periods.map((row) => ({ ...row, value: row.mean })) })),
-  ...(passed ?? []).filter(({ slows }) => first === (slows !== undefined)).map((spell): PassedSpell => ({ text: shareSpellSentence(spell, names, duration), cases: shareSpellCases(spell, names), from: spell.from, behind: spell.behind, figure: "share", of: spell.cases, values: [spell.held[0] / spell.cases[0], spell.held[1] / spell.cases[1]], what: "Share of the cases that did, by when they started", periods: spell.periods.map((row) => ({ ...row, value: row.cases ? row.held / row.cases : 0 })) })),
+  ...(first && busy || []).map((spell): PassedSpell => ({ ...said(busySpellTold(spell)), cases: busySpellCases(spell), from: spell.from, behind: spell.behind, figure: "cases", of: spell.cases, values: spell.mean, what: "Cases started", periods: spell.periods.map((row) => ({ ...row, value: row.cases })) })),
+  ...(first && spells || []).map((spell): PassedSpell => ({ ...said(slowSpellTold(spell, names, duration)), cases: slowSpellCases(spell), from: spell.from, behind: spell.behind, figure: "time", of: spell.cases, values: spell.mean, what: `Average duration of the ${spell.group?.name.words ?? "cases"}, by when they started`, periods: spell.periods.map((row) => ({ ...row, value: row.mean })) })),
+  ...(passed ?? []).filter(({ slows }) => first === (slows !== undefined)).map((spell): PassedSpell => ({ ...said(shareSpellTold(spell, names, duration)), cases: shareSpellCases(spell, names), from: spell.from, behind: spell.behind, figure: "share", of: spell.cases, values: [spell.held[0] / spell.cases[0], spell.held[1] / spell.cases[1]], what: "Share of the cases that did, by when they started", periods: spell.periods.map((row) => ({ ...row, value: row.cases ? row.held / row.cases : 0 })) })),
 ];
+
+const said = (told: Told) => ({ told, text: inFull(told) });
 
 /** How much of the whole change lies in the part told of it alone, how little the other cases may have changed, and how many of all cases a step's are for a change of them to be the log's. */
 const ALONE = 0.65, STILL = 0.25, NEARLY_ALL = 0.6;
@@ -160,13 +164,47 @@ function sameCases(a: Int32Array, b: Int32Array): boolean {
 }
 
 /** Round LM-C105: since when all cases take longer or shorter, with what that comes from; null without a change. */
-export function wholeChangeSentence(periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null {
+export const wholeChangeSentence = (periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null => { const told = wholeChangeTold(periods, changes, names, duration); return told && inFull(told); };
+
+export function wholeChangeTold(periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined, names: readonly string[], duration: (seconds: number) => string, shares?: (deed: CaseDeed) => string): Told | null {
   // Where its time goes and what it comes from is said of the part it lies in.
   const only = changes?.only, alone = only && periods?.change?.reasons.every(({ time }) => { const of = timeOf(periods, time); return only.reasons?.some(({ from, to }) => from === of.from && to === of.to); });
-  const line = periods ? changeSentence(alone ? { ...periods, change: { ...periods.change!, reasons: [] } } : periods, duration) : null;
-  if (line && only) return [...line, " That comes from ", { b: `${only.group.name.words} alone` }, "."];
-  const from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration), hands = handsText(changes?.wholeHands, names, false);
-  return line && (from || hands ? [...line, `${from || ""}${hands}`] : line);
+  const line = periods ? changeTold(alone ? { ...periods, change: { ...periods.change!, reasons: [] } } : periods, duration) : null;
+  if (line && only) { const from = [" That comes from ", { b: `${only.group.name.words} alone` }, "."]; return { ...line, rest: [...line.rest, ...from], why: from }; }
+  const from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration, shares), hands = handsText(changes?.wholeHands, names, false);
+  return line && { ...line, rest: [...line.rest, ...texts(from, hands)], why: from ? [from] : line.why.length ? line.why : texts(hands) };
+}
+
+/** A line of what changed in short, and whether it is told before what cases do otherwise (as `passedSpells` and `passedShares` are). */
+export interface BriefChange { first: boolean; text: ComparisonText[]; }
+
+/**
+ * Round LM-C136: what changed, in short: each change with what it comes from, once. "Cases take longer: that comes from
+ * more cases going through “Price mismatch found”" and "45% of the cases go through “Price mismatch found”, 10% before"
+ * are one change: the share stands in the first. So are "cases take longer: it is those with Category “Travel” alone" and "cases with Category “Travel” take longer".
+ */
+export function changesInBrief(periods: GroupOverview | null | undefined, changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): BriefChange[] {
+  const out: BriefChange[] = [], within = new Set<ShareChange>(), named = new Set<CaseDeed>(), all = [...shareChanges(changes), ...limitMoves(changes)];
+  const tell = (first: boolean, told: Told | null) => { if (told) out.push({ first, text: inBrief(told) }); };
+  // How many cases do what a change of these cases comes from, where that began with it.
+  const sharesOf = (group: CaseGroup | null, at: (share: ShareChange) => number) => (deed: CaseDeed): string => {
+    const share = all.find((change) => change.deed === deed && change.group === group && !change.limit && Math.abs(change.at - at(change)) <= 1);
+    if (!share) return "";
+    within.add(share); named.add(deed);
+    return ` (${shareText(share.held[1], share.cases[1])}, ${shareText(share.held[0], share.cases[0])} before)`;
+  };
+  const start = periods?.change ? periods.rows[periods.change.row].name.short : "";
+  if (!changes.only) tell(true, wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start))));
+  for (const share of limitMoves(changes)) tell(true, shareChangeTold(share, names, duration));
+  for (const part of changes.parts) tell(true, partChangeTold(part, duration, names, originTimes(part.origins, part.mean[1] - part.mean[0], names, duration, sharesOf(part.group, () => part.at))));
+  for (const { told } of passedSpells(changes, names, duration)) tell(true, told);
+  // The first two in short; "What changed" has them all.
+  for (const change of furtherTimes(periods, changes).slice(0, 2)) tell(true, valueChangeTold(change, names, duration));
+  // More brokers make the cases longer, and more of them hand in papers: what follows from a cause named already is no news of its own.
+  for (const share of shareChanges(changes)) if (!within.has(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration));
+  for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration));
+  for (const { told } of passedShares(changes, names, duration)) tell(false, told);
+  return out;
 }
 
 /** Round LM-C128: the limits that moved, told first: somebody decided them, and the cases they spare are quicker for it. */

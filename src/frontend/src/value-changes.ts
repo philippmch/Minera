@@ -14,7 +14,7 @@ import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { amountText } from "./amount-text";
-import { timeWords, type ComparisonText, type GroupName } from "./compare";
+import { inFull, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { joinedPart, withRuns } from "./joined-parts";
 import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
@@ -304,19 +304,19 @@ export function* changeRankSlices({ value }: Pick<ValueChange, "value">, { table
 export const valueText = ({ value }: Pick<ValueChange, "value">, number: number, duration: (seconds: number) => string): string => value.kind === "time" ? duration(number) : amountText(number);
 
 /** "Since Oct 2025 cases with Plant “Lyon” typically spend 3 days between “Send order” and “Goods receipt”, 1.6 days before. The other cases spend 1.5 days, as before." */
-export function valueChangeSentence(change: ValueChange, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+export const valueChangeSentence = (change: ValueChange, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] => inFull(valueChangeTold(change, names, duration));
+
+export function valueChangeTold(change: ValueChange, names: readonly string[], duration: (seconds: number) => string): Told {
   const { value, group, since, median: [before, now], others, also, beside: along, origins } = change, said = (number: number) => valueText(change, number, duration), rest = others?.map(said), gap = now - before;
   const beside = rest && (rest[0] === rest[1] ? `${rest[1]}, as before` : `${rest[1]}, ${rest[0]} before`);
+  const from = origins?.length ? originShares(origins, names) : "";
   if (value.kind === "time") {
-    const line: ComparisonText[] = [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${said(now)} ${timeWords(value, names)}` }, `, ${said(before)} before.`];
-    if (also.length) line.push(` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`);
-    if (origins?.length) line.push(originShares(origins, names));
-    if (change.hands) line.push(handsText(change.hands, names, group !== null));
-    if (beside) line.push(` The other cases spend ${beside}.`);
-    return line;
+    const hands = change.hands ? handsText(change.hands, names, group !== null) : "";
+    return { head: [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${said(now)} ${timeWords(value, names)}` }, `, ${said(before)} before.`], why: texts(from || hands),
+      rest: texts(also.length > 0 && ` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`, from, hands, beside && ` The other cases spend ${beside}.`) };
   }
   // "Twice as much" of nothing, or of a loss, says nothing.
   const more = before > 0 && now > 0 ? now >= 3 * before ? `${amountText(Number((now / before).toPrecision(2)))} times what it was` : `${Math.round(100 * Math.abs(gap) / before)}% ${gap > 0 ? "higher" : "lower"}` : gap > 0 ? "higher" : "lower";
   // No comma between two amounts: "3,236, 1,453 before" reads as three.
-  return [`${sinceWords(since)} the ${value.label} of ${group ? group.name.words : "a case"} is typically `, { b: more }, `: ${said(now)}, ${gap > 0 ? "up" : "down"} from ${said(before)}.`, ...(along?.length ? [` The ${along.join(" and the ")} ${along.length > 1 ? "are" : "is"} ${gap > 0 ? "higher" : "lower"} too.`] : []), ...(origins?.length ? [originShares(origins, names)] : []), ...(rest ? [` Of the other cases it is ${rest[1]}${rest[0] === rest[1] ? ", as before" : `, ${others![1] > others![0] ? "up" : "down"} from ${rest[0]}`}.`] : [])];
+  return { head: [`${sinceWords(since)} the ${value.label} of ${group ? group.name.words : "a case"} is typically `, { b: more }, `: ${said(now)}, ${gap > 0 ? "up" : "down"} from ${said(before)}.`], why: texts(from), rest: texts(along?.length && ` The ${along.join(" and the ")} ${along.length > 1 ? "are" : "is"} ${gap > 0 ? "higher" : "lower"} too.`, from, rest && ` Of the other cases it is ${rest[1]}${rest[0] === rest[1] ? ", as before" : `, ${others![1] > others![0] ? "up" : "down"} from ${rest[0]}`}.`) };
 }

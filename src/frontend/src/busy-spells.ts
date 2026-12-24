@@ -4,7 +4,7 @@
 // of June took longer, or were declined more often, wants to know that first. How much one month differs from the next
 // anyway is read from the log itself: where each does, no month is told.
 import { errorsAmong } from "./chance";
-import type { ComparisonText } from "./compare";
+import type { ComparisonText, Told } from "./compare";
 import { FEWEST, type CasePeriods, type LogPart } from "./log-parts";
 import type { CaseGroup } from "./case-groups";
 import { inChunks, type Slices } from "./slices";
@@ -85,14 +85,14 @@ export function* busySpellSlices({ periods, of }: CasePeriods, daysOff: () => Sl
 }
 
 /** "In Jun 2025 2.9 times as many cases started as before and after: 505, not 174 a month." */
-export function busySpellSentence({ when, unit, mean: [usual, now], periods, kind }: BusySpell): ComparisonText[] {
+export function busySpellTold({ when, unit, mean: [usual, now], periods, kind }: BusySpell): Told {
   const count = (value: number) => Math.round(value).toLocaleString("en-US"), each = periods.filter(({ within }) => within).length > 1 ? ` a ${unit}` : "";
   const of: ComparisonText[] = kind ? [" Most of the additional ones were ", { b: kind.group.name.words.replace(/^cases /, "") }, `: ${count(kind.mean[1])}${each}, not ${count(kind.mean[0])}.`] : [];
   // Of next to none before and after how many times as many says nothing.
-  if (now > 20 * usual) return [`In ${when} `, { b: `${count(now)} cases started${each}` }, `, hardly any before and after.`, ...of];
+  if (now > 20 * usual) return { head: [`In ${when} `, { b: `${count(now)} cases started${each}` }, `, hardly any before and after.`], rest: of, why: of };
   return now > usual
-    ? [`In ${when} `, { b: `${(now / usual).toFixed(1).replace(/\.0$/, "")} times as many cases started` }, ` as before and after: ${count(now)}${each}, not ${count(usual)}${each || ` a ${unit}`}.`, ...of]
-    : [`In ${when} `, { b: `only ${count(now)} cases started${each}` }, `, not ${count(usual)}${each ? "" : ` a ${unit}`} as before and after.`];
+    ? { head: [`In ${when} `, { b: `${(now / usual).toFixed(1).replace(/\.0$/, "")} times as many cases started` }, ` as before and after: ${count(now)}${each}, not ${count(usual)}${each || ` a ${unit}`}.`], rest: of, why: of }
+    : { rest: [], why: [], head: [`In ${when} `, { b: `only ${count(now)} cases started${each}` }, `, not ${count(usual)}${each ? "" : ` a ${unit}`} as before and after.`] };
 }
 
 /** Its cases, as the filters name them. */

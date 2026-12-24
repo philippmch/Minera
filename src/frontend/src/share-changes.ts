@@ -10,7 +10,7 @@
 import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
 import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, type TargetResult } from "./case-target";
-import { meansDiffer, sharesApart, type ComparisonText, type GroupName } from "./compare";
+import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
@@ -458,12 +458,13 @@ export function originWords({ deed, more, replaces }: Pick<ChangeOrigin, "deed" 
   return `${more ? "more" : "fewer"} ${what}`;
 }
 
-/** " 1.3 days of that come from more cases with Channel “Broker”, 4 hours from more cases going through “Second review”.", of a duration. */
-export function originTimes(origins: readonly ChangeOrigin[] | undefined, gap: number, names: readonly string[], duration: (seconds: number) => string): string {
+/** `shares`: how many of the cases do that, where it is not told by itself.
+ * " 1.3 days of that come from more cases with Channel “Broker”, 4 hours from more cases going through “Second review”.", of a duration. */
+export function originTimes(origins: readonly ChangeOrigin[] | undefined, gap: number, names: readonly string[], duration: (seconds: number) => string, shares: (deed: CaseDeed) => string = () => ""): string {
   if (!origins?.length) return "";
   // What one accounts for may be more than all of it, where something else made the cases quicker.
-  if (origins[0].of >= 0.85) return ` That comes from ${originWords(origins[0], names)}.`;
-  return ` ${origins.map((origin, place) => `${duration(Math.abs(gap * origin.of))} ${place ? "" : "of that come "}from ${originWords(origin, names)}`).join(", ")}.`;
+  if (origins[0].of >= 0.85) return ` That comes from ${originWords(origins[0], names)}${shares(origins[0].deed)}.`;
+  return ` ${origins.map((origin, place) => `${duration(Math.abs(gap * origin.of))} ${place ? "" : "of that come "}from ${originWords(origin, names)}${shares(origin.deed)}`).join(", ")}.`;
 }
 
 /** " Most of that comes from more cases with Channel “Broker”.", of a change that is no average. */
@@ -471,35 +472,39 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
   ` ${origins.reduce((total, origin) => total + origin.of, 0) >= 0.85 ? "That comes" : "Most of that comes"} from ${origins.map((origin) => originWords(origin, names)).join(" and ")}.`;
 
 /** "Since Sep 2025 30% of the cases with Plant “Lyon” go through “Correct price”, 7% before. Of the other cases 7% do, as before." */
-export function shareChangeSentence({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] {
+export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
+
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
-  if (limit && deed.kind === "through") return [`Since ${limit.since} `, { b: `${quoted(deed.step, names)} is for cases with ${limit.key} ${limit.range}` }, `. Before, it was for those ${limit.before}. ${share(1)} of all cases go through it since then, ${share(0)} before.`,
+  if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${quoted(deed.step, names)} is for cases with ${limit.key} ${limit.range}` }, `. Before, it was for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through it since then, ${share(0)} before.`,
     // Round LM-C129: "Those of 10,000 – 14,999 take 2.4 days less since then: 5.2 days on average, 7.5 days before."
-    ...(duration ? limit.spared ?? [] : []).flatMap(({ words, since: from, mean }) => [` ${words.charAt(0).toUpperCase()}${words.slice(1)} take `, { b: `${duration!(Math.abs(mean[1] - mean[0]))} ${mean[1] > mean[0] ? "longer" : "less"}` }, ` since ${from ?? "then"}: ${duration!(mean[1])} on average, ${duration!(mean[0])} before.`])];
+    ...(duration ? limit.spared ?? [] : []).flatMap(({ words, since: from, mean }) => [` ${words.charAt(0).toUpperCase()}${words.slice(1)} take `, { b: `${duration!(Math.abs(mean[1] - mean[0]))} ${mean[1] > mean[0] ? "longer" : "less"}` }, ` since ${from ?? "then"}: ${duration!(mean[1])} on average, ${duration!(mean[0])} before.`])] };
   // Round LM-C105: "Since Sep 2025 cases with Channel “Broker” make up 48% of all, 20% before. They take 4.9 days longer than the others: …"
   if (deed.kind === "of") {
     const none = (text: string) => text === "0%" ? "none" : text;
-    return [`${sinceWords(since)} `, { b: `${deed.group.name.words} make up ${none(share(1))}` }, ` of all, ${none(share(0))} before.`,
-      ...(takes && duration ? [" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others: ${duration(takes[0])} on average since then, the others ${duration(takes[1])}.`] : [])];
+    const take: ComparisonText[] = takes && duration ? [" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others: ${duration(takes[0])} on average since then, the others ${duration(takes[1])}.`] : [];
+    return { head: [`${sinceWords(since)} `, { b: `${deed.group.name.words} make up ${none(share(1))}` }, ` of all, ${none(share(0))} before.`], rest: take, why: take };
   }
   const what = deed.kind === "order" ? "" : deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `go through ${deed.words}` : deed.kind === "ends" ? `${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} more than once`;
   // Round LM-C115: "Since Jun 2025 “Blood tests ordered” comes before “Seen by physician” in all cases with both steps, in none before."
   if (deed.kind === "order") {
     const [then, now] = ([0, 1] as const).map((side) => { const text = share(side); return text === "0%" ? "no" : text === "100%" ? "all" : `${text} of the`; });
-    return [`${sinceWords(since)} `, { b: `“${names[deed.step]}” comes before “${names[deed.then]}”` }, ` in ${now} cases with both steps, in ${then === "no" ? "none" : then.replace(" of the", "")} before.`];
+    return { rest: [], why: [], head: [`${sinceWords(since)} `, { b: `“${names[deed.step]}” comes before “${names[deed.then]}”` }, ` in ${now} cases with both steps, in ${then === "no" ? "none" : then.replace(" of the", "")} before.`] };
   }
   const said = (text: string, none: string) => text === "0%" ? none : text === "100%" ? "all" : text, before = said(share(0), "none");
   const line: ComparisonText[] = [`${sinceWords(since)} `, { b: `${said(share(1), "none")} of the ${group ? group.name.words : "cases"}` }, ` ${what}${replaces && instead ? ` instead of ${quoted(instead.step, names)}` : ""}, ${before} before`];
   if (instead && !replaces) line.push(`; ${said(share(1, { cases, held: instead.held }), "none")} ${held[1] / cases[1] > held[0] / cases[0] ? "still " : ""}go through ${quoted(instead.step, names)}, ${said(share(0, { cases, held: instead.held }), "none")} before`);
   line.push(".");
+  const rest: ComparisonText[] = [], take: ComparisonText[] = [];
   // Round LM-C115: the step it comes with: "Since then systems do 41% of “Approved”, under 1% before."
-  if (systems) line.push(` Since then systems do ${shareText(systems.shares[1], 1)} of ${quoted(systems.step, names)}, ${systems.shares[0] > 0 ? shareText(systems.shares[0], 1) : "none"} before.`);
-  if (takes && duration && replaces && instead) line.push(" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average, ${duration(takes[1])} with ${quoted(instead.step, names)}.`);
-  else if (takes && duration) line.push(" Those that do take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
-  if (origins?.length) line.push(originShares(origins, names));
-  if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); line.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
-  return line;
+  if (systems) rest.push(` Since then systems do ${shareText(systems.shares[1], 1)} of ${quoted(systems.step, names)}, ${systems.shares[0] > 0 ? shareText(systems.shares[0], 1) : "none"} before.`);
+  if (takes && duration && replaces && instead) take.push(" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average, ${duration(takes[1])} with ${quoted(instead.step, names)}.`);
+  else if (takes && duration) take.push(" Those that do take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
+  const from = texts(origins?.length && originShares(origins, names));
+  rest.push(...take, ...from);
+  if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); rest.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
+  return { head: line, rest, why: take.length ? take : from };
 }
 
 /** The cases behind a change, as the filters name them: "cases with Plant “Lyon” going through “Correct price” since Sep 2025". */

@@ -18684,6 +18684,29 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C136, the import/filter/statistics/export line after LM-C135: a change is told once and with the change first, Compare says in whose hands the cases are, and a deadline the log names is told as the log opens.
+Looked at as their owners would, on a server built from 8656be9b: an insurer's 2,794 car claims (planted: total losses wait for an outside assessor since September 2025, one handler slow at decisions all along), a German company's
+new employees (planted: IT accounts later in one plant since October 2025), a town's 887 event permits with a "Decide by", a web shop's returns with nothing planted, LM-C135's invoices, repairs and deliveries, and receipt.csv. Frontend only.
+
+- **The change first, the rest after it** (`Told` in `compare.ts`): every finding on a change has a `head` (what changed, since when, from what to what), a `rest` and a `why`. Timing's "What changed" shows the head as a line and
+  the rest smaller under it; the old `*Sentence` functions are both in one. `changesInBrief` (`log-changes.ts`) is what "In short" and the report's summary say: each change once, with the step it comes from and the share of cases that
+  take it ("47%, 14% before") instead of a second sentence on that share; the whole log's change is left out where it lies in one part alone, shares where they only follow from which cases come.
+- **"Who does the steps" on Compare** (`who-did.ts`, `whoDidSlices`, `whoDidLines`): that one approver has 35% of the slowest claims and 12% of the others was to be seen on Resources alone, by whoever looked. Two people at most are
+  named, at the step the group waits longer for where they do several; a table on the page, in the report and in Excel. Not said of staff that hardly exist in the other group where a column parts the two, nor where cases are parted by
+  their people. Over 600 logs of staff dealt at random, 34 (5.7%) told somebody, the level the other findings of Compare are held to.
+- **Slow hands** (`resource-waits.ts`): one person slow at several steps is one sentence, and it is in the summary where the waits cost at least 2% of all time (a chance finding on random staff stood on the first page before that).
+- **A deadline the log names** (`ownDateSlices` in `report-findings.ts`): "92% of the cases finish by their “Decide by”; 66 are late, typically by 4.6 days." stands in "In short" as soon as the log opens, with "Hold cases to it", which
+  sets it as the target of Timing, Compare and the report. Not told where fewer than 20 finished cases or under 30% have the date, or under 5% keep it. With a target set, Compare and the report begin with who is late instead of how
+  cases end, as with any target since LM-C123. "Decide by", "Answer by", "Pay by" and the like are read as deadlines now.
+- Phone width: "In short", Timing and Compare fit 390 px.
+
+Tests: `usability-lmc136.test.ts` (11); four older tests pin new wording or the new sheet; full vitest 13,281 of 13,281 (four shards). No C++ change, so no native tests and no fixture replay. No part of this reads a saved model.
+Planted and not told: more requests for further information among the permits since January 2026 (one full month only, too little to say), more total losses in region North.
+
+LM-C137 ideas: in a filtered view the whole log's change and that of the one part behind most of it still stand as two lines ("cases take 8.5 days longer", "cases with Total loss 13.2 days longer"): say the share of the change the
+part explains, or leave the first out from some share on. The same few lines could open Resources. How cases end could stay in the report when a target is set. "Position (count) 4 on Wareneingang" beside "Wareneingang more than once"
+still says one thing twice; the ends of a target on the board; Coupa's approvers as steps. Plant something in a log and see whether the page an owner would open says it: that found all of this round's changes.
+
 Round LM-C135, the import/filter/statistics/export line after LM-C134: what stands out in a log is said as soon as it opens, and a filtered view says less of what its filter did.
 Looked at as their owners would, on a server of NC's base: a British group's 3,207 supplier invoices (planted: price mismatches at one supplier group since September 2025, a slow director from 10,000 on), a hotel group's 4,877
 repairs with nothing planted, a Dutch furniture shop's deliveries (planted: one carrier fails more since November 2025), and exports of 36 programs (Coupa, Concur, Expensify, SuccessFactors, BambooHR, Adyen, Klarna, Freshservice,

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { useCaseTargets } from "../case-target";
+import { shownLogName } from "../opened-log-file";
 import { inShort } from "../report";
 import { SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
@@ -27,6 +29,7 @@ export function InShort({ data, traces, logSpan, allCases, filtered, wholeId, st
   useEffect(() => { const timer = window.setTimeout(() => setPainted(true), data.event_count < SLICED_EVENTS ? 0 : AFTER_THE_PAGE); return () => window.clearTimeout(timer); }, [data.event_count]);
   const wanted = open && (asked || data.event_count <= AT_ONCE_EVENTS);
   const { findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters: NONE, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false });
+  const [, setTargets] = useCaseTargets(shownLogName(data.dataset));
   const said = useMemo(() => findings && inShort(findings), [findings]);
   if (said && !said.shown.length) return null;
   return (
@@ -36,9 +39,10 @@ export function InShort({ data, traces, logSpan, allCases, filtered, wholeId, st
     }}>
       <summary><h2>In short</h2></summary>
       {said ? <>
-        <ul className="compare-sentences">{said.shown.map(({ at, text }, index) => (
+        <ul className="compare-sentences">{said.shown.map(({ at, text, hold }, index) => (
           <li key={index}>{text.map((run, place) => typeof run === "string" ? run : <strong key={place}>{run.b}</strong>)}{" "}
-            <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a></li>))}</ul>
+            <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a>
+            {hold && <button type="button" className="btn-ghost" title="Sets it as a target: Timing then says who is late, by how much and since when, Compare which groups are, and the report has it too" onClick={() => setTargets(hold)}>Hold cases to it</button>}</li>))}</ul>
         <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
       </> : wanted ? <p className="empty-note" role="status">Looking for what stands out…</p>
         : <p><button type="button" className="btn-ghost" onClick={() => setAsked(true)}>Find what stands out</button></p>}

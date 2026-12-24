@@ -109,7 +109,7 @@ describe("round LM-C66: two groups of cases", () => {
     const region = attributeBreakdowns(some).find((entry) => entry.key === "Region")!;
     expect(columnGrouping(some, region)!.groups.map((group) => [group.name.short, group.cases])).toEqual([["S", 16], ["N", 16], ["No Region", 8]]);
     const { compared, names } = compare({ by: "event:Channel", a: "Partner" });
-    expect(comparisonTables(compared, names).map((table) => [table.name, [...table.rows].length, table.columns.length])).toEqual([["Comparison", 8, 3], ["Where the time goes", 3, 10], ["Steps taken", 3, 8], ["Common paths", 2, 5]]);
+    expect(comparisonTables(compared, names).map((table) => [table.name, [...table.rows].length, table.columns.length])).toEqual([["Comparison", 8, 3], ["Where the time goes", 3, 10], ["Who does the steps", 1, 9], ["Steps taken", 3, 8], ["Common paths", 2, 5]]);
     expect([gapWords([7200, 0], longDuration), gapWords([0, 7200], longDuration), gapWords([5, 5], longDuration)]).toEqual(["2 hours more", "2 hours less", "the same"]);
   });
 });

@@ -3298,8 +3298,9 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .target-values { max-width: 46rem; }
 .what-changed { margin: 0 0 14px; }
 .what-changed ul { list-style: none; margin: 0; padding: 0; }
-.what-changed li { display: flex; align-items: flex-end; gap: 14px; padding: 6px 0; }
+.what-changed li { display: flex; align-items: flex-start; gap: 14px; padding: 6px 0; }
 .what-changed p { margin: 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
+.what-changed .change-more { margin-top: 2px; font-size: 14px; color: var(--muted); }
 .what-changed .btn-ghost { margin-left: 8px; font-size: 12px; padding: 5px 10px; }
 .change-bars { flex: none; width: auto; max-width: 30%; }
 .change-before rect { fill: var(--muted); opacity: .45; } .change-since rect { fill: var(--copper, var(--accent)); } .change-bars .change-hit { fill: transparent; }
@@ -3414,4 +3415,5 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .in-short .compare-sentences { margin-bottom: 6px; font-size: 14px; }
 .in-short a { color: var(--accent); text-decoration: underline dotted; }
 .in-short .compare-sentences a { white-space: nowrap; font-size: 13px; }
+.in-short .compare-sentences .btn-ghost { margin-left: 8px; }
 .in-short-more { margin: 0; }

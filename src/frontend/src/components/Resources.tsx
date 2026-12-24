@@ -5,7 +5,7 @@ import { resourceWorkSlices } from "../resource-work";
 import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 import { useResourceWaits } from "./useResourceWaits";
-import { longestWaitedSentence, slowHandsSentence } from "../resource-waits";
+import { longestWaitedSentence, slowHandsSentences } from "../resource-waits";
 import { handsNextSentence } from "../hands-next";
 import { shareText } from "../share-words";
 import { SocialNetwork } from "./SocialNetwork";
@@ -115,7 +115,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
 
   // Round LM-C114: whom the cases wait for, and at which steps one of several people takes longer than the others.
   const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration);
-  const waitLines = waits ? [...(mostWaited ? [mostWaited] : []), ...waits.slow.map((slow) => slowHandsSentence(slow, all, activityNames, duration)), ...waits.next.map((next) => handsNextSentence(next, all, activityNames))] : [];
+  const waitLines = waits ? [...(mostWaited ? [mostWaited] : []), ...slowHandsSentences(waits.slow, all, activityNames, duration), ...waits.next.map((next) => handsNextSentence(next, all, activityNames))] : [];
 
   const handovers = network.handovers
     .map((h) => ({

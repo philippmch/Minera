@@ -8,7 +8,7 @@
 import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
-import { meansDiffer, sharesApart, type ComparisonText } from "./compare";
+import { meansDiffer, sharesApart, type ComparisonText, type Told } from "./compare";
 import { UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { deedSlices, endDeedSlices, kindDeedSlices, less, stepDeedSlices, tallySlices, wide, type CaseDeed, type Deeds, type Tally } from "./share-changes";
@@ -151,13 +151,14 @@ function didWords(deed: CaseDeed, names: readonly string[]): string {
 }
 
 /** "30% of the cases started in Mar 2025 went through “Opened again”, 6% of those before and after. They took 1.2 days longer: …" */
-export function shareSpellSentence({ deed, group, when, cases, held, others, takes, slows }: ShareSpell, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] {
+export function shareSpellTold({ deed, group, when, cases, held, others, takes, slows }: ShareSpell, names: readonly string[], duration?: (seconds: number) => string): Told {
   const said = (text: string) => text === "0%" ? "none" : text === "100%" ? "all" : text, share = (of: Pick<ShareSpell, "cases" | "held">, side: 0 | 1) => said(shareText(of.held[side], of.cases[side]));
-  const now = share({ cases, held }, 1), line: ComparisonText[] = [{ b: `${now.charAt(0).toUpperCase()}${now.slice(1)}` }, ` of the ${group?.name.words ?? "cases"} started in ${when} `, { b: didWords(deed, names) }, `, ${share({ cases, held }, 0)} of those before and after.`];
+  const now = share({ cases, held }, 1), head: ComparisonText[] = [{ b: `${now.charAt(0).toUpperCase()}${now.slice(1)}` }, ` of the ${group?.name.words ?? "cases"} started in ${when} `, { b: didWords(deed, names) }, `, ${share({ cases, held }, 0)} of those before and after.`], line: ComparisonText[] = [];
   if (takes && duration) line.push(deed.kind === "of" ? " They took " : " Those that did took ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others: ${duration(takes[0])} on average, not ${duration(takes[1])}.`);
   if (slows && duration) line.push(` That made ${group ? "them all" : "the cases of then"} `, { b: `${duration(Math.abs(slows))} ${slows > 0 ? "longer" : "shorter"}` }, " on average.");
+  const why = [...line];
   if (others) { const then = share(others, 1), usual = share(others, 0); line.push(` Of the other cases ${then} did, ${then === usual ? "as ever" : `${usual} before and after`}.`); }
-  return line;
+  return { head, rest: line, why };
 }
 
 /** The cases behind it, as the filters name them. */

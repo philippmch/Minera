@@ -8,7 +8,7 @@
 import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
-import { gapWords, meansDiffer, timeWords, type ComparisonText } from "./compare";
+import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type Told } from "./compare";
 import { FEWEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { clearestRun, joinedYears, over, passes, runsOf, whenWords, type Figures, type Run, type Sums } from "./spells";
 import type { SpanMeasure } from "./attribute-breakdown";
@@ -118,11 +118,14 @@ export function* slowSpellSlices({ table, running }: Pick<LogCases, "table" | "r
 }
 
 /** "Cases started in Aug 2024 and Aug 2025 took 5 days longer than those before and after: 15 days on average, 10 days otherwise. 4 days more between …" */
-export function slowSpellSentence({ group, when, mean, others, reasons, origins, off }: SlowSpell, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+export const slowSpellSentence = (spell: SlowSpell, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] => inFull(slowSpellTold(spell, names, duration));
+
+export function slowSpellTold({ group, when, mean, others, reasons, origins, off }: SlowSpell, names: readonly string[], duration: (seconds: number) => string): Told {
   const gap = mean[1] - mean[0], who = group ? group.name.words : "cases", [around, within] = others?.map(duration) ?? [];
-  return [{ b: `${who.charAt(0).toUpperCase()}${who.slice(1)} started in ${when}` }, " took ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, ` than those before and after: ${duration(mean[1])} on average, not ${duration(mean[0])}`,
-    ...(reasons.length ? [`: ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}`] : []), ".",
-    ...(off ? [` ${off.seconds >= MOSTLY * Math.abs(gap) ? "That comes from" : `${duration(off.seconds)} of that ${duration(off.seconds) === "1 day" ? "is" : "are"}`} days nobody worked: ${daysOffWords(off.days)}.`] : []), ...(origins ? [originTimes(origins, gap, names, duration)] : []), ...(others ? [` The other cases took ${within === around ? `${within} as ever` : `${within}, not ${around}`}.`] : [])];
+  const where = reasonsText(reasons, names, duration, "spent"), from = originTimes(origins, gap, names, duration);
+  const free = off ? ` ${off.seconds >= MOSTLY * Math.abs(gap) ? "That comes from" : `${duration(off.seconds)} of that ${duration(off.seconds) === "1 day" ? "is" : "are"}`} days nobody worked: ${daysOffWords(off.days)}.` : "";
+  return { head: [{ b: `${who.charAt(0).toUpperCase()}${who.slice(1)} started in ${when}` }, " took ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, ` than those before and after: ${duration(mean[1])} on average, not ${duration(mean[0])}.`],
+    rest: texts(where, free, from, others && ` The other cases took ${within === around ? `${within} as ever` : `${within}, not ${around}`}.`), why: texts(free || from || where) };
 }
 
 /** Days off count as why a spell was slow from this share of it on, and as all there is to it from this one on; a day is named where so many of the cases last over it. */

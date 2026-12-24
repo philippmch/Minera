@@ -136,7 +136,7 @@ describe("months in which cases took longer (round LM-C129)", () => {
   it("tells the same month of two years as one, with where the time goes", () => {
     const { traces, periods, changes, told } = read(({ month }) => month.endsWith("-08") ? 12 : 5);
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatch(/^Cases started in Aug 2024 and Aug 2025 took (7|6\.9) days longer than those before and after: 13(\.\d)? days on average, not 6(\.\d)? days: (7|6\.9) days more between “Checked” and “Answered”\.$/);
+    expect(told[0]).toMatch(/^Cases started in Aug 2024 and Aug 2025 took (7|6\.9) days longer than those before and after: 13(\.\d)? days on average, not 6(\.\d)? days\. They spent (7|6\.9) days more between “Checked” and “Answered”\.$/);
     expect(Array.from(changes.spells![0].behind).every((index) => /-08-/.test(traces[index].events[0].timestamp!))).toBe(true);
     expect(changes.spells![0].behind).toHaveLength(248);
     expect(slowSpellCases(changes.spells![0])).toBe("cases started in Aug 2024 and Aug 2025");

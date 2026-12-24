@@ -1,0 +1,68 @@
+// Round LM-C136: who does the steps in each of two groups of cases.
+//
+// "What have the slowest claims in common" was answered by their columns, their steps and their waits. That one approver
+// has 45% of them on their desk and 13% of the others was to be seen on Resources alone, by whoever thought of looking.
+import { errorsAmong } from "./chance";
+import { sharesApart, type ComparisonText, type Pair } from "./compare";
+import type { FlatCases } from "./flat-cases";
+import { inChunks, type Slices } from "./slices";
+
+/** Of the cases of each group in which somebody did the step (`of`), those in which this one did (`cases`). */
+export interface HandShare { step: number; who: string; cases: Pair<number>; of: Pair<number>; notable: boolean;
+  /** Hardly ever done by them in the second group, where a column parts the two: each region has its own staff, which is no finding. */ own?: boolean; }
+
+/** Cases with somebody at the step a group needs, and cases somebody must have done to be looked at. */
+const FEWEST = 5;
+/** Told: people at most, steps named for each, and the share of a group's cases with a step from which on it is what all of them do. */
+const TOLD = 2, STEPS_NAMED = 3, NEARLY_ALL = 0.95;
+/** The part of the widest difference another step of the same person must have to be named instead. */
+const NEARLY = 0.6;
+
+const gapOf = ({ cases, of }: Pick<HandShare, "cases" | "of">) => cases[0] / of[0] - cases[1] / of[1];
+
+/** Who does each step in the cases of side 1 and of side 2, the widest difference first; steps that one alone does are left out. */
+export function* whoDidSlices({ ids, offsets, steps, names, people }: FlatCases, sides: Uint8Array, byColumn = false): Slices<HandShare[]> {
+  if (!people || people.names.length < 2) return [];
+  const width = names.length, of = [new Int32Array(width), new Int32Array(width)], met = new Int32Array(width).fill(-1), doers = new Map<number, { cases: [number, number]; last: number }>();
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
+    const side = sides[index] - 1;
+    if (side < 0) continue;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      const step = steps[at], who = people.of[at];
+      if (who < 0) continue;
+      if (met[step] !== index) { met[step] = index; of[side][step]++; }
+      const key = who * width + step;
+      let doer = doers.get(key);
+      if (!doer) doers.set(key, doer = { cases: [0, 0], last: -1 });
+      if (doer.last !== index) { doer.last = index; doer.cases[side]++; }
+    }
+  } });
+  const found: HandShare[] = [];
+  for (const [key, { cases }] of doers) {
+    const step = key % width, both: Pair<number> = [of[0][step], of[1][step]], own = cases[0] + cases[1];
+    if (Math.min(...both) < FEWEST || own < FEWEST || own === both[0] + both[1]) continue;
+    const who = Math.floor(key / width);
+    found.push({ step, who: people.spelled?.[who] ?? people.names[who], cases, of: both, notable: false });
+  }
+  const errors = errorsAmong(found.length);
+  for (const item of found) { item.notable = sharesApart(item.cases[0], item.of[0], item.cases[1], item.of[1], errors); if (byColumn && item.cases[1] <= 0.01 * item.of[1]) item.own = true; }
+  return found.sort((a, b) => Math.abs(gapOf(b)) - Math.abs(gapOf(a)) || a.step - b.step);
+}
+
+/**
+ * "R. Quist does “Claim approved” and “Claim closed” in 45% of them, in 13% of the other cases." Those who do more of the
+ * first group's: who does less of it follows. `waited`: the steps the first group waits longer for, the longest first: of all
+ * a person does in these cases that one is named. `said`: the numbers of cases told already, by a column that names a team, say.
+ */
+export function whoDidLines(hands: readonly HandShare[], cases: Pair<number>, names: readonly string[], others: string, share: (part: number, whole: number) => string, said: readonly Pair<number>[] = [], waited: readonly number[] = []): ComparisonText[][] {
+  const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);
+  const weight = (item: HandShare) => gapOf(item) * item.of[0];
+  // What all of the one and none of the others are is what they were picked by.
+  const more = hands.filter((own) => own.notable && !own.own && gapOf(own) > 0 && gapOf(own) < 1 && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
+  return [...new Set(more.map(({ who }) => who))].slice(0, TOLD).map((who) => {
+    const own = more.filter((item) => item.who === who), lead = waited.flatMap((step) => own.filter((item) => item.step === step && weight(item) >= NEARLY * weight(own[0])))[0] ?? own[0];
+    const items = [lead, ...own.filter((item) => item !== lead && alike(lead.cases, item.cases))].slice(0, STEPS_NAMED);
+    const [first] = items, all = first.of.every((count, side) => count >= NEARLY_ALL * cases[side]), steps = items.map(({ step }) => `“${names[step]}”`);
+    return [{ b: first.who }, ` does ${steps.join(", ").replace(/, (“[^“]*”)$/, " and $1")} in `, { b: share(first.cases[0], first.of[0]) }, ` of ${all ? "them" : `those that come to ${items.length > 1 ? "that" : "it"}`}, in ${share(first.cases[1], first.of[1])} of ${others}.`];
+  });
+}
