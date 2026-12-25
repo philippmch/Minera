@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { amountText, type ChosenAmount } from "../case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, brokenSentences, ruleColumns, ruleTables, smallShare } from "../broken-rules";
 import { brokenWords, MOST_RULES, RULE_KINDS, ruleKey, ruleReady, ruleResultSlices, ruleWords, sameRule, TWO_STEPS, useCaseRules, type CaseRule, type RuleKind, type RuleResult, type RuleTest } from "../case-rules";
@@ -8,12 +8,14 @@ import { useWorkingHours, workingSchedule } from "../working-hours";
 import { calendarSeconds } from "../calendar-seconds";
 import type { FlatCases } from "../flat-cases";
 import { dataClock, sentenceTime, type LogClock } from "../log-clock";
-import { logDateOnly } from "../attribute-breakdown";
+import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { caseEndingSlices } from "../open-cases";
 import { shownLogName } from "../opened-log-file";
 import { logCasesSlices, targetsOfLogSlices, type LogCases } from "../over-time";
-import { newSuggestions, suggestedRuleSlices } from "../rule-suggestions";
+import { outcomeSlices } from "../log-findings";
+import { outcomeShares } from "../outcomes";
+import { newSuggestions, suggestedRuleSlices, turnedRuleSlices } from "../rule-suggestions";
 import { known, SLICED_EVENTS } from "../slices";
 import { dayDuration, longDuration } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
@@ -63,6 +65,11 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
   const suggested = useSliced(() => log && cut ? suggestedRuleSlices(traces, log.table, log.running, cut) : known(null), [log, traces, cut], small);
   const amount = useChosenAmount(log?.table.amounts);
   const offered = useMemo(() => suggested && results ? newSuggestions(suggested, results) : null, [suggested, results]);
+  // Round LM-C192: the order of two steps that the cases with one value take the other way round, which "In short" tells and links here.
+  const turned = useSliced(function* () {
+    return log && cut ? yield* turnedRuleSlices(traces, log.table, log.running, cut, yield* outcomeSlices({ traces, activities: names, logSpan, breakdowns: yield* attributeBreakdownSlices(traces) })) : null;
+  }, [log, traces, names, cut, logSpan?.[0], logSpan?.[1]], small, "next");
+  const others = useMemo(() => { const left = turned && offered && results && new Set(newSuggestions(turned.map(({ result }) => result), [...results, ...offered])); return left ? turned.filter(({ result }) => left.has(result)) : null; }, [turned, offered, results]);
   const [open, setOpen] = useState<string | null>(null);
   // The rule being written, and the one it takes the place of.
   const [draft, setDraft] = useState<{ rule: CaseRule; edits: string | null }>({ rule: NEW_RULE, edits: null });
@@ -71,6 +78,16 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
   if (!log || !cut || !results) return <section className="panel"><p className="empty-note" role="status">Reading the cases…</p></section>;
   const details = (result: RuleResult) => <BrokenCases onCompare={result.kept.met && rules.some((rule) => sameRule(rule, result.rule)) ? onCompare : undefined} key={ruleKey(result.rule)} result={result} traces={traces} table={log.table} clock={clock} dateOnly={dateOnly} duration={duration} amount={amount} busy={busy} small={small} onFilterCases={onFilterCases} fileBase={fileBase} />;
   const toggle = (rule: CaseRule) => { const key = ruleKey(rule); setOpen(open === key ? null : key); };
+  const offer = (result: RuleResult, how: ReactNode) => { const key = ruleKey(result.rule); return <li key={key}>
+    <div className="rule-row">
+      <p><strong>{ruleWords(result.rule)}</strong><span>{how}</span></p>
+      <span className="rule-actions">
+        <button type="button" className="btn-ghost" aria-expanded={open === key} onClick={() => toggle(result.rule)}>{open === key ? "Hide the cases" : "Show the cases"}</button>
+        <button type="button" className="btn-ghost" disabled={rules.length >= MOST_RULES} aria-label={`Set as a rule: ${ruleWords(result.rule)}`} onClick={() => add(result.rule)}>Set as a rule</button>
+      </span>
+    </div>
+    {open === key && details(result)}
+  </li>; };
   return <>
     <section className="panel rules-panel reveal" aria-label="Rules of this log">
       <div className="panel-head"><h2>Rules cases should keep</h2>
@@ -102,20 +119,13 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
     <section className="panel rules-panel reveal" aria-label="Rules most cases keep">
       <div className="panel-head"><h2>What most cases keep already</h2>
         {offered && offered.length > 1 && rules.length + offered.length <= MOST_RULES && <button type="button" className="btn-ghost" onClick={() => add(...offered.map(({ rule }) => rule))}>Set all {offered.length} as rules</button>}</div>
-      {!offered ? <p className="empty-note" role="status">Looking for rules…</p>
-        : !offered.length ? <p className="empty-note">{suggested!.length ? "All that stood out are among the rules above." : "Nothing stands out: no order of steps, approval or document number that nearly all cases keep to and a few do not."}</p>
+      {!offered || !offered.length && !others ? <p className="empty-note" role="status">Looking for rules…</p>
+        : !offered.length && !others?.length ? <p className="empty-note">{suggested!.length || turned!.length ? "All that stood out are among the rules above." : "Nothing stands out: no order of steps, approval or document number that nearly all cases keep to and a few do not."}</p>
         : <>
-          <p className="filters-hint">Found in this log: nearly every case keeps to these, a few do not. Set those that are meant as rules.</p>
-          <ul className="rule-list">{offered.map((result) => { const key = ruleKey(result.rule), { kept } = result; return <li key={key}>
-            <div className="rule-row">
-              <p><strong>{ruleWords(result.rule)}</strong><span><em>{cases(kept.missed)} {kept.missed === 1 ? "does" : "do"} not</em>, {smallShare(kept.missed, kept.met + kept.missed)} of {count(kept.met + kept.missed)}.</span></p>
-              <span className="rule-actions">
-                <button type="button" className="btn-ghost" aria-expanded={open === key} onClick={() => toggle(result.rule)}>{open === key ? "Hide the cases" : "Show the cases"}</button>
-                <button type="button" className="btn-ghost" disabled={rules.length >= MOST_RULES} aria-label={`Set as a rule: ${ruleWords(result.rule)}`} onClick={() => add(result.rule)}>Set as a rule</button>
-              </span>
-            </div>
-            {open === key && details(result)}
-          </li>; })}</ul>
+          {offered.length > 0 && <><p className="filters-hint">Found in this log: nearly every case keeps to these, a few do not. Set those that are meant as rules.</p>
+            <ul className="rule-list">{offered.map((result) => { const { kept } = result; return offer(result, <><em>{cases(kept.missed)} {kept.missed === 1 ? "does" : "do"} not</em>, {smallShare(kept.missed, kept.met + kept.missed)} of {count(kept.met + kept.missed)}.</>); })}</ul></>}
+          {others !== null && others.length > 0 && <><p className="filters-hint">{offered.length ? "And kept" : "Kept"} by most cases, but often not by those of one kind:</p>
+            <ul className="rule-list">{others.map(({ result, item }) => { const { kept } = result, [own, rest] = outcomeShares(item, true); return offer(result, <><em>{cases(kept.missed)} do not</em>, {smallShare(kept.missed, kept.met + kept.missed)} of {count(kept.met + kept.missed)}: {own.toLowerCase()} of those with {item.label}, {rest} of the others.</>); })}</ul></>}
         </>}
     </section>
   </>;

@@ -467,18 +467,21 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const next = f.resourceWaits?.next.filter((item) => !toldOfThen(f.combined, item)).find(({ step, people: [first], others, then }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
     // Round LM-C168: of whoever has their cases from start to end it is said what comes of these.
     && !(f.outcomes ?? []).some(({ row, step: comes, twin }) => ([comes, twin].includes(then) || rightAfter(step, comes)) && sameName(row.value, first.name)));
-  if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
+  // Round LM-C192: that nobody approves an order after the last of its approvers is their part in the process, and for the report.
+  if (next) tell({ view: "resources", ...(next.less && next.people.every(({ times }) => times === 0) ? { kind: "minor" } as const : {}) }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
   // Round LM-C173: that loans rated 5 take a day and the others a week is that they are refused, told already. Round LM-C177: and one portal's bookings are not quicker, but cancelled.
   const endsSooner = (item: DurationStandOut) => Boolean(board && item.median < item.othersMedian && toldOfEnds(board, { ...item, step: item.step ?? -1 }));
   const value = mainDifference(withoutLongerParts(f.longer, combined).filter((item) => !endsSooner(item) && !item.ends)), [step] = f.byStep;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
   // Round LM-C172: nor is that "cases that start on a Friday take 8.1 days, the others 6.3" told, and not that those with one category take 8.8.
   const whole = f.weekTimes?.[0]?.kind === "case" ? f.weekTimes[0] : undefined, opensWith = (item: DurationStandOut) => apart(item) >= FAR_LONGER || Boolean(whole && Math.abs(item.median - item.othersMedian) >= Math.abs(whole.median[0] - whole.median[1]));
+  // Round LM-C192: one of eight suppliers' orders take 27 days, the others 21, all of it waiting to be paid: 4% of the log's time, and that a tenth of the orders have a second delivery stood there instead.
+  const longStanding = (item: DurationStandOut) => item.median > item.othersMedian && apart(item) >= NOTABLY_LONGER;
   // Round LM-C185: that rush orders take 9 days, the others 5, leaves open where: the wait that makes up most of it is said with it.
   const lostAt = value && !value.within ? f.waitingLonger.find((item) => item.label === value.label && !item.within && item.cases >= MOST_OF_THEM * value.cases && (item.median - item.othersMedian) * Math.sign(value.median - value.othersMedian) >= MOST_OF_IT * Math.abs(value.median - value.othersMedian)) : undefined;
   // Round LM-C187: or the step that does: that builders' rentals take 10.9 days, the others 5.1, is that they keep the machine for 8 days instead of 2.
   const longStep = value && !value.within && !lostAt ? f.stepsLonger?.find(({ reason, when }) => !when && reason.kind === "value" && reason.short === value.label && reason.times >= MOST_OF_THEM * value.cases && (reason.median - reason.othersMedian) * Math.sign(value.median - value.othersMedian) >= MOST_OF_IT * Math.abs(value.median - value.othersMedian)) : undefined;
-  const opens = value !== undefined && (opensWith(value) || lostAt !== undefined && longestHeld({ ...f, waitingLonger: [lostAt] }) !== undefined);
+  const opens = value !== undefined && (opensWith(value) || lostAt !== undefined && longestHeld({ ...f, waitingLonger: [lostAt] }, FAR_LOST, longStanding(value) ? FAR_LOST : WAIT_LOST) !== undefined);
   if (value) tell((opens || apart(value) >= NOTABLY_LONGER) && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${lostAt ? ` Most of that is the wait ${lostAt.neighbour === null && lostAt.direction === "before" ? `for “${activityNames[lostAt.step]}”` : waitWords(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
   ]);
@@ -519,19 +522,25 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C176: that 29% of the payments' tickets are reopened, 9% of the others, and that 13% of them are more than once, is one thing.
   const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => item.step === comes.step && item.label === `${cause.key} ${cause.words}`));
   // Round LM-C182: that all changes of a medium risk go to the board, unless they are urgent, is how the process is laid out, and stood before which ones are rolled back.
-  const laidOut = ({ comes }: CombinedCause) => comes !== undefined && !comes.again && comes.held >= LAID_OUT * comes.cases && !endsThere(data, comes.step);
+  // Round LM-C192: so is it that all orders of 5,000 or more whose price was changed are approved twice, which three lines told, one an approver.
+  const laidOut = ({ causes, comes }: CombinedCause) => comes !== undefined && (!comes.again || causes.length > 1) && comes.held >= LAID_OUT * comes.cases && !endsThere(data, comes.step);
   const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) tell({ view: "log", kind: !item.comes || endPairs.includes(item) || farApart(item.comes) && !goesWithout(item) && !laidOut(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration)); }, pairs = combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair));
-  tellPairs(pairs.filter((pair) => !laidOut(pair)));
+  const placed = (item: OutcomeStandOut) => onlyTheirs(item) ? gap(item) >= FAR_APART ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : "here";
   // What comes of them before what they go through, where both are of one column.
   const ending = third && third.key === outcome.key ? third : undefined;
+  // Round LM-C192: that 76% of the offers with a credit score of 0 are cancelled, under 1% of the others, came after two lines on those with such a score and one thing more.
+  const plainer = ({ causes, comes }: CombinedCause) => first !== undefined && comes !== undefined && causes.length > 1 && causes.some((cause) => cause.kind === "value" && cause.key === first.key) && gap(first) >= Math.abs(comes.held / comes.cases - comes.othersHeld / comes.others);
+  const leads = !ending && first !== undefined && placed(first) === "plain" && pairs.some(plainer);
+  if (leads) tellOutcome(first, "plain");
+  tellPairs(pairs.filter((pair) => !laidOut(pair)));
   if (ending) tellOutcome(ending, "plain");
-  const placed = (item: OutcomeStandOut) => onlyTheirs(item) ? gap(item) >= FAR_APART ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : "here";
-  if (first) tellOutcome(first, ending ? "here" : placed(first));
+  if (first && !leads) tellOutcome(first, ending ? "here" : placed(first));
   if (second) tellOutcome(second, onlyTheirs(second) ? placed(second) : "plain");
   if (third && !ending) tellOutcome(third, "here");
   tellPairs(pairs.filter(laidOut));
   // Round LM-C138: and whose cases take two steps the other way round.
-  if (turned) { const [share, others] = outcomeShares(turned, true); tell({ view: "rules" }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
+  // Round LM-C192: that half of the orders for services have their invoice before the goods receipt, and none of the others, was not among the log's first lines.
+  if (turned) { const [share, others] = outcomeShares(turned, true); tell({ view: "rules", ...(gap(turned) >= FAR_APART ? { kind: "plain" } as const : {}) }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
   const late = f.lateOutcomes?.find(({ then: comes, value: said }) => said || !combined.some(({ causes, comes: own }) => own && !own.again && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
   if (late) tell({ view: "timing", part: "What long waits lead to" }, lateOutcomeSentence(late, activityNames));

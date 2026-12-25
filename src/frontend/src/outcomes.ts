@@ -81,6 +81,8 @@ export interface OutcomeShares { cases: number; held: number; others: number; ot
 
 /** Cases a value and a step need, and steps and columns read at most. */
 const FEWEST = 30, HOLDERS = 20, MOST_STEPS = 200, MOST_COLUMNS = 60;
+/** Round LM-C192: items of the log's lists looked at, the most frequent of each first. */
+const MOST_ITEMS = 12;
 /** Round LM-C179: of the cases that come to a step, the share with one value from which on that value tells them no longer apart. */
 const NEARLY_ALL = 0.9;
 /** Round LM-C179: and how much sooner the way fewer take from there is told than the one most do: that quotes from 200 on are refused, not that those below are accepted. Round LM-C182: so is it of all cases: that leasehold sales fall through, not that freehold ones are completed. */
@@ -136,6 +138,10 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   const endings = names.map((_, step) => step).filter((step) => last[step] >= ENDS * finished), ends = new Set(endings.length > 1 ? endings : []);
   const asked = names.map((_, step) => step).filter((step) => through[step] >= holders && finished - through[step] >= holders).sort((a, b) => Number(ends.has(b)) - Number(ends.has(a)) || through[b] - through[a]).slice(0, MOST_STEPS);
   const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !saysOutcome(entry.key)).slice(0, MOST_COLUMNS);
+  // Round LM-C192: 28% of the tickets with the tag "refund" are reopened, 7% of the others, was said nowhere: a case has several tags, so
+  // each of a list's items is a column of its own, whose others are all that do not hold it, also those with no tag at all.
+  for (const entry of tellingColumns(breakdowns)) if ((entry.level === "case" || entry.perCase) && entry.list && !saysOutcome(entry.key))
+    columns.push(...entry.values.filter((row) => row.item && row.cases >= fewest && size - row.cases >= fewest).slice(0, Math.max(0, MOST_ITEMS - columns.filter(({ list }) => list).length)).map((row) => ({ ...entry, values: [row] })));
   if (!asked.length || !columns.length) return [];
 
   // Which of the asked steps each finished case goes through, one after another.
@@ -171,7 +177,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       // Of a column with many values only the most frequent are listed. The cases with the rest are "the others" too: 7% of
       // the cases with one product were held against 45% of 651 others, those with the products listed, not 37% of all 1,432.
       let row = rows.length, without = false;
-      grouping.placesOf!(index, (at) => { if (at >= rows.length) without = true; else if (row === rows.length) row = at; });
+      grouping.placesOf!(index, (at) => { if (at >= rows.length) without = !entry.list; else if (row === rows.length) row = at; });
       if (without || row < rows.length && !told[row]) continue;
       if (running[index] === OPEN) { if (row < rows.length) open[row]++; allOpen++; continue; }
       of[index] = row; all++;
@@ -675,7 +681,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
 }
 
-const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: number }) => { const value = column.entry.values[row]; return value.band ? bandWords(value.label) : value.period ? `in ${value.label}` : `“${value.label}”`; };
+const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: number }) => { const value = column.entry.values[row]; return value.band ? bandWords(value.label) : value.period ? `in ${value.label}` : value.item ? `holding “${value.label}”` : `“${value.label}”`; };
 export const labelOf = (item: { column: { entry: AttributeBreakdown }; row: number }) => `${item.column.entry.key} ${valueOf(item)}`;
 
 /** "; also with “Enterprise” (66%) and “Public” (61%)", or nothing. */

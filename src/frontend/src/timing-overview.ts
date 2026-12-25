@@ -142,6 +142,11 @@ function bandsOf(durations: readonly CaseDuration[], steps: readonly [number, st
  * On a log of dates (`dateOnly`) the bands start with "same day", then whole days.
  */
 export function durationBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] {
+  const usual = usualBuckets(durations, dateOnly);
+  return flatter(usual, durations, () => cutBuckets(durations, dateOnly)) ?? usual;
+}
+
+function usualBuckets(durations: readonly CaseDuration[], dateOnly: boolean): DurationBucket[] {
   const quick = !dateOnly && durations.length >= 10 && durations.every(d => d.seconds < 60) && durations.some(d => d.seconds > 0);
   const bands = bandsOf(durations, dateOnly ? DAY_STEPS : quick ? QUICK_STEPS : STEPS, dateOnly);
   if (!bands.length) return bands;
@@ -219,6 +224,48 @@ function evenBuckets(durations: readonly CaseDuration[], dateOnly = false): Dura
   });
   for (const d of durations) out[Math.min(bins - 1, Math.floor((d.seconds - start) / step))].count++;
   return out;
+}
+
+/**
+ * Round LM-C192: the bands of the 95 in 100 cases that take least time, and one open band with the rest, where a few that run
+ * on for long leave the even ones empty: 868 of 900 operations stood in "0 – 6 hours" and "6 – 12 hours" for 32 patients who
+ * went to intensive care, and two in three orders in "1 week – 30 days". Null where that is all of them.
+ */
+function cutAt(durations: readonly CaseDuration[], sizes: readonly number[]): { step: number; start: number; bins: number; top: number } | null {
+  const sorted = inOrder(Float64Array.from(durations, d => d.seconds)), min = sorted[0], high = quantile(sorted, 0.95);
+  if (!(high > min)) return null;
+  const step = sizes.find(size => Math.floor(high / size) - Math.floor(min / size) + 1 <= CUT_BANDS);
+  if (step === undefined) return null;
+  const start = Math.floor(min / step) * step, bins = Math.floor(high / step) - Math.floor(min / step) + 1, top = start + bins * step;
+  return sorted[sorted.length - 1] >= top ? { step, start, bins, top } : null;
+}
+/** Bands of one width below the open one at most, and how much flatter the bands must be than the others for them to be taken; the part of the cases that may be over well within the first. */
+const CUT_BANDS = 9, FLATTER = 0.8, QUICK = 0.2, IN_FEW = 0.9;
+
+/**
+ * The cut bands, where one of the `usual` ones holds more than half of the cases, or two nearly all, and they spread them better. Not where many
+ * cases are over in a small part of the first of them: 1,740 of 7,554 problems solved within the hour, most others in weeks.
+ */
+function flatter(usual: readonly DurationBucket[], durations: readonly CaseDuration[], cut: () => DurationBucket[] | null): DurationBucket[] | null {
+  const [most = 0, second = 0] = usual.map(b => b.count).sort((a, b) => b - a);
+  if (durations.length < 10 || most <= durations.length / 2 && most + second < IN_FEW * durations.length) return null;
+  const short = cut();
+  if (!short || Math.max(...short.map(b => b.count)) > FLATTER * most) return null;
+  const quick = usual.reduce((sum, b) => sum + (b.to < short[0].to - short[0].from ? b.count : 0), 0);
+  return quick <= QUICK * durations.length ? short : null;
+}
+
+/** The bands of `cutAt` with their cases, each named by its bounds. */
+function cutBands(durations: readonly CaseDuration[], { step, start, bins, top }: NonNullable<ReturnType<typeof cutAt>>, name: (from: number, to: number) => string, over: string): DurationBucket[] {
+  const out: DurationBucket[] = Array.from({length: bins}, (_, i) => ({label: name(start + i * step, start + (i + 1) * step), from: start + i * step, to: start + (i + 1) * step, count: 0}));
+  out.push({label: over, from: top, to: Infinity, count: 0});
+  for (const d of durations) out[Math.min(bins, Math.floor((d.seconds - start) / step))].count++;
+  return out;
+}
+
+function cutBuckets(durations: readonly CaseDuration[], dateOnly: boolean): DurationBucket[] | null {
+  const cut = cutAt(durations, dateOnly ? NICE_STEPS.filter(size => size >= 86400) : NICE_STEPS), bound = (seconds: number) => boundLabel(seconds, cut!.step, cut!.top);
+  return cut && cutBands(durations, cut, (from, to) => bandLabel(bound(from), bound(to)), `${bound(cut.top)} or more`);
 }
 
 export interface WaitingStep { from: string; to: string; count: number; median: number; mean: number; total: number; share: number; }
@@ -338,11 +385,12 @@ export function workingBuckets(durations: readonly CaseDuration[], dayHours = 8)
   const day = dayHours > 0 ? dayHours * 3600 : 8 * 3600, sizes = [...WORKING_STEPS.filter((size) => size < day), ...WORKING_DAYS.map((days) => days * day)];
   const step = sizes.find(size => Math.floor(max / size) - Math.floor(min / size) + 1 <= 12) ?? sizes[sizes.length - 1];
   const start = Math.floor(min / step) * step, bins = Math.floor(max / step) - Math.floor(min / step) + 1;
-  const count = (days: number) => Math.round(days).toLocaleString("en-US"), label = (seconds: number) => step < 3600 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
-  const out: DurationBucket[] = Array.from({length: bins}, (_, i) => {
-    const from = start + i * step, to = from + step;
-    return {label: step >= day ? `${count(from / day)} – ${count(to / day)} working day${to === day ? "" : "s"}` : `${label(from)} – ${label(to)}${step < 3600 ? "" : " of work"}`, from, to, count: 0};
-  });
+  const count = (days: number) => Math.round(days).toLocaleString("en-US"), label = (seconds: number, step: number) => step < 3600 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
+  const name = (from: number, to: number, step: number) => step >= day ? `${count(from / day)} – ${count(to / day)} working day${to === day ? "" : "s"}` : `${label(from, step)} – ${label(to, step)}${step < 3600 ? "" : " of work"}`;
+  const out: DurationBucket[] = Array.from({length: bins}, (_, i) => ({label: name(start + i * step, start + (i + 1) * step, step), from: start + i * step, to: start + (i + 1) * step, count: 0}));
   for (const d of durations) out[Math.min(bins - 1, Math.floor((d.seconds - start) / step))].count++;
-  return out;
+  return flatter(out, durations, () => {
+    const cut = cutAt(durations, sizes);
+    return cut && cutBands(durations, cut, (from, to) => name(from, to, cut.step), cut.step >= day ? `${count(cut.top / day)} working day${cut.top === day ? "" : "s"} or more` : `${label(cut.top, cut.step)}${cut.step < 3600 ? "" : " of work"} or more`);
+  }) ?? out;
 }

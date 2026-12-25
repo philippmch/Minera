@@ -13,6 +13,7 @@ import { doerIn, stepsIn } from "./lean-cases";
 import { measureNamed } from "./measures";
 import { numbersOf, placeList } from "./number-list";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import type { OutcomeStandOut } from "./outcomes";
 import { orderOf } from "./sorted";
 import { outsideNamed, systemNamed } from "./system-work";
 import type { Trace } from "./types";
@@ -369,6 +370,25 @@ function steadyChance(traces: readonly Trace[], id: string, every: number): numb
   let chance = 0;
   for (const count of counts.values()) chance += count * (count - 1);
   return all > 1 ? chance / (all * (all - 1)) : 1;
+}
+
+/** A rule kept by most cases but not by those with one value (`item`). */
+export interface TurnedRule { result: RuleResult; item: OutcomeStandOut; }
+
+/**
+ * Round LM-C192: the usual order of two steps that the cases with one value take the other way round (turned-orders.ts).
+ * "In short" says of 49% of the orders for services that the invoice came before the goods and links to the rules, which
+ * said that nothing stands out: too many cases do it for the few exceptions looked for above.
+ */
+export function* turnedRuleSlices(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[], turned: readonly OutcomeStandOut[]): Slices<TurnedRule[]> {
+  const found: TurnedRule[] = [];
+  for (const item of turned) {
+    const { step, before } = item;
+    if (before === undefined) continue;
+    const [result] = yield* ruleResultSlices(traces, table, running, [{ kind: "before", a: table.names[before], b: table.names[step] }], cut);
+    if (result?.kept.missed && result.kept.missed < result.kept.met) found.push({ result, item });
+  }
+  return found;
 }
 
 /** Those of `suggested` not set already, nor breaking the same cases as one that is. */
