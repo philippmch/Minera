@@ -73,6 +73,8 @@ export function whoDidLines(hands: readonly HandShare[], cases: Pair<number>, na
   const weight = (item: HandShare) => gapOf(item) * item.of[0];
   // What all of the one and none of the others are is what they were picked by.
   // Round LM-C158: "Amy does “Solved by first level” in 100% of those that come to it" was told of a twentieth of the cases.
+  // Round LM-C168: nor whose cases are left with those of one owner left out: nobody works on cases of both sides.
+  if (hands.every(({ cases: [here, there] }) => !here || !there)) return [];
   const more = hands.filter((own) => own.notable && !own.own && own.of[0] >= COME * cases[0] && gapOf(own) > 0 && gapOf(own) < 1 && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
   return [...new Set(more.map(({ who }) => who))].slice(0, TOLD).map((who) => {
     const own = more.filter((item) => item.who === who), lead = waited.flatMap((step) => own.filter((item) => item.step === step && weight(item) >= NEARLY * weight(own[0])))[0] ?? own[0];

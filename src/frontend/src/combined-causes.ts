@@ -11,7 +11,7 @@
 //
 // Round LM-C162: not only a step they come to or one wait, but how long the whole case takes and how long a step itself
 // takes. Repairs of low priority in one hall were slower at every step, by too little at any of them to be told.
-import { caseValues, compareMedians, saysNothing, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, compareMedians, OWNER_KEY, saysNothing, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
@@ -80,7 +80,7 @@ interface Read { size: number; steps: number[]; /** What each case that is over 
 
 export function* combinedCauseSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
   if (traces.length < 3 * FEWEST) return [];
-  const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !saysOutcome(entry.key)).slice(0, 60);
+  const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
   const gaps = yield* gapSlices(traces, columns, table, read), pairs = yield* pairSlices(yield* facetSlices(traces, columns, table, clock), read, table);
   return [...gaps, ...pairs];

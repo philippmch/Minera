@@ -31,7 +31,7 @@ import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
-import { breakdownFilters, handoverCaseFilters, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
+import { breakdownFilters, handoverCaseFilters, OWNER_KEY, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
 import { stoppedCasesFiltered } from "./open-cases";
 import { withoutOwnFilters, type CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
@@ -1377,6 +1377,7 @@ export default function App() {
   };
   // Round LM-C45: another column's values written in more than one way ("Nord", "nord"), merged from Cases by attribute.
   const mergeValues = (key: string, groups: LookalikeSteps[]) => {
+    if (key === OWNER_KEY) { mergeResources(groups); return; }
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameValues: mergeLookalikeValues(appliedFilters?.renameValues, key, groups)});
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
@@ -1384,6 +1385,7 @@ export default function App() {
   };
   // Round LM-C45: one value named anew from Cases by attribute, or merged into another ("N" into "Nord").
   const renameValue = (key: string, value: string, to: string) => {
+    if (key === OWNER_KEY) { renameResource(value, to); return; }
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameValues: renameShownValue(appliedFilters?.renameValues, key, value, to)});
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
@@ -1753,7 +1755,7 @@ export default function App() {
   }, [source?.file]);
   useEffect(() => { if (error) compareNext.current = false; }, [error]);
   // Round LM-C66: a value against the other cases, asked for from Cases by attribute; the filtered cases against the rest, from the filters' summary.
-  const compareValue = (level: "case" | "event", key: string, value: string) => { setCompareChoice({ by: `${level}:${key}`, a: value, b: OTHERS, since: null }); selectView("compare"); };
+  const compareValue = (level: "case" | "event", key: string, value: string) => { setCompareChoice({ by: level === "event" && key === OWNER_KEY ? "resource" : `${level}:${key}`, a: value, b: OTHERS, since: null }); selectView("compare"); };
   /** Round LM-C103: the cases started from a day on beside those before it. */
   const compareSince = (day: string) => { setCompareChoice({ ...NO_CHOICE, by: "start", a: "since", b: "before", since: day }); selectView("compare"); };
   // Round LM-C69: the months side by side, asked for where Timing says since when cases take longer.
@@ -1811,7 +1813,7 @@ export default function App() {
   // Names the log as opened (the file and how it was read): what is kept of it for its filtered views goes by it.
   const wholeId = useMemo(() => source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined, [source]);
   useEffect(() => showWorkCalendar(wholeId), [wholeId]);
-  const showOverTime = (level: WorkSplitRequest["level"], key: string, value?: string) => { setSplitRequest({ level, key, value, serial: ++caseSerial.current }); selectView("dotted"); };
+  const showOverTime = (level: WorkSplitRequest["level"], key: string, value?: string) => { setSplitRequest({ level: level === "event" && key === OWNER_KEY ? "resource" : level, key: key === OWNER_KEY ? "" : key, value, serial: ++caseSerial.current }); selectView("dotted"); };
   // Round LM-C52: a person's or group's work on the Process map (a picked variant gives way to it).
   const showOnMap = (who: MapWho, value: string) => { setSelectedVariant(null); setMapFocus({ who, value, serial: ++caseSerial.current }); selectView("dfg"); };
   const keepMapFocus = (focus: MapFocusRequest, keep: boolean) => {

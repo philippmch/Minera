@@ -15,7 +15,7 @@ import { errorsAmong } from "./chance";
 import { casesOfLogSlices } from "./flat-cases";
 import { stepPairSlices } from "./step-spans";
 import { columnsByPage, helpedColumns } from "./finding-help";
-import { lookalikeSteps } from "./step-names";
+import { cleanRenames, lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, roomForTimes, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
@@ -114,6 +114,14 @@ export interface AttributeBreakdown {
 }
 
 /** The columns that say more than which step it is, or how long the case took. */
+/**
+ * Round LM-C168: the name of the column that says in whose hands each case is, where one person has it from its first step to
+ * its last (a deal's owner, a recruiter, an account manager). Whose deals are won, and whose take longer, was only said
+ * where the file names them a second time. The filters know them as the resource.
+ */
+export const OWNER_KEY = "Case owner";
+/** An event's value in a column, whoever did it in that of the owners. */
+const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => event.attributes?.[key] ?? (key === OWNER_KEY ? event.resource : undefined);
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
 
 /**
@@ -399,6 +407,20 @@ export function takeColumns(traces: readonly Trace[], columns: readonly Attribut
 export function countedColumns(traces: readonly Trace[], measure: SpanMeasure): AttributeBreakdown[] | null { const usual = usualOf.get(traces)?.get(measure); return usual ? [...usual] : null; }
 const sameColumn = (a: AttributeBreakdown, b: AttributeBreakdown) => a === b || a.key === b.key && a.level === b.level && a.list?.separator === b.list?.separator;
 
+/** Whether each case is one person's from start to end; the first case handed on ends the look. */
+function oneOwnerEach(traces: readonly Trace[]): boolean {
+  let met = false;
+  for (const { events } of traces) {
+    let own: string | undefined;
+    for (const { resource } of events) if (resource) { if (own === undefined) own = resource; else if (own !== resource) return false; }
+    met ||= own !== undefined;
+  }
+  return met;
+}
+
+/** Whether two columns have the same values on as many cases each: the advisor of a loan who does all of its steps. */
+const sameTallies = (a: ReadonlyMap<string, { cases: number }>, b: ReadonlyMap<string, { cases: number }>): boolean => a.size === b.size && [...b].every(([value, { cases }]) => a.get(value)?.cases === cases);
+
 /** Round LM-C33: `attributeBreakdowns` in slices; round MV: every column of a log is counted once for the views that ask. */
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
   const { key, activity, measure = calendar, lists } = options;
@@ -490,6 +512,8 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
   const again = new Set<Column>();
   // Round NI: a log's events have the same columns in the same places: each is looked for by its place first.
   const placed: Column[] = [];
+  // Round LM-C168: who has each case, as a column of its own while no case has a second one.
+  const owner = (only === undefined || only === OWNER_KEY) && oneOwnerEach(traces) ? newColumn("event", OWNER_KEY) : null;
   let at = -1;
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
@@ -512,6 +536,12 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
     for (const event of trace.events) {
       at++;
       if (activity !== undefined && event.activity !== activity) continue;
+      if (owner && event.resource) {
+        owner.events += 1;
+        if (owner.caseIndex !== index) { owner.caseIndex = index; owner.cases += 1; }
+        count(owner, event.resource, index, 1);
+        if (owner.codes) { const { code } = owner.lastTally!; if (code > MOST_CODES) owner.codes = null; else owner.codes[at] = code; }
+      }
       const attributes = event.attributes;
       if (!attributes) continue;
       let place = -1;
@@ -546,6 +576,9 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
       }
     }
   } });
+  // Not where the file names them in a column too, nor where each case is one event or has one of its own.
+  if (owner && !eventColumns.has(OWNER_KEY) && (activity !== undefined || owner.codes && owner.values.size > 1 && owner.events >= 2 * owner.cases && 2 * owner.values.size <= owner.cases
+    && ![...caseColumns.values(), ...eventColumns.values()].some((column) => !column.varies && sameTallies(column.values, owner.values)))) { owner.echo = false; owner.byStep = null; owner.rises = false; eventColumns.set(OWNER_KEY, owner); }
   const apartOnes = [...eventColumns.values()].filter(({ apart }) => apart), untold = apartOnes.filter(({ apart, events }) => apart!.told && apart!.told.events !== events);
   if (untold.length) {
     for (const { apart } of untold) apart!.told = null;
@@ -655,7 +688,7 @@ export function severalAmounts(key: string, numbers: readonly number[]): boolean
 /** A case's value in a column that keeps one through the case: its attribute, or the first event's that has it. */
 function valueInCase(trace: Trace, { level, key }: Pick<AttributeBreakdown, "level" | "key">): string | null | undefined {
   if (level === "case") return trace.attributes?.[key];
-  for (const event of trace.events) { const value = event.attributes?.[key]; if (value) return value; }
+  for (const event of trace.events) { const value = cellOf(event, key); if (value) return value; }
   return null;
 }
 
@@ -924,7 +957,7 @@ class GroupPass {
       for (let position = 0; position < events.length; position += 1) {
         const event = events[position];
         if (activity !== undefined && event.activity !== activity) continue;
-        const attributes = event.attributes;
+        const attributes: Trace["events"][number]["attributes"] = one?.[0] === OWNER_KEY && event.resource ? { [OWNER_KEY]: event.resource } : event.attributes;
         if (!attributes) continue;
         const at = activity === undefined ? -1 : position;
         const of = activity === undefined ? undefined : trace;
@@ -1381,7 +1414,7 @@ export function requestTest(request: Pick<BreakdownFilterRequest, "key" | "level
   if (valueStep !== undefined) return (trace) => trace.events.some((event) => event.activity === valueStep);
   const hit = rowTest(row);
   return (trace) => level === "case" ? hit(trace.attributes?.[key])
-    : trace.events.some((event) => (step === undefined || event.activity === step) && hit(event.attributes?.[key]));
+    : trace.events.some((event) => (step === undefined || event.activity === step) && hit(cellOf(event, key)));
 }
 
 /** Round LM-C17: the ids of the shown cases a request's value picks (a case with the value on any step, or on its step). */
@@ -1396,6 +1429,8 @@ export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilte
  * `replaces`).
  */
 export function breakdownFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {
+  // Round LM-C168: the filters know who has a case as its resource.
+  if (request.key === OWNER_KEY && request.level === "event" && !request.row.picked && request.valueStep === undefined) return { filters: resourceCaseFilters(applied, request.row.value, request.keep) ?? {}, replaces: null };
   // Round LM-C85: a column picked in the Filters panel is a condition already: its values join it there.
   const where = { key: request.level === "case" ? `case:${request.key}` : request.key, activity: request.activity || undefined };
   if (!request.row.band && !request.row.period && !request.row.picked && request.valueStep === undefined && applied?.attributeConditions?.some((condition) => condition.key === where.key && (condition.activity || undefined) === where.activity))
@@ -1525,7 +1560,7 @@ export function columnSteps(traces: readonly Trace[], key: string, level: "case"
   const counts = new Map<number, number>();
   for (const trace of traces) for (const event of trace.events) {
     // Round LM-C21: a case attribute (XES trace attribute) is on every step of its case.
-    const value = level === "case" ? trace.attributes?.[key] : event.attributes?.[key];
+    const value = level === "case" ? trace.attributes?.[key] : cellOf(event, key);
     if (value !== undefined && value !== null && value !== "") counts.set(event.activity, (counts.get(event.activity) ?? 0) + 1);
   }
   return [...counts].map(([activity, events]) => ({ activity, events })).sort((a, b) => b.events - a.events || a.activity - b.activity);
@@ -1680,6 +1715,32 @@ export function onSteps(counts: WholeLogCounts, from: readonly string[], to: rea
   return { ...counts, steps };
 }
 
+/**
+ * Round LM-C168: the whole log's counts with its values named as the shown log names them. "Eli Park" merged into "Dana
+ * Ruiz" beside a filter read 53% of these cases and 22% of all, those that were Dana Ruiz's before, and a value named anew
+ * 0% of all. Where cases can hold several values, how many hold one of the merged ones is not known: left out.
+ */
+export function renamedCounts(counts: WholeLogCounts, { renameValues, renameResources }: FilterOptions): WholeLogCounts {
+  const renames = new Map<string, [string, string][]>();
+  for (const [key, from, to] of renameValues ?? []) { const own = renames.get(key); if (own) own.push([from, to]); else renames.set(key, [[from, to]]); }
+  if (renameResources?.length) renames.set(OWNER_KEY, renameResources);
+  if (!renames.size) return counts;
+  const columns = new Map(counts.columns), steps = new Map(counts.steps);
+  for (const [key, pairs] of renames) {
+    const names = new Map(cleanRenames(pairs));
+    const named = (values: ReadonlyMap<string, number>, perCase: boolean) => {
+      const out = new Map<string, number>(), unknown = new Set<string>();
+      for (const [value, cases] of values) { const now = names.get(value) ?? value, before = out.get(now); if (before !== undefined && !perCase) unknown.add(now); out.set(now, (before ?? 0) + cases); }
+      for (const value of unknown) out.delete(value);
+      return out;
+    };
+    for (const id of [`case:${key}`, `event:${key}`]) { const column = columns.get(id); if (column) columns.set(id, { ...column, values: named(column.values, column.perCase) }); }
+    const byStep = steps.get(key);
+    if (byStep) steps.set(key, new Map([...byStep].map(([step, values]) => [step, named(values, false)])));
+  }
+  return { ...counts, columns, steps };
+}
+
 /** The whole log's counts, from its cases and their breakdowns (as the unfiltered panel has them). */
 export function wholeLogCounts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[]): WholeLogCounts {
   return wholly(wholeLogCountSlices(traces, breakdowns));
@@ -1782,7 +1843,7 @@ function numberedCounts({ starts, steps, width, columns }: EventCodes, key: stri
 /**
  * The whole log's cases with a row's value (on its step, when read for one),
  * or null when it cannot be said exactly: a range or a period of a column
- * that changes within cases, or a column not kept.
+ * that changes within cases, a column not kept, or a value merged from several.
  */
 export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown, "key" | "level" | "datePeriod">, row: AttributeValueRow, step: number | null = null): number | null {
   const id = `${entry.level}:${entry.key}`;
@@ -1794,7 +1855,7 @@ export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown
   if (!column) return null;
   if (step !== null) {
     if (row.band || row.period || row.item) return null;
-    return whole.steps.get(entry.key)?.get(step)?.get(row.value) ?? 0;
+    return whole.steps.get(entry.key)?.get(step)?.get(row.value) ?? null;
   }
   // Round LM-C61: an item sums the values holding it (each case holds one list when the column is one per case).
   if (row.item) {
@@ -1803,7 +1864,7 @@ export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown
     for (const [value, cases] of column.values) if (listParts(value, row.item.separator).includes(row.value)) sum += cases;
     return sum;
   }
-  if (!row.band && !row.period) return column.values.get(row.value) ?? 0;
+  if (!row.band && !row.period) return column.values.get(row.value) ?? null;
   // A range or a period sums its values: exact only when each case has one.
   if (!column.perCase) return null;
   let sum = 0;
@@ -2183,7 +2244,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   }
   for (const { item: asked, part, base } of looked) {
     // Round LM-C20: also apart by Mood's median test (case durations gather around whole days too).
-    const compared = apart(base, part, looked.length) ? compareMedians(base, part) : null;
+    const compared = apartInOrder(base, part, looked.length) ? compareMedians(base, part) : null;
     if (!compared) continue;
     const item: DurationStandOut = { ...asked, ...compared };
     found.push(item); parts.set(item, part); bases.set(item, base);
@@ -2811,6 +2872,16 @@ export function apart(all: Float64Array, part: ArrayLike<number>, looked = 1): b
   return moodScore(all, part) >= errorsAmong(looked);
 }
 
+/**
+ * Round LM-C168: or by the order of all of its times. The middle alone sees little of a value with 80 cases: that one
+ * professor takes 39 days to read a thesis, the others 20, was not told, as each column looked at beside it raises the bar.
+ * The shares above the middle must still lie three standard errors apart (`apart` of one looked at).
+ */
+function apartInOrder(all: Float64Array, part: Float64Array, looked: number): boolean {
+  const score = moodScore(all, part);
+  return score >= errorsAmong(looked) || score >= errorsAmong(1) && Math.abs(rankScore(all, inOrder(part.slice()))) >= errorsAmong(2 * looked);
+}
+
 /** Round LM-C78: whether a value's times, and the others', are enough to be compared (each such value is one looked at). */
 export const comparable = (all: number, part: number): boolean => part >= DURATION_CASES && all - part >= DURATION_CASES;
 
@@ -2973,10 +3044,10 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       for (let place = 0; place < parts.length; place++) {
       if (!told(place)) continue;
       const row = entry.values[place], part = parts[place];
-      if (!apart(all, part, looked)) continue;
+      if (!apartInOrder(all, part, looked)) continue;
       inOrder(part);
       const base = given;
-      if (base !== all && !apart(base, part, looked)) continue;
+      if (base !== all && !apartInOrder(base, part, looked)) continue;
       const compared = compareMedians(base, part);
       if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: null, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, row }, part.slice());
       }

@@ -231,6 +231,8 @@ export function mainDifference(items: readonly DurationStandOut[]): DurationStan
   return items.reduce<DurationStandOut | undefined>((best, item) => best && weight(best) >= weight(item) ? best : item, undefined);
 }
 
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 /** Of all the time the cases take, what the longer wait of those with a value must hold for the log to open with it; and how many times as long as the others' it is. */
 const WAIT_LOST = 0.05, WAIT_LONGER = 1.5;
 /** Round LM-C155: and where it is that many times as long, a smaller part: a site that takes three times as long as the others to look at returns held 4% of the time, and was not told. */
@@ -403,7 +405,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     && !partlyLonger(null, step, { name: reason.value }) && !holding.some((item) => item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())));
   if (longWork) tell({ view: "resources", kind: "longer" }, slowWorkSentence(longWork, activityNames, duration));
   // Round LM-C137: and after whose work something else follows, where that is ten points or more.
-  const next = f.resourceWaits?.next.find(({ people: [first], others, then }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name })));
+  const next = f.resourceWaits?.next.find(({ people: [first], others, then }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
+    // Round LM-C168: of whoever has their cases from start to end it is said what comes of these.
+    && !(f.outcomes ?? []).some(({ row, step, twin }) => [step, twin].includes(then) && sameName(row.value, first.name)));
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
   const value = mainDifference(withoutLongerParts(f.longer, combined)), [step] = f.byStep;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
@@ -411,7 +415,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
-  const waitsApart = combined.length ? f.waitingLonger.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : f.waitingLonger;
+  // Round LM-C168: nor that the loans of one advisor wait longer for an offer, right after that the offers wait longer for that advisor.
+  const waitsUntold = slow && holding[0].people.length === 1 ? f.waitingLonger.filter(({ step, direction, neighbour, value: whose }) => !((direction === "before" ? step : neighbour) === holding[0].step && sameName(whose, holding[0].people[0].name))) : f.waitingLonger;
+  const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
   const held = longestHeld({ ...f, waitingLonger: waitsApart }), told = (item: WaitStandOut | undefined) => item && value && apart(value) >= FAR_LONGER && (value.label === item.label || Boolean(value.within));
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
   const alsoHeld = held && longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== held.key && (item.step !== held.step || item.direction !== held.direction) && item.step !== (held.neighbour ?? -1)) });

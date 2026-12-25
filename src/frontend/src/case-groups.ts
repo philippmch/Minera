@@ -5,7 +5,7 @@
 
 import { codedColumn } from "./event-codes";
 import { bandWords, type NumberBand } from "./number-bands";
-import { caseValues, saysNothing, rowsOfCases, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, OWNER_KEY, saysNothing, rowsOfCases, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
@@ -525,9 +525,11 @@ function* findGroupings(traces: readonly Trace[], cases: FlatCases, breakdowns: 
   yield;
   found.push(stepGrouping(cases), options.running ? endGrouping(cases, options.running) : null);
   yield;
-  found.push(resourceGrouping(traces), options.hands ?? null);
+  // Round LM-C168: where one person has each case from start to end, how the cases end is asked of them as of a column.
+  const owners = breakdowns.find(({ key, level }) => key === OWNER_KEY && level === "event"), byOwner = owners && columnGrouping(traces, owners);
+  found.push(byOwner ? { ...byOwner, id: "resource" } : resourceGrouping(traces), options.hands ?? null);
   yield;
-  for (const entry of tellingColumns(breakdowns)) found.push(entry.values.length ? columnGrouping(traces, entry) : yield* lackingGrouping(traces, entry));
+  for (const entry of tellingColumns(breakdowns)) if (entry !== owners) found.push(entry.values.length ? columnGrouping(traces, entry) : yield* lackingGrouping(traces, entry));
   return found.filter((grouping): grouping is Grouping => grouping !== null);
 }
 
@@ -566,7 +568,7 @@ function ruleGrouping(rules: readonly RuleResult[], names: readonly string[]): G
 export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[]): Slices<Grouping[]> {
   const found: (Grouping | null)[] = [];
   // A date's values are periods themselves, and so are those of an intake or a fiscal year.
-  for (const entry of tellingColumns(breakdowns)) if (!namesPeriods(entry)) { found.push(columnGrouping(traces, entry)); yield; }
+  for (const entry of tellingColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY) { found.push(columnGrouping(traces, entry)); yield; }
   const steps = stepGrouping(cases);
   // The groups by a step repeated come after these: placesOf goes on naming the right ones.
   if (steps) found.push({ ...steps, groups: steps.groups.filter((group) => group.id.startsWith("through:")) });

@@ -24,6 +24,7 @@ import { onlyOtherMonths } from "./same-months";
 import { endShiftSlices, shareChangeSentence, type ShareChange } from "./share-changes";
 import type { SheetTable } from "./sheet-export";
 import { shareOfCases, shareText } from "./share-words";
+import { leaverSlices } from "./how-far";
 import { inChunks, type Slices } from "./slices";
 
 /** Cases that are over, and how many of them end each way. */
@@ -47,6 +48,8 @@ export interface EndBoard {
   /** Round LM-C125: what leads to an end only together, and the time after which hardly any case still comes to the commonest one. */
   together: readonly EndTogether[];
   tooLong: OpenTooLong | null;
+  /** Round LM-C168: the step at the end of the way, in a log that cases leave off in all along it: whoever ends before it left off. */
+  goal?: number;
 }
 
 /** Round LM-C138: the one case that stopped somewhere is no way to end worth a word, but for the first two. */
@@ -233,11 +236,14 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (when!.of[index] >= 0 && left[when!.of[index]]) kept[index] = -1; });
     return kept;
   }
+  const way = yield* leaverSlices(table, running);
   return {
-    together, tooLong,
+    together, tooLong, ...(way && { goal: way.steps[way.steps.length - 1] }),
     ends: groups.map(({ id, name, given }) => ({ id, name: name.short, step: given ?? null })), all: { name: "All cases", over, cases: all }, running: still, periods, changes,
     values: kept.map(({ weights: _, months: __, side: ___, ...value }) => value),
-    told: told.filter(([value, end]) => { const { by, id, way, cases, over: own, others } = kept[value]; return !together.some((item) => saysAlone(item, way ? id : by, cases[end] / own - others.cases[end] / others.over)); }),
+    told: told.filter(([value, end]) => { const { by, id, way, words, cases, over: own, others } = kept[value]; return !together.some((item) => saysAlone(item, way ? id : by, cases[end] / own - others.cases[end] / others.over)
+      // Round LM-C168: that one manager wins more in one region left out that another one wins far less.
+      && (Boolean(way) || [item.words, `cases ${item.among}`].includes(words) || (read.find((column) => column.item.id === by)?.item.groups.filter((group) => group.id !== "\u0000none").length ?? 0) <= 2)); }),
   };
 }
 
@@ -253,17 +259,18 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1), qu
  * What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often.
  * Round LM-C167: `goal` is the step at the end of the way in a log that cases leave off in all along it; to end anywhere before it is to leave off.
  */
-export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong }: EndBoard, names: readonly string[], goal?: number): ComparisonText[][] {
+export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong, goal: last }: EndBoard, names: readonly string[], goal: number | undefined = last): ComparisonText[][] {
   const named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).filter(({ cases }, at) => at < 2 || cases >= FEW_ENDS * all.over).slice(0, 4), out: ComparisonText[][] = [];
   // Round LM-C150: 87.5% and 12.5% are "88% and 12%", not "88% and 13%".
   if (named.length === 2 && named[0].cases + named[1].cases === all.over) named[1].cases -= 1e-6;
-  if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, cases }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}end with ${quoted(name)}` : ` with ${quoted(name)}`]), "."]);
+  const verb = (step: number | null) => goal === undefined || step === null || step === goal ? "end with" : "leave off after";
+  if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, cases, step }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${quoted(name)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${quoted(name)}`]), "."]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end] of told) {
     const { words, over, cases, others, way } = values[value];
-    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${goal === undefined || ends[end].step === null || ends[end].step === goal ? "end with" : "leave off after"} ${quoted(ends[end].name)}, ${shareOfCases(others.cases[end], others.over)} of ${way ? besideValue(values[value]) : "the others"}.`]);
+    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${quoted(ends[end].name)}, ${shareOfCases(others.cases[end], others.over)} of ${way ? besideValue(values[value]) : "the others"}.`]);
   }
-  for (const item of together) out.push(endTogetherSentence(item, ends[item.end].name));
+  for (const item of together) out.push(endTogetherSentence(item, ends[item.end].name, verb(ends[item.end].step)));
   if (tooLong) out.push(openTooLongSentence(tooLong, ends[tooLong.end].name, names));
   // "Over 99% of the cases".
   return out.map((line) => line.filter((run) => run !== "").map((run, at) => at ? run : typeof run === "string" ? upper(run) : { ...run, b: upper(run.b) }));

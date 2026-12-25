@@ -538,3 +538,6 @@ export const forSomeOnly = (item: OutcomeStandOut): boolean => { const { held, c
 
 /** Round LM-C167: and so is one that all cases with a value take: every VPN ticket waits for the network team, 12% of the others do; that stood first of what a help desk's log had to say. */
 export const alwaysThere = (item: OutcomeStandOut): boolean => { const { held, cases } = outcomeCounts(item); return moreOften(item) && held >= ALWAYS * cases; };
+
+/** Round LM-C168: what all, none or only some cases with a value ever do is how the process is laid out: listed after what is news ("Second assessment" from 25,000 on stood before the branch that loses every third applicant). */
+export const newsFirst = (items: readonly OutcomeStandOut[]): OutcomeStandOut[] => { const laidOut = (item: OutcomeStandOut) => !item.moved && (item.limit === true || alwaysThere(item) || forSomeOnly(item)); return [...items.filter((item) => !laidOut(item)), ...items.filter(laidOut)]; };

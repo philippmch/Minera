@@ -2,10 +2,11 @@ import { weekSentence, windowWords } from "../week-times";
 import { bandWords } from "../number-bands";
 import { dottedColorColumnSlices } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
+import type { FilterOptions } from "../api";
 import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
-  type WholeLogCounts, type WholeShares, stepStartKey,
+  renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { askAhead } from "../finding-help";
@@ -16,7 +17,7 @@ import type { SheetTable } from "../sheet-export";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../slices";
 import { otherNumbersWords } from "../numbers-in-order";
 import { whereLongerWords } from "../where-longer";
-import { furtherStep, furtherValues, moreOften, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
+import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useSliced } from "./useSliced";
 import { formatDuration, type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
@@ -81,7 +82,9 @@ const NO_ACTIVITIES: readonly string[] = [];
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan }: {
+export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan, renames }: {
+  /** Round LM-C168: the values and resources named anew, for the shares of the whole log beside a filtered one. */
+  renames?: FilterOptions | null;
   traces: readonly Trace[];
   /** Round LM-C50: Work over time split by the column, one value shown alone when given. */
   onShowOverTime?: (level: "case" | "event", key: string, value?: string) => void;
@@ -115,7 +118,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const events = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0), [traces]);
   const small = events < SLICED_EVENTS;
   const colorColumns = useSliced(() => onShowOverTime ? dottedColorColumnSlices(traces) : known(null), [traces, onShowOverTime !== undefined], small, true);
-  const overTimeColumns = useMemo(() => colorColumns && new Set(colorColumns.flatMap((column) => column.by.kind === "case" || column.by.kind === "event" ? [`${column.by.kind}\u0000${column.by.key}`] : [])), [colorColumns]);
+  const overTimeColumns = useMemo(() => colorColumns && new Set(colorColumns.flatMap((column) => column.by.kind === "case" || column.by.kind === "event" ? [`${column.by.kind}\u0000${column.by.key}`] : column.by.kind === "resource" ? [`event\u0000${OWNER_KEY}`] : [])), [colorColumns]);
   // Round LM-C61: a filtered view reads as lists the columns the whole log does (kept to "urgent", no other label may stand alone).
   const lists = filtered && wholeId !== undefined && wholeLog.id === wholeId ? wholeLog.lists : undefined;
   // Round LM-C94: what the cases are worth, added up for each value.
@@ -168,7 +171,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     return () => { stop.abort(); window.clearTimeout(handle); };
   }, [countsWhole, wholeId, traces, counted]); // eslint-disable-line react-hooks/exhaustive-deps
   const wholeCounts = filtered && wholeId !== undefined && wholeLog.id === wholeId && wholeLog.counts && wholeLog.counts.cases > traces.length ? wholeLog.counts : null;
-  const all = useMemo(() => wholeCounts && onSteps(wholeCounts, wholeLog.activities, activities), [wholeCounts, activities]);
+  const all = useMemo(() => wholeCounts && renamedCounts(onSteps(wholeCounts, wholeLog.activities, activities), renames ?? {}), [wholeCounts, activities, renames]);
   const outstanding = useSliced(() => all && counted ? standOutSlices(traces, counted, all, activities) : known([]), [all, traces, counted, activities], small) ?? [];
   // Round LM-C19: the values whose cases take notably longer or shorter than the other cases shown, worked out
   // once the table shows (0.2 s on 100,000 cases).
@@ -186,7 +189,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   }, [asked], false);
   const longer = useMemo(() => slower && withoutLongerParts(slower.items, slower.combined ?? []), [slower]);
   const byStep = slower?.steps ?? null;
-  const outcomes = slower?.outcomes ?? null, combined = slower?.combined ?? null, outcomesTold = outcomes && withoutPairs(outcomes, combined ?? []);
+  const outcomes = slower?.outcomes ?? null, combined = slower?.combined ?? null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   const waits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
@@ -206,13 +209,14 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // "dismissal", one value in every case).
   // Round LM-C145: the one the first line above the table is about, once that is known. Of a big log it takes seconds, and
   // the table would change under whoever reads it.
-  const first = events < 3 * SLICED_EVENTS ? outcomes?.[0] ?? longer?.[0] : undefined;
-  const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns.find((item) => item.key === first?.key && item.level === first.level) ?? breakdowns.find((item) => item.distinct > 1 && item.values.length > 1) ?? breakdowns.find((item) => !sameInEveryCase(item, traces.length)) ?? breakdowns[0];
+  const first = events < 3 * SLICED_EVENTS ? outcomesTold?.[0] ?? longer?.[0] : undefined;
+  const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns.find((item) => item.key === first?.key && item.level === first.level) ?? breakdowns.find((item) => item.distinct > 1 && item.values.length > 1 && item.key !== OWNER_KEY) ?? breakdowns.find((item) => !sameInEveryCase(item, traces.length)) ?? breakdowns[0];
   // Round LM-C134: columns that say the same of every case ("Billable: Yes", "Currency: EUR") led the list of
   // columns in exports where the others hold ids and texts: told in one line, the one picked still among the columns.
   const [sameAll, setSameAll] = useState(false);
   const sameEverywhere = breakdowns.filter((item) => item !== whole && sameInEveryCase(item, traces.length));
   const [columnsAll, setColumnsAll] = useState(false);
+  const others = breakdowns.filter(({ key }) => key !== OWNER_KEY).length;
   const columnsOffered = breakdowns.filter((item) => !sameEverywhere.includes(item));
   const columnsFirst = columnsAtFirst(columnsOffered, whole, [...(outcomes ?? []), ...(longer ?? []), ...(waits ?? [])]);
   const columnsShown = columnsAll ? columnsOffered : columnsFirst;
@@ -413,7 +417,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     <section className="panel attribute-breakdown reveal" aria-label="Cases by attribute">
       <div className="panel-head">
         <h2>Cases by attribute</h2>
-        <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time{stepStartKey(traces) !== null ? ", step start" : ""} and resource</span>
+        <span className="panel-meta">{count(others)} column{others === 1 ? "" : "s"} besides case, activity, time{stepStartKey(traces) !== null ? ", step start" : ""} and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
             tables={function* (only) {

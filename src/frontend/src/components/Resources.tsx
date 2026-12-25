@@ -101,7 +101,11 @@ export function Resources({ data, available = false, mining = false, fileBase, o
             <button type="button" className="btn-ghost" onClick={onChooseColumns}>Choose the resource column</button>
           </> : <>This log does not say who did each step. With a resource on its events (<code>org:resource</code> in XES) this page shows who does what and how work is handed over.</>}
         </div>
-      </section>{groups}<SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} fileBase={fileBase} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
+      </section>{groups}
+        {/* Round LM-C168: without a resource "Build network" can only fail, unless another field of the log is named. */}
+        <Advanced title="Social network from another field" hint="Ties between the values of any field of the log">
+          <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} fileBase={fileBase} />
+        </Advanced><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
     );
   }
 

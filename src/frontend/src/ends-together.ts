@@ -78,7 +78,7 @@ export const saysAlone = ({ by, other, inside, outside }: EndTogether, factor: s
 const gapOf = ({ inside: { withIt, others } }: EndTogether) => withIt.held / withIt.cases - others.held / others.cases;
 
 /** "Of the cases with Customer type “New customer”, 84% of those going through “Discount offered” end with “Order confirmed”, 54% of those that go on without it; of all other cases 51% and 50%." */
-export function endTogetherSentence({ words, among, without, inside, outside }: EndTogether, end: string): ComparisonText[] {
+export function endTogetherSentence({ words, among, without, inside, outside }: EndTogether, end: string, verb = "end with"): ComparisonText[] {
   const say = ({ cases, held }: { cases: number; held: number }) => shareText(held, cases);
-  return [`Of the ${words}, `, { b: `${say(inside.withIt)} of those ${among}` }, ` end with “${end}”, ${say(inside.others)} of ${without}; of all other cases ${say(outside.withIt)} and ${say(outside.others)}.`];
+  return [`Of the ${words}, `, { b: `${say(inside.withIt)} of those ${among}` }, ` ${verb} “${end}”, ${say(inside.others)} of ${without}; of all other cases ${say(outside.withIt)} and ${say(outside.others)}.`];
 }
