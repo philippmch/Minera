@@ -32,7 +32,7 @@ import type { LogCases } from "./over-time";
 import { shareOfCases, shareText } from "./share-words";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, type Slices } from "./slices";
-import { firstTwin, twinWords } from "./step-twins";
+import { comesTo, firstTwin, lastThere, twinWords } from "./step-twins";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 
@@ -54,12 +54,14 @@ export interface OutcomeStandOut {
   othersHeld: number;
   /** The step before it that the same cases go through ("Return refused" for "Customer informed"). */
   twin?: number;
+  /** Round LM-C182: every case that comes to the step ends with it. */
+  last?: true;
   /** Round LM-C118: further values of the column whose cases go through the step more, or less, often too. */
   more?: readonly { row: AttributeValueRow; label: string; cases: number; held: number }[];
   /** Other columns whose value stands for the same cases ("Region North" for "Office Oslo"). */
   also?: string[];
   /** Round LM-C119: another step its cases go through more, or less, often. */
-  further?: { step: number; twin?: number; held: number; othersHeld: number };
+  further?: { step: number; twin?: number; last?: true; held: number; othersHeld: number };
   /** Round LM-C126: the step is for these cases only: from an amount on, or below it (step-limits.ts). */
   limit?: true;
   /** Round LM-C127: the limit moved: counted are the cases since then (`since`, in words), and `was` is the number before. */
@@ -79,7 +81,7 @@ export interface OutcomeShares { cases: number; held: number; others: number; ot
 const FEWEST = 30, HOLDERS = 20, MOST_STEPS = 200, MOST_COLUMNS = 60;
 /** Round LM-C179: of the cases that come to a step, the share with one value from which on that value tells them no longer apart. */
 const NEARLY_ALL = 0.9;
-/** Round LM-C179: and how much sooner the way fewer take from there is told than the one most do: that quotes from 200 on are refused, not that those below are accepted. */
+/** Round LM-C179: and how much sooner the way fewer take from there is told than the one most do: that quotes from 200 on are refused, not that those below are accepted. Round LM-C182: so is it of all cases: that leasehold sales fall through, not that freehold ones are completed. */
 const RARER = 1.2;
 /** Cases end with a step when this share of them does. */
 const ENDS = 0.02;
@@ -207,11 +209,13 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errors) || goesWithLimit(column, row, step, share)) continue;
       // How far beyond chance it is; what cases end with, and what they do more often, is told first.
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases * others / (cases + others));
-      own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
+      own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (ends.has(asked[step]) && 2 * column.allHeld[step] <= column.all ? RARER : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
     }
-    if ([...decided].some((step) => ends.has(asked[step]))) continue;
-    decides.set(column, decided);
-    found.push(...own.filter(({ step, row }) => !decided.has(step) && row === (oddOne(column, step, own) ?? row)));
+    // A column that decides how cases end mostly says how they ended ("Decision"). Round LM-C182: but what is eaten at a table is
+    // paid last, and all else handed over: that one app's orders are cooked again six times as often as the others handed over still tells something.
+    const decidedEnds = [...decided].filter((step) => ends.has(asked[step]));
+    if (!decidedEnds.length) decides.set(column, decided);
+    found.push(...own.filter((item) => !decidedEnds.length || amongSameEnds(item, decidedEnds)).filter(({ step, row }) => !decided.has(step) && row === (oddOne(column, step, own) ?? row)));
   }
   found.sort((a, b) => b.weight - a.weight);
   const further = new Map<Found, Found>(), told: Found[] = [], also = new Map<Found, string[]>(), more = new Map<Found, Found[]>(), side = (item: Found) => Math.sign(item.held * (item.column.all - item.cases) - (item.column.allHeld[item.step] - item.held) * item.cases);
@@ -224,7 +228,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (line) { const list = more.get(line) ?? []; if (list.length < MORE && !list.some(({ row }) => row === item.row) && line.step === item.step && side(line) === side(item)) more.set(line, [...list, item]); continue; }
     // Round LM-C119: the app's requests are assessed less often, and withdrawn more often.
     const own = told.find((other) => other.column === item.column && other.row === item.row);
-    if (own && !further.has(own) && apart(item) >= FURTHER && !together(own.step, item.step) && !byMonth(item) && stands(item, own)) { further.set(own, item); continue; }
+    if (own && !further.has(own) && apart(item) >= FURTHER && !together(own.step, item.step) && !byMonth(item) && standsWithout(item, own)) { further.set(own, item); continue; }
     if (told.length === limit) continue;
     // What is said of a value once, on a line of its own or on another's, is enough.
     if (told.some((other) => [other, ...more.get(other) ?? []].some(({ column, row }) => column === item.column && row === item.row))) continue;
@@ -273,7 +277,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }
   return [...limited.filter((item, at) => !byItsKindAlone(item) && limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.filter((item) => !follows(item)).map((item): OutcomeStandOut => allFrom(item) ?? ({
     key: item.column.entry.key, level: item.column.entry.level, row: parts.get(item)?.from?.row ?? item.column.entry.values[item.row], label: parts.get(item)?.from?.label ?? labelOf(item), step: asked[item.step], cases: item.cases, held: item.held,
-    ...othersOf(item), ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
+    ...othersOf(item), ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...lastThere(table, asked[item.step]), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
     ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) && !parts.has(item) ? { within: within.get(item) } : {}), ...(came.has(item) ? came.get(item) : parts.has(item) ? { after: afterOf(parts.get(item)!) } : {}),
   }))];
 
@@ -390,7 +394,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
         for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) { held[side]++; break; }
       } });
       const twin = firstTwin(table, step);
-      if (forOneSide(held[1], cases[1], held[0], cases[0], since === undefined ? undefined : MOVING)) out.push({ key, level, row, label: `${key} ${bandWords(row.label)}`, step, cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], ...(twin === undefined ? {} : { twin }), limit: true, ...(since === undefined ? {} : { moved: { was: was === undefined ? null : `${limitText(was)}${first ? ` from ${movedWords(first.since)} on and ${limitText(first.was)} until then` : ""}`, since: movedWords(since) } }) });
+      if (forOneSide(held[1], cases[1], held[0], cases[0], since === undefined ? undefined : MOVING)) out.push({ key, level, row, label: `${key} ${bandWords(row.label)}`, step, cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], ...(twin === undefined ? {} : { twin }), ...lastThere(table, step), limit: true, ...(since === undefined ? {} : { moved: { was: was === undefined ? null : `${limitText(was)}${first ? ` from ${movedWords(first.since)} on and ${limitText(first.was)} until then` : ""}`, since: movedWords(since) } }) });
     }
     return out;
   }
@@ -409,8 +413,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const gap = ({ cases, held, others, othersHeld }: OutcomeShares) => held / cases - othersHeld / others, all = of(step), twin = twins.get(asked[step]);
     if (all.others < FEWEST || gap(all) * Math.sign(item.held / item.cases - (column.allHeld[step] - item.held) / (column.all - item.cases)) < apart(item)) return null;
     const next = further.get(item), also = next && of(next.step), nextTwin = next && twins.get(asked[next.step]);
-    return { key: entry.key, level: entry.level, row, label: `${entry.key} ${bandWords(row.label)}`, step: asked[step], ...all, ...(twin === undefined ? {} : { twin }),
-      ...(next && also && !more.has(item) && Math.abs(gap(also)) >= FURTHER ? { further: { step: asked[next.step], ...(nextTwin === undefined ? {} : { twin: nextTwin }), held: also.held, othersHeld: also.othersHeld } } : {}) };
+    return { key: entry.key, level: entry.level, row, label: `${entry.key} ${bandWords(row.label)}`, step: asked[step], ...all, ...(twin === undefined ? {} : { twin }), ...lastThere(table, asked[step]),
+      ...(next && also && !more.has(item) && Math.abs(gap(also)) >= FURTHER ? { further: { step: asked[next.step], ...(nextTwin === undefined ? {} : { twin: nextTwin }), ...lastThere(table, asked[next.step]), held: also.held, othersHeld: also.othersHeld } } : {}) };
   }
 
   /** Whether the cases with a value come to a step more, or less, often only because they end otherwise: of those of either side that do not come to that end about as many do. */
@@ -433,7 +437,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   /** How far its share is from the others'. */
   function apart({ column, step, held, cases }: Found): number { return Math.abs(held / cases - (column.allHeld[step] - held) / (column.all - cases)); }
 
-  function furtherOf({ column, step, held }: Found): OutcomeStandOut["further"] { const twin = twins.get(asked[step]); return { step: asked[step], ...(twin === undefined ? {} : { twin }), held, othersHeld: column.allHeld[step] - held }; }
+  function furtherOf({ column, step, held }: Found): OutcomeStandOut["further"] { const twin = twins.get(asked[step]); return { step: asked[step], ...(twin === undefined ? {} : { twin }), ...lastThere(table, asked[step]), held, othersHeld: column.allHeld[step] - held }; }
 
   /**
    * Round LM-C173: a value that does it about as often stood among the others: "10% of the cases with Triage level 4 leave
@@ -453,6 +457,14 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       added.push(other);
     }
     return added;
+  }
+
+  /** Round LM-C182: whether a value's cases go through a step more often than those with the other values whose cases end as its do, by the steps the column decides. */
+  function amongSameEnds({ column, row, step, held, cases }: Found, decided: readonly number[]): boolean {
+    const wholly = (at: number) => decided.map((end) => { const share = column.held[at * asked.length + end] / column.cases[at]; return share >= ALWAYS ? "all" : share <= NEVER ? "none" : "some"; }).join();
+    const own = wholly(row), alike = Array.from(column.cases, (_, at) => at).filter((at) => at !== row && column.cases[at] >= FEWEST && wholly(at) === own);
+    const others = alike.reduce((sum, at) => sum + column.cases[at], 0), othersHeld = alike.reduce((sum, at) => sum + column.held[at * asked.length + step], 0);
+    return others >= FEWEST && held * others > othersHeld * cases && wide(held / cases, othersHeld / others) && sharesApart(held, cases, othersHeld, others, errors);
   }
 
   /** The one value of three or more that goes through a step more, or less, often than all the others, which are alike. */
@@ -527,7 +539,32 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
 
   /** Whether the difference is still there among the cases that have none of the values told before it (but for its own line). */
-  function stands(item: Found, line?: Found): boolean { return standsWithout(item, line) ?? false; }
+  function stands(item: Found, line?: Found): boolean { return standsWithout(item, line) === true || side(item) > 0 && 2 * item.column.allHeld[item.step] <= item.column.all && standsBeside(item, line); }
+  /**
+   * Round LM-C182: the same where the values told before it leave few cases without one: that changes of a low risk need
+   * no board, and urgent ones neither, hid that those of 8 or more systems are rolled back three times as often. Held
+   * against the others with the same of those values then, and told of those that do it more often,
+   * of what fewer than half of the cases come to: that repairs under 200 are more often done is that quotes from there on are refused.
+   */
+  function standsBeside({ column, row, step, held, cases }: Found, line?: Found): boolean {
+    const others = told.flatMap((other) => other === line ? [] : [other, ...more.get(other) ?? []]), alike = new Map<string, [number, number, number, number]>();
+    for (let index = 0; index < size; index++) {
+      if (column.of[index] < 0) continue;
+      const key = others.map((other) => Number(other.column.of[index] === other.row)).join(""), side = column.of[index] === row ? 0 : 1;
+      let cell = alike.get(key);
+      if (!cell) alike.set(key, cell = [0, 0, 0, 0]);
+      cell[side]++;
+      for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) { cell[2 + side]++; break; }
+    }
+    let weight = 0, apart = 0, spread = 0;
+    for (const [own, rest, does, theirs] of alike.values()) {
+      if (!own || !rest) continue;
+      const each = own * rest / (own + rest), share = (does + theirs) / (own + rest);
+      weight += each; apart += each * (does / own - theirs / rest); spread += each * share * (1 - share);
+    }
+    const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases), left = apart / weight;
+    return weight >= FEWEST / 2 && left * Math.sign(gap) >= LEFT * Math.abs(gap) && Math.abs(apart) >= errors * Math.sqrt(spread);
+  }
   /**
    * Round LM-C175: whether a range of a number comes to a step more or less often only for the kind of cases it holds: that 73%
    * of the jobs with an invoice of 500 to 1,300 are repairs, 14% of the others, is that repairs cost more than inspections.
@@ -589,14 +626,14 @@ export const furtherValues = ({ more = [] }: OutcomeStandOut): string => more.ma
 const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => [[held, cases], [othersHeld, others]].reduce((sum, [does, of]) => { const share = (does + 0.5) / (of + 1); return sum + share * (1 - share) / of; }, 0);
 
 /** "; and 17% go through “Withdrawn”, 6% of the others", or nothing. */
-export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareText(further.held, cases)} go through ${twinWords(activities, further.step, further.twin)}, ${shareText(further.othersHeld, others)} of the others` : "";
+export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareText(further.held, cases)} ${comesTo(activities, further)}, ${shareText(further.othersHeld, others)} of the others` : "";
 /** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", or nothing. */
 export const whereWords = ({ within }: OutcomeStandOut): string => within ? `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
 
 /** "“Hired”", with the step that decided it where there is one. */
 export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[]) => twinWords(activities, item.step, item.twin);
 /** "go through “Hired”"; "do “Order sent” before “Approved”". */
-export const outcomeDeed = (item: OutcomeStandOut, activities: readonly string[]) => item.after ? `go on to ${outcomeSteps(item, activities)}` : item.before === undefined ? `go through ${outcomeSteps(item, activities)}` : `do “${activities[item.step]}” before “${activities[item.before]}”`;
+export const outcomeDeed = (item: OutcomeStandOut, activities: readonly string[]) => item.after ? `go on to ${outcomeSteps(item, activities)}` : item.before === undefined ? comesTo(activities, item) : `do “${activities[item.step]}” before “${activities[item.before]}”`;
 /** "24% go through “Hired”", and "6%" of the others. */
 export const outcomeShares = (item: OutcomeStandOut): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareText(held, cases), shareOfCases(othersHeld, others)]; };
 /** Round LM-C145: the cases it is told of: those that come to the step they part after, or all. */

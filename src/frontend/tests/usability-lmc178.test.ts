@@ -128,7 +128,7 @@ describe("round LM-C178: the first lines", () => {
     });
     const lines = short(traces, VISAS);
     expect(lines.join("\n")).toMatch(/Type “Student” go through “Interview”/);
-    expect(lines[0]).toMatch(/Type “Business” go through “Withdrawn”/);
+    expect(lines[0]).toMatch(/Type “Business” end with “Withdrawn”/);
   });
   it("say once that one carrier denies more", () => {
     const names = ["Complaint", "Answer", "Paid", "Denied", "Voucher"], next = randomly(14), traces = Array.from({ length: 1200 }, (_, index) => {

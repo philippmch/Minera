@@ -19,7 +19,7 @@
 // Round LM-C171: and when a step was done (step-moments.ts), with a value or the weekday together with the hour: databases changed at a
 // weekend are rolled back in 45%, and what goes out on a Friday afternoon leads to an incident in 38%. Of what a step was done with, by
 // whom and when also that it has to be done again, where no other step says so.
-import { caseValues, compareMedians, OWNER_KEY, restatesSpan, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, compareMedians, OWNER_KEY, restatesSpan, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
@@ -35,18 +35,21 @@ import type { LogCases } from "./over-time";
 import type { OutcomeStandOut } from "./outcomes";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { shareOfCases } from "./share-words";
+import { cellAt } from "./lean-cases";
 import { hours as hoursCell, type SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
 import { inOrder, orderOf } from "./sorted";
-import { firstTwin, twinWords } from "./step-twins";
+import { comesTo, firstTwin, lastThere } from "./step-twins";
 import type { Trace } from "./types";
 import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
 import { dayOf, hourOf, weekUnits, windowWords, type WeekWindow } from "./week-times";
 
+export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string } | { from: number } | { below: number });
+
 /** One thing the cases have in common. */
 export type Cause =
   | { kind: "gap"; key: string; /** Other columns the same cases lack. */ also?: readonly string[]; /** Round LM-C181: told of the cases that have a value, which are fewer. */ given?: true }
-  | { kind: "value"; key: string; /** "“Blood”", "of 200 or more". */ words: string }
+  | { kind: "value"; key: string; /** "“Blood”", "of 200 or more". */ words: string; /** Round LM-C182: what a filter asks for: a value as written, or numbers from one on or below one. */ sought?: Sought }
   | { kind: "who"; name: string; step: number }
   /** Round LM-C169: what a step was done with the first time: "Instrument “LC-2” on “Measured”". */
   | { kind: "on"; key: string; /** "“LC-2”". */ words: string; step: number }
@@ -59,7 +62,7 @@ export interface CombinedCause {
   /** Every case it is told of, running ones too, by its place in the log. */
   ids: Int32Array;
   /** Of the cases that are over: so many go through the step. */
-  comes?: { step: number; twin?: number; /** Round LM-C170: not that they come to it, but that they do it more than once (done-again.ts). */ again?: true; cases: number; held: number; others: number; othersHeld: number; /** Those with the first thing alone, and with the second. */ alone?: readonly [Share, Share] };
+  comes?: { step: number; twin?: number; /** Round LM-C182: every case that comes to it ends with it. */ last?: true; /** Round LM-C170: not that they come to it, but that they do it more than once (done-again.ts). */ again?: true; cases: number; held: number; others: number; othersHeld: number; /** Those with the first thing alone, and with the second. */ alone?: readonly [Share, Share] };
   /** Or they wait longer from one step to the next (seconds). Round LM-C162: or a step itself takes longer (`from` null), or the whole case (`to` null too). */
   waits?: Way & { cases: number; median: number; others: number; othersMedian: number; alone?: readonly [Wait, Wait] };
 }
@@ -272,7 +275,7 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
       const does = goThrough(read, step);
       if (!besideOthers((index) => over[index] ? lacks[index] : -1, periods) || onlyOtherMonths(does, numbersOf(Int8Array, lacks, (side, index) => over[index] ? side : -1), periods)) continue;
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases[0] * cases[1] / (cases[0] + cases[1]));
-      told.push({ gap, weight: beyond * (own === 1 === share > beside ? 1.5 : 1), comes: { step: steps[step], twin: firstTwin(table, steps[step]), cases: cases[own], held: held[own][step], others: cases[rest], othersHeld: held[rest][step] } });
+      told.push({ gap, weight: beyond * (own === 1 === share > beside ? 1.5 : 1), comes: { step: steps[step], twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]), cases: cases[own], held: held[own][step], others: cases[rest], othersHeld: held[rest][step] } });
     }
     if (filled) continue;
     if (lacking.length < MOST_GAPS) lacking.push({ of: Int16Array.from(lacks), bins: 2, picks: [{ from: own, to: own, cause: gapCause(gap) }] });
@@ -336,9 +339,9 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
       const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => { const value = valueOf(index); return value ? Number(value) : NaN; }), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...(entry.jump == null ? [] : [entry.jump])]);
       if (!cuts.length) continue;
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(numbers[index])) { let bin = 0; while (bin < cuts.length && numbers[index] >= cuts[bin]) bin++; of[index] = bin; } });
-      facets.push({ of, bins: cuts.length + 1, number: true, numbers, ...(few ? { few: true as const } : {}), picks: [...cuts.flatMap((cut, at) => [{ from: at + 1, to: cuts.length, cause: { kind: "value", key: entry.key, words: bandWords(fromWords(cut)) } as Cause }, { from: 0, to: at, cause: { kind: "value", key: entry.key, words: bandWords(belowWords(cut)) } as Cause }]),
+      facets.push({ of, bins: cuts.length + 1, number: true, numbers, ...(few ? { few: true as const } : {}), picks: [...cuts.flatMap((cut, at) => [{ from: at + 1, to: cuts.length, cause: { kind: "value", key: entry.key, words: bandWords(fromWords(cut)), sought: { level: entry.level, from: cut } } as Cause }, { from: 0, to: at, cause: { kind: "value", key: entry.key, words: bandWords(belowWords(cut)), sought: { level: entry.level, below: cut } } as Cause }]),
         // One of a few by itself: "Nights “2”" where the offer is for two nights, no more and no fewer.
-        ...(few ? cuts.slice(0, -1).map((cut, at) => ({ from: at + 1, to: at + 1, cause: { kind: "value", key: entry.key, words: `“${entry.values.find(({ value }) => Number(value) === cut)!.label}”` } as Cause })) : [])] });
+        ...(few ? cuts.slice(0, -1).map((cut, at) => ({ from: at + 1, to: at + 1, cause: { kind: "value", key: entry.key, words: `“${entry.values.find(({ value }) => Number(value) === cut)!.label}”`, sought: { level: entry.level, value: entry.values.find(({ value }) => Number(value) === cut)!.value } } as Cause })) : [])] });
       continue;
     }
     const grouping = columnGrouping(traces, entry), rows = entry.values.filter((row) => row.cases < size);
@@ -350,7 +353,7 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
       of[index] = bin;
     } });
     const named = rows.filter(({ value }) => known.has(value.trim().toLowerCase())).length;
-    facets.push({ of, bins: rows.length + 1, ...(2 * named >= rows.length ? { people: true } : {}), picks: rows.flatMap((row, at) => row.cases < FEWEST || saysNothing(row.value) ? [] : [{ from: at, to: at, cause: { kind: "value", key: entry.key, words: `“${row.label}”` } as Cause }]) });
+    facets.push({ of, bins: rows.length + 1, ...(2 * named >= rows.length ? { people: true } : {}), picks: rows.flatMap((row, at) => row.cases < FEWEST || saysNothing(row.value) ? [] : [{ from: at, to: at, cause: { kind: "value", key: entry.key, words: `“${row.label}”`, sought: { level: entry.level, value: row.value } } as Cause }]) });
   }
   // Round LM-C180: a log without other columns still names who does what and when.
   if (!facets.length && !people) return [];
@@ -511,7 +514,7 @@ function* aloneSlices(changing: readonly Facet[], kinds: readonly Facet[], pairs
     for (const kind of kinds) { if (!stays) break; yield; stays = kind.at?.some((at, index) => at > facet.at![index] && facet.of[index] >= 0) || staysWithin(kind, side, does, comes); }
     if (!stays) continue;
     columns.add(cause.key);
-    told.push({ causes: [cause], ids: idsOf((index) => facet.of[index] === pick, size), comes: steps[step] === facet.step ? { ...comes, again: true } : { ...comes, twin: firstTwin(table, steps[step]) } });
+    told.push({ causes: [cause], ids: idsOf((index) => facet.of[index] === pick, size), comes: steps[step] === facet.step ? { ...comes, again: true } : { ...comes, twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]) } });
   }
   return told;
 }
@@ -730,7 +733,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
         const [gate] = (gates ??= yield* comesAfterSlices(start, did, Int32Array.from(over.keys()).filter((index) => over[index] === 1), steps.length, ALWAYS))[step];
         if (gate !== undefined) { const came = goThrough(read, gate), there = count((index) => came[index] === 1); if (there.cases[0] >= FEWEST && numbers.some((facet) => furtherAlone(facet, (index) => asked(index) && came[index] === 1, does, there.held[0] / there.cases[0], more))) continue; }
       }
-      told.push({ causes, ids: idsOf((index) => side[index] === 0, size), comes: { step: steps[step], ...((a.at ? a : b).step === steps[step] ? { again: true as const } : { twin: firstTwin(table, steps[step]) }), cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } });
+      told.push({ causes, ids: idsOf((index) => side[index] === 0, size), comes: { step: steps[step], ...((a.at ? a : b).step === steps[step] ? { again: true as const } : { twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]) }), cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } });
     } else {
       // Round LM-C180: "Cases with nights of 2 or more and total_price of 220 or more wait 2.8 days from “Check-in” to “Check-out”": they booked them.
       if ([a, b].some(({ numbers }) => numbers && restatesSpan(size, (index) => Number.isNaN(numbers[index]) ? null : String(numbers[index]), (index) => ways[way!].waits[index], 1))) continue;
@@ -820,8 +823,8 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
   const { causes, comes, waits } = item, runs = runsOf(item, names), [first] = causes, also = first.kind === "gap" && first.also?.length ? ` (${first.also.join(", ")} ${first.given ? "filled in" : "missing"} too)` : "";
   const others = (at: 0 | 1) => `the others ${plain(causeRuns(causes[at]!, names, false))}`;
   if (comes) {
-    const { step, twin, again, cases, held, alone } = comes;
-    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also} ${again ? `do “${names[step]}” more than once` : `go through ${twinWords(names, step, twin)}`}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
+    const { step, again, cases, held, alone } = comes;
+    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also} ${again ? `do “${names[step]}” more than once` : comesTo(names, comes)}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
   }
   const { from, to, median, othersMedian, alone } = waits!;
   if (to !== null && from === null) {
@@ -866,6 +869,28 @@ export function combinedHead(items: readonly CombinedCause[]): string {
   const alone = (which: (item: CombinedCause, cause: Cause) => boolean) => items.some((item) => item.causes.length === 1 && which(item, item.causes[0]));
   const parts = [alone((_, cause) => cause.kind === "gap" && !cause.given) ? "a value is missing" : "", alone(({ comes }, cause) => cause.kind === "gap" && cause.given === true || cause.kind === "value" && !comes?.again) ? "only some cases have a value" : "", items.some(({ causes }) => causes.length === 1 && causes[0].kind === "on") ? "a step is done with one thing" : "", items.some(({ causes }) => causes.length === 2) ? "two things come together" : "", items.some(({ causes, comes }) => causes.length === 1 && causes[0].kind !== "on" && comes?.again) ? "a step is done again" : ""].filter(Boolean);
   return `Where ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")}, or ${parts[parts.length - 1]}` : parts[0]}`;
+}
+
+/**
+ * Round LM-C182: what the cases of two things together have, each as a filter on its column, for them to be kept by it; null
+ * where one of the two is no value of a column (who did a step, a weekday, a value missing).
+ */
+export function causeParts({ causes }: CombinedCause, traces: readonly Trace[]): NonNullable<BreakdownFilterRequest["parts"]> | null {
+  const parts: NonNullable<BreakdownFilterRequest["parts"]>[number][] = [];
+  for (const cause of causes) {
+    if (cause.kind !== "value" || !cause.sought) return null;
+    const { key, sought } = cause, label = "value" in sought ? sought.value : "from" in sought ? fromWords(sought.from) : belowWords(sought.below);
+    const row: AttributeValueRow = { label, value: label, cases: 0, events: 0, median: null, mean: null };
+    if (!("value" in sought)) {
+      let min = Infinity, max = -Infinity;
+      const see = (text: string | null | undefined) => { const number = text?.trim() ? Number(text) : NaN; if ("from" in sought ? number >= sought.from : number < sought.below) { min = Math.min(min, number); max = Math.max(max, number); } };
+      for (const trace of traces) if (sought.level === "case") see(trace.attributes?.[key]); else for (const event of trace.events) see(cellAt(event, key));
+      if (min > max) return null;
+      row.band = { min, max, ...("from" in sought ? { from: sought.from } : { below: sought.below }) };
+    }
+    parts.push({ key, level: sought.level, row });
+  }
+  return parts;
 }
 
 /** The values whose cases take longer, without those of whom it is said together with another thing. */

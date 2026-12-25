@@ -108,7 +108,7 @@ describe("when in the day and the week", () => {
     const evening = visits(4000, (hour, _day, at) => hour >= 18 && hour < 23 ? chance(at, 5) < 0.2 ? NaN : 2 * usual(at) : usual(at));
     const lines = said(evening);
     expect(lines).toHaveLength(2);
-    expect(lines.find((line) => line.includes("Left"))).toMatch(/^(?:19|20|21)% of the cases that start between 18:00 and 23:00 go through “Left unseen”, none of the others\.$/);
+    expect(lines.find((line) => line.includes("Left"))).toMatch(/^(?:19|20|21)% of the cases that start between 18:00 and 23:00 end with “Left unseen”, none of the others\.$/);
     expect(lines.find((line) => line.startsWith("From"))).toMatch(/^From “Arrival” to “Seen” it typically takes 7\d min where “Arrival” is between 18:00 and 23:00, 3\d min at other times\.$/);
     expect(said(visits(4000, (_hour, day, at) => (day >= 5 ? 2 : 1) * usual(at)))[0]).toMatch(/“Arrival” is at the weekend, 3\d min on other days\.$/);
     const [item] = found(evening), sheet = weekTable([item], STEPS, String);

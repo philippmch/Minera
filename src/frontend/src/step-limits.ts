@@ -66,7 +66,7 @@ interface Went { from: Int32Array; did: Int32Array; at: Float64Array; starts: Fl
  * What is read of a column: its cases from the lowest number up, each with its number, the steps it goes through and when it begins.
  * Round NR: they lie in this order, not looked up in the log's for every step: the processor fetches what comes next ahead of time, which halves what counting them takes on 3.1 million events.
  */
-interface Read { values: Float64Array; from: Int32Array; did: Uint16Array | Int32Array; starts: Float64Array; whole: boolean; went: Went; /** Each one's place in the log. */ cases: Int32Array; /** Above the last step any of the cases with a number takes. */ most: number; }
+interface Read { values: Float64Array; from: Int32Array; did: Uint16Array | Int32Array; starts: Float64Array; whole: boolean; went: Went; /** Each one's place in the log. */ cases: Int32Array; /** Above the last step any of the cases with a number takes. */ most: number; /** Round LM-C182: each number must go with its side (`onTheirSides`). */ few: boolean; }
 
 /** Round NR: a log's events in rows of numbers: case `c` has those from starts[c] to starts[c + 1], event `e` is of step steps[e] (below `width`) at times[e] (ms, NaN without). */
 export interface EventNumbers { starts: Int32Array; steps: Int32Array; width: number; times: Float64Array; }
@@ -271,6 +271,8 @@ const CUTS = 400, SURE = 6, JUMP = 0.1;
 const NEXT_TO = 0.4, THERE_TOO = 0.7;
 /** How much less sure (squared) a rounder number near the best may be. */
 const AS_GOOD = 4;
+/** Round LM-C182: and how much less a far rounder one right beside it (by this part of it) may be. */
+const HARDLY_LESS = 16, BESIDE = 0.02;
 
 /** A number at which something jumps, and how surely. */
 interface Jump { at: number; sure: number; }
@@ -312,18 +314,37 @@ function closeCuts({ values }: Read, order: Int32Array, cuts: readonly number[],
 /** The surest of some cuts, as its place among them. */
 const surestOf = (cuts: readonly number[], sureness: (at: number) => number): number => { let best = 0, most = -Infinity; for (let at = 0; at < cuts.length; at++) { const sure = sureness(at); if (sure > most) { most = sure; best = at; } } return best; };
 /** The surest of the cuts as the number it is told by, a rounder one near it if that is nearly as sure. */
-function jumpAt({ values, whole }: Read, order: Int32Array, cuts: readonly number[], at: number, sureness: (at: number) => number): Jump {
+function jumpAt({ values, whole, few }: Read, order: Int32Array, cuts: readonly number[], at: number, sureness: (at: number) => number): Jump {
   const sure = sureness(at), cases = order.length;
-  let low = at, high = at;
-  while (low > 0 && sureness(low - 1) ** 2 >= sure ** 2 - AS_GOOD) low--;
-  while (high < cuts.length - 1 && sureness(high + 1) ** 2 >= sure ** 2 - AS_GOOD) high++;
-  // Of a large log the numbers between two that were tried are as good.
-  return { at: limitBetween(values[order[Math.max(low > 0 ? cuts[low - 1] : 0, cuts[low] - Math.ceil(cases / CUTS))]], values[order[cuts[high]]], whole), sure };
+  if (few) return { at: values[order[cuts[at]]], sure };
+  const around = (less: number): [low: number, high: number] => {
+    let low = at, high = at;
+    while (low > 0 && sureness(low - 1) ** 2 >= sure ** 2 - less) low--;
+    while (high < cuts.length - 1 && sureness(high + 1) ** 2 >= sure ** 2 - less) high++;
+    // Of a large log the numbers between two that were tried are as good.
+    return [values[order[Math.max(low > 0 ? cuts[low - 1] : 0, cuts[low] - Math.ceil(cases / CUTS))]], values[order[cuts[high]]]];
+  };
+  const [low, high] = around(AS_GOOD), limit = limitBetween(low, high, whole), [wideLow, wideHigh] = around(HARDLY_LESS), beside = [limit * (1 - BESIDE), limit * (1 + BESIDE)].sort((a, b) => a - b);
+  // Round LM-C182: goods worth 10,000 or more are inspected, but five of the six just above it were not: "10,090 or more".
+  const round = digits(limit) < 3 ? null : roundest(Math.max(wideLow, beside[0]), Math.min(wideHigh, beside[1]), limit);
+  return { at: round !== null && digits(round) <= digits(limit) - 2 ? round : limit, sure };
 }
 /** The cuts about as many cases below and above one as its jump must be there in already. */
 function besideCut(cuts: readonly number[], at: number, cases: number): [down: number, up: number] {
   const cut = cuts[at], near = Math.max(LIMIT_CASES, NEXT_TO * Math.min(cut, cases - cut)), up = cuts.findIndex((other) => other >= cut + near);
   return [cuts.filter((other) => other <= cut - near).length - 1, up < 0 ? cuts.length : up];
+}
+
+/**
+ * Round LM-C182: whether each of a few numbers goes with its side, two or more on either: "systems affected" of 1 to 12 parts
+ * the changes from 8 on, all of 8 to 12 being rolled back more often than any of 1 to 7. Of numbers that only name something
+ * the odd ones lie anywhere. `mean` and `error` of the cases between two of the cuts, by their places.
+ */
+function onTheirSides(cuts: number, at: number, mean: (low: number, high: number) => number, error: (low: number, high: number) => number): boolean {
+  if (at < 1 || cuts - at < 2) return false;
+  const under = mean(-1, at), over = mean(at, cuts), middle = (under + over) / 2, up = Math.sign(over - under);
+  for (let one = 0; one <= cuts; one++) if ((middle - mean(one - 1, one)) * up * (one <= at ? -1 : 1) > error(one - 1, one)) return false;
+  return true;
 }
 
 /** The number at which the share of the cases that go through a step jumps most surely, or null. */
@@ -345,6 +366,8 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[]): Sl
   const { step, at } = best, share = (low: number, high: number) => ((high < 0 ? 0 : below[high * width + step]) - (low < 0 ? 0 : below[low * width + step])) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low]));
   const jump = share(at, cuts.length) - share(-1, at), [down, up] = besideCut(cuts, at, cases);
   if (Math.abs(jump) < JUMP || (share(at, up) - share(down, at)) / jump < THERE_TOO) return null;
+  const usual = running[step] / cases;
+  if (read.few && !onTheirSides(cuts.length, at, share, (low, high) => Math.sqrt(usual * (1 - usual) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low]))))) return null;
   const around = aboutAsSure(cuts, at, (other) => sureness(step, other)), [low] = around, close = closeCuts(read, order, cuts, around), heldBelow = new Float64Array(close.length), asks = asked[step];
   yield;
   const goes = (index: number) => { for (let one = from[index]; one < from[index + 1]; one++) if (did[one] === asks) return 1; return 0; };
@@ -426,6 +449,8 @@ function* waitJump(log: EventNumbers, read: Read, order: Int32Array): Slices<Jum
   if (!best) return null;
   const { step, at } = best, [down, up] = besideCut(cuts, at, order.length), jump = gap(step, at);
   if (Math.abs(jump) < WAITS_APART || !((mean(step, at, up) - mean(step, down, at)) / jump >= THERE_TOO)) return null;
+  // The places of a step's waits have a standard deviation of 1.
+  if (read.few && !onTheirSides(cuts.length, at, (low, high) => between(count, step, low, high) ? mean(step, low, high) : NaN, (low, high) => 1 / Math.sqrt(between(count, step, low, high)))) return null;
   const around = aboutAsSure(cuts, at, (other) => sureness(step, other)), [low] = around, close = closeCuts(read, order, cuts, around), counts = new Float64Array(close.length), sums = new Float64Array(close.length);
   let own = low > 0 ? count[(low - 1) * width + step] : 0, total = low > 0 ? sum[(low - 1) * width + step] : 0;
   for (let place = low > 0 ? cuts[low - 1] : 0, nearby = 0; nearby < close.length; place++) {
@@ -438,24 +463,24 @@ function* waitJump(log: EventNumbers, read: Read, order: Int32Array): Slices<Jum
 }
 
 /** What the cases of the asked places in the log, from the lowest number up, went through. */
-function* readInOrder(went: Went, cases: Int32Array, values: Float64Array, through: readonly number[]): Slices<Read> {
+function* readInOrder(went: Went, cases: Int32Array, values: Float64Array, through: readonly number[], few: boolean): Slices<Read> {
   const size = cases.length, from = new Int32Array(size + 1), starts = new Float64Array(size), most = through.reduce((most, count, step) => count ? step + 1 : most, 0);
   for (let at = 0; at < size; at++) { const index = cases[at]; starts[at] = went.starts[index]; from[at + 1] = from[at] + went.from[index + 1] - went.from[index]; }
   const did = most <= 65_536 ? new Uint16Array(from[size]) : new Int32Array(from[size]);
   yield* inChunks(size, (start, to) => { for (let at = start; at < to; at++) for (let one = went.from[cases[at]], next = from[at]; next < from[at + 1]; one++, next++) did[next] = went.did[one]; });
-  return { values, from, did, starts, whole: values.every((value) => Number.isInteger(value)), went, cases, most };
+  return { values, from, did, starts, whole: values.every((value) => Number.isInteger(value)), went, cases, most, few };
 }
 
 /** The limits of a column with one number a case, the ones that part most cases first; and the number at which the share of another step, or the wait for one, jumps. */
-export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">): Slices<{ limits: StepLimit[]; jump: number | null }> {
+export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">, few = false): Slices<{ limits: StepLimit[]; jump: number | null }> {
   return yield* numberLimitSlices(yield* eventNumberSlices(traces), (index) => {
     if (level === "case") return traces[index].attributes?.[key];
     for (const event of traces[index].events) { const text = event.attributes?.[key]; if (text) return text; }
     return null;
-  });
+  }, few);
 }
 /** Round NR: the same from the log's events as numbers and each case's text. */
-export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) => string | null | undefined): Slices<{ limits: StepLimit[]; jump: number | null }> {
+export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) => string | null | undefined, few = false): Slices<{ limits: StepLimit[]; jump: number | null }> {
   const went = yield* wentSlices(log), { from, did } = went, size = log.starts.length - 1, numbers = new Float64Array(size), known = new Int32Array(size), through: number[] = new Array<number>(went.most).fill(0);
   let cases = 0;
   yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
@@ -469,7 +494,7 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
   if (cases < 2 * LIMIT_CASES) return { limits: [], jump: null };
   const inLog = orderOf(numbers.subarray(0, cases)), values = Float64Array.from(inLog, (at) => numbers[at]);
   yield;
-  const read = yield* readInOrder(went, inLog.map((at) => known[at]), values, through), order = Int32Array.from(values, (_, at) => at);
+  const read = yield* readInOrder(went, inLog.map((at) => known[at]), values, through, few), order = Int32Array.from(values, (_, at) => at);
   const found = yield* limitsAmong(read, order, asked), left = asked.filter((step) => !found.some((limit) => limit.step === step));
   if (left.length) found.push(...yield* movedLimits(read, order, left));
   found.sort((a, b) => b.parts - a.parts || through[b.step] - through[a.step]);

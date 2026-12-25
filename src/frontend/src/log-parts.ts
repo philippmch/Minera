@@ -17,6 +17,8 @@ export const FEWEST = 30;
  * A_FEW and FEWEST, a change is told if the figure is at least half as much again (or less by a third).
  */
 export const A_FEW = 12;
+/** Round LM-C182: cases a log needs for a change in it to be looked for: of a podcast's 42 episodes the last 17 took a week longer to edit. */
+export const SMALLEST = 3 * A_FEW;
 const FAR = 1.5;
 /** Whether a change between these figures may be told of so many cases on each side. */
 export const enoughFor = (cases: readonly number[], [before, since]: readonly [number, number]): boolean => {
@@ -58,7 +60,7 @@ function withoutCarried(spans: CaseSpans, carried: CarriedOver | null): CaseSpan
 
 function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null, byMonth: boolean): Slices<CasePeriods | null> {
   const spans = withoutCarried(yield* caseSpanSlices(table, measure), yield* carriedOverSlices(yield* caseSpanSlices(table, measure))), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
-  if (periods.length < 4 || size < 2 * FEWEST) return null;
+  if (periods.length < 4 || size < SMALLEST) return null;
   const of = new Int16Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });
   if (!later) return { periods, of, seconds: spans.seconds };

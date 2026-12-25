@@ -243,10 +243,12 @@ const WAIT_LOST = 0.05, WAIT_LONGER = 1.5;
 const FAR_LOST = 0.03, FAR_WAIT = 2.5;
 /** Round LM-C174: and where nothing holds that much and there is room: one district's flats waited four days for their contract and the others one, but only a third of the applicants come that far. */
 const ROOM_LOST = 0.01;
+/** Round LM-C182: a sale's leasehold flats waited 70 days for their contracts and the others 41, 4% of the log's time: with two lines "In short" kept silent about it. */
+const ROOM_WAIT = 0.03;
 /** Round LM-C151: the value whose cases lose most time by waiting longer at one place than the others, where that is much. */
-export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "waitingLonger" | "summary">, farLost = FAR_LOST): WaitStandOut | undefined {
+export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "waitingLonger" | "summary">, farLost = FAR_LOST, longLost = WAIT_LOST): WaitStandOut | undefined {
   const all = summary ? summary.mean * summary.count : 0, lost = (item: WaitStandOut) => item.cases * (item.median - item.othersMedian);
-  return waitingLonger.filter((item) => lost(item) >= (item.median >= FAR_WAIT * item.othersMedian ? farLost : WAIT_LOST) * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
+  return waitingLonger.filter((item) => lost(item) >= (item.median >= FAR_WAIT * item.othersMedian ? farLost : longLost) * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
     .reduce<WaitStandOut | undefined>((best, item) => best && lost(best) >= lost(item) ? best : item, undefined);
 }
 
@@ -372,7 +374,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const every = f.overview?.value.board, all = every && turned ? { ...every, told: every.told.filter(([value, end]) => !saysEnd(every.values[value].words, every.ends[end].step)) } : every,
     // Round LM-C177: nor that 12% of the cases with Patient “New” end with “No-show”, where it is those of them without a reminder, 27%.
     ofPair = (item: EndBoard, value: number, end: number) => { const words = item.values[value].words, step = item.ends[end].step; return step !== null && words.startsWith("cases with ") && partly(step, { label: words.slice(11) }); },
-    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length) ? { ...all, told: all.told.filter(([value, end]) => !ofPair(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
+    // Round LM-C182: nor that 85% of the freehold sales are completed, where half of the leasehold ones fall through is told.
+    otherWayOut = (item: EndBoard, value: number, end: number) => outcome !== undefined && item.values[value].column === outcome.key && item.ends[end].step !== outcome.step && item.ends.some(({ step }) => step === outcome.step) && tellsMuch(outcome),
+    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome) ? { ...all, told: all.told.filter(([value, end]) => !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along));
@@ -458,8 +462,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
   const held = longestHeld({ ...f, waitingLonger: waitsApart }), told = (item: WaitStandOut | undefined) => item && value && opensWith(value) && (value.label === item.label || Boolean(value.within));
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
-  const alsoHeld = !held ? longestHeld({ ...f, waitingLonger: waitsApart }, ROOM_LOST) : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== held.key && (item.step !== held.step || item.direction !== held.direction) && item.step !== (held.neighbour ?? -1)) });
-  for (const [at, item] of [held, alsoHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [
+  const besideWait = (first: WaitStandOut) => ({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== first.key && (item.step !== first.step || item.direction !== first.direction) && item.step !== (first.neighbour ?? -1)) });
+  const alsoHeld = held ? longestHeld(besideWait(held)) : longestHeld({ ...f, waitingLonger: waitsApart }, ROOM_LOST, ROOM_WAIT);
+  // Round LM-C182: with room there is one for a second wait of another kind of cases too: the dearer houses wait 46 days for an offer, the others 19.
+  const thirdHeld = !held && alsoHeld ? longestHeld(besideWait(alsoHeld), ROOM_LOST, ROOM_WAIT) : undefined;
+  for (const [at, item] of [held, alsoHeld, thirdHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitWords(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
@@ -478,13 +485,17 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const outcomesTold = [outcome && !known(outcome) && tellsMuch(outcome) ? outcome : undefined, second, third].filter((item) => item !== undefined);
   // Round LM-C176: that 29% of the payments' tickets are reopened, 9% of the others, and that 13% of them are more than once, is one thing.
   const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => item.step === comes.step && item.label === `${cause.key} ${cause.words}`));
-  for (const item of combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair))) tell({ view: "log", kind: !item.comes || endPairs.includes(item) || farApart(item.comes) && !goesWithout(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration));
+  // Round LM-C182: that all changes of a medium risk go to the board, unless they are urgent, is how the process is laid out, and stood before which ones are rolled back.
+  const laidOut = ({ comes }: CombinedCause) => comes !== undefined && !comes.again && comes.held >= LAID_OUT * comes.cases && !endsThere(data, comes.step);
+  const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) tell({ view: "log", kind: !item.comes || endPairs.includes(item) || farApart(item.comes) && !goesWithout(item) && !laidOut(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration)); }, pairs = combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair));
+  tellPairs(pairs.filter((pair) => !laidOut(pair)));
   // What comes of them before what they go through, where both are of one column.
   const ending = third && third.key === outcome.key ? third : undefined;
   if (ending) tellOutcome(ending, "plain");
   if (outcome && !known(outcome) && tellsMuch(outcome)) tellOutcome(outcome, gap(outcome) >= FAR_APART && !ending ? "plain" : "here");
   if (second) tellOutcome(second, "plain");
   if (third && !ending) tellOutcome(third, "here");
+  tellPairs(pairs.filter(laidOut));
   // Round LM-C138: and whose cases take two steps the other way round.
   if (turned) { const [share, others] = outcomeShares(turned); tell({ view: "rules" }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
@@ -520,6 +531,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
 
 /** The part of the cases at most that comes to a step such cases go without. */
 const GOES_WITHOUT = 0.02;
+/** Round LM-C182: and from which on nearly all of them go through it. */
+const LAID_OUT = 0.98;
 /** Findings the Event log opens with. */
 const MOST_IN_SHORT = 6, MOST_NEWS = 3;
 /** Round LM-C171: of what goes with one kind of cases before how the process goes and where it waits. */

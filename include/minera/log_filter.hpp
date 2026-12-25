@@ -558,6 +558,15 @@ struct LogFilterOptions {
 // overload's; `event_log` is left valid but unspecified.
 [[nodiscard]] EventLog filter_event_log(EventLog&& event_log,
                                         const LogFilterOptions& options);
+// Round LM-C182: a filter of values names a column as the log it was made on
+// holds it, on the events or on the case ("origin" of a table, "case:origin"
+// of an XES file). Kept under a name, or typed into the form, it is used on a
+// log that holds the column in the other place, where it kept no case at all.
+// `options` with each such column named as `log` holds it: only one that is
+// nowhere in the named place and is in the other, so a filter that finds its
+// column stays as it is. filter_event_log itself reads the place named.
+[[nodiscard]] LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions options);
+
 // Round LM-C35: when `options` hold whole-case filters only (cases kept or
 // left out by id, by a case attribute, or by an event attribute in traces
 // mode, with or without a step), a test of one case that filter_event_log

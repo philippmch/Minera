@@ -10,7 +10,7 @@ import {
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { askAhead } from "../finding-help";
-import { causeCasesWords, causeSentence, causeTable, combinedHead, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, type CombinedCause } from "../combined-causes";
+import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import type { SheetTable } from "../sheet-export";
@@ -292,18 +292,18 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     );
   };
   // Round LM-C161: the cases without a value, or of two things together, by id.
-  const keepCases = (words: string, cases: number, ids: () => string[]) => {
+  const keepCases = (words: string, cases: number, ids: () => string[], parts?: () => BreakdownFilterRequest["parts"] | null) => {
     if (!onFilter) return null;
     const send = (keep: boolean) => {
       keepWhole();
-      onFilter({ key: words, level: "case", keep, row: { label: words, value: words, cases, events: 0, median: null, mean: null, picked: { ids: ids(), text: words } }, shown: traces });
+      onFilter({ key: words, level: "case", keep, row: { label: words, value: words, cases, events: 0, median: null, mean: null, picked: { ids: ids(), text: words } }, shown: traces, ...(parts && keep ? { parts: parts() ?? undefined } : {}) });
     };
     return (
       <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(cases)} ${words}`} aria-label={`Keep the ${words}`} onClick={() => send(true)}>Keep</button>
         <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the ${count(cases)} ${words}`} aria-label={`Leave out the ${words}`} onClick={() => send(false)}>Leave out</button></>
     );
   };
-  const causeKeep = (item: CombinedCause) => keepCases(causeCasesWords(item, activities), item.ids.length, () => Array.from(item.ids, (index) => traces[index].case_id));
+  const causeKeep = (item: CombinedCause) => keepCases(causeCasesWords(item, activities), item.ids.length, () => Array.from(item.ids, (index) => traces[index].case_id), () => item.causes.length === 2 ? causeParts(item, traces) : null);
   const numbersToo = (numbers?: Parameters<typeof otherNumbersWords>[0]) => numbers && <span className="attribute-breakdown-also">{`; ${otherNumbersWords(numbers, inWords)}`}</span>;
   const stepTimesBlock = ownTimes && ownTimes.length > 0 && (
     <div className="attribute-breakdown-standout attribute-breakdown-step-times">

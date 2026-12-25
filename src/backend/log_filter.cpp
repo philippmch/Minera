@@ -2346,6 +2346,71 @@ EventLog filter_event_log(EventLog&& input, const LogFilterOptions& options) {
   return filter_event_log_from(input, &input, options);
 }
 
+namespace {
+
+// Whether any event of the log has the column `key` as its own (or the key
+// names the case id, which every row carries).
+bool column_on_events(const EventLog& log, std::string_view key) {
+  return std::any_of(log.traces.begin(), log.traces.end(), [&](const Trace& trace) {
+    return std::any_of(trace.events.begin(), trace.events.end(), [&](const Event& event) {
+      return event.attribute(key) != nullptr || dataframe_cell::row_value(trace, event, key) != nullptr;
+    });
+  });
+}
+
+// Whether any case of the log has the column `key`, on the case itself or in
+// a `case:` column of its rows.
+bool column_on_cases(const EventLog& log, std::string_view key) {
+  return std::any_of(log.traces.begin(), log.traces.end(), [&](const Trace& trace) {
+    return dataframe_cell::trace_value(trace, key) != nullptr || dataframe_cell::has_case_rows(trace, key);
+  });
+}
+
+// The column a value filter on `key` finds in the log (see with_columns_found).
+std::string column_found(const EventLog& log, const std::string& key) {
+  constexpr std::string_view prefix = "case:";
+  if (key.empty()) return key;
+  if (key.starts_with(prefix)) {
+    const auto own = key.substr(prefix.size());
+    return !own.empty() && !column_on_cases(log, key) && column_on_events(log, own) ? own : key;
+  }
+  return !column_on_events(log, key) && column_on_cases(log, key) ? std::string(prefix) + key : key;
+}
+
+}  // namespace
+
+LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions options) {
+  options.attribute_key = column_found(log, options.attribute_key);
+  for (auto& condition : options.attribute_conditions) condition.key = column_found(log, condition.key);
+  if (!options.case_attribute_key.empty() &&
+      (!options.keep_case_attribute_values.empty() || !options.remove_case_attribute_values.empty()) &&
+      !column_on_cases(log, options.case_attribute_key)) {
+    std::string own = options.case_attribute_key;
+    if (constexpr std::string_view prefix = "case:"; own.starts_with(prefix)) own.erase(0, prefix.size());
+    if (!own.empty() && column_on_events(log, own)) {
+      options.attribute_conditions.push_back(AttributeCondition{
+          own, std::move(options.keep_case_attribute_values), std::move(options.remove_case_attribute_values), {}});
+      options.case_attribute_key.clear();
+      options.keep_case_attribute_values.clear();
+      options.remove_case_attribute_values.clear();
+    }
+  }
+  if (options.numeric_attribute) {
+    auto& numeric = *options.numeric_attribute;
+    const auto found = column_found(log, numeric.attribute_key);
+    if (!found.starts_with("case:")) {
+      numeric.attribute_key = found;
+    } else if (std::none_of(log.traces.begin(), log.traces.end(), [&](const Trace& trace) {
+                 return std::any_of(trace.events.begin(), trace.events.end(),
+                                    [&](const Event& event) { return event.attribute(found) != nullptr; });
+               })) {
+      // A number of the case is every event's: the events in the range are the cases in it.
+      numeric.mode = AttributeFilterMode::traces;
+    }
+  }
+  return options;
+}
+
 std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options) {
   // Every filter but the whole-case ones, which filter_event_log_from tests
   // first on each case as it stands (no projection, events time frame or

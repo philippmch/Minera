@@ -52,12 +52,12 @@ describe("round LM-C173: all values that lead to an outcome", () => {
   it("names the rarer level that leaves about as often, and not that the others stay", () => {
     const lines = said(visits({ 4: 0.12, 5: 0.13 }));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^Triage level “4”: \d+% go through “Left without being seen”, none; also with “5” \(\d+%\)$/);
+    expect(lines[0]).toMatch(/^Triage level “4”: \d+% end with “Left without being seen”, none; also with “5” \(\d+%\)$/);
   });
   it("does not add a value that does it hardly more often than the rest", () => {
     const lines = said(visits({ 1: 0.03, 2: 0.03, 3: 0.03, 4: 0.2, 5: 0.05 }));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^Triage level “4”: \d+% go through “Left without being seen”, \d+% of the others$|^Triage level “4”: \d+% go through “Left without being seen”, \d+%$/);
+    expect(lines[0]).toMatch(/^Triage level “4”: \d+% end with “Left without being seen”, \d+% of the others$|^Triage level “4”: \d+% end with “Left without being seen”, \d+%$/);
   });
   it("names each value once", () => {
     const items = told(visits({ 4: 0.12, 5: 0.13 }, { 1: 0.8, 2: 0.45 })), values = items.flatMap((item) => [item.row.value, ...(item.more ?? []).map(({ row }) => row.value)]);

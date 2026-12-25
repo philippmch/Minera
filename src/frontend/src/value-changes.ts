@@ -17,7 +17,7 @@ import { amountText } from "./amount-text";
 import { inFull, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { joinedPart, withRuns } from "./joined-parts";
-import { A_FEW, enoughFor, FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { A_FEW, enoughFor, FEWEST, sinceWords, SMALLEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { ascending, shareRanks } from "./sorted";
@@ -113,7 +113,7 @@ function* timeNumbers({ table }: Pick<LogCases, "table">, measure: SpanMeasure):
     place.sum += own;
     if (place.last !== index) { place.last = index; place.cases++; }
   }); });
-  const kept = [...spent.met].filter(([, place]) => place.cases >= FEWEST + A_FEW && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
+  const kept = [...spent.met].filter(([, place]) => place.cases >= SMALLEST && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
   kept.forEach(([, place], at) => { place.one = at; });
   const values = kept.map(([key]): CaseTime => { const from = Math.floor(key / (count + 1)); return { kind: "time", from: from === count ? null : from, to: key % (count + 1) }; });
   const total = kept.reduce((sum, [, place]) => sum + place.cases, 0), until = new Int32Array(size + 1), which = new Int32Array(total), numbers = new Float64Array(total);

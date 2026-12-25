@@ -52,7 +52,7 @@ import { besideEachOther, momentSteps, momentTallySlices, stepsDoneAgain } from 
 import { placed } from "./sorted";
 import { pairTimes, stepPairSlices } from "./step-spans";
 import { stepColumnSlices, type StepColumn } from "./step-columns";
-import { firstTwin, twinWords } from "./step-twins";
+import { comesTo, firstTwin, lastThere } from "./step-twins";
 import { calendarSeconds } from "./calendar-seconds";
 import { workingDuration } from "./timing-overview";
 import { workCalendarSlices } from "./work-calendar";
@@ -82,7 +82,7 @@ export type WeekFinding = { window: WeekWindow; /** Cases, or times waited, insi
   /** Round LM-C159: or only by one of those who do it (`by`), or with one value of a column (`where`): the truck of one depot leaves on Tuesdays. The share is of those cases' time then. */
   | { kind: "days"; step: number; days: readonly number[]; dates?: readonly [first: number, last: number]; typical: number; share: number; by?: { name: string }; where?: { label: string; value: string } }
   /** Round LM-C171: by when they came to another step (`at`), not by when they started; the same one: that they do it more than once. */
-  | { kind: "step"; step: number; at?: number; twin?: number; held: readonly [number, number] });
+  | { kind: "step"; step: number; at?: number; twin?: number; /** Round LM-C182: every case that comes to it ends with it. */ last?: true; held: readonly [number, number] });
 
 /** Cases on each side of a window, waits and steps looked at, findings told. */
 const FEWEST = 30, MOST_WAITS = 20, MOST_STEPS = 40, TOLD = 5;
@@ -430,7 +430,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   return [...ownDays, ...kept.map((item): WeekFinding => {
     const { best: { window, cases, held }, asked: { places, cases: of }, seconds, what } = item, rest = others.get(item);
     const own = (_: number, place: number) => inside(window, places[place]), base = { window, cases, ids: Int32Array.from(new Set(of.filter(own))), ...(item.office ? { dayHours: office!.dayHours } : {}) };
-    if (what.kind === "step") { const twin = what.at === what.step ? undefined : firstTwin(table, what.step); return { ...base, ...what, held, ...(twin === undefined ? {} : { twin }) }; }
+    if (what.kind === "step") { const twin = what.at === what.step ? undefined : firstTwin(table, what.step); return { ...base, ...what, held, ...(twin === undefined ? {} : { twin }), ...lastThere(table, what.step) }; }
     const sides = [seconds!.filter(own), seconds!.filter((_, place) => !inside(window, places[place]))];
     const told = what.kind === "work" ? { kind: what.kind, step: what.step } : what.kind === "wait" ? { kind: what.kind, from: what.from, to: what.to } : what;
     if (rest && what.kind === "wait" && what.who >= before && what.who < marksFrom) return { ...base, ...told, sent: { name: spelled(what.who - before), others: rest }, median: [median(sides[0]), median(sides[1])], mean: [mean(sides[0]), mean(sides[1])] } as WeekFinding;
@@ -800,8 +800,8 @@ export function weekSentence(item: WeekFinding, names: readonly string[], shown:
   }
   if (item.kind === "days") return [`“${names[item.step]}” is done `, { b: `${ownDaysWords(item)} only` }, ...(whoseWords(item) ? [item.by ? " by " : " with ", { b: whoseWords(item) }, ": those cases typically wait "] : [": cases typically wait "]), { b: duration(item.typical) }, ` for it, ${shareText(item.share, 1)} of all ${whoseWords(item) ? "their" : "the"} time between steps.`];
   if (item.kind === "case") return ["Cases that start ", { b: when }, " typically take ", { b: duration(item.median[0]) }, `, the others ${duration(item.median[1])}.`];
-  if (item.at !== undefined) return [{ b: shareOfCases(item.held[0], item.cases[0], true) }, ` of the cases with “${names[item.at]}” `, { b: when }, ` ${item.at === item.step ? "do it more than once" : `go through ${twinWords(names, item.step, item.twin)}`}, ${shareOfCases(item.held[1], item.cases[1])} of the others.`];
-  return [{ b: shareOfCases(item.held[0], item.cases[0], true) }, " of the cases that start ", { b: when }, ` go through ${twinWords(names, item.step, item.twin)}, ${shareOfCases(item.held[1], item.cases[1])} of the others.`];
+  if (item.at !== undefined) return [{ b: shareOfCases(item.held[0], item.cases[0], true) }, ` of the cases with “${names[item.at]}” `, { b: when }, ` ${item.at === item.step ? "do it more than once" : comesTo(names, item)}, ${shareOfCases(item.held[1], item.cases[1])} of the others.`];
+  return [{ b: shareOfCases(item.held[0], item.cases[0], true) }, " of the cases that start ", { b: when }, ` ${comesTo(names, item)}, ${shareOfCases(item.held[1], item.cases[1])} of the others.`];
 }
 
 /**

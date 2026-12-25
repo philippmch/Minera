@@ -40,5 +40,18 @@ export function firstTwin({ names, offsets, steps }: Pick<FlatCases, "names" | "
   }
 }
 
+/** Round LM-C182: whether every case that comes to a step ends with it, and not all cases do: `last` on what is told of it. */
+export function lastThere({ offsets, steps }: Pick<FlatCases, "offsets" | "steps">, step: number): { last?: true } {
+  let others = 0;
+  for (let index = 0; index + 1 < offsets.length; index++) {
+    const end = offsets[index + 1] - 1, first = steps.subarray(offsets[index], end + 1).indexOf(step);
+    if (first < 0) others++; else if (offsets[index] + first !== end) return {};
+  }
+  return others ? { last: true } : {};
+}
+
 /** "“Return refused” and “Customer informed”". */
 export const twinWords = (names: readonly string[], step: number, twin: number | undefined): string => twin === undefined ? `“${names[step]}”` : `“${names[twin]}” and “${names[step]}”`;
+
+/** Round LM-C182: "end with “Rejected”", as nobody goes through it, "go through “Audit”". */
+export const comesTo = (names: readonly string[], { step, twin, last }: { step: number; twin?: number; last?: true }): string => last && twin === undefined ? `end with “${names[step]}”` : `go through ${twinWords(names, step, twin)}`;

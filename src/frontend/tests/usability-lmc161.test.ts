@@ -39,16 +39,16 @@ describe("the cases a value is missing in", () => {
   it("are told where most of them are refused", () => {
     const traces = log(gap), [item, ...more] = found(gap);
     expect(more).toEqual([]);
-    expect(said(gap)[0]).toMatch(/^(6|7)\d% of the cases with no Meter number go through “Refused”, [4-7]% of the others\.$/);
+    expect(said(gap)[0]).toMatch(/^(6|7)\d% of the cases with no Meter number end with “Refused”, [4-7]% of the others\.$/);
     expect(causeCasesWords(item, NAMES)).toBe("cases with no Meter number");
     expect(Array.from(item.ids, (index) => traces[index].attributes!["Meter number"])).toEqual(traces.filter(({ attributes }) => !attributes!["Meter number"]).map(() => undefined));
   });
   it("are told where they wait longer, and with the columns missing in the same cases", () => {
     expect(said({ waits: ({ meter }) => meter ? 8 : 50 })[0]).toMatch(/^Cases with no Meter number typically wait 1\.\d days from “Registered” to “Checked”; the others \d(\.\d)? hours\.$/);
-    expect(said({ ...gap, columns: ({ meter }) => meter ? { "Meter type": `T${meter.length}${meter.slice(-4)}` } : {} })[0]).toMatch(/with no Meter (number \(Meter type|type \(Meter number) missing too\) go through/);
+    expect(said({ ...gap, columns: ({ meter }) => meter ? { "Meter type": `T${meter.length}${meter.slice(-4)}` } : {} })[0]).toMatch(/with no Meter (number \(Meter type|type \(Meter number) missing too\) end with/);
   });
   it("are told where the value says there is none", () => {
-    expect(said({ refused: ({ part }) => part * 10 % 1 < 0.15 ? 0.7 : 0.05, columns: ({ part }) => ({ Contract: part * 10 % 1 < 0.15 ? "n/a" : `K${Math.floor(part * 1e6)}` }) })[0]).toMatch(/with no Contract go through “Refused”/);
+    expect(said({ refused: ({ part }) => part * 10 % 1 < 0.15 ? 0.7 : 0.05, columns: ({ part }) => ({ Contract: part * 10 % 1 < 0.15 ? "n/a" : `K${Math.floor(part * 1e6)}` }) })[0]).toMatch(/with no Contract end with “Refused”/);
   });
   it("are not told of a column that is filled in once a case is refused, or that is there only since the middle", () => {
     expect(said({ refused: () => 0.3, columns: ({ part }, refused) => refused && part * 100 % 1 < 0.7 ? { "Refusal reason": `r${Math.floor(part * 40) % 4}` } : {} })).toEqual([]);
@@ -60,7 +60,7 @@ describe("two things that only matter together", () => {
   it("are told of two columns, with each alone beside them", () => {
     const pair: Kind = { refused: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 0.5 : 0.07 }, [item, ...more] = found(pair);
     expect(more).toEqual([]);
-    expect(said(pair)[0]).toMatch(/^[45]\d% of the cases with Tariff “Green” and Office “Ulm” go through “Refused”; \d% of the others with Tariff “Green”, \d% of the others with Office “Ulm”\.$/);
+    expect(said(pair)[0]).toMatch(/^[45]\d% of the cases with Tariff “Green” and Office “Ulm” end with “Refused”; \d% of the others with Tariff “Green”, \d% of the others with Office “Ulm”\.$/);
     const { cases, others, alone } = item.comes!;
     expect(cases + others).toBe(1600);
     expect(alone![0].cases + alone![1].cases).toBeLessThan(others);
@@ -70,9 +70,9 @@ describe("two things that only matter together", () => {
     expect(saysPartOf(item, 3, { label: "Office “Ulm”" })).toBe(false);
   });
   it("are told of who does a step, of the weekday and of an amount", () => {
-    expect(said({ refused: ({ office, who }) => office === "Ulm" && who === "Ben" ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Office “Ulm” where Ben does “Checked” go through “Refused”; \d+% of the others with Office “Ulm”, \d+% of the others where Ben does “Checked”\.$/);
-    expect(said({ refused: ({ tariff, start }) => tariff === "Green" && new Date(start).getUTCDay() === 5 ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Tariff “Green” that start on a Friday go through “Refused”; /);
-    expect(said({ refused: ({ office, amount }) => office === "Ulm" && amount >= 400 ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Office “Ulm” and Amount of [34]\d0 or more go through “Refused”; /);
+    expect(said({ refused: ({ office, who }) => office === "Ulm" && who === "Ben" ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Office “Ulm” where Ben does “Checked” end with “Refused”; \d+% of the others with Office “Ulm”, \d+% of the others where Ben does “Checked”\.$/);
+    expect(said({ refused: ({ tariff, start }) => tariff === "Green" && new Date(start).getUTCDay() === 5 ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Tariff “Green” that start on a Friday end with “Refused”; /);
+    expect(said({ refused: ({ office, amount }) => office === "Ulm" && amount >= 400 ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Office “Ulm” and Amount of [34]\d0 or more end with “Refused”; /);
     expect(said({ waits: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 60 : 8 })[0]).toMatch(/^Cases with Tariff “Green” and Office “Ulm” typically wait 1\.\d days from “Registered” to “Checked”; the others with Tariff “Green” \d(\.\d)? hours, /);
   });
   it("are not told where each matters by itself, where two weeks make it, or where nothing does", () => {
@@ -105,8 +105,8 @@ it("the report says a pair once, not each half of it as well", () => {
     return (id: string) => JSON.stringify(sections.find((section) => section.id === id)?.blocks);
   };
   const report = reportOf(log({ refused: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 0.6 : 0.07 })), short = report("summary");
-  expect(short).toMatch(/of the cases .{0,20}Tariff “Green”.{0,30}Office “Ulm”.{0,10} go through “Refused”/);
-  expect(short.match(/go(es)? through “Refused”/g)).toHaveLength(1);
+  expect(short).toMatch(/of the cases .{0,20}Tariff “Green”.{0,30}Office “Ulm”.{0,10} end with “Refused”/);
+  expect(short.match(/ends? with “Refused”/g)).toHaveLength(1);
   expect(report("differences")).toContain("Where two things come together:");
 });
 

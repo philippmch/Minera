@@ -6705,7 +6705,7 @@ int run_export_impl(int argc, char** argv, ExactExportState& exact) {
       return 0;
     }
     if (filter.any()) {
-      log = minera::filter_event_log(log, filter);
+      log = minera::filter_event_log(log, minera::with_columns_found(log, filter));
     }
     if (!segment_fields.empty()) {
       const auto lookup = [&](std::string_view name) {

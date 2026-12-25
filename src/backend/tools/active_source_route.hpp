@@ -576,13 +576,17 @@ minera::ActiveEventSource prepare_active_event_source(
                           (params.ltl_enabled && params.ltl);
     // Round LM-C35: a Keep or Leave out of the app (cases by id, a case
     // column, a value on any step or one step) copies only the cases it keeps.
-    const auto keeps_case = composed ? std::function<bool(const minera::Trace&)>{} : minera::whole_case_filter(params.filter);
+    // Round LM-C182: a column the log holds on its cases, where the filter names it on the events (or the other way
+    // round), is looked for where it is.
+    const auto* unfiltered = source.checked_log_if_available();
+    const auto wanted = unfiltered ? minera::with_columns_found(*unfiltered, params.filter) : params.filter;
+    const auto keeps_case = composed ? std::function<bool(const minera::Trace&)>{} : minera::whole_case_filter(wanted);
     source = source.with_filters([&](minera::EventLog&& original) {
       // The log filters take the tagged log over (a copy first cost a copy
       // of the whole log on every filtered re-mine; round LS: the filter
       // moves the cases it keeps whole instead of copying them).
       const bool shown = active_source_field(request, "match_shown_values") == "true";
-      auto filter = variants_decided ? minera::without_variant_pass(params.filter) : params.filter;
+      auto filter = variants_decided ? minera::without_variant_pass(wanted) : wanted;
       if (keeps_case || variants_decided) filter = minera::without_decided_values(std::move(filter));
       if (shown && filter.attribute_value_repetition && !filter.attribute_value_repetition->value.empty()) {
         auto& repetition = *filter.attribute_value_repetition;
@@ -610,7 +614,7 @@ minera::ActiveEventSource prepare_active_event_source(
     composed ? std::function<void(const minera::EventLog&, std::vector<char>&)>{}
              : std::function<void(const minera::EventLog&, std::vector<char>&)>(
                    [&](const minera::EventLog& log, std::vector<char>& kept) {
-                     variants_decided = minera::narrow_to_variant_pass(log, params.filter, kept);
+                     variants_decided = minera::narrow_to_variant_pass(log, wanted, kept);
                    }));
   }
   return source;

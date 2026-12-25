@@ -900,7 +900,10 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
     // On one step only, or for a filter's own column, the ranges stay those of all.
-    if (list === null && numeric && !idLike && perCase && activity === undefined && (tallies.length > 12 || severalAmounts(key, tallies.map(([value]) => Number(value))))) ({ limits, jump } = yield* (numbers ? numberLimitSlices(numbers, valueOf(entry)) : stepLimitSlices(traces!, entry)));
+    if (list === null && numeric && !idLike && perCase && activity === undefined && (tallies.length > 12 || severalAmounts(key, tallies.map(([value]) => Number(value))) || countsUp(key, tallies.map(([value]) => Number(value))))) {
+      const few = tallies.length <= 12 && !severalAmounts(key, tallies.map(([value]) => Number(value)));
+      ({ limits, jump } = yield* (numbers ? numberLimitSlices(numbers, valueOf(entry), few) : stepLimitSlices(traces!, entry, few)));
+    }
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
     else if (numeric && !idLike && (tallies.length > 12 || limits.length > 0 || jump !== null)) {
       const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
@@ -955,6 +958,16 @@ export function severalAmounts(key: string, numbers: readonly number[]): boolean
   if (sorted.length < 4 || kind === null) return false;
   return kind > 0 || sorted[0] > 0 && sorted[sorted.length - 1] >= 10 * sorted[0] && sorted.some((value, at) => at > 1 && value - sorted[at - 1] !== sorted[1] - sorted[0]) && sorted.every((value) => String(value).replace(/0+$/, "").length <= 2);
 }
+
+/** Numbers a column needs for them to count something, and names of what only numbers something. */
+const COUNTS = 5, NUMBERED = /(?:^|[^\p{L}])(?:quarter|quartal|trimestre|trimester|weekday|wochentag|weekdag|hour|stunde|heure|hora|uur|mes|mois|maand|jaar|année|año|shift|schicht|machine|maschine|floor|etage|table|tisch|gate|counter|lane|grade|zone|area|sector|phase|stage|round|run|cluster|channel)(?:$|[^\p{L}])/iu;
+/**
+ * Round LM-C182: whether a few whole numbers may count something though nothing in the name says so: "systems_affected" of 1
+ * to 12 was twelve values, of which none by itself was rolled back so much more often that it was told. The cases say
+ * whether they do (step-limits.ts).
+ */
+export const countsUp = (key: string, numbers: readonly number[]): boolean =>
+  numbers.length >= COUNTS && amountKind(key) === 0 && !NUMBERED.test(plainWords(key)) && numbers.every((value) => Number.isInteger(value) && value >= 0) && Math.max(...numbers) < 10 * numbers.length;
 
 /** A case's value in a column that keeps one through the case: its attribute, or the first event's that has it. */
 function valueInCase(trace: Trace, { level, key }: Pick<AttributeBreakdown, "level" | "key">): string | null | undefined {
@@ -1669,6 +1682,8 @@ export type BreakdownFilterRequest = {
   valueStep?: number;
   /** Round LM-C178: the cases that end with that step, not all that go through it; `row.picked` holds them for where the filters name another end already. */
   endsThere?: true;
+  /** Round LM-C182: what the picked cases have in common, each a value or a range of a column (see `partFilters`). */
+  parts?: readonly Pick<BreakdownFilterRequest, "key" | "level" | "row">[];
 };
 
 /** Round LM-C17: the value of a request in words ("cases with Team “Risk” on “Approve”"). */
@@ -1710,6 +1725,7 @@ export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilte
  * `replaces`).
  */
 export function breakdownFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {
+  if (request.parts) { const filters = partFilters(applied, request, request.parts); if (filters) return { filters, replaces: null }; }
   // Round LM-C178: the filters know the step cases end with, which the next log has as well.
   if (request.endsThere && !applied?.endActivities?.length) return { filters: { ...applied, endActivities: [request.row.label], endActivitiesPositive: request.keep }, replaces: null };
   // Round LM-C168: the filters know who has a case as its resource.
@@ -1726,6 +1742,24 @@ export function breakdownFilters(applied: FilterOptions | null, request: Breakdo
   // Round LM-C17: the filter for this kind of value already holds another column: the shown cases go by id.
   const ids = requestCaseIds(request.shown, request);
   return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids, text: requestText(request) } } });
+}
+
+/**
+ * Round LM-C182: the cases of two things together ("Nordia" and "Turkey") kept by the two columns and not by their ids, which
+ * no saved filter set and no next month's log can use. Null where the filters cannot say it: cases left out (that would
+ * leave out more), a column or a range filtered already, or when the columns do not give the very cases that were picked.
+ */
+function partFilters(applied: FilterOptions | null, { keep, row, shown }: BreakdownFilterRequest, parts: NonNullable<BreakdownFilterRequest["parts"]>): FilterOptions | null {
+  if (!keep || !shown || !row.picked) return null;
+  const tests = parts.map(requestTest), ids = new Set(row.picked.ids), given = shown.filter((trace) => tests.every((test) => test(trace)));
+  if (given.length !== ids.size || !given.every(({ case_id }) => ids.has(case_id))) return null;
+  let filters: FilterOptions = { ...applied };
+  for (const part of parts) {
+    const held = [filters.attributeKey, filters.caseAttributeKey, filters.numericAttributeKey, ...(filters.attributeConditions ?? []).map(({ key }) => key)];
+    if (held.includes(part.key) || held.includes(`case:${part.key}`) || part.row.band && filters.numericAttributeKey) return null;
+    filters = breakdownFilters(filters, { ...part, keep, shown }).filters;
+  }
+  return filters;
 }
 
 /**
@@ -3509,16 +3543,34 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const picked = oneLineAValue(numbersInOrder(toldOnce(sameCasesOnce((yield* alongTheSameWay(traces, own, perCase, timesOf, waits)).sort((a, b) => Number(a.onStep) - Number(b.onStep)), between)
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join())), limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
-  return yield* placed(traces, picked.map((item) => toldByGap(traces, item, perCase)), breakdowns, (item) => {
-    if (item.row.picked) return null;
-    const times = new Float64Array(traces.length).fill(NaN), own = new Int8Array(traces.length).fill(-1), holds = item.onStep ? null : rowTest(item.row), valueOf = item.onStep ? null : caseValues(traces, item);
+  const waitsOfItem = (item: WaitStandOut, own: (index: number, value: string | null | undefined, wait: number) => void) => {
+    const valueOf = item.onStep ? null : caseValues(traces, item);
     traces.forEach((trace, index) => {
       const position = trace.events.findIndex((event) => event.activity === item.step);
-      if (position < 0) return;
       // The others are those that came the same way, as the line's figures are (alongTheSameWay).
-      if (item.neighbour !== null && trace.events[waits.other(trace, position, item.direction === "after")]?.activity !== item.neighbour) return;
-      const value = valueOf ? valueOf(index) : cellAt(trace.events[position], item.key);
-      times[index] = waits.of(trace, position, item.direction === "after");
+      if (position < 0 || item.neighbour !== null && trace.events[waits.other(trace, position, item.direction === "after")]?.activity !== item.neighbour) return;
+      own(index, valueOf ? valueOf(index) : cellAt(trace.events[position], item.key), waits.of(trace, position, item.direction === "after"));
+    });
+  };
+  /**
+   * Round LM-C182: whether a value waits less than the others only because one of these waits long: "Theatre 1" and "Theatre 3" were
+   * each told as quicker than the other rooms, where the operations of Theatre 2 begin late on Mondays.
+   */
+  const onlyBesideOne = (item: WaitStandOut): boolean => {
+    if (item.median >= item.othersMedian || item.row.band || item.row.picked) return false;
+    const byValue = new Map<string, number[]>();
+    waitsOfItem(item, (_, value, wait) => { if (!value || saysNothing(value) || Number.isNaN(wait)) return; const own = byValue.get(value); if (own) own.push(wait); else byValue.set(value, [wait]); });
+    const others = [...byValue].filter(([value]) => value !== item.value);
+    if (others.length < 2 || others.length > WAIT_STEP_VALUES) return false;
+    return others.some(([one]) => { const rest = others.flatMap(([value, own]) => value === one ? [] : own); return rest.length >= DURATION_CASES && median(ascending(rest))! - item.median <= ONE_SLOW * (item.othersMedian - item.median); });
+  };
+  const standing: WaitStandOut[] = [];
+  for (const item of picked) { if (!onlyBesideOne(item)) standing.push(item); yield; }
+  return yield* placed(traces, standing.map((item) => toldByGap(traces, item, perCase)), breakdowns, (item) => {
+    if (item.row.picked) return null;
+    const times = new Float64Array(traces.length).fill(NaN), own = new Int8Array(traces.length).fill(-1), holds = item.onStep ? null : rowTest(item.row);
+    waitsOfItem(item, (index, value, wait) => {
+      times[index] = wait;
       if (value && !saysNothing(value)) own[index] = Number(holds ? holds(value) : value === item.value);
     });
     return { times, own };
@@ -3537,6 +3589,9 @@ function toldByGap(traces: readonly Trace[], item: WaitStandOut, breakdowns: rea
   return { ...rest, label: `no ${item.key}`, value: "", cases: others, median: othersMedian, others: cases, othersMedian: median, row: { ...item.row, value: "", label: `no ${item.key}`, cases: ids.length, picked: { ids, text: `cases with no ${item.key}` } },
     ...(further ? { further: further.map((one) => toldByGap(traces, one, breakdowns)) } : {}) };
 }
+
+/** Round LM-C182: what is left of a value's shorter wait beside the others without the slowest of them, for it to be that one's. */
+const ONE_SLOW = 0.25;
 
 /** Round LM-C172: the waits of the cases that come to a step from another one, as they are and in order. */
 interface WaysTo { from: number; step: number; noted: TimesOfCases; all: Float64Array }

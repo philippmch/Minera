@@ -136,7 +136,7 @@ describe("round LM-C177: a value that is missing", () => {
   it("is told together with the value of another column", () => {
     const lines = told(visits(NEW_ONES)).filter((line) => line.includes("no Reminder"));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/Patient “New” and no Reminder go through “No-show”/);
+    expect(lines[0]).toMatch(/Patient “New” and no Reminder end with “No-show”/);
   });
   it("is told by itself where the other column makes no difference", () => {
     const lines = told(visits((_, reminded) => reminded ? 0.04 : 0.28)).filter((line) => line.includes("no Reminder"));
