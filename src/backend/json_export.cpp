@@ -6611,6 +6611,92 @@ void write_projected_metadata(std::ostream& out,
   out << '}';
 }
 
+void write_projected_trace(std::ostream& out, const Trace& t) {
+  out << "{\"case_id\":"; write_json_string(out,t.case_id);
+  out << ",\"case_id_state\":";
+  write_json_string(
+      out, first_class_state_name(
+               effective_first_class_state(t.case_id_state, t.case_id)));
+  out << ",\"case_id_source_key\":";
+  write_json_string(out, t.case_id_source_key);
+  write_optional_attribute_detail(out, "case_id_attribute",
+                                  t.case_id_attribute);
+  if(!t.attributes.empty()) {
+    out<<",\"attributes\":";
+    write_attribute_object(out, t.attributes);
+    out<<",\"attribute_kinds\":";
+    write_attribute_kinds(out, t.attributes);
+    out<<",\"attribute_details\":";
+    write_attribute_details(out, t.attributes);
+  }
+  if(!t.properties.empty()) {
+    out<<",\"properties\":";
+    write_attribute_object(out, t.properties);
+    out<<",\"property_kinds\":";
+    write_attribute_kinds(out, t.properties);
+    out<<",\"property_details\":";
+    write_attribute_details(out, t.properties);
+  }
+  out << ",\"events\":[";
+  for (std::size_t j=0;j<t.events.size();++j) {
+    if(j)out<<',';
+    const auto& e=t.events[j];
+    out<<"{\"activity\":"; write_json_string(out,e.activity);
+    out << ",\"timestamp\":"; write_json_string(out,e.timestamp);
+    out << ",\"resource\":"; write_json_string(out,e.resource);
+    out << ",\"lifecycle\":"; write_json_string(out,e.lifecycle);
+    out << ",\"input_order\":" << e.input_order;
+    out << ",\"case_id_state\":";
+    write_json_string(
+        out, first_class_state_name(
+                 effective_first_class_state(e.case_id_state, e.case_id)));
+    out << ",\"case_id_source_key\":";
+    write_json_string(out, e.case_id_source_key);
+    out << ",\"activity_state\":";
+    write_json_string(
+        out, first_class_state_name(
+                 effective_first_class_state(e.activity_state, e.activity)));
+    out << ",\"activity_source_key\":";
+    write_json_string(out, e.activity_source_key);
+    write_optional_attribute_detail(out, "activity_attribute",
+                                    e.activity_attribute);
+    out << ",\"timestamp_state\":";
+    write_json_string(
+        out, first_class_state_name(
+                 effective_first_class_state(e.timestamp_state, e.timestamp)));
+    out << ",\"timestamp_source_key\":";
+    write_json_string(out, e.timestamp_source_key);
+    write_optional_attribute_detail(out, "timestamp_attribute",
+                                    e.timestamp_attribute);
+    out << ",\"resource_state\":";
+    write_json_string(
+        out, first_class_state_name(
+                 effective_first_class_state(e.resource_state, e.resource)));
+    out << ",\"resource_source_key\":";
+    write_json_string(out, e.resource_source_key);
+    write_optional_attribute_detail(out, "resource_attribute",
+                                    e.resource_attribute);
+    out << ",\"lifecycle_state\":";
+    write_json_string(
+        out, first_class_state_name(
+                 effective_first_class_state(e.lifecycle_state, e.lifecycle)));
+    out << ",\"lifecycle_source_key\":";
+    write_json_string(out, e.lifecycle_source_key);
+    write_optional_attribute_detail(out, "lifecycle_attribute",
+                                    e.lifecycle_attribute);
+    if(!e.attributes.empty()) {
+      out<<",\"attributes\":";
+      write_attribute_object(out, e.attributes);
+      out<<",\"attribute_kinds\":";
+      write_attribute_kinds(out, e.attributes);
+      out<<",\"attribute_details\":";
+      write_attribute_details(out, e.attributes);
+    }
+    out<<'}';
+  }
+  out << "]}";
+}
+
 void write_projected_log(std::ostream& out, const EventLog& log) {
   out << "{";
   if (!log.attributes.empty()) {
@@ -6628,90 +6714,7 @@ void write_projected_log(std::ostream& out, const EventLog& log) {
   out << "\"traces\":[";
   for (std::size_t i=0;i<log.traces.size();++i) {
     if (i) out << ',';
-    const auto& t=log.traces[i];
-    out << "{\"case_id\":"; write_json_string(out,t.case_id);
-    out << ",\"case_id_state\":";
-    write_json_string(
-        out, first_class_state_name(
-                 effective_first_class_state(t.case_id_state, t.case_id)));
-    out << ",\"case_id_source_key\":";
-    write_json_string(out, t.case_id_source_key);
-    write_optional_attribute_detail(out, "case_id_attribute",
-                                    t.case_id_attribute);
-    if(!t.attributes.empty()) {
-      out<<",\"attributes\":";
-      write_attribute_object(out, t.attributes);
-      out<<",\"attribute_kinds\":";
-      write_attribute_kinds(out, t.attributes);
-      out<<",\"attribute_details\":";
-      write_attribute_details(out, t.attributes);
-    }
-    if(!t.properties.empty()) {
-      out<<",\"properties\":";
-      write_attribute_object(out, t.properties);
-      out<<",\"property_kinds\":";
-      write_attribute_kinds(out, t.properties);
-      out<<",\"property_details\":";
-      write_attribute_details(out, t.properties);
-    }
-    out << ",\"events\":[";
-    for (std::size_t j=0;j<t.events.size();++j) {
-      if(j)out<<',';
-      const auto& e=t.events[j];
-      out<<"{\"activity\":"; write_json_string(out,e.activity);
-      out << ",\"timestamp\":"; write_json_string(out,e.timestamp);
-      out << ",\"resource\":"; write_json_string(out,e.resource);
-      out << ",\"lifecycle\":"; write_json_string(out,e.lifecycle);
-      out << ",\"input_order\":" << e.input_order;
-      out << ",\"case_id_state\":";
-      write_json_string(
-          out, first_class_state_name(
-                   effective_first_class_state(e.case_id_state, e.case_id)));
-      out << ",\"case_id_source_key\":";
-      write_json_string(out, e.case_id_source_key);
-      out << ",\"activity_state\":";
-      write_json_string(
-          out, first_class_state_name(
-                   effective_first_class_state(e.activity_state, e.activity)));
-      out << ",\"activity_source_key\":";
-      write_json_string(out, e.activity_source_key);
-      write_optional_attribute_detail(out, "activity_attribute",
-                                      e.activity_attribute);
-      out << ",\"timestamp_state\":";
-      write_json_string(
-          out, first_class_state_name(
-                   effective_first_class_state(e.timestamp_state, e.timestamp)));
-      out << ",\"timestamp_source_key\":";
-      write_json_string(out, e.timestamp_source_key);
-      write_optional_attribute_detail(out, "timestamp_attribute",
-                                      e.timestamp_attribute);
-      out << ",\"resource_state\":";
-      write_json_string(
-          out, first_class_state_name(
-                   effective_first_class_state(e.resource_state, e.resource)));
-      out << ",\"resource_source_key\":";
-      write_json_string(out, e.resource_source_key);
-      write_optional_attribute_detail(out, "resource_attribute",
-                                      e.resource_attribute);
-      out << ",\"lifecycle_state\":";
-      write_json_string(
-          out, first_class_state_name(
-                   effective_first_class_state(e.lifecycle_state, e.lifecycle)));
-      out << ",\"lifecycle_source_key\":";
-      write_json_string(out, e.lifecycle_source_key);
-      write_optional_attribute_detail(out, "lifecycle_attribute",
-                                      e.lifecycle_attribute);
-      if(!e.attributes.empty()) {
-        out<<",\"attributes\":";
-        write_attribute_object(out, e.attributes);
-        out<<",\"attribute_kinds\":";
-        write_attribute_kinds(out, e.attributes);
-        out<<",\"attribute_details\":";
-        write_attribute_details(out, e.attributes);
-      }
-      out<<'}';
-    }
-    out << "]}";
+    write_projected_trace(out, log.traces[i]);
   }
   out << "]}";
 }
@@ -8540,6 +8543,22 @@ std::string genetic_miner_json(const GeneticMinerResult& result) {
   return out.str();
 }
 
+// {"ids": of the cases, "paths": the place of each one's path}
+template <class Id, class Path>
+void write_released_cases(std::ostream& out, std::size_t cases, const Id& id, const Path& path) {
+  out << "{\"ids\":[";
+  for (std::size_t i = 0; i < cases; ++i) {
+    if (i) out << ',';
+    write_json_string(out, id(i));
+  }
+  out << "],\"paths\":[";
+  for (std::size_t i = 0; i < cases; ++i) {
+    if (i) out << ',';
+    out << path(i);
+  }
+  out << "]}";
+}
+
 std::string trace_variant_query_json(const TraceVariantQueryResult& result) {
   const auto variant_name = [&]() -> std::string_view {
     switch (result.diagnostics.variant) {
@@ -8551,7 +8570,7 @@ std::string trace_variant_query_json(const TraceVariantQueryResult& result) {
   if (!std::isfinite(result.diagnostics.epsilon) ||
       result.diagnostics.epsilon <= 0.0 ||
       result.diagnostics.retained_variant_count != result.frequencies.size() ||
-      result.diagnostics.released_trace_count != result.log.trace_count())
+      result.diagnostics.released_trace_count != result.log.trace_count() + result.cases.size())
     throw std::invalid_argument("trace variant query result is inconsistent");
   std::uint64_t released = 0;
   for (const auto& [prefix, count] : result.frequencies) {
@@ -8595,13 +8614,22 @@ std::string trace_variant_query_json(const TraceVariantQueryResult& result) {
       << ",\"secure_random\":"
       << (d.secure_random ? "true" : "false") << ",\"message\":";
   write_json_string(out, d.message);
+  if (!result.cases.empty()) {
+    out << "},\"cases\":";
+    write_released_cases(out, result.cases.size(), [&](std::size_t i) -> std::string_view { return result.cases[i].case_id; },
+                         [&](std::size_t i) { return result.cases[i].path; });
+    out << '}';
+    return out.str();
+  }
   out << "},\"log\":";
   write_projected_log(out, result.log);
   out << '}';
   return out.str();
 }
 
-std::string pripel_json(const PripelResult& result) {
+namespace {
+
+void check_pripel(const PripelResult& result) {
   const auto& diagnostics = result.diagnostics;
   if (!std::isfinite(diagnostics.epsilon) || diagnostics.epsilon <= 0.0 ||
       diagnostics.released_trace_count != result.log.trace_count() ||
@@ -8610,6 +8638,50 @@ std::string pripel_json(const PripelResult& result) {
           diagnostics.released_trace_count ||
       diagnostics.synthesized_events > result.log.event_count())
     throw std::invalid_argument("pripel result is inconsistent");
+}
+
+}  // namespace
+
+std::string pripel_cases_json(const PripelResult& result) {
+  check_pripel(result);
+  using Path = std::vector<std::string_view>;
+  std::map<Path, std::size_t> places;
+  std::vector<const Path*> paths;
+  std::vector<std::size_t> path_of;
+  path_of.reserve(result.log.traces.size());
+  for (const auto& trace : result.log.traces) {
+    Path path;
+    path.reserve(trace.events.size());
+    for (const auto& event : trace.events) path.push_back(event.activity);
+    const auto [found, fresh] = places.try_emplace(std::move(path), paths.size());
+    if (fresh) paths.push_back(&found->first);
+    path_of.push_back(found->second);
+  }
+  std::ostringstream out;
+  out << "{\"family\":\"PRIPEL\",\"diagnostics\":" << result.diagnostics.to_json() << ",\"paths\":[";
+  for (std::size_t i = 0; i < paths.size(); ++i) {
+    out << (i ? ",[" : "[");
+    for (std::size_t j = 0; j < paths[i]->size(); ++j) {
+      if (j) out << ',';
+      write_json_string(out, (*paths[i])[j]);
+    }
+    out << ']';
+  }
+  out << "],\"cases\":";
+  write_released_cases(out, path_of.size(), [&](std::size_t i) -> std::string_view { return result.log.traces[i].case_id; },
+                       [&](std::size_t i) { return path_of[i]; });
+  out << '}';
+  return out.str();
+}
+
+std::string projected_trace_json(const Trace& trace) {
+  std::ostringstream out;
+  write_projected_trace(out, trace);
+  return out.str();
+}
+
+std::string pripel_json(const PripelResult& result) {
+  check_pripel(result);
   std::ostringstream out;
   out << "{\"family\":\"PRIPEL\",\"diagnostics\":"
       << result.diagnostics.to_json() << ",\"log\":";

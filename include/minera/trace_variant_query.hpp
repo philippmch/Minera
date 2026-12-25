@@ -32,6 +32,10 @@ struct TraceVariantQueryOptions {
   // Safety limits apply before materialising the returned EventLog.
   std::size_t max_output_traces = 100000;
   std::size_t max_output_variants = 10000;
+  // Release the cases by the place of their path among the frequencies alone,
+  // and leave the EventLog empty (see trace_variant_query_log): a hundred
+  // thousand released cases are few different paths.
+  bool cases_only = false;
 };
 
 struct TraceVariantQueryDiagnostics {
@@ -49,14 +53,27 @@ struct TraceVariantQueryDiagnostics {
   std::string message;
 };
 
+struct TraceVariantQueryCase {
+  std::string case_id;
+  // The place of its activities in the order of the frequencies.
+  std::size_t path = 0;
+};
+
 struct TraceVariantQueryResult {
   EventLog log;
+  // With `cases_only`, in place of the log's traces.
+  std::vector<TraceVariantQueryCase> cases;
   TraceVariantQueryFrequencies frequencies;
   TraceVariantQueryDiagnostics diagnostics;
 };
 
 [[nodiscard]] TraceVariantQueryResult anonymize_trace_variant_query(
     const EventLog& log, const TraceVariantQueryOptions& options = {});
+
+// The released log of a result that holds its cases only.
+[[nodiscard]] EventLog trace_variant_query_log(
+    const TraceVariantQueryFrequencies& frequencies,
+    const std::vector<TraceVariantQueryCase>& cases);
 
 // Short aliases used by adapters and clients.
 [[nodiscard]] inline TraceVariantQueryResult query_trace_variants(

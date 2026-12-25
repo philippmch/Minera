@@ -1202,7 +1202,11 @@ Adding `include_xes=true` and the active `source_id` returns an
 `ANONYMIZATION_RELEASE` envelope containing the ordinary `result` and
 `released_xes`. Stale source revisions are rejected. PRIPEL accepts a multipart
 `trace_variant_query` file. Calls without the release option keep their previous
-result shape. Standalone JSON execution remains available:
+result shape. With `brief=true` as well, as the app asks, a release that has
+cases names them by their paths and carries `kept`, a name under which the
+server keeps it: `GET /api/anonymization-release?release=<kept>&file=xes` (or
+`report`, the whole answer) writes its files, and `POST /api/pripel` takes the
+name as `release` in place of a file. Standalone JSON execution remains available:
 
 ```sh
 minera_export source.xes --trace-variant-query --tvq-variant sacofa --tvq-epsilon 1 --tvq-k 4 --tvq-secure-random true

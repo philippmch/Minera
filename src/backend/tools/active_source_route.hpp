@@ -1197,6 +1197,7 @@ void publish_active_mining(const std::shared_ptr<ActiveMiningTicket>& ticket,
     keep_page_log_locked(g_session, garbage);
   g_session = session; ticket->published = session;
   g_kept_upload = {};
+  garbage.push_back(forget_releases_locked());
   g_rollback_mining_ticket = ticket;
 }
 

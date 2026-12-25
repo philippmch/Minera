@@ -345,15 +345,18 @@ std::vector<std::size_t> select_violations(
   return selected;
 }
 
-std::map<Prefix, std::uint64_t> build_known_counts(const EventLog& log) {
+// Of the prefixes with at most |longest| activities: no longer one is asked for.
+std::map<Prefix, std::uint64_t> build_known_counts(const EventLog& log, std::size_t longest) {
   std::map<Prefix, std::uint64_t> known;
   for (const auto& trace : log.traces) {
     const auto activities = trace_activities(trace);
     Prefix prefix;
     for (const auto& activity : activities) {
+      if (prefix.activities.size() == longest) break;
       prefix.activities.push_back(activity);
       increment(known, prefix);
     }
+    if (prefix.activities.size() < activities.size()) continue;
     prefix.ended = true;
     increment(known, prefix);
   }
@@ -443,6 +446,10 @@ TraceVariantQueryResult reference_sacofa(const EventLog& log,
   reference.seed = static_cast<std::uint32_t>(
       options.secure_random ? secure_random_u64() & kMaxSeed : options.seed);
 
+  // A limit of 0 does not stop it early: it is refused below.
+  reference.most_paths = options.max_output_variants;
+  const std::string too_many = "trace variant query: released variants exceed max_output_variants";
+
   std::vector<std::vector<std::string>> traces;
   traces.reserve(log.traces.size());
   for (const auto& trace : log.traces) {
@@ -461,6 +468,8 @@ TraceVariantQueryResult reference_sacofa(const EventLog& log,
     // returns the empty release and keeps the reference's explanation.
     if (error.type != "ValueError") throw;
     empty_message = error.what();
+  } catch (const std::length_error&) {
+    throw std::invalid_argument(too_many);
   }
 
   TraceVariantQueryResult result;
@@ -479,21 +488,17 @@ TraceVariantQueryResult reference_sacofa(const EventLog& log,
   for (const auto& released : cases) ++result.frequencies[released.events];
   diagnostics.retained_variant_count = result.frequencies.size();
   if (result.frequencies.size() > options.max_output_variants)
-    throw std::invalid_argument("trace variant query: released variants exceed max_output_variants");
+    throw std::invalid_argument(too_many);
+  std::map<std::vector<std::string>, std::size_t> places;
+  for (const auto& entry : result.frequencies) places.emplace_hint(places.end(), entry.first, places.size());
   for (const auto& released : cases) {
-    if (result.log.traces.size() == options.max_output_traces) {
+    if (result.cases.size() == options.max_output_traces) {
       diagnostics.output_truncated = true;
       break;
     }
-    Trace trace;
-    trace.case_id = std::to_string(released.case_id);
-    trace.events.reserve(released.events.size());
-    for (std::size_t i = 0; i < released.events.size(); ++i)
-      trace.events.push_back(Event{trace.case_id, released.events[i],
-                                   "1970-01-01T00:00:00Z", "", i, {}, ""});
-    result.log.traces.push_back(std::move(trace));
+    result.cases.push_back({std::to_string(released.case_id), places.find(released.events)->second});
   }
-  diagnostics.released_trace_count = result.log.traces.size();
+  diagnostics.released_trace_count = result.cases.size();
   diagnostics.message = diagnostics.output_truncated ? "output safety bound applied"
                         : !empty_message.empty()     ? empty_message
                                                      : "reference SaCoFa";
@@ -502,8 +507,28 @@ TraceVariantQueryResult reference_sacofa(const EventLog& log,
 
 }  // namespace
 
-TraceVariantQueryResult anonymize_trace_variant_query(
-    const EventLog& log, const TraceVariantQueryOptions& options) {
+EventLog trace_variant_query_log(const TraceVariantQueryFrequencies& frequencies,
+                                 const std::vector<TraceVariantQueryCase>& cases) {
+  std::vector<const TraceVariantQueryPrefix*> paths;
+  paths.reserve(frequencies.size());
+  for (const auto& entry : frequencies) paths.push_back(&entry.first);
+  EventLog log;
+  log.traces.reserve(cases.size());
+  for (const auto& released : cases) {
+    const auto& activities = *paths.at(released.path);
+    Trace trace;
+    trace.case_id = released.case_id;
+    trace.events.reserve(activities.size());
+    for (std::size_t i = 0; i < activities.size(); ++i)
+      trace.events.push_back(Event{trace.case_id, activities[i], "1970-01-01T00:00:00Z", "", i, {}, ""});
+    log.traces.push_back(std::move(trace));
+  }
+  return log;
+}
+
+namespace {
+
+TraceVariantQueryResult release_cases(const EventLog& log, const TraceVariantQueryOptions& options) {
   if (!std::isfinite(options.epsilon) || options.epsilon <= 0.0)
     throw std::invalid_argument(
         "trace variant query: epsilon must be finite and > 0");
@@ -537,7 +562,7 @@ TraceVariantQueryResult anonymize_trace_variant_query(
   }
 
   const auto activities = first_seen_activities(log);
-  const auto known = build_known_counts(log);
+  const auto known = build_known_counts(log, options.max_prefix_length);
   std::map<Prefix, std::uint64_t> active;
   active.emplace(Prefix{}, 0);
 
@@ -545,8 +570,10 @@ TraceVariantQueryResult anonymize_trace_variant_query(
   for (const auto& trace : log.traces) {
     if (!trace.events.empty()) first_events.insert(trace.events.front().activity);
   }
-  const auto follows = build_follows(log, activities);
-  const auto precedes = build_precedes(log, activities);
+  // Only SaCoFa asks how the activities follow one another.
+  const bool sacofa = options.variant == TraceVariantQueryVariant::kSacofa;
+  const auto follows = sacofa ? build_follows(log, activities) : RelationMatrix{};
+  const auto precedes = sacofa ? build_precedes(log, activities) : RelationMatrix{};
   std::map<Prefix, FinalState> final;
 
   for (std::size_t depth = 1; depth <= options.max_prefix_length; ++depth) {
@@ -668,6 +695,7 @@ TraceVariantQueryResult anonymize_trace_variant_query(
 
   std::uint64_t remaining = options.max_output_traces;
   std::uint64_t case_number = 1;
+  std::size_t path = 0;
   for (const auto& [prefix, frequency] : result.frequencies) {
     if (remaining == 0) {
       result.diagnostics.output_truncated = true;
@@ -675,22 +703,26 @@ TraceVariantQueryResult anonymize_trace_variant_query(
     }
     const std::uint64_t emit = std::min(frequency, remaining);
     if (emit < frequency) result.diagnostics.output_truncated = true;
-    for (std::uint64_t n = 0; n < emit; ++n) {
-      Trace trace;
-      trace.case_id = "tvq-" + std::to_string(case_number++);
-      trace.events.reserve(prefix.size());
-      for (std::size_t i = 0; i < prefix.size(); ++i) {
-        trace.events.push_back(Event{trace.case_id, prefix[i],
-                                     "1970-01-01T00:00:00Z", "", i, {}, ""});
-      }
-      result.log.traces.push_back(std::move(trace));
-    }
+    for (std::uint64_t n = 0; n < emit; ++n)
+      result.cases.push_back({"tvq-" + std::to_string(case_number++), path});
+    ++path;
     remaining -= emit;
     result.diagnostics.released_trace_count += emit;
   }
   result.diagnostics.message = result.diagnostics.output_truncated
                                    ? "output safety bound applied"
                                    : "ok";
+  return result;
+}
+
+}  // namespace
+
+TraceVariantQueryResult anonymize_trace_variant_query(const EventLog& log, const TraceVariantQueryOptions& options) {
+  auto result = release_cases(log, options);
+  if (!options.cases_only) {
+    result.log = trace_variant_query_log(result.frequencies, result.cases);
+    result.cases = {};
+  }
   return result;
 }
 

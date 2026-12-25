@@ -12,8 +12,10 @@ import { caseSpan, eventTimes } from "./attribute-breakdown";
 import type { StartSource } from "./step-durations";
 import { timeLike, type LogClock } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetColumn, type SheetTable } from "./sheet-export";
-import { attributeCell, zeroLedKeys } from "./log-csv";
+import { attributeCell, zeroLed } from "./log-csv";
 import { amountCell } from "./amount-text";
+import { eventsIn, firstCell, firstStamp, LeanTrace, logOf, stepsIn, type LeanCases, type ValueMarks } from "./lean-cases";
+import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 
 export type CaseEnding = "end" | "start" | "stopped";
 
@@ -57,14 +59,18 @@ export function spanHeader(from: string, to: string, working: boolean): string {
  * step `to`; null when it never reached them in that order.
  */
 export function stepToStep(events: Trace["events"], at: Float64Array, from: number, to: number): [number, number] | null {
-  let start = NaN;
-  for (let index = 0; index < events.length; index++)
-    if (events[index].activity === from && !Number.isNaN(at[index]) && !(at[index] >= start)) start = at[index];
-  if (Number.isNaN(start)) return null;
-  let end = NaN;
-  for (let index = 0; index < events.length; index++)
-    if (events[index].activity === to && at[index] >= start && !(at[index] >= end)) end = at[index];
+  return stepsBetween(events.map(({ activity }) => activity), at, from, to);
+}
+/** Round NY: the same of a case's steps alone. */
+export function stepsBetween(steps: ArrayLike<number>, at: Float64Array, from: number, to: number): [number, number] | null {
+  const start = reached(steps, at, from, -Infinity), end = Number.isNaN(start) ? NaN : reached(steps, at, to, start);
   return Number.isNaN(end) ? null : [start, end];
+}
+/** The first time a case reached a step, no earlier than `after`; NaN when it never did. */
+function reached(steps: ArrayLike<number>, at: Float64Array, step: number, after: number): number {
+  let first = NaN;
+  for (let index = 0; index < steps.length; index++) if (steps[index] === step && at[index] >= after && !(at[index] >= first)) first = at[index];
+  return first;
 }
 
 /** Round LM-C54: the headers of a step's two columns. */
@@ -79,40 +85,108 @@ export function stepHeaders(step: string, working: boolean): [string, string] {
  * a step) do not, nor the start column the case is measured from.
  */
 export function perCaseEventKeys(traces: readonly Trace[], skip: ReadonlySet<string> = new Set()): string[] {
-  const order: string[] = [], varying = new Set<string>(), seen = new Set<string>();
-  for (const trace of traces) {
+  return wholly(findColumns(traces)).eventKeys.filter((key) => !skip.has(key));
+}
+
+/** What the table's columns depend on. */
+interface CaseColumns {
+  /** The case attributes, in first-seen order. */
+  ownKeys: string[];
+  /** The event columns with at most one value in each case, in first-seen order. */
+  eventKeys: string[];
+  /** The columns with an id that begins with a zero (see zeroLedKeys). */
+  ids: Set<string>;
+  hasResource: boolean;
+}
+const columnsOfCases = sharedSlices<CaseColumns>();
+/**
+ * Round NY: found once for a log, in slices: every opening of "Columns", every step chosen there and every copy went
+ * through all events, and on 3.1 million of them the page stood still for 4.5 s each time. A big log's are found by the
+ * numbers its values are kept as, and where the table has all its cases they are the log's in whatever order they are.
+ */
+export function caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns> {
+  const log = logOf(traces);
+  return columnsOfCases(log && log.cases === traces.length ? log : traces, [], () => log ? findLeanColumns(traces, log) : findColumns(traces));
+}
+
+function* ownColumns(traces: readonly Trace[], ids: Set<string>): Slices<string[]> {
+  const seen = new Set<string>();
+  yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
+    const attributes = traces[c].attributes;
+    for (const key in attributes) { seen.add(key); if (!ids.has(key) && zeroLed(attributes[key])) ids.add(key); }
+  } });
+  return [...seen];
+}
+
+function* findColumns(traces: readonly Trace[]): Slices<CaseColumns> {
+  const ids = new Set<string>(), ownKeys = yield* ownColumns(traces, ids), varying = new Set<string>(), seen = new Set<string>();
+  let hasResource = false;
+  yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
     const values = new Map<string, string>();
-    for (const event of trace.events) {
-      const attributes = event.attributes;
-      if (!attributes) continue;
+    for (const { attributes, resource } of traces[c].events) {
+      if (resource) hasResource = true;
       for (const key in attributes) {
-        if (!seen.has(key)) { seen.add(key); if (!skip.has(key)) order.push(key); }
-        if (varying.has(key)) continue;
+        seen.add(key);
         const value = attributes[key];
         if (value === null || value === undefined || value === "") continue;
+        if (!ids.has(key) && zeroLed(value)) ids.add(key);
+        if (varying.has(key)) continue;
         const before = values.get(key);
         if (before === undefined) values.set(key, value);
         else if (before !== value) varying.add(key);
       }
     }
-  }
-  return order.filter((key) => !varying.has(key));
+  } });
+  return { ownKeys, eventKeys: [...seen].filter((key) => !varying.has(key)), ids, hasResource };
 }
 
-/** The case attributes of the log, in first-seen order. */
-function caseKeys(traces: readonly Trace[]): string[] {
-  const keys: string[] = [], seen = new Set<string>();
-  for (const trace of traces) for (const key in trace.attributes ?? {}) if (!seen.has(key)) { seen.add(key); keys.push(key); }
-  return keys;
+function* findLeanColumns(traces: readonly Trace[], log: LeanCases): Slices<CaseColumns> {
+  const ids = new Set<string>(), ownKeys = yield* ownColumns(traces, ids), { starts } = log.reader, seen = new Set<string>(), all = log.columnEvents().size;
+  const places = Int32Array.from(traces, (trace) => (trace as LeanTrace).index);
+  yield;
+  yield* inChunks(places.length, (from, to) => {
+    for (let c = from; c < to && seen.size < all; c++) log.eachOwn(places[c], (_, columns) => { for (const { key } of columns) seen.add(key); });
+  });
+  const eventKeys: string[] = [];
+  for (const key of seen) {
+    const marks = log.marks(key);
+    if (marks && (yield* oneInEach(places, starts, marks, () => ids.add(key)))) eventKeys.push(key);
+  }
+  let hasResource = false;
+  const who = log.marks(null);
+  if (who) yield* inChunks(places.length, (from, to) => {
+    for (let c = from; c < to && !hasResource; c++) for (let at = starts[places[c]]; at < starts[places[c] + 1]; at++) if (who.numbers[at] && who.at(at)) { hasResource = true; break; }
+  });
+  return { ownKeys, eventKeys, ids, hasResource };
 }
 
-/** The first non-empty value of `key` among a case's events. */
-function firstValue(trace: Trace, key: string): string | null {
-  for (const event of trace.events) {
-    const value = event.attributes?.[key];
-    if (value !== null && value !== undefined && value !== "") return value;
-  }
-  return null;
+/** Whether a column has at most one value in each of the cases; tells `id` when a value is an id that begins with a zero. */
+function* oneInEach(places: Int32Array, starts: Int32Array, { numbers, texts, at }: ValueMarks, id: () => void): Slices<boolean> {
+  let one = true, told = false;
+  // Where the values are few each is looked at once.
+  const looked = texts && new Uint8Array(texts.length + 1);
+  yield* inChunks(places.length, (from, to) => { for (let c = from; c < to && (one || !told); c++) {
+    let number = NaN, value: string | null = null;
+    for (let event = starts[places[c]]; event < starts[places[c] + 1]; event++) {
+      if (numbers[event] === number || !numbers[event] && texts) continue;
+      number = numbers[event];
+      const text = at(event);
+      if (!text) continue;
+      if (!told && !looked?.[number]) { if (looked) looked[number] = 1; if (zeroLed(text)) { told = true; id(); } }
+      if (value === null) value = text; else if (value !== text) one = false;
+    }
+  } });
+  return one;
+}
+
+/** Who did the events of a case, each once, in the order they come up. */
+function doers(trace: Trace): Set<string> {
+  const who = new Set<string>();
+  if (trace instanceof LeanTrace) {
+    const { log, index } = trace, { starts } = log.reader;
+    for (let at = starts[index]; at < starts[index + 1]; at++) { const name = log.whoAt(at); if (name) who.add(name); }
+  } else for (const { resource } of trace.events) if (resource) who.add(resource);
+  return who;
 }
 
 /** A time of the case (ms) as a date cell on the log's own clock, written as its timestamps are. */
@@ -123,13 +197,21 @@ function dateCell(time: number | undefined, sample: string | undefined, clock: L
 }
 
 /** One row per case of `traces` (in their order): see the file's head. */
-export function caseTable(traces: readonly Trace[], options: CaseTableOptions): SheetTable {
-  const { activities, clock, startSource, measure, endings } = options;
-  const skip = new Set<string>(startSource?.kind === "column" ? [startSource.key] : []);
-  const ownKeys = caseKeys(traces);
-  for (const key of ownKeys) skip.add(key);
-  const eventKeys = perCaseEventKeys(traces, skip), ids = zeroLedKeys(traces);
-  const hasResource = traces.some((trace) => trace.events.some((event) => event.resource));
+export const caseTable = (traces: readonly Trace[], options: CaseTableOptions): SheetTable => wholly(caseTableSlices(traces, options));
+
+/** Round NY: the headers of the table alone. */
+export function* caseTableHeaders(traces: readonly Trace[], options: CaseTableOptions): Slices<string[]> {
+  return tableOf(traces, options, yield* caseColumnSlices(traces)).columns.map((column) => column.header);
+}
+/** Round NY: `caseTable` in slices: its columns; the rows are made as they are asked for. */
+export function* caseTableSlices(traces: readonly Trace[], options: CaseTableOptions): Slices<SheetTable> {
+  return tableOf(traces, options, yield* caseColumnSlices(traces));
+}
+
+function tableOf(traces: readonly Trace[], options: CaseTableOptions, found: CaseColumns): SheetTable {
+  const { activities, clock, startSource, measure, endings } = options, { ownKeys, ids, hasResource } = found;
+  const skip = new Set<string>(startSource?.kind === "column" ? [startSource.key, ...ownKeys] : ownKeys);
+  const eventKeys = found.eventKeys.filter((key) => !skip.has(key));
   const hasEndings = !!endings && endings.size > 0;
   // Round LM-C54: the steps asked for that the log has, each with its first time and the hours from the case's start.
   const stepIndex = new Map(activities.map((name, index) => [name, index] as const));
@@ -152,12 +234,11 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
   const allKept = kept.every(Boolean);
   function* rows(): Generator<SheetCell[]> {
     for (const trace of traces) {
-      const events = trace.events, span = caseSpan(trace, startSource);
-      const sample = events.find((event) => event.timestamp)?.timestamp;
+      const path = stepsIn(trace), count = eventsIn(trace), span = caseSpan(trace, startSource), sample = firstStamp(trace);
       // The first and last step by time, as the span reads them (an unsorted case keeps its order in Path).
       const at = eventTimes(trace);
-      let firstIndex = events.length ? 0 : -1, lastIndex = events.length - 1;
-      for (let index = 0; index < events.length; index++) {
+      let firstIndex = count ? 0 : -1, lastIndex = count - 1;
+      for (let index = 0; index < count; index++) {
         if (Number.isNaN(at[index])) continue;
         if (Number.isNaN(at[firstIndex]) || at[index] < at[firstIndex]) firstIndex = index;
         if (Number.isNaN(at[lastIndex]) || at[index] >= at[lastIndex]) lastIndex = index;
@@ -167,32 +248,24 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
         trace.case_id, dateCell(span?.first, sample, clock), dateCell(span?.last, sample, clock), hours(seconds),
       ];
       if (measure) row.push(span ? hours(span.last > span.first ? measure(span.first, span.last) : 0) : null);
-      row.push(events.length, firstIndex >= 0 ? activities[events[firstIndex].activity] ?? "" : null,
-        lastIndex >= 0 ? activities[events[lastIndex].activity] ?? "" : null,
-        events.map((event) => activities[event.activity] ?? "").join(" → "));
+      row.push(count, firstIndex >= 0 ? activities[path[firstIndex]] ?? "" : null,
+        lastIndex >= 0 ? activities[path[lastIndex]] ?? "" : null,
+        Array.from(path, (step) => activities[step] ?? "").join(" → "));
       for (const step of steps) {
-        const wanted = stepIndex.get(step)!;
-        let reached = NaN;
-        for (let index = 0; index < events.length; index++) {
-          if (events[index].activity === wanted && !Number.isNaN(at[index]) && !(at[index] >= reached)) reached = at[index];
-        }
-        if (Number.isNaN(reached)) { row.push(null, null); continue; }
-        const from = span?.first ?? reached;
-        row.push(dateCell(reached, sample, clock), hours(reached > from ? (measure ? measure(from, reached) : (reached - from) / 1000) : 0));
+        const time = reached(path, at, stepIndex.get(step)!, -Infinity);
+        if (Number.isNaN(time)) { row.push(null, null); continue; }
+        const from = span?.first ?? time;
+        row.push(dateCell(time, sample, clock), hours(time > from ? (measure ? measure(from, time) : (time - from) / 1000) : 0));
       }
       for (const [from, to] of spans) {
-        const between = stepToStep(events, at, stepIndex.get(from)!, stepIndex.get(to)!);
+        const between = stepsBetween(path, at, stepIndex.get(from)!, stepIndex.get(to)!);
         row.push(between === null ? null : hours(between[1] > between[0] ? (measure ? measure(between[0], between[1]) : (between[1] - between[0]) / 1000) : 0));
       }
-      if (hasResource) {
-        const who = new Set<string>();
-        for (const event of events) if (event.resource) who.add(event.resource);
-        row.push([...who].join(", ") || null);
-      }
+      if (hasResource) row.push([...doers(trace)].join(", ") || null);
       if (hasEndings) { const ending = endings!.get(trace.case_id); row.push(ending ? CASE_ENDING_TEXT[ending] : null); }
       if (options.amount) row.push(amountCell(options.amount.of.get(trace) ?? NaN));
       for (const key of ownKeys) row.push(attributeCell(trace.attributes?.[key], ids.has(key)));
-      for (const key of eventKeys) row.push(attributeCell(firstValue(trace, key), ids.has(key)));
+      for (const key of eventKeys) row.push(attributeCell(firstCell(trace, key), ids.has(key)));
       yield allKept ? row : row.filter((_, index) => kept[index]);
     }
   }

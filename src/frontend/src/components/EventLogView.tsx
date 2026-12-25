@@ -23,7 +23,7 @@ import { calendarSeconds } from "../calendar-seconds";
 import { casesOfLogSlices } from "../flat-cases";
 import { caseEndingSlices, mostStop } from "../open-cases";
 import { inChunks, inSlices, known, sharedOnce, sharedSlices, SLICED_EVENTS, SlicesStopped, wholly, type Slices } from "../slices";
-import { useSliced } from "./useSliced";
+import { useSliced, useSlicedKept } from "./useSliced";
 import { xesStartRewrite } from "../xes-starts";
 import { FarDatesNote } from "./FarDatesNote";
 import { CarriedCasesNote, CaseEndNotes } from "./OpenCasesNote";
@@ -40,7 +40,7 @@ import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSh
 import { keepDownload, type Download } from "../log-setups";
 import { shownLogName } from "../opened-log-file";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
-import { caseTable, spanHeader, stepHeaders } from "../case-table";
+import { caseTableHeaders, caseTableSlices, spanHeader, stepHeaders } from "../case-table";
 import { TableExport } from "./TableExport";
 import { type CaseRequest, ShowCaseOnChartContext, useCaseName } from "./CaseLink";
 import { isAddress } from "../case-names";
@@ -601,7 +601,7 @@ function CaseTableLine({ shown, total, query, order, orders, worth, busy, tables
   shown: readonly unknown[]; total: number; query: string; order: CaseOrder; busy: boolean;
   /** Round LM-C95: the orders the list offers, and what the cases a search found are worth, in words. */
   orders: ReadonlyArray<{ value: CaseOrder; label: string }>; worth?: string | null;
-  tables: () => SheetTable[]; file: string; onFilter?: (keep: boolean) => void; picker?: ReactNode;
+  tables: () => Slices<SheetTable[]>; file: string; onFilter?: (keep: boolean) => void; picker?: ReactNode;
   /** Round LM-C55: the filter Keep / Leave out set, in words, when the search is one the filters say themselves. */
   lasting?: { keep: string | null; leave: string | null };
 }) {
@@ -649,12 +649,12 @@ export function readCaseTableChoice(): CaseTableChoice {
  * Round LM-C54: which columns the case table has (a tick each, Case ID always) and the steps whose time it adds as
  * two columns ("Resolved at", "Hours to Resolved"): when the case first reached the step and how long after its start.
  */
-export function CaseColumnsPicker({ headers, activities, choice, onChoose, working }: {
+export function CaseColumnsPicker({ headers, activities, choice, onChoose, working, small = true }: {
   /** The table's columns with every column shown (step columns included). */
-  headers: () => string[]; activities: readonly string[]; choice: CaseTableChoice; onChoose: (choice: CaseTableChoice) => void; working: boolean;
+  headers: () => string[] | Slices<string[]>; /** Round NY: false where finding them takes a moment. */ small?: boolean; activities: readonly string[]; choice: CaseTableChoice; onChoose: (choice: CaseTableChoice) => void; working: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const all = useMemo(() => open ? headers() : [], [open, headers]);
+  const all = useSlicedKept(function* () { const made = open ? headers() : []; return Array.isArray(made) ? made : yield* made; }, [open, headers], [open], small) ?? [];
   const present = new Set(activities);
   const steps = choice.steps.filter((step) => present.has(step));
   // Round LM-C55: the time between two steps.
@@ -674,6 +674,7 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
       {open && (
         <div className="case-columns-body">
           <div className="case-columns-list" role="group" aria-label="Columns of the case table">
+            {!all.length && <small role="status">Reading the columns…</small>}
             {plain.map((header) => (
               <label key={header}>
                 <input type="checkbox" checked={header === "Case ID" || !hidden.has(header)} disabled={header === "Case ID"}
@@ -851,8 +852,8 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   // Round LM-C54: the case table's columns and step times, as chosen last.
   const [tableChoice, setTableChoice] = useState(readCaseTableChoice);
   const chooseTable = (choice: CaseTableChoice) => { setTableChoice(choice); writeStored(CASE_TABLE_KEY, JSON.stringify(choice)); };
-  const tableHeaders = useCallback(() => caseTable(traces, { activities: activityNames, clock, startSource, measure: working?.schedule.measure,
-    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount }).columns.map((column) => column.header), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans, tableAmount]);
+  const tableHeaders = useCallback(() => caseTableHeaders(traces, { activities: activityNames, clock, startSource, measure: working?.schedule.measure,
+    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount }), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans, tableAmount]);
   const ordered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource, worths), [found, order, working, startSource, worths]);
   const foundWorth = useMemo(() => worths && deferredQuery.trim() ? amountFigures(found.map((row) => worths.get(row.trace) ?? NaN)) : null, [worths, found, deferredQuery]);
   const pinnedRows = useMemo(() => pinned ? index.filter((row) => row.trace.case_id === pinned.id) : null, [pinned, index]);
@@ -977,9 +978,9 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
       {load.status === "ready" && !pinned && filtered.length > 0 && (
         <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={orders.some((entry) => entry.value === order) ? order : "log"} orders={orders} busy={busy}
           worth={foundWorth && foundWorth.cases ? `${amount!.label} ${amountText(foundWorth.total)} in all` : null}
-          tables={() => [caseTable(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
-            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount })]}
-          picker={<CaseColumnsPicker headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}
+          tables={function* () { return [yield* caseTableSlices(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
+            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount })]; }}
+          picker={<CaseColumnsPicker small={small} headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}
           file={`${fileBase ?? exportBaseName(data.dataset, logFiltered)} - cases${deferredQuery.trim() ? ` with ${fileSafe(deferredQuery.trim())}` : ""}`}
           lasting={lasting}
           onFilter={onFilterAttribute ? (keep) => {

@@ -415,6 +415,11 @@ void write_analysis_json(std::ostream& out,
 
 // Standalone deterministic JSON for PRIPEL-style contextual anonymization.
 [[nodiscard]] std::string pripel_json(const PripelResult& result);
+// The released cases by the place of their path among the different paths, in
+// place of the log with every event (see trace_variant_query_json with cases).
+[[nodiscard]] std::string pripel_cases_json(const PripelResult& result);
+// One case of a log, as pripel_json and its like write it.
+[[nodiscard]] std::string projected_trace_json(const Trace& trace);
 [[nodiscard]] std::string chaotic_activities_json(
     const ChaoticActivitiesResult& result);
 [[nodiscard]] std::string passed_time_json(const PassedTimeResult& result);

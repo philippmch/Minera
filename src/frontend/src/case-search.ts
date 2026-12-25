@@ -14,8 +14,8 @@ import type { Trace } from "./types";
 import type { StartSource } from "./step-durations";
 import type { LogColumnNames } from "./log-csv";
 import { caseSpan, eventTimes } from "./attribute-breakdown";
-import { stepToStep } from "./case-table";
-import { leanLog } from "./lean-cases";
+import { stepsBetween } from "./case-table";
+import { eventsIn, firstStamp, leanLog, LeanTrace, stepsIn, tellTexts, testedOnce, type LeanCases } from "./lean-cases";
 import { timeLike, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { wallClockMs } from "./sheet-export";
 import type { FilterOptions } from "./api";
@@ -89,6 +89,26 @@ const OPS: readonly QueryOp[] = [">=", "<=", "!=", ">", "<", "=", ":"];
 /** The values of a column in the log, lower-cased (for "Assignment Group: Service Desk" read as one value). */
 export type ColumnValues = (column: QueryColumn) => ReadonlySet<string>;
 
+/**
+ * Tells the values an attribute or the resource has in the cases, in the order they come up; a value may be told more than
+ * once. Round NY: a big log's are few numbers, not 3 million events: a search by a column held the page for over a second.
+ */
+function tellValues(traces: readonly Trace[], column: QueryColumn, tell: (value: string) => void): void {
+  if (column.kind !== "resource" && column.kind !== "attribute") return;
+  const key = column.kind === "attribute" ? column.key : null, log = leanLog(traces);
+  const own = (trace: Trace) => { const value = key === null ? null : trace.attributes?.[key]; if (value) tell(value); };
+  if (log) {
+    for (const trace of traces) own(trace);
+    const marks = log.marks(key);
+    if (marks) tellTexts(marks, tell);
+    return;
+  }
+  for (const trace of traces) {
+    own(trace);
+    for (const event of trace.events) { const value = key === null ? event.resource : event.attributes?.[key]; if (value) tell(value); }
+  }
+}
+
 /** Every value of `column` in `traces`, lower-cased. */
 export function columnValues(traces: readonly Trace[], activities: readonly string[]): ColumnValues {
   const cache = new Map<string, Set<string>>();
@@ -99,15 +119,7 @@ export function columnValues(traces: readonly Trace[], activities: readonly stri
     values = new Set<string>();
     if (column.kind === "activity") for (const name of activities) values.add(name.toLowerCase());
     else if (column.kind === "case-id") for (const trace of traces) values.add(trace.case_id.toLowerCase());
-    else if (column.kind === "resource") { for (const trace of traces) for (const event of trace.events) if (event.resource) values.add(event.resource.toLowerCase()); }
-    else if (column.kind === "attribute") {
-      const key = column.key;
-      for (const trace of traces) {
-        const own = trace.attributes?.[key];
-        if (own) values.add(own.toLowerCase());
-        for (const event of trace.events) { const value = event.attributes?.[key]; if (value) values.add(value.toLowerCase()); }
-      }
-    }
+    else tellValues(traces, column, (value) => values!.add(value.toLowerCase()));
     cache.set(id, values);
     return values;
   };
@@ -384,34 +396,47 @@ function compare(value: number, op: QueryOp, bound: number): boolean {
   }
 }
 
-/** Whether a case's text values (any of them) meet a column term. */
-function textMatch(values: Iterable<string | null | undefined>, term: Extract<QueryTerm, { kind: "column" }>): boolean {
-  const needle = term.value.toLowerCase();
-  const ordered = term.op !== ":" && term.op !== "=" && term.op !== "!=";
-  for (const raw of values) {
-    if (raw === null || raw === undefined || raw === "") continue;
-    if (ordered) {
-      const number = queryNumber(raw);
-      if (number !== null && term.number !== null && compare(number, term.op, term.number)) return true;
-      continue;
-    }
-    const lower = raw.toLowerCase();
-    if (term.op === "!=" ? lower === needle : term.whole || term.number !== null ? lower === needle : lower.includes(needle)) return true;
+type ColumnTerm = Extract<QueryTerm, { kind: "column" }>;
+
+/** Whether a value meets a column term. */
+function valueMeets(raw: string, term: ColumnTerm): boolean {
+  if (term.op !== ":" && term.op !== "=" && term.op !== "!=") {
+    const number = queryNumber(raw);
+    return number !== null && term.number !== null && compare(number, term.op, term.number);
   }
-  return false;
+  const needle = term.value.toLowerCase(), lower = raw.toLowerCase();
+  return term.op === "!=" || term.whole || term.number !== null ? lower === needle : lower.includes(needle);
 }
 
-function* caseValues(trace: Trace, column: QueryColumn, activities: readonly string[]): Generator<string | null | undefined> {
-  switch (column.kind) {
-    case "case-id": yield trace.case_id; return;
-    case "activity": for (const event of trace.events) yield activities[event.activity]; return;
-    case "resource": for (const event of trace.events) yield event.resource; return;
-    case "attribute":
-      yield trace.attributes?.[column.key];
-      for (const event of trace.events) yield event.attributes?.[column.key];
-      return;
-    default: return;
+/** Whether any of a case's values meets a column term. */
+function anyMeets(trace: Trace, term: ColumnTerm, activities: readonly string[]): boolean {
+  const { column } = term, meets = (value: string | null | undefined) => !!value && valueMeets(value, term);
+  if (column.kind === "case-id") return meets(trace.case_id);
+  if (column.kind === "attribute" && meets(trace.attributes?.[column.key])) return true;
+  if (trace instanceof LeanTrace) {
+    const { starts } = trace.log.reader, tested = testOf(term, trace.log, activities);
+    if (tested) for (let at = starts[trace.index]; at < starts[trace.index + 1]; at++) if (tested(at)) return true;
+    return false;
   }
+  switch (column.kind) {
+    case "activity": return trace.events.some((event) => meets(activities[event.activity]));
+    case "resource": return trace.events.some((event) => meets(event.resource));
+    case "attribute": return trace.events.some((event) => meets(event.attributes?.[column.key]));
+    default: return false;
+  }
+}
+const tests = new WeakMap<ColumnTerm, { log: LeanCases; activities: readonly string[]; tested: ((event: number) => boolean) | null }>();
+/** Round NY: whether an event of a big log meets a term, each value tested once; null where no event has any. */
+function testOf(term: ColumnTerm, log: LeanCases, activities: readonly string[]): ((event: number) => boolean) | null {
+  let known = tests.get(term);
+  if (known?.log !== log || known.activities !== activities) {
+    const { column } = term, test = (value: string) => valueMeets(value, term);
+    let tested: ((event: number) => boolean) | null = null;
+    if (column.kind === "activity") { const met = activities.map((name) => !!name && test(name)), { steps } = log.reader; tested = (event) => met[steps[event]] === true; }
+    else if (column.kind === "resource" || column.kind === "attribute") { const marks = log.marks(column.kind === "attribute" ? column.key : null); tested = marks && testedOnce(marks, test); }
+    tests.set(term, known = { log, activities, tested });
+  }
+  return known.tested;
 }
 
 /** Round LM-C57: the log's last time on its own clock (wall-clock ms), the year of a month typed without one; undefined for none. */
@@ -422,7 +447,7 @@ export function latestWall(traces: readonly Trace[], clock?: LogClock, startSour
     if (span && span.last > latest) { latest = span.last; latestTrace = trace; }
   }
   if (!latestTrace) return undefined;
-  const sample = latestTrace.events.find((event) => event.timestamp)?.timestamp;
+  const sample = firstStamp(latestTrace);
   return (clock && sample ? wallClockMs(timeLike(latest, sample, clock)) : latest) ?? undefined;
 }
 
@@ -432,7 +457,7 @@ export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: 
   let met: boolean;
   if (term.column.kind === "started" || term.column.kind === "ended") {
     const span = caseSpan(trace, context.startSource), period = term.period;
-    const sample = trace.events.find((event) => event.timestamp)?.timestamp;
+    const sample = firstStamp(trace);
     const instant = span ? term.column.kind === "started" ? span.first : span.last : null;
     const wall = instant === null || !period ? null : context.clock && sample ? wallClockMs(timeLike(instant, sample, context.clock)) : instant;
     if (wall === null || !period) met = false;
@@ -447,20 +472,19 @@ export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: 
   } else if (term.column.kind === "between") {
     // Round LM-C55: from the first time the case reached the first step to the first time it reached the second after it.
     const from = stepNumber(context.activities, term.column.from), to = stepNumber(context.activities, term.column.to);
-    const between = term.number === null || from < 0 || to < 0 ? null : stepToStep(trace.events, eventTimes(trace), from, to);
+    const between = term.number === null || from < 0 || to < 0 ? null : stepsBetween(stepsIn(trace), eventTimes(trace), from, to);
     const seconds = between === null ? null : between[1] > between[0] ? (context.measure ? context.measure(between[0], between[1]) : (between[1] - between[0]) / 1000) : 0;
     met = seconds !== null && compare(seconds, term.op === ":" || term.op === "=" ? ">=" : term.op, term.number!);
   } else if (term.column.kind === "duration" || term.column.kind === "events") {
     if (term.number === null) met = false;
-    else if (term.column.kind === "events") met = compare(trace.events.length, term.op === ":" ? "=" : term.op, term.number);
+    else if (term.column.kind === "events") met = compare(eventsIn(trace), term.op === ":" ? "=" : term.op, term.number);
     else {
       const span = caseSpan(trace, context.startSource);
       const seconds = !span ? null : context.measure && span.last > span.first ? context.measure(span.first, span.last) : (span.last - span.first) / 1000;
       // "Duration: 5d" reads as at least 5 days.
       met = seconds !== null && compare(seconds, term.op === ":" || term.op === "=" ? ">=" : term.op, term.number);
     }
-  } else if (term.op === "!=") met = !textMatch(caseValues(trace, term.column, context.activities), term);
-  else met = textMatch(caseValues(trace, term.column, context.activities), term);
+  } else met = anyMeets(trace, term, context.activities) !== (term.op === "!=");
   return met !== term.not;
 }
 
@@ -559,13 +583,7 @@ function spellings(column: QueryColumn, lower: string, context: SearchFilterCont
   const found = new Set<string>();
   const add = (value: string | null | undefined) => { if (value && value.toLowerCase() === lower) found.add(value); };
   if (column.kind === "activity") for (const name of context.activities) add(name);
-  else if (column.kind === "resource") { for (const trace of context.traces) for (const event of trace.events) add(event.resource); }
-  else if (column.kind === "attribute") {
-    for (const trace of context.traces) {
-      add(trace.attributes?.[column.key]);
-      for (const event of trace.events) add(event.attributes?.[column.key]);
-    }
-  }
+  else tellValues(context.traces, column, add);
   return [...found];
 }
 
@@ -577,22 +595,17 @@ function containing(column: QueryColumn, lower: string, context: SearchFilterCon
   const found = new Set<string>();
   const add = (value: string | null | undefined) => { if (value && !found.has(value) && value.toLowerCase().includes(lower)) found.add(value); };
   if (column.kind === "activity") for (const name of context.activities) add(name);
-  else if (column.kind === "resource") { for (const trace of context.traces) for (const event of trace.events) add(event.resource); }
-  else if (column.kind === "attribute") {
-    for (const trace of context.traces) {
-      add(trace.attributes?.[column.key]);
-      for (const event of trace.events) add(event.attributes?.[column.key]);
-    }
-  }
+  else tellValues(context.traces, column, add);
   return [...found].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
 }
 
 /** Where a column's values are written: on the cases (XES trace attributes), on the events, or both. */
 function columnLevel(key: string, traces: readonly Trace[]): "case" | "event" | "both" | null {
-  let onCase = false, onEvent = false;
+  const log = leanLog(traces);
+  let onCase = false, onEvent = log?.columnEvents().has(key) ?? false;
   for (const trace of traces) {
     if (!onCase && trace.attributes && trace.attributes[key] !== undefined) onCase = true;
-    if (!onEvent) for (const event of trace.events) if (event.attributes && event.attributes[key] !== undefined) { onEvent = true; break; }
+    if (!onEvent && !log) for (const event of trace.events) if (event.attributes && event.attributes[key] !== undefined) { onEvent = true; break; }
     if (onCase && onEvent) return "both";
   }
   return onCase ? "case" : onEvent ? "event" : null;

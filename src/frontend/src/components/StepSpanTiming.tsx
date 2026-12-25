@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { Trace } from "../types";
 import { eventTimes } from "../attribute-breakdown";
-import { stepToStep } from "../case-table";
+import { stepsBetween } from "../case-table";
 import { durationBuckets, summarizeDurations, workingBuckets, type CaseDuration, type Measure } from "../timing-overview";
 import { inChunks, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import { useSliced } from "./useSliced";
@@ -10,7 +10,7 @@ import { readCaseTableChoice } from "./EventLogView";
 import { stepSpansTable, type StepSpan } from "../step-spans";
 import { TableExport } from "./TableExport";
 import type { MapFilterRequest } from "./ProcessMap";
-import { eventsOf } from "../lean-cases";
+import { eventsOf, stepsIn } from "../lean-cases";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const SPANS_SHOWN = 8;
@@ -28,14 +28,14 @@ function* stepSpanSlices(traces: readonly Trace[], activities: readonly string[]
   if (a < 0 || b < 0) return { durations, reachedFrom };
   yield* inChunks(traces.length, (lower, upper) => {
     for (let place = lower; place < upper; place++) {
-      const trace = traces[place], at = eventTimes(trace);
+      const trace = traces[place], at = eventTimes(trace), steps = stepsIn(trace);
       // A case reached the first step when it did so at a readable time.
-      if (!trace.events.some((event, index) => event.activity === a && !Number.isNaN(at[index]))) continue;
+      if (!Array.prototype.some.call(steps, (step, index) => step === a && !Number.isNaN(at[index]))) continue;
       reachedFrom++;
-      const span = stepToStep(trace.events, at, a, b);
+      const span = stepsBetween(steps, at, a, b);
       if (!span) continue;
       const seconds = span[1] > span[0] ? (measure ? measure(span[0], span[1]) : (span[1] - span[0]) / 1000) : 0;
-      durations.push({ caseId: trace.case_id, seconds, events: trace.events.length });
+      durations.push({ caseId: trace.case_id, seconds, events: steps.length });
     }
   });
   return { durations, reachedFrom };

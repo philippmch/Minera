@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NX (2026-11-05 to 2026-12-25, cloud container)
+## Review-fix loop, rounds T–NY (2026-11-05 to 2026-12-25, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,47 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NY, the ninety-seventh usability round: the Event log and Report pages of 3 million events answer without stopping, and both steps of Anonymize work on a big log
+(big logs/speed/memory line, on LM-C187). C++ and frontend.
+
+Every button of the Report and Event log pages was pressed on big logs, as round NX left to do. Round NX's page and server and the new ones, four cores, nothing else running, seconds;
+big is 3,142,882 events (431 MB), claims has 943,141, hosp 140,574 events in 3,000 cases:
+
+| | before | now |
+|---|---|---|
+| big: the page's longest stop as "Columns" opens | 4.5 | 0.45 |
+| big: the same for the report's "Figures for Excel" | 3.2 | 0.31 |
+| claims: longest stops of the Event log's searches, order, columns, copying and Excel | 0.7 to 2.4 | 0.38 at most |
+| claims: "Release activity variants", the server's answer | 3.9 (393 MB) | 0.2 (1.1 MB) |
+| hosp: a release with paths of up to 8 steps, which is refused | 104 | 1.0 |
+| claims: "Run PRIPEL" on that release, a fixed seed, the server alone | not within hours | 9 (1.8 MB) |
+| claims: the same in Chrome with the system's randomness, as the page starts | not within hours | 13 |
+
+**Case table, search and figures**: the columns of a big log were found by making every event of it an object. They are found by the numbers the values have (`LeanCases.marks`), once a log, a search
+tests each different value once, and what is still long goes in slices. A big table is copied while the page goes on ("Copying…"): the browser is handed a promise of the text.
+
+**A release comes as its paths** (`brief=true`): the page got the whole released log twice, as JSON and as XES, to show ten cases of it. It now gets each different path once and a number a case. The server
+keeps the release (the last 8) and writes its files when they are asked for: `GET /api/anonymization-release?release=…&file=xes|report|case`. PRIPEL is told the release's name in place of a file. Without
+`brief` all answers are as before.
+
+**Paths too long for the log**: noise invents paths, and with 8 steps most logs of many steps have more than a release may hold: a refusal after 104 seconds. It is refused as soon as it is sure, and the page
+asks again with one step less until it fits and says so ("Paths are cut after 5 steps instead of 8 …").
+
+**PRIPEL** compared each released case with each case of the log. Cases that take the same way are compared once now, in the same order with the same ties. It also read 8 KB of the system's
+random source for each number it drew, minutes of a release: `secure_random_u64` asks for 1,024 numbers at a time, for each thread its own, each handed out once.
+
+Same answers: whole releases of SACOFA, LAPLACE and PRIPEL equal to round NX's server on random logs and on hosp, SACOFA and LAPLACE on claims too, and files of a kept release equal to the
+parts of the whole answer; PRIPEL on claims has nothing to be compared with, as it never ended. 2,673 recorded answers unchanged. The copied case table (in three shapes and after ten searches), its Excel
+file and the report's figures are the same on claims, twelve pages of hosp say the same after a filter and Undo. ctest 907 of 907 on exactly this C++, vitest 14,176 of 14,176
+with LM-C186, 1,452 tests near the change with LM-C187, `tsc` clean.
+
+Tests: `minera_review_ny_tests` (releases by their paths, refused early, PRIPEL's matching against a plain search for the nearest, the system's random numbers), `usability-ny.test.ts`, more in
+`minera_server_parameter_contract_tests`. Harness: `round-ny.tgz` (README.ny; `anonv.js` uses Anonymize as a reader does, `logv.js` and `rep.js` press the buttons of the Event log and the report).
+
+Leads for NZ, biggest first: opening PRIPEL's released log of claims takes 37 s (483 MB of XES; the page stops for 0.6 s); PRIPEL's whole report as JSON is 1.7 GB on claims and takes the server to 7.8 GB,
+so it should be written in parts or offered as XES only there; a search "… is an end too" takes 20 s on big; opening 806,583 kept events 15 s; Clustering 6.4 s the first time on big (its two framings could be one pass);
+the first question on the Query page 2.5 s. With PRIPEL's released log the times and attributes are noise, so most of what "In short" says of it is too: the page could say so.
 
 Round NX, the ninety-sixth usability round: the models of a big log come in a third of the time, the Query page answers on 3 million events, and the cases a
 query or a group of similar cases finds open as a log of their own whatever their size (big logs/speed/memory line, on LM-C183). C++ and frontend.

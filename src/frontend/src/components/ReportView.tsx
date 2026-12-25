@@ -8,7 +8,7 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { firstSections, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId } from "../report";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
 import { reportDocx } from "../report-docx";
-import { pageMap, reportTables } from "../report-findings";
+import { pageMap, reportTableSlices } from "../report-findings";
 import { keepReportWords, reportWords } from "../report-words";
 import { mapPicture, pictureBytes } from "../report-pictures";
 import { SLICED_EVENTS } from "../slices";
@@ -156,7 +156,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
           <button type="button" className="btn-ghost" disabled={!report} onClick={() => report && printReport(report)} title="Opens the browser's print dialog, which also saves as PDF">Print or save as PDF</button>
           <button type="button" className="btn-ghost" disabled={!report} onClick={() => report && downloadBlob(new Blob([reportHtml(report)], { type: "text/html;charset=utf-8" }), `${file}.html`)} title="One file that opens in any browser">Download as web page</button>
           {findings && report && report.sections.length > 0 && <TableExport copy={false} names={{ excel: "Figures for Excel" }} file={`${file} - figures`} label="the figures behind the report, every row of them"
-            tables={() => reportTables(request, findings, new Set(report.sections.map((section) => section.id)))} />}
+            tables={() => reportTableSlices(request, findings, new Set(report.sections.map((section) => section.id)))} />}
         </div>
         {state?.error && <p className="pnml-error" role="alert">{state.error}</p>}
       </section>

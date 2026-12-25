@@ -12,6 +12,7 @@ import type { DurationStats, Trace } from "./types";
 import { durationStats, statsOfPaths } from "./working-hours";
 import { hiddenKey, inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { edgeKey } from "./layout";
+import { stepsIn } from "./lean-cases";
 
 const calendar = new WeakMap<readonly Trace[], DurationStats | null>();
 
@@ -156,17 +157,21 @@ export function startPathWaitCases(traces: readonly Trace[], source: ColumnSourc
  * the overview and the Event log measured the same cases from their starts.
  * A case belongs to the variant of its steps in the log's order.
  */
-export function startVariantDurations(traces: readonly Trace[], source: ColumnSource,
-  variants: readonly { activities: readonly number[] }[]): (DurationStats | null)[] {
+export const startVariantDurations = (traces: readonly Trace[], source: ColumnSource, variants: readonly { activities: readonly number[] }[]): (DurationStats | null)[] =>
+  wholly(startVariantDurationSlices(traces, source, variants));
+
+/** Round NY: the same in slices. */
+export function* startVariantDurationSlices(traces: readonly Trace[], source: ColumnSource,
+  variants: readonly { activities: readonly number[] }[]): Slices<(DurationStats | null)[]> {
   const index = new Map<string, number>();
   variants.forEach((variant, at) => index.set(variant.activities.join(","), at));
   const lists: number[][] = variants.map(() => []);
-  for (const trace of traces) {
-    const at = index.get(trace.events.map((event) => event.activity).join(","));
+  yield* inChunks(traces.length, (from, to) => { for (let place = from; place < to; place++) {
+    const at = index.get(Array.prototype.join.call(stepsIn(traces[place]), ","));
     if (at === undefined) continue;
-    const span = caseSpan(trace, source);
+    const span = caseSpan(traces[place], source);
     if (span) lists[at].push(calendarSeconds(span.first, span.last));
-  }
+  } });
   return lists.map((list) => list.length ? durationStats(list) : null);
 }
 

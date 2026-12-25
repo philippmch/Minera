@@ -44,6 +44,7 @@
 #include <cstring>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -3294,6 +3295,39 @@ void respond_kept_xes(httplib::Response& response, std::string text) {
                                 [xes](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
                                   return sink.write(xes->data() + offset, length);
                                 });
+}
+
+// Round NY: an anonymized release, kept for the page that shows it. Its log is
+// written out when a file of it is asked for: 943,141 events were answered
+// with 390 MB, nearly all of them the same few paths again and again.
+struct KeptRelease {
+  std::string id;
+  std::uint64_t source_id = 0;
+  minera::TraceVariantQueryResult variants;          // a release of activity variants: its cases, not its log
+  std::optional<minera::PripelResult> attributes;    // or one with attributes, whole
+  minera::XesExportOptions options;
+};
+std::mutex g_releases_mutex;  // taken within g_session_mutex, never the other way round
+std::deque<std::shared_ptr<const KeptRelease>> g_releases;
+constexpr std::size_t kKeptReleases = 8;
+
+std::shared_ptr<const KeptRelease> kept_release(const std::string& id) {
+  std::lock_guard<std::mutex> lock(g_releases_mutex);
+  for (const auto& release : g_releases)
+    if (release->id == id) return release;
+  throw std::invalid_argument("the backend no longer keeps this release; release the paths again");
+}
+
+// Lets go of a release with attributes once no page shows its source.
+std::shared_ptr<const void> forget_releases_locked() {
+  std::lock_guard<std::mutex> lock(g_releases_mutex);
+  for (auto release = g_releases.begin(); release != g_releases.end(); ++release)
+    if ((*release)->attributes && !held_log_locked((*release)->source_id)) {
+      const auto gone = *release;
+      g_releases.erase(release);
+      return gone;
+    }
+  return nullptr;
 }
 
 std::atomic<std::uint64_t> g_clustering_sequence{0};
@@ -14050,19 +14084,107 @@ bool anonymization_release_requested(const httplib::Request& request,
   return true;
 }
 
+minera::XesExportOptions anonymization_xes_options(const MinedSession& session) {
+  minera::XesExportOptions options;  // nulls omitted, as pm4py writes None/NaN
+  options.standard_keys = standard_keys_for_session(session);  // downloaded, and reopened with default selectors
+  options.utc_timestamps = options.standard_keys;  // pandas-normalized UTC clock
+  return options;
+}
+
 // Serialize the exact output of one run. Exporting or reopening a secure-random
 // release must never rerun the algorithm and draw a different output.
 std::string anonymization_release_json(std::string result_json,
                                        const minera::EventLog& log,
-                                       const MinedSession& session) {
+                                       std::uint64_t source_id,
+                                       const minera::XesExportOptions& options) {
   const auto quote = minera::embedding_runtime::detail::escape_json;
-  minera::XesExportOptions options;  // nulls omitted, as pm4py writes None/NaN
-  options.standard_keys = standard_keys_for_session(session);  // downloaded, and reopened with default selectors
-  options.utc_timestamps = options.standard_keys;  // pandas-normalized UTC clock
   return "{\"family\":\"ANONYMIZATION_RELEASE\",\"source_id\":" +
-         quote(std::to_string(session.query_source_id)) + ",\"result\":" +
+         quote(std::to_string(source_id)) + ",\"result\":" +
          result_json + ',' +
          embedded_xes_fields("released_xes", [&] { return minera::serialize_xes(log, options); }) + '}';
+}
+
+// The bytes of a kept release's XES file.
+std::string kept_release_xes(const KeptRelease& kept) {
+  return minera::serialize_xes(kept.attributes ? kept.attributes->log
+                                               : minera::trace_variant_query_log(kept.variants.frequencies, kept.variants.cases),
+                               kept.options);
+}
+
+std::string keep_release(KeptRelease release, std::string result_json, const std::string& refused) {
+  const auto quote = minera::embedding_runtime::detail::escape_json;
+  auto body = "{\"family\":\"ANONYMIZATION_RELEASE\",\"source_id\":" + quote(std::to_string(release.source_id)) +
+              ",\"result\":" + std::move(result_json);
+  release.id = "release-" + next_kept_upload_id();
+  body += ",\"kept\":" + quote(release.id) + ",\"released_xes_error\":" + (refused.empty() ? "null" : quote(refused)) + '}';
+  std::shared_ptr<const KeptRelease> before;  // let go after the lock
+  std::lock_guard<std::mutex> lock(g_releases_mutex);
+  // One whole log at a time, which may be as large as the source.
+  if (release.attributes)
+    if (const auto last = std::find_if(g_releases.begin(), g_releases.end(), [](const auto& other) { return other->attributes.has_value(); });
+        last != g_releases.end()) {
+      before = std::move(*last);
+      g_releases.erase(last);
+    }
+  g_releases.push_front(std::make_shared<const KeptRelease>(std::move(release)));
+  if (g_releases.size() > kKeptReleases) g_releases.pop_back();
+  return body;
+}
+
+// The text XES refuses in a release of variants, empty for none: only the
+// names of the steps can hold one, so one case of each path tells.
+std::string refused_by_xes(const minera::TraceVariantQueryResult& result, const minera::XesExportOptions& options) {
+  std::vector<minera::TraceVariantQueryCase> one_each;
+  std::vector<bool> seen(result.frequencies.size());
+  for (const auto& released : result.cases)
+    if (!seen[released.path]) { seen[released.path] = true; one_each.push_back(released); }
+  try {
+    (void)minera::serialize_xes(minera::trace_variant_query_log(result.frequencies, one_each), options);
+    return {};
+  } catch (const std::exception& error) {
+    return error.what();
+  }
+}
+
+// A file of a kept release: its XES (`keep=true`: opened next), or the report
+// the request answers with when asked for the whole release; or one case (the
+// `place`th) of a release with attributes.
+void handle_anonymization_release(const httplib::Request& request, httplib::Response& response) {
+  try {
+    static const std::set<std::string> allowed = {"release", "file", "keep", "place"};
+    for (const auto& [key, value] : request.params) {
+      (void)value;
+      if (!allowed.contains(key)) throw std::invalid_argument("unknown anonymization release parameter: " + key);
+    }
+    const auto kept = kept_release(request.get_param_value("release"));
+    const auto file = request.get_param_value("file");
+    if (file == "xes") {
+      if (ocel_query_bool(request, "keep", false)) respond_kept_xes(response, kept_release_xes(*kept));
+      else response.set_content(kept_release_xes(*kept), "application/xml");
+    } else if (file == "case" && kept->attributes) {
+      const auto& traces = kept->attributes->log.traces;
+      const auto text = request.get_param_value("place");
+      std::size_t place = 0;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), place);
+      if (text.empty() || error != std::errc() || end != text.data() + text.size() || place >= traces.size())
+        throw std::invalid_argument("the release has no such case");
+      response.set_content(minera::projected_trace_json(traces[place]), "application/json");
+    } else if (file == "report" && kept->attributes) {
+      response.set_content(anonymization_release_json(minera::pripel_json(*kept->attributes), kept->attributes->log,
+                                                      kept->source_id, kept->options), "application/json");
+    } else if (file == "report") {
+      auto result = kept->variants;
+      result.log = minera::trace_variant_query_log(result.frequencies, result.cases);
+      result.cases = {};
+      response.set_content(anonymization_release_json(minera::trace_variant_query_json(result), result.log,
+                                                      kept->source_id, kept->options), "application/json");
+    } else {
+      throw std::invalid_argument("file must be xes, report or case");
+    }
+  } catch (const std::exception& error) {
+    response.status = 400;
+    response.set_content(error_json(error.what()), "application/json");
+  }
 }
 
 // Cached-session trace-variant query adapter; the source session stays intact.
@@ -14083,7 +14205,7 @@ void handle_trace_variant_query(const httplib::Request& request,
     static const std::set<std::string> allowed = {
         "tvq_variant", "tvq_epsilon", "tvq_k", "tvq_p", "tvq_seed",
         "tvq_secure_random", "tvq_max_output_traces",
-        "tvq_max_output_variants", "source_id", "include_xes"};
+        "tvq_max_output_variants", "source_id", "include_xes", "brief"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -14098,14 +14220,25 @@ void handle_trace_variant_query(const httplib::Request& request,
       return request.has_param(std::string(name));
     };
     const bool release = anonymization_release_requested(request, *session);
-    const auto options = minera::parse_trace_variant_query_params(lookup, present);
+    auto options = minera::parse_trace_variant_query_params(lookup, present);
+    options.cases_only = release && ocel_query_bool(request, "brief", false);
     if (options.max_output_traces > kServerTvqMaxOutputTraces)
       throw std::invalid_argument("tvq_max_output_traces exceeds the server safety cap");
     if (options.max_output_variants > kServerTvqMaxOutputVariants)
       throw std::invalid_argument("tvq_max_output_variants exceeds the server safety cap");
-    const auto result = minera::anonymize_trace_variant_query(require_prepared_log(*session), options);
+    auto result = minera::anonymize_trace_variant_query(require_prepared_log(*session), options);
+    if (!result.cases.empty()) {
+      const auto xes = anonymization_xes_options(*session);
+      const auto refused = refused_by_xes(result, xes);
+      auto brief = minera::trace_variant_query_json(result);
+      response.set_content(keep_release({"", session->query_source_id, std::move(result), std::nullopt, xes}, std::move(brief), refused),
+                           "application/json");
+      return;
+    }
     auto body = minera::trace_variant_query_json(result);
-    if (release) body = anonymization_release_json(std::move(body), result.log, *session);
+    if (release)
+      body = anonymization_release_json(std::move(body), result.log, session->query_source_id,
+                                        anonymization_xes_options(*session));
     response.set_content(body, "application/json");
   } catch (const std::exception& error) {
     response.status = 400;
@@ -14132,7 +14265,7 @@ void handle_pripel(const httplib::Request& request,
     static const std::set<std::string> allowed = {
         "pripel_epsilon", "pripel_blocklist", "pripel_seed",
         "pripel_secure_random", "pripel_max_output_traces",
-        "pripel_max_distance", "source_id", "include_xes"};
+        "pripel_max_distance", "source_id", "include_xes", "release", "brief"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -14142,7 +14275,11 @@ void handle_pripel(const httplib::Request& request,
     reject_unread_multipart_parts(request, "trace_variant_query", {"query_log"});
     std::string query_content;
     std::string query_name;
-    if (request.has_file("trace_variant_query")) {
+    std::shared_ptr<const KeptRelease> variants;
+    if (request.has_param("release")) {
+      variants = kept_release(request.get_param_value("release"));
+      if (variants->attributes) throw std::invalid_argument("release names no release of activity variants");
+    } else if (request.has_file("trace_variant_query")) {
       const auto file = request.get_file_value("trace_variant_query");
       query_content = file.content;
       query_name = file.filename;
@@ -14153,12 +14290,13 @@ void handle_pripel(const httplib::Request& request,
     } else {
       query_content = request.body;
     }
-    if (query_content.empty())
+    if (!variants && query_content.empty())
       throw std::invalid_argument("PRIPEL requires a non-empty trace-variant query log");
     std::istringstream input(query_content);
     // PRIPEL's trace_variant_query parameter is an EventLog object (the
     // reference reads its traces as given), so its XES keeps every trace.
-    const auto query = looks_like_xes(query_name, query_content)
+    const auto query = variants ? minera::trace_variant_query_log(variants->variants.frequencies, variants->variants.cases)
+                       : looks_like_xes(query_name, query_content)
                            ? minera::import_xes_event_log(input)
                            : minera::import_csv_event_log(input);
     const auto lookup = [&](std::string_view name) {
@@ -14172,9 +14310,17 @@ void handle_pripel(const httplib::Request& request,
     const auto options = minera::parse_pripel_params(lookup, present);
     if (options.max_output_traces > kServerPripelMaxOutputTraces)
       throw std::invalid_argument("pripel_max_output_traces exceeds the server safety cap");
-    const auto result = minera::anonymize_pripel(require_prepared_log(*session), query, options);
+    auto result = minera::anonymize_pripel(require_prepared_log(*session), query, options);
+    if (release && ocel_query_bool(request, "brief", false)) {
+      auto brief = minera::pripel_cases_json(result);
+      response.set_content(keep_release({"", session->query_source_id, {}, std::move(result), anonymization_xes_options(*session)},
+                                        std::move(brief), {}), "application/json");
+      return;
+    }
     auto body = minera::pripel_json(result);
-    if (release) body = anonymization_release_json(std::move(body), result.log, *session);
+    if (release)
+      body = anonymization_release_json(std::move(body), result.log, session->query_source_id,
+                                        anonymization_xes_options(*session));
     response.set_content(body, "application/json");
   } catch (const std::exception& error) {
     response.status = 400;
@@ -22355,6 +22501,7 @@ int main(int argc, char** argv) {
   api_post(server, "/api/variant-statistics", handle_variant_statistics);
   api_post(server, "/api/trace-variant-query", handle_trace_variant_query);
   api_post(server, "/api/anonymize-trace-variants", handle_trace_variant_query);
+  api_get(server, "/api/anonymization-release", handle_anonymization_release);
   api_post(server, "/api/pripel", handle_pripel);
   api_post(server, "/api/anonymize-pripel", handle_pripel);
   api_post(server, "/api/concept-drift", handle_concept_drift);

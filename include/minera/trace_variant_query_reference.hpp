@@ -36,6 +36,7 @@
 // LAPLACE raises AttributeError in the pinned release, whatever the input
 // (it looks up importlib.util.find_loader, which does not exist).
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <stdexcept>
@@ -85,6 +86,9 @@ struct TraceVariantQueryReferenceOptions {
   std::int64_t k = 0;  // prefix length
   std::int64_t p = 1;  // pruning
   std::uint32_t seed = 0;
+  // Not of the reference: std::length_error as soon as more different paths
+  // than this are sure to be released (0: however many).
+  std::size_t most_paths = 0;
 };
 
 // Counters of one SaCoFa run: the candidate prefixes over all levels and the

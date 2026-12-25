@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -11,11 +12,14 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "minera/timestamp.hpp"
 #include "minera/secure_random.hpp"
 #include "full_double.hpp"
+#include "parallel_parts.hpp"
 
 namespace minera {
 namespace {
@@ -62,28 +66,116 @@ std::size_t levenshtein(const Trace& a, const Trace& b, std::size_t cutoff) {
   return prev[m];
 }
 
-std::vector<std::size_t> greedy_matches(const EventLog& queries,
-                                        const EventLog& source,
-                                        std::size_t query_count,
-                                        std::size_t max_distance) {
-  std::vector<std::size_t> assignment(query_count, kNoMatch);
-  std::vector<bool> used(source.traces.size(), false);
-  for (std::size_t qi = 0; qi < query_count; ++qi) {
-    std::size_t best_source = kNoMatch;
-    std::size_t best_distance = max_distance + 1;
-    for (std::size_t si = 0; si < source.traces.size(); ++si) {
-      if (used[si]) continue;
-      const auto distance =
-          levenshtein(queries.traces[qi], source.traces[si], max_distance);
-      if (distance < best_distance ||
-          (distance == best_distance && si < best_source)) {
-        best_distance = distance;
-        best_source = si;
-      }
+// levenshtein of two ways as numbers, or cutoff + 1; |row| is room for it.
+std::size_t way_distance(const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b, std::size_t cutoff,
+                         std::vector<std::size_t>& row) {
+  const auto n = a.size(), m = b.size();
+  if ((n > m && n - m > cutoff) || (m > n && m - n > cutoff)) return cutoff + 1;
+  row.resize(m + 1);
+  std::iota(row.begin(), row.end(), std::size_t{0});
+  for (std::size_t i = 1; i <= n; ++i) {
+    // No way through a cell further from the diagonal is within the cutoff.
+    const auto from = i > cutoff ? i - cutoff : 1, to = std::min(m, i + cutoff);
+    auto diagonal = row[from - 1];
+    row[from - 1] = from == 1 ? i : cutoff + 1;
+    auto least = row[from - 1];
+    for (std::size_t j = from; j <= to; ++j) {
+      const auto above = j == i + cutoff ? cutoff + 1 : row[j];
+      const auto here = std::min({above + 1, row[j - 1] + 1, diagonal + (a[i - 1] != b[j - 1])});
+      diagonal = row[j];
+      row[j] = here;
+      least = std::min(least, here);
     }
-    if (best_source != kNoMatch && best_distance <= max_distance) {
-      assignment[qi] = best_source;
-      used[best_source] = true;
+    if (least > cutoff) return cutoff + 1;
+  }
+  return std::min(row[m], cutoff + 1);
+}
+
+// Each query in turn takes the nearest source case still free, the first of
+// several as near. Cases that go the same way are as near: each way is
+// compared once, and hands out its cases in their order. (Comparing case by
+// case took hours on a hundred thousand cases.)
+std::vector<std::size_t> greedy_matches(const EventLog& queries, const EventLog& source, std::size_t query_count,
+                                        std::size_t max_distance) {
+  using Way = std::vector<std::uint32_t>;
+  std::unordered_map<std::string_view, std::uint32_t> numbers;
+  const auto read = [&](const Trace& trace) {
+    Way way;
+    way.reserve(trace.events.size());
+    for (const auto& event : trace.events)
+      way.push_back(numbers.try_emplace(event.activity, static_cast<std::uint32_t>(numbers.size())).first->second);
+    return way;
+  };
+  struct Cases {
+    const Way* way = nullptr;
+    std::vector<std::size_t> cases;
+    std::size_t given = 0;
+    [[nodiscard]] bool empty() const { return given == cases.size(); }
+    [[nodiscard]] std::size_t next() const { return cases[given]; }
+  };
+  std::map<Way, std::size_t> places;
+  std::vector<Cases> ways;
+  for (std::size_t s = 0; s < source.traces.size(); ++s) {
+    const auto [found, fresh] = places.try_emplace(read(source.traces[s]), ways.size());
+    if (fresh) ways.push_back({&found->first, {}, 0});
+    ways[found->second].cases.push_back(s);
+  }
+  // The ways near a query's, nearest first and by their next case, as heaps:
+  // a way whose next case was taken since is put back with the one after it.
+  struct Near {
+    std::size_t distance = 0, next = 0, way = 0;
+    bool operator>(const Near& other) const {
+      return std::tie(distance, next, way) > std::tie(other.distance, other.next, other.way);
+    }
+  };
+  struct Query {
+    std::size_t same = kNoMatch;
+    bool compared = false;
+    std::vector<Near> near;
+  };
+  std::map<Way, Query> asked;
+  const auto compare = [&](const Way& way, Query& query) {
+    query.compared = true;
+    std::vector<std::size_t> distances(ways.size());
+    detail::in_parallel_parts(ways.size(), 4096, [&](std::size_t first, std::size_t last) {
+      std::vector<std::size_t> row;
+      for (std::size_t w = first; w < last; ++w)
+        distances[w] = ways[w].empty() ? max_distance + 1 : way_distance(way, *ways[w].way, max_distance, row);
+    });
+    for (std::size_t w = 0; w < ways.size(); ++w)
+      if (distances[w] <= max_distance) query.near.push_back({distances[w], ways[w].next(), w});
+    std::make_heap(query.near.begin(), query.near.end(), std::greater<>{});
+  };
+  std::vector<std::size_t> assignment(query_count, kNoMatch);
+  for (std::size_t q = 0; q < query_count; ++q) {
+    const auto [found, fresh] = asked.try_emplace(read(queries.traces[q]));
+    auto& query = found->second;
+    if (fresh)
+      if (const auto same = places.find(found->first); same != places.end()) query.same = same->second;
+    if (query.same != kNoMatch && !ways[query.same].empty()) {
+      assignment[q] = ways[query.same].next();
+      ++ways[query.same].given;
+      continue;
+    }
+    if (!query.compared) compare(found->first, query);
+    auto& near = query.near;
+    while (!near.empty()) {
+      std::pop_heap(near.begin(), near.end(), std::greater<>{});
+      auto& best = near.back();
+      auto& way = ways[best.way];
+      if (way.empty()) {
+        near.pop_back();
+        continue;
+      }
+      const bool current = best.next == way.next();
+      if (current) assignment[q] = way.cases[way.given++];
+      if (way.empty()) {
+        near.pop_back();
+      } else {
+        best.next = way.next();
+        std::push_heap(near.begin(), near.end(), std::greater<>{});
+      }
+      if (current) break;
     }
   }
   return assignment;
@@ -290,10 +382,14 @@ PripelResult anonymize_pripel(const EventLog& source,
                                  : hash_text(options.seed + salt, text);
   };
 
+  // The values of each key in their order, to have one by its place.
+  std::map<std::string, std::vector<std::string_view>, std::less<>> domains;
+  for (const auto& [key, values] : categorical) domains.emplace(key, std::vector<std::string_view>(values.begin(), values.end()));
+
   auto randomized = [&](std::string value, std::string_view key,
                         std::uint64_t salt, bool binary = false) {
-    auto it = categorical.find(std::string(key));
-    if (it == categorical.end() || it->second.size() < 2) return value;
+    const auto it = domains.find(key);
+    if (it == domains.end() || it->second.size() < 2) return value;
     const auto& domain = it->second;
     // Categorical utility has unit sensitivity; the exponential mechanism
     // therefore uses epsilon/2 in the keep-vs-replace probability.
@@ -307,12 +403,10 @@ PripelResult anonymize_pripel(const EventLog& source,
     if (unit(random_value(salt, value)) < keep) return value;
     const std::size_t index = static_cast<std::size_t>(
         random_value(salt + 17, value) % (domain.size() - 1));
-    std::size_t i = 0;
-    for (const auto& candidate : domain) {
-      if (candidate == value) continue;
-      if (i++ == index) return candidate;
-    }
-    return value;
+    // The value at `index` among the others.
+    const auto own = std::lower_bound(domain.begin(), domain.end(), value);
+    const bool passed = own != domain.end() && *own == value && static_cast<std::size_t>(own - domain.begin()) <= index;
+    return std::string(domain[index + (passed ? 1 : 0)]);
   };
 
   auto next_numeric = [&](const std::string& key, const std::string& text,

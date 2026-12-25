@@ -151,6 +151,8 @@ const FULL_TIME = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?\s*(?:Z|[+-]
  * Round LM-C150: the columns with an id that begins with a zero ("01067"): all their cells are text. Of the ZIP codes the
  * ones without a zero were numbers, and Excel sorted, filtered and looked up the two apart.
  */
+/** Whether a value is such an id. */
+export const zeroLed = (value: string | null | undefined): boolean => !!value && value.length > 1 && value.charCodeAt(0) === 48 && /^\d+$/.test(value);
 export function zeroLedKeys(traces: readonly Trace[]): Set<string> {
   const keys = new Set<string>();
   wholly(zeroLedSlices(traces, keys));
@@ -158,7 +160,7 @@ export function zeroLedKeys(traces: readonly Trace[]): Set<string> {
 }
 function* zeroLedSlices(traces: readonly Trace[], keys: Set<string>): Slices<void> {
   const look = (attributes: Readonly<Record<string, string | null | undefined>> | undefined) => {
-    for (const key in attributes) { const value = attributes[key]; if (value && value.length > 1 && value.charCodeAt(0) === 48 && !keys.has(key) && /^\d+$/.test(value)) keys.add(key); }
+    for (const key in attributes) if (!keys.has(key) && zeroLed(attributes[key])) keys.add(key);
   };
   yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) { look(traces[c].attributes); for (const event of traces[c].events) look(event.attributes); } });
 }

@@ -19,7 +19,7 @@ import { computeLayout, edgeKey, type GraphLayout } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
-import { caseEndingSlices, caseEndWords, howFarTable, reachedEnd, type CaseEndings } from "./open-cases";
+import { caseEndingSlices, caseEndWordSlices, howFarTable, reachedEnd, type CaseEndings } from "./open-cases";
 import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices, withoutSaidOfDay } from "./week-times";
@@ -41,15 +41,15 @@ import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
 import { changeTables, logChangeSlices, type LogChanges } from "./log-changes";
 import { sharedSlices, wholly, type Slices } from "./slices";
-import { startPathWaits, startVariantDurations } from "./start-durations";
-import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
-import { caseDurationsWithStarts, caseDurationWithStartSlices, caseSteps, stepTiming, stepTimingSlices } from "./step-durations";
+import { startPathWaitSlices, startVariantDurationSlices } from "./start-durations";
+import { activityTable, caseDurationTableSlices, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
+import { caseDurationWithStartSlices, caseSteps, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
-import { stepStays, stepStaySlices, stepStayTable } from "./step-stays";
+import { stepStaySlices, stepStayTable } from "./step-stays";
 import { aloneChangeSlices, outsideAmong, plainName, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
-import { calendarSeconds, caseDurations, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
+import { calendarSeconds, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
-import { pathWaits, workingSchedule, type WorkingNow, type WorkingSchedule } from "./working-hours";
+import { pathWaitSlices, workingSchedule, type WorkingNow, type WorkingSchedule } from "./working-hours";
 import { workLabel, workOverTimeSlices } from "./work-over-time";
 
 export interface ReportRequest {
@@ -79,8 +79,6 @@ export interface ReportRequest {
 const ROWS = 10;
 /** The latest cases that break a rule. */
 const LATEST = 5;
-/** The cases as arrays, read already for the findings. */
-const casesOf = (traces: readonly Trace[], activities: readonly string[]) => wholly(casesOfLogSlices(traces, activities));
 
 /** Cases that have the date and are over for it to be told, the part of all they must be, and of them that must keep it: a date hardly any case keeps is no deadline of theirs. */
 const DATED = 20, OF_ALL = 0.3, ANY_KEPT = 0.05;
@@ -314,7 +312,9 @@ function caseSpanOf(traces: readonly Trace[]): readonly [number, number] | null 
  * The figures behind the report's sections as the sheets of one workbook: every row, not only the first ten, as each
  * view's own Excel button writes them.
  */
-export function reportTables(request: ReportRequest, findings: ReportFindings, sections: ReadonlySet<ReportSectionId>): SheetTable[] {
+export const reportTables = (request: ReportRequest, findings: ReportFindings, sections: ReadonlySet<ReportSectionId>): SheetTable[] => wholly(reportTableSlices(request, findings, sections));
+/** Round NY: the same in slices: the page stood still for 3 s before a big log's workbook began. */
+export function* reportTableSlices(request: ReportRequest, findings: ReportFindings, sections: ReadonlySet<ReportSectionId>): Slices<SheetTable[]> {
   const { data, traces } = request, tables: SheetTable[] = [];
   const activities = data.activities.map((activity) => activity.name);
   const schedule = workingSchedule(request.working, findings.clock), measure: Measure = schedule?.measure ?? calendarSeconds, working = schedule !== null;
@@ -323,24 +323,29 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   const tied = findings.tied && findings.amount ? { label: findings.amount.label, tied: findings.tied } : undefined;
   if (sections.has("steps")) tables.push(activityTable(data));
   if (sections.has("map")) tables.push(working || column
-    ? pathTable(data, column ? startPathWaits(traces, column, measure) : pathWaits(traces, measure), column ? `${working ? "working hours" : "hours"}, to the next step's start` : undefined)
+    ? pathTable(data, column ? yield* startPathWaitSlices(traces, column, measure) : yield* pathWaitSlices(traces, measure), column ? `${working ? "working hours" : "hours"}, to the next step's start` : undefined)
     : pathTable(data));
-  if (sections.has("variants")) tables.push(variantTable(data, column ? startVariantDurations(traces, column, data.variants) : null));
+  if (sections.has("variants")) tables.push(variantTable(data, column ? yield* startVariantDurationSlices(traces, column, data.variants) : null));
   if (sections.has("durations")) {
-    const durations = (by: Measure) => column ? caseDurationsWithStarts(traces, column, by) : caseDurations(traces, by);
-    tables.push(caseDurationTable(traces, durations(measure), working ? durations(calendarSeconds) : null, caseEndWords(traces, activities, findings.endings), source, findings.targetColumns));
+    const durations = (by: Measure) => column ? caseDurationWithStartSlices(traces, column, by) : caseDurationSlices(traces, by);
+    tables.push(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings), source, findings.targetColumns));
     if (findings.standing?.length) tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working));
     if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working));
   }
   if (sections.has("waits")) {
-    const timing = source ? stepTiming(data, traces, source, Infinity, measure) : null;
+    const timing = source ? yield* stepTimingSlices(data, traces, source, Infinity, measure) : null;
     if (timing?.durations.length) tables.push(stepDurationTable(timing.durations, working));
-    if (findings.stays?.length) tables.push(stepStayTable(stepStays(activities, traces, measure), working, tied));
-    const waits = timing ? timing.waits : working ? traceWaits(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
+    if (findings.stays?.length) tables.push(stepStayTable(yield* stepStaySlices(activities, traces, measure), working, tied));
+    const waits = timing ? timing.waits : working ? yield* traceWaitSlices(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
     if (waits.length) tables.push(waitTable(waits, working, undefined, tied));
     if (findings.spans?.length) tables.push(stepSpansTable(findings.spans, activities, Boolean(working)));
   }
-  if (sections.has("rules") && findings.rules?.length) tables.push(...ruleTables(findings.rules.map(({ result }) => result), traces, casesOf(traces, activities), findings.clock, findings.dateOnly ? dayDuration : longDuration, findings.amount ? chosenAmount(casesOf(traces, activities).amounts) : null));
+  yield;
+  if (sections.has("rules") && findings.rules?.length) {
+    const table = yield* casesOfLogSlices(traces, activities);
+    tables.push(...ruleTables(findings.rules.map(({ result }) => result), traces, table, findings.clock, findings.dateOnly ? dayDuration : longDuration, findings.amount ? chosenAmount(table.amounts) : null));
+  }
+  yield;
   if (sections.has("differences")) {
     if (findings.outcomes?.length) tables.push(outcomeStandOutTable(findings.outcomes, activities));
     if (findings.combined?.length) tables.push(causeTable(findings.combined, activities, working));

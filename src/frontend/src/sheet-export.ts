@@ -13,7 +13,7 @@
 // otherwise).
 
 import { bytesOf, pack, type Pieces } from "./pack";
-import { turnTaker } from "./slices";
+import { turnTaker, wholly, type Slices } from "./slices";
 
 /** How a column's values are written and shown. */
 export type SheetColumnKind = "text" | "count" | "number" | "hours" | "percent" | "date";
@@ -321,11 +321,32 @@ const roundTo = (value: number, digits: number) => Math.round(value * 10 ** digi
 
 /** The table as tab-separated text for the clipboard, numbers written with the reader's decimal mark. */
 export function tableTsv(table: Pick<SheetTable, "columns" | "rows">, locale?: string): string {
+  return wholly(tableTsvSlices(table, locale)).text;
+}
+/** Rows written before the page has its turn. */
+const TSV_ROWS = 256;
+/** Round NY: the same in slices, with the number of rows: a row for each of 400,000 cases held the page for eight seconds. */
+export function* tableTsvSlices(table: Pick<SheetTable, "columns" | "rows">, locale?: string): Slices<{ text: string; rows: number }> {
   const mark = decimalMark(locale);
   const kinds = table.columns.map((column) => column.kind ?? "text");
   const lines = [table.columns.map((column) => pasteCell(column.header, "text", mark)).join("\t")];
-  for (const row of table.rows) lines.push(kinds.map((kind, i) => pasteCell(row[i], kind, mark)).join("\t"));
-  return lines.join("\r\n") + "\r\n";
+  for (const row of table.rows) {
+    lines.push(kinds.map((kind, i) => pasteCell(row[i], kind, mark)).join("\t"));
+    if (lines.length % TSV_ROWS === 0) yield;
+  }
+  return { text: lines.join("\r\n") + "\r\n", rows: lines.length - 1 };
+}
+
+/** Round NY: whether the browser can be handed a text that is still being written: it only lets a page copy right after a click. */
+export const copiesLater = (): boolean => typeof ClipboardItem !== "undefined" && typeof navigator !== "undefined" && !!navigator.clipboard?.write;
+/** Copies a text once it is written (see `copiesLater`). */
+export async function copyTextLater(text: Promise<string>): Promise<void> {
+  const blob = text.then((written) => new Blob([written], { type: "text/plain" }));
+  // A browser that takes no promise never looks at it: what went wrong is told below.
+  blob.catch(() => undefined);
+  try { await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]); }
+  // Not that way (an older browser takes no promise), or the text itself failed, which is what is told then.
+  catch { await copyText(await text); }
 }
 
 /** Copies text, with a fallback for pages the Clipboard API is closed to (plain http on another host). */

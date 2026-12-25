@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadBlob } from "../download";
-import { copyText, tableTsv, xlsxBlob, type SheetTable } from "../sheet-export";
+import { copiesLater, copyText, copyTextLater, tableTsv, tableTsvSlices, xlsxBlob, type SheetTable } from "../sheet-export";
 import { inSlices, wholly, type Slices } from "../slices";
+
+/** Rows copied before the button could say that it is at it. */
+const COPIED_AT_ONCE = 5_000;
+const copiedText = (rows: number) => `Copied ${rows.toLocaleString("en-US")} row${rows === 1 ? "" : "s"} and the header: paste them into a sheet.`;
+/** The first of the tables as text to paste. */
+function* copied(made: SheetTable[] | Slices<SheetTable[]>): Slices<{ text: string; rows: number }> {
+  const [first] = Array.isArray(made) ? made : yield* made;
+  return first ? yield* tableTsvSlices(first) : { text: "", rows: 0 };
+}
 
 /**
  * Round LM-C13: "Copy" and "Excel" beside a statistics table. `tables` is
@@ -23,7 +32,7 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   /** Round LM-C53: the buttons' own words where "Copy" and "Excel" would be read as another export's. */
   names?: { copy?: string; excel?: string };
 }) {
-  const [state, setState] = useState<{ kind: "copied" | "error" | "busy"; text?: string } | null>(null);
+  const [state, setState] = useState<{ kind: "copied" | "error" | "busy"; text?: string; copying?: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const settle = (next: typeof state, ms = 2500) => {
@@ -33,12 +42,22 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   };
   const doCopy = async () => {
     try {
-      const made = tables("first"), [first] = Array.isArray(made) ? made : wholly(made);
+      const made = tables("first");
+      // Round NY: a big log's table is written in slices, the button saying so.
+      if (copiesLater() && !(Array.isArray(made) && (made[0]?.size ?? 0) < COPIED_AT_ONCE)) {
+        settle({ kind: "busy", copying: true });
+        const written = inSlices(copied(made));
+        await copyTextLater(written.then(({ text }) => text));
+        const { text, rows } = await written;
+        settle(text ? { kind: "copied", text: copiedText(rows) } : null, 4000);
+        return;
+      }
+      const [first] = Array.isArray(made) ? made : wholly(made);
       if (!first) return;
       const text = tableTsv(first);
       await copyText(text);
       const rows = text.split("\r\n").length - 2;
-      settle({ kind: "copied", text: `Copied ${rows.toLocaleString("en-US")} row${rows === 1 ? "" : "s"} and the header: paste them into a sheet.` }, 4000);
+      settle({ kind: "copied", text: copiedText(rows) }, 4000);
     } catch (cause) {
       settle({ kind: "error", text: `Could not copy: ${cause instanceof Error ? cause.message : String(cause)}` });
     }
@@ -60,13 +79,13 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
       {copy && (
         <button type="button" className="btn-ghost" disabled={disabled || busy} onClick={() => void doCopy()}
           title={`Copy ${label} to paste into Excel, Google Sheets or a report (every row, not only those shown)`}>
-          {names?.copy ?? "Copy"}
+          {busy && state?.copying ? "Copying…" : names?.copy ?? "Copy"}
         </button>
       )}
       {excel && (
         <button type="button" className="btn-ghost" disabled={disabled || busy} onClick={() => void doExcel()}
           title={`Download ${label} as an Excel workbook (.xlsx): numbers as numbers, durations in hours`}>
-          {busy ? `Writing…${state?.text ? ` ${state.text}` : ""}` : names?.excel ?? "Excel"}
+          {busy && !state?.copying ? `Writing…${state?.text ? ` ${state.text}` : ""}` : names?.excel ?? "Excel"}
         </button>
       )}
       {state?.kind === "copied" && <span className="table-export-note" role="status">{state.text}</span>}

@@ -215,6 +215,16 @@ bool contains(const httplib::Result& result, const std::string& needle) {
 }
 
 // The first "source_id" string value of a body, or "" when there is none.
+// The name an anonymized release is kept under.
+std::string kept_release_of(const httplib::Result& result) {
+  const std::string field = "\"kept\":\"";
+  if (!result) return {};
+  const auto at = result->body.find(field);
+  if (at == std::string::npos) return {};
+  const auto from = at + field.size();
+  return result->body.substr(from, result->body.find('"', from) - from);
+}
+
 std::string source_id_of(const httplib::Result& result) {
   if (!result) return "";
   const std::string key = "\"source_id\":\"";
@@ -1052,6 +1062,32 @@ int main(int argc, char** argv) {
                 valid_body(result),
             label + " anonymization keeps its release and reports released_xes_error: " +
                 describe(result));
+
+      // Round NY: the same release by its paths, its files written when asked for.
+      const auto whole = result ? result->body : std::string();
+      result = client.Post("/api/anonymize-trace-variants?include_xes=true&tvq_epsilon=100&tvq_k=1&tvq_seed=1&brief=true&source_id=" +
+                               source, "", "application/x-www-form-urlencoded");
+      check(result && result->status == 200 && contains(result, "\"kept\":\"release-") &&
+                contains(result, std::string("\"released_xes_error\":\"") + refused) && valid_body(result),
+            label + " brief anonymization is kept and reports released_xes_error: " + describe(result));
+      const auto kept = kept_release_of(result);
+      result = client.Get("/api/anonymization-release?file=report&release=" + kept);
+      check(result && result->status == 200 && result->body == whole, label + " kept report is the whole answer: " + describe(result));
+      result = client.Get("/api/anonymization-release?file=xes&release=" + kept);
+      check(result && result->status == 400 && contains(result, refused), label + " kept XES gives the refusal: " + describe(result));
+      result = client.Post("/api/pripel?include_xes=true&brief=true&release=" + kept + "&source_id=" + source, "",
+                           "application/x-www-form-urlencoded");
+      check(result && result->status == 200 && contains(result, "\"family\":\"PRIPEL\"") && contains(result, "\"cases\":{\"ids\":[\"pripel-1\""),
+            label + " PRIPEL on the kept release: " + describe(result));
+      const auto attributes = kept_release_of(result);
+      result = client.Get("/api/anonymization-release?file=case&place=0&release=" + attributes);
+      check(result && result->status == 200 && contains(result, "\"case_id\":\"pripel-1\"") && contains(result, "\"events\":[{\"activity\""),
+            label + " a case of the kept release: " + describe(result));
+      for (const std::string wrong : {"file=case&place=999999&release=" + attributes, "file=case&place=&release=" + attributes,
+                                      "file=case&place=0&release=" + kept, "file=csv&release=" + kept, std::string("file=xes&release=none")}) {
+        result = client.Get("/api/anonymization-release?" + wrong);
+        check(result && result->status == 400 && contains(result, "\"error\""), label + " " + wrong + ": " + describe(result));
+      }
 
       result = client.Post("/api/monte-carlo?miner=inductive&include_workspace=true&source_id=" +
                                source, "", "application/x-www-form-urlencoded");

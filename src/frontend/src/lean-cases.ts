@@ -78,6 +78,12 @@ export class NamedField {
   at(at: number): string | undefined { const number = this.numbers === null ? 0 : this.numbers[at]; return number ? this.texts[number - 1] : undefined; }
 }
 
+/**
+ * Round NY: the values of a column, event by event, by numbers: two events with the same number have the same text. Where a
+ * column has few of them, `texts` are those of the numbers from 1 on, and 0 stands for none.
+ */
+export interface ValueMarks { numbers: ArrayLike<number>; texts: readonly string[] | null; at(event: number): string | null | undefined; }
+
 /** One event column: by the numbers its values are counted by, or where it has too many of them by a text for each (`times`: by a time for each). */
 export class LeanColumn {
   private numbers: Uint32Array | null = null;
@@ -140,6 +146,12 @@ export class LeanColumn {
 
   /** What stands for each event's value where those are few, counted from 1 and 0 for none, and the texts; null where they are not. */
   get coded(): { codes: Uint16Array; texts: readonly string[] } | null { return this.times || this.texts ? null : { codes: this.read.codes!, texts: this.read.texts }; }
+
+  /** Round NY: its values by numbers. */
+  get marks(): ValueMarks {
+    const at = (event: number) => this.at(event);
+    return this.times ? { numbers: this.times.times, texts: null, at } : this.texts ? { numbers: this.numbers!, texts: null, at } : { numbers: this.read.codes!, texts: this.read.texts, at };
+  }
 
   at(at: number): string | null {
     if (this.times) return this.times.at(at);
@@ -300,6 +312,12 @@ export class LeanCases {
     const place = ({ key, at }: { key: string; at: number }) => namedColumns(this.layoutAt(at)!).findIndex((own) => own.key === key);
     return found.sort((a, b) => a.at - b.at || place(a) - place(b));
   }
+  /** Round NY: the values of a column, or (null) who did each event; null where no event has any. */
+  marks(key: string | null): ValueMarks | null {
+    if (key !== null) return this.columns.get(key)?.marks ?? null;
+    const { numbers, texts } = this.who;
+    return numbers && { numbers, texts, at: (event) => this.who.at(event) };
+  }
   /** Whether any event has the column. */
   hasColumn(key: string): boolean { return this.columns.has(key); }
   /** Round NW: whether a column has different values within one of the cases; events without a value do not count. */
@@ -392,6 +410,13 @@ export function firstCell(trace: Trace, key: string): string | null {
   for (let at = starts[index]; at < starts[index + 1]; at++) { const value = log.cellAt(at, key); if (value) return value; }
   return null;
 }
+/** Round NY: the first timestamp of a case, undefined without any. */
+export function firstStamp(trace: Trace): string | undefined {
+  if (!(trace instanceof LeanTrace)) return trace.events.find((event) => event.timestamp)?.timestamp;
+  const { log, index } = trace, { starts } = log.reader;
+  for (let at = starts[index]; at < starts[index + 1]; at++) { const stamp = log.stampAt(at); if (stamp) return stamp; }
+  return undefined;
+}
 /** Who did an event of a case: by the places of the case and of the event in it. */
 export function doerIn(traces: readonly Trace[]): (index: number, event: number) => string | undefined {
   const log = leanLog(traces);
@@ -411,3 +436,24 @@ const logs = new WeakMap<object, LeanCases>();
 /** Round NT: all cases of a log are read: what goes through every event of it can do so by the numbers. */
 export function keepLean(traces: readonly Trace[], log: LeanCases): void { logs.set(traces, log); }
 export const leanLog = (traces: object): LeanCases | null => logs.get(traces) ?? null;
+/** Round NY: the big log that all of these cases are of, in whatever order and however many of them; null where there is none. */
+export function logOf(traces: readonly Trace[]): LeanCases | null {
+  const whole = leanLog(traces), first = traces[0];
+  if (whole || !(first instanceof LeanTrace)) return whole;
+  return traces.every((trace) => trace instanceof LeanTrace && trace.log === first.log) ? first.log : null;
+}
+/** Round NY: whether each value of a column meets a test, asked once for a value however many events have it. */
+export function testedOnce({ numbers, texts, at }: ValueMarks, test: (text: string) => boolean): (event: number) => boolean {
+  if (!texts) {
+    let last = NaN, met = false;
+    return (event) => { const number = numbers[event]; if (number !== last) { last = number; const text = at(event); met = !!text && test(text); } return met; };
+  }
+  const known = new Uint8Array(texts.length + 1);
+  return (event) => { const number = numbers[event]; return (known[number] ||= number && texts[number - 1] && test(texts[number - 1]) ? 2 : 1) === 2; };
+}
+/** Round NY: tells every text of a column, one of many events once (or, where nearly each has its own, once for each run of them). */
+export function tellTexts({ numbers, texts, at }: ValueMarks, tell: (text: string) => void): void {
+  if (texts) { for (const text of texts) if (text) tell(text); return; }
+  let last = NaN;
+  for (let event = 0; event < numbers.length; event++) { const number = numbers[event]; if (number === last) continue; last = number; const text = at(event); if (text) tell(text); }
+}
