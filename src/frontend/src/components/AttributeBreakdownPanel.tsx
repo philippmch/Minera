@@ -11,7 +11,7 @@ import {
 import { NO_VALUE_GROUP } from "../case-groups";
 import { askAhead, goByTable } from "../finding-help";
 import { logCasesSlices } from "../over-time";
-import { causeCasesWords, causeSentence, causeTable, withoutLongerParts, withoutPairs, type CombinedCause } from "../combined-causes";
+import { causeCasesWords, causeSentence, causeTable, combinedHead, withoutLongerParts, withoutPairs, withoutSentOn, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import type { SheetTable } from "../sheet-export";
@@ -195,7 +195,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const outcomes = slower?.outcomes ?? null, combined = slower?.combined ?? null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
-  const waits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
+  const allWaits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
+  const waits = useMemo(() => allWaits && withoutSentOn(allWaits, slower?.combined ?? [], activities), [allWaits, slower, activities]);
   // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
   // (who did it, what it or an earlier step carried, the case's columns), worked out after the waits.
   const ownTimes = useSliced(() => asked && waits !== null ? longerStepSlices(asked) : known(null), [asked, waits !== null], false);
@@ -466,7 +467,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       )}
       {combined && combined.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-combined">
-          <p className="filters-hint">{combined.every(({ causes }) => causes.length === 1) ? "Where a value is missing" : combined.every(({ causes }) => causes.length === 2) ? "Where two things come together" : "Where a value is missing, or two things come together"}{filtered ? " (among these cases)" : ""}:</p>
+          <p className="filters-hint">{combinedHead(combined)}{filtered ? " (among these cases)" : ""}:</p>
           <ul>{combined.map((item) => <li key={causeCasesWords(item, activities)}>{causeSentence(item, activities, inWords).map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}{causeKeep(item)}</li>)}</ul>
         </div>
       )}

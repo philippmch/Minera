@@ -19,8 +19,8 @@ interface TwoShares { withIt: { cases: number; held: number }; others: { cases: 
 
 /** How far apart the shares must be among the value's cases, and what part of that there may be among the others. */
 const APART = 0.15, ELSEWHERE = 0.35;
-/** Standard errors on the scale of odds: where nearly all or none end so, there is no room for a difference. */
-const ODDS = 2.5;
+/** Standard errors on the scale of odds: where nearly all or none end so, there is no room for a difference. Round LM-C169: as many as by the shares: 97% of 40 cases beside 75% was chance. */
+const ODDS = 3;
 const TOLD = 2;
 /** Groups of a column looked at: those with the most cases. */
 const GROUPS = 12;

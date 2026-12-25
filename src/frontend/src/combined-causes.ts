@@ -11,6 +11,10 @@
 //
 // Round LM-C162: not only a step they come to or one wait, but how long the whole case takes and how long a step itself
 // takes. Repairs of low priority in one hall were slower at every step, by too little at any of them to be told.
+//
+// Round LM-C169: and what a step was done with, where that changes within the cases. A laboratory names the analyst and the
+// instrument of each measurement: that one instrument's have to be repeated in 35%, the others' in 4%, was said nowhere,
+// as only a value the whole case has was held against what comes of it, and of a step only who did it.
 import { caseValues, compareMedians, OWNER_KEY, saysNothing, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
@@ -33,6 +37,8 @@ export type Cause =
   | { kind: "gap"; key: string; /** Other columns the same cases lack. */ also?: readonly string[] }
   | { kind: "value"; key: string; /** "“Blood”", "of 200 or more". */ words: string }
   | { kind: "who"; name: string; step: number }
+  /** Round LM-C169: what a step was done with the first time: "Instrument “LC-2” on “Measured”". */
+  | { kind: "on"; key: string; /** "“LC-2”". */ words: string; step: number }
   | { kind: "day"; day: number };
 
 export interface CombinedCause {
@@ -65,6 +71,12 @@ const longerOf = ({ from, to }: Way) => to === null ? LONGER_CASE : from === nul
 const MOST_WORK = 8;
 /** By how many standard errors more a gap must differ, as few columns are asked (or by as many more as if so many times as many were), and the two together from what they add up to. */
 const SURER = 0.75, MOST_LOOKED = 20, ADDED = 3;
+/** Round LM-C169: columns that change within the cases, the values one may have, the steps of each looked at, and how many of them are looked at beside another thing. */
+const MOST_CHANGING = 8, MOST_VALUES = 60, MOST_PLACES = 4, MOST_PAIRED = 5;
+/** A value (nearly) all of whose cases go on to a step says what came of the one it stands at ("Fail"), or where they are sent. */
+const SAYS_IT = 0.9;
+/** What must be left of a difference among cases of the same kind, and of how many of them there must be others. */
+const STAYS = 0.6, BESIDE = 0.5;
 const WEEK = 7 * 86_400_000;
 /** What is told of two things must be there without the two weeks that show it most, in a log of so many. */
 const WORST_WEEKS = 2, FEWEST_WEEKS = 6;
@@ -82,8 +94,9 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running 
   if (traces.length < 3 * FEWEST) return [];
   const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
-  const gaps = yield* gapSlices(traces, columns, table, read), facets = yield* facetSlices(traces, columns, table, clock), pairs = yield* by(facets, () => pairSlices(facets, read, table));
-  return [...gaps, ...pairs];
+  const facets = yield* facetSlices(traces, columns, table, clock), changing = yield* changingSlices(traces, breakdowns, table, facets);
+  const all = [...facets, ...changing.slice(0, MOST_PAIRED)], gaps = yield* gapSlices(traces, columns, table, read), pairs = yield* by(all, () => pairSlices(all, read, table)), alone = yield* aloneSlices(changing, facets, pairs, read, table);
+  return [...gaps, ...alone, ...pairs];
 }
 /** Round NR: the pairs of a very large log, by a helper thread that has its case table: 5 s of the page's 6 for this finding on 3.1 million events. */
 export function* pairsOfFacets(facets: readonly Facet[], cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<CombinedCause[]> { return yield* pairSlices(facets, yield* readCases(cases, measure), cases.table); }
@@ -285,6 +298,117 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
   return [...facets, ...hands];
 }
 
+/**
+ * Round LM-C169: the columns that change within the cases (the instrument, the room, the line a step is done on), each by
+ * what stands at a step the first time a case comes to it. The first time only: a case that comes to it again has been on
+ * more of them, and each would seem to lead there. Not one that only says who did the step, or what came of it.
+ */
+function* changingSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], { offsets, steps, people, names }: LogCases["table"], known: readonly Facet[]): Slices<Facet[]> {
+  const size = traces.length, facets: Facet[] = [];
+  const columns = tellingColumns(breakdowns).filter((entry) => entry.level === "event" && !entry.perCase && !entry.dates && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.values.length > 1 && entry.values.every(({ band, period }) => !band && !period));
+  for (const { key, values } of columns.slice(0, MOST_CHANGING)) {
+    const labels = new Map(values.filter(({ value }) => !saysNothing(value)).map(({ value, label }) => [value, label])), codes = new Map<string, number>(), at = new Map<number, Int32Array>(), counts = new Map<number, Map<number, number>>(), seen = new Int32Array(names.length);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (const { activity, attributes } of traces[index].events) {
+      if (seen[activity] === index + 1) continue;
+      const value = attributes?.[key];
+      if (!value || saysNothing(value)) continue;
+      seen[activity] = index + 1;
+      const code = codes.get(value) ?? codes.set(value, codes.size).get(value)!, own = at.get(activity) ?? at.set(activity, new Int32Array(size).fill(-1)).get(activity)!, count = counts.get(activity) ?? counts.set(activity, new Map()).get(activity)!;
+      own[index] = code;
+      count.set(code, (count.get(code) ?? 0) + 1);
+    } });
+    const listed = [...codes.keys()], places = [...counts].map(([step, count]) => ({ step, busy: [...count].filter(([code, cases]) => cases >= FEWEST && labels.has(listed[code])).sort(([, a], [, b]) => b - a).slice(0, 20), cases: [...count.values()].reduce((sum, cases) => sum + cases, 0) }))
+      .filter(({ busy }) => busy.length > 1).sort((a, b) => b.cases - a.cases).slice(0, MOST_PLACES), own: Facet[] = [];
+    for (const { step, busy } of places) {
+      yield;
+      const bin = new Map(busy.map(([code], place) => [code, place])), of = Int16Array.from(at.get(step)!, (code) => code < 0 ? -1 : bin.get(code) ?? busy.length), where = new Int32Array(size).fill(-1), who = new Int32Array(size).fill(-1);
+      for (let index = 0; index < size; index++) for (let place = offsets[index]; place < offsets[index + 1]; place++) if (steps[place] === step) { where[index] = place; who[index] = people?.of[place] ?? -1; break; }
+      const facet: Facet = { of, bins: busy.length + 1, at: where, step, picks: busy.map(([code], place) => ({ from: place, to: place, cause: { kind: "on", key, words: `“${labels.get(listed[code])}”`, step } })) };
+      // Each one's own bench, the same room at two steps, a column that says for these cases what another does already.
+      if (!tellsAlike(of, who) && ![...own, ...facets, ...known].some((other) => tellsAlike(of, other.of))) own.push(facet);
+    }
+    facets.push(...own);
+  }
+  return facets;
+}
+
+/** Whether what one says of the cases follows from what the other does, in nearly all of them. */
+function tellsAlike(of: ArrayLike<number>, other: ArrayLike<number>): boolean {
+  const both = new Map<number, Map<number, number>>();
+  let cases = 0, same = 0, beside = 0;
+  for (let index = 0; index < of.length; index++) {
+    if (of[index] < 0) continue;
+    cases++;
+    if (other[index] < 0) continue;
+    beside++;
+    const own = both.get(other[index]) ?? both.set(other[index], new Map()).get(other[index])!;
+    own.set(of[index], (own.get(of[index]) ?? 0) + 1);
+  }
+  for (const own of both.values()) same += Math.max(...own.values());
+  return beside >= 0.95 * cases && same >= 0.95 * beside;
+}
+
+/** Round LM-C169: what a step was done with that is followed by another step more, or less, often than anything else it is done with, and among cases of the same kind too. */
+function* aloneSlices(changing: readonly Facet[], kinds: readonly Facet[], pairs: readonly CombinedCause[], read: Read, table: LogCases["table"]): Slices<CombinedCause[]> {
+  const { size, steps, start, did, last, over, periods } = read;
+  interface Lead { facet: Facet; pick: number; step: number; weight: number; comes: NonNullable<CombinedCause["comes"]>; }
+  const found: Lead[] = [], tallies: { facet: Facet; cases: Float64Array; held: Float64Array }[] = [];
+  let looked = 0;
+  for (const facet of changing) {
+    const cases = new Float64Array(facet.bins), held = new Float64Array(facet.bins * steps.length);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      const bin = facet.of[index];
+      if (bin < 0 || !over[index]) continue;
+      cases[bin]++;
+      for (let at = start[index]; at < start[index + 1]; at++) if (last[at] > facet.at![index]) held[bin * steps.length + did[at]]++;
+    } });
+    tallies.push({ facet, cases, held });
+    looked += facet.picks.length * steps.length;
+  }
+  const errors = errorsAmong(Math.max(1, looked)) + SURER;
+  for (const { facet, cases, held } of tallies) for (let step = 0; step < steps.length; step++) {
+    const all = cases.reduce((sum, count) => sum + count, 0), allHeld = cases.reduce((sum, _, bin) => sum + held[bin * steps.length + step], 0), shares = [...cases].map((count, bin) => held[bin * steps.length + step] / count);
+    if (shares.some((share, bin) => cases[bin] >= FEWEST && share >= SAYS_IT && shares.some((other, beside) => cases[beside] >= FEWEST && other <= 1 - SAYS_IT))) continue;
+    facet.picks.forEach((_, pick) => {
+      const own = cases[pick], through = held[pick * steps.length + step], others = all - own, othersHeld = allHeld - through;
+      if (own < FEWEST || others < FEWEST || !wide(through / own, othersHeld / others) || !sharesApart(through, own, othersHeld, others, errors)) return;
+      const beyond = Math.abs(Math.asin(Math.sqrt(through / own)) - Math.asin(Math.sqrt(othersHeld / others))) * 2 * Math.sqrt(own * others / all);
+      found.push({ facet, pick, step, weight: beyond * (through / own > othersHeld / others ? 1.5 : 1), comes: { step: steps[step], cases: own, held: through, others, othersHeld } });
+    });
+  }
+  const told: CombinedCause[] = [], columns = new Set<string>();
+  for (const { facet, pick, step, comes } of found.sort((a, b) => b.weight - a.weight)) {
+    if (told.length === TOLD) break;
+    const cause = facet.picks[pick].cause as Extract<Cause, { kind: "on" }>;
+    // One finding of a column; where it holds only together with another thing, that is told of the two.
+    if (columns.has(cause.key) || pairs.some((pair) => pair.comes?.step === steps[step] && pair.causes.some((other) => other.kind === "on" && other.key === cause.key))) continue;
+    yield;
+    const does = goThrough(read, step, facet.at), side = Int8Array.from(facet.of, (bin, index) => bin < 0 || !over[index] ? -1 : Number(bin === pick));
+    if (onlyOtherMonths(does, side, periods)) continue;
+    let stays = true;
+    for (const kind of kinds) { if (!stays) break; yield; stays = kind.at?.some((at, index) => at > facet.at![index] && facet.of[index] >= 0) || staysWithin(kind, side, does, comes); }
+    if (!stays) continue;
+    columns.add(cause.key);
+    told.push({ causes: [cause], ids: idsOf((index) => facet.of[index] === pick, size), comes: { ...comes, twin: firstTwin(table, steps[step]) } });
+  }
+  return told;
+}
+
+/** Whether most of a difference is there among cases of one kind too: an instrument that gets all the soil has the soil's repeats. Where most of its cases have no others of their kind nothing can be said. */
+function staysWithin({ of, bins }: Facet, side: Int8Array, does: Uint8Array, { cases, held, others, othersHeld }: NonNullable<CombinedCause["comes"]>): boolean {
+  const count = new Float64Array(4 * (bins + 1));
+  for (let index = 0; index < side.length; index++) if (side[index] >= 0) count[4 * (of[index] + 1) + 2 * side[index] + does[index]]++;
+  let compared = 0, gap = 0;
+  for (let at = 0; at < count.length; at += 4) {
+    const own = count[at + 2] + count[at + 3], beside = count[at] + count[at + 1];
+    if (!own || beside < 5) continue;
+    compared += own;
+    gap += count[at + 3] - own * count[at + 1] / beside;
+  }
+  const all = held / cases - othersHeld / others;
+  return compared >= BESIDE * cases && gap / compared * Math.sign(all) >= STAYS * Math.abs(all);
+}
+
 /** Round numbers near each tenth of the values. */
 function tenths(numbers: Float64Array): number[] {
   const values = numbers.filter((value) => Number.isFinite(value)).sort(), cuts: number[] = [];
@@ -412,9 +536,9 @@ function together(both: number, one: number, two: number, none: number): boolean
 /** "with no “Zählernummer”", "with Model “WM-300”", "where Novak does “Repaired”", "that start on a Friday". */
 const causeRuns = (cause: Cause, names: readonly string[], joined: boolean, itself?: number): ComparisonText[] =>
   cause.kind === "gap" ? ["with ", { b: `no ${cause.key}` }] : cause.kind === "value" ? [joined ? "and " : "with ", { b: `${cause.key} ${cause.words}` }]
-    : cause.kind === "who" ? ["where ", { b: `${cause.name}` }, cause.step === itself ? " does it" : ` does “${names[cause.step]}”`] : ["that start on a ", { b: DAYS[cause.day] }];
+    : cause.kind === "on" ? [joined ? "and " : "with ", { b: `${cause.key} ${cause.words} on “${names[cause.step]}”` }] : cause.kind === "who" ? ["where ", { b: `${cause.name}` }, cause.step === itself ? " does it" : ` does “${names[cause.step]}”`] : ["that start on a ", { b: DAYS[cause.day] }];
 /** Columns first, then the day, then who. */
-const ORDER = { gap: 0, value: 0, day: 1, who: 2 };
+const ORDER = { gap: 0, value: 0, on: 0.5, day: 1, who: 2 };
 function runsOf({ causes }: Pick<CombinedCause, "causes">, names: readonly string[], itself?: number): ComparisonText[] {
   const own = [...causes].sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
   return own.flatMap((cause, at) => [...(at ? [" "] : []), ...causeRuns(cause, names, at > 0 && own[at - 1].kind === "value", itself)]);
@@ -457,6 +581,16 @@ export const withoutPairs = <T extends { key: string; step: number; twin?: numbe
 export const saysLongerPartOf = ({ causes, waits }: CombinedCause, way: Way, part: { label: string } | { name: string }): boolean =>
   causes.length === 2 && waits !== undefined && waits.from === way.from && waits.to === way.to && causes.some((cause) => "label" in part ? cause.kind === "value" && `${cause.key} ${cause.words}` === part.label
     : cause.kind === "who" && cause.name.trim().toLowerCase() === part.name.trim().toLowerCase());
+
+/** Round LM-C169: the waits around a step, without those that are only another next step: after the instrument whose samples are measured again the next step comes sooner, as it is the order to repeat it. */
+export const withoutSentOn = <T extends { label: string; direction: "before" | "after"; neighbour: number | null }>(waits: readonly T[], combined: readonly CombinedCause[], names: readonly string[]): T[] => waits.filter(({ label, direction, neighbour }) => direction !== "after" || neighbour !== null || !combined.some(({ causes: [cause, other], comes }) =>
+  comes && !other && cause.kind === "on" && label === `${cause.key} ${cause.words} on “${names[cause.step]}”`));
+
+/** What is said above a list of them. */
+export function combinedHead(items: readonly CombinedCause[]): string {
+  const parts = [items.some(({ causes }) => causes[0].kind === "gap") ? "a value is missing" : "", items.some(({ causes }) => causes.length === 1 && causes[0].kind === "on") ? "a step is done with one thing" : "", items.some(({ causes }) => causes.length === 2) ? "two things come together" : ""].filter(Boolean);
+  return `Where ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")}, or ${parts[parts.length - 1]}` : parts[0]}`;
+}
 
 /** The values whose cases take longer, without those of whom it is said together with another thing. */
 export const withoutLongerParts = <T extends { label: string }>(longer: readonly T[], combined: readonly CombinedCause[]): T[] => longer.filter(({ label }) => !combined.some((item) => saysLongerPartOf(item, { from: null, to: null }, { label })));

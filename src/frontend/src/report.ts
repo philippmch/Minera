@@ -22,7 +22,8 @@ import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { growingSentence, type GrowingWait } from "./growing-waits";
 import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
-import { causeSentence, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, type CombinedCause } from "./combined-causes";
+import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
+import { causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { slowHandsLines, slowOnlyThen, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
@@ -145,6 +146,8 @@ export interface ReportFindings {
   far?: FarDates | null;
   work: WorkOverTime | null;
   resourceWork: ReadonlyMap<string, ResourceWork> | null;
+  /** Round LM-C169: how each one's cases end, in a log where one person has each case. */
+  ownerEnds?: ReadonlyMap<string, OwnerEnds> | null;
   /** Round LM-C156: the cases in which somebody approved what they had done themselves, and where that is most of them. */
   ownApprovals?: { result: RuleResult; often: OftenBroken | null } | null;
   /** Round LM-C114: whom the finished cases wait for. */
@@ -600,7 +603,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
     return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
-  if (f.combined?.length) differences.push({ kind: "text", text: ["Where a value is missing, or two things come together:"] }, { kind: "list", items: f.combined.map((item) => causeSentence(item, data.activities.map((activity) => activity.name), duration)) });
+  if (f.combined?.length) differences.push({ kind: "text", text: [`${combinedHead(f.combined)}:`] }, { kind: "list", items: f.combined.map((item) => causeSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   if (f.queues?.length) differences.push({ kind: "text", text: ["Some steps keep cases waiting because many wait for them at once:"] }, { kind: "list", items: f.queues.map((item) => [...queueSentence(item, data.activities.map((activity) => activity.name), duration), ` ${queueMostWords(item, f.clock)}`]) });
@@ -641,16 +644,16 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
     const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
-    const mostWaited = waits && longestWaitedSentence(waits, all, names, f.duration), said = waits ? [...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration), ...waits.next.map((next) => handsNextSentence(next, all, names))] : [];
+    const oneOwner = oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), said = waits ? [...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration), ...waits.next.map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
       // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.
       ...(said.length ? [{ kind: "list" as const, items: said }] : []),
       { kind: "table",
-        columns: [{ header: "Resource" }, { header: "Events", right: true }, { header: "Share", right: true }, ...(work ? [{ header: "Cases", right: true }] : []), ...(waits ? [{ header: "Cases' time waiting for them", right: true }, { header: "Typical wait", right: true }] : []), ...(work ? [{ header: "Main steps" }] : [])],
+        columns: [{ header: "Resource" }, { header: "Events", right: true }, { header: "Share", right: true }, ...(work ? [{ header: "Cases", right: true }] : []), ...(waits ? [{ header: "Cases' time waiting for them", right: true }, { header: "Typical wait", right: true }] : []), ...(work || ends ? [{ header: ends ? "How their cases end" : "Main steps" }] : [])],
         rows: shown.map((person) => {
           const own = work?.get(person.name), wait = waits?.of.get(person.name.trim().toLowerCase());
           return [person.name, count(person.event_count), shareCell(person.event_count, total),
-            ...(work ? [own ? count(own.cases) : "–"] : []), ...(waits ? [wait ? shareText(wait.sum, waits.total) : "–", wait ? f.duration(wait.typical) : "–"] : []), ...(work ? [own?.steps.map((step) => step.name).join(", ") ?? ""] : [])];
+            ...(work ? [own ? count(own.cases) : "–"] : []), ...(waits ? [wait ? shareText(wait.sum, waits.total) : "–", wait ? f.duration(wait.typical) : "–"] : []), ...(ends ? [ends.has(person.name) ? endsText(ends.get(person.name)!, names) : "–"] : work ? [own?.steps.map((step) => step.name).join(", ") ?? ""] : [])];
         }) },
       ...(people.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} busiest of ${count(people.length)}; together they did ${shareText(shown.reduce((sum, person) => sum + person.event_count, 0), total)} of the events.`] }] : []),
       ...systemBlocks(f),

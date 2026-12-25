@@ -22,6 +22,7 @@ import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { Trace } from "../types";
 import { sessionResourceKey, type NetworkTieCases } from "../social-network-options";
 import { Advanced } from "./ui";
+import { endsText, oneOwnerLog, ownerCaseSlices } from "../owner-cases";
 import { TableExport } from "./TableExport";
 import { handoverTable, resourceTable } from "../stat-tables";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
@@ -91,6 +92,9 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const { waits, week, duration, measure } = useResourceWaits(data, traces, activityNames, logSpan?.[1] ?? null);
   // Round LM-C146: whose work itself takes longer, where the log says when steps start.
   const slowWork = useSliced(() => traces.length ? longerStepSlices({ traces, breakdowns: [], activities: activityNames, logSpan, measure }) : known(null), [traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
+  // Round LM-C169: where one person has each case, how each one's cases end, and whose go wrong or take long.
+  const oneOwner = oneOwnerLog(network), owned = useSliced(() => oneOwner && traces.length ? ownerCaseSlices({ traces, activities: activityNames, logSpan, measure }, duration) : known(null), [oneOwner, traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
+  const ends = owned?.ends ?? null;
   const [order, setOrder] = useState<"events" | "cases" | "time" | "waits">("events");
   if (!network || network.resources.length === 0) {
     return (
@@ -133,7 +137,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration);
   const workLines = slowWorkers(slowWork ?? []).filter(({ step, reason }) => !waits?.slow.some((item) => item.work && item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())))
     .map((item) => item.when ? weekSentence(item.when, activityNames, duration) : slowWorkSentence(item, activityNames, duration));
-  const waitLines = waits || workLines.length ? [...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
+  const waitLines = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []), ...(mostWaited && !oneOwner ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
 
   const handovers = network.handovers
     .map((h) => ({
@@ -155,7 +159,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
           <span className="panel-meta">
             {numberFormat.format(resources.length)} distinct
           </span>
-          {fileBase !== undefined && <TableExport file={`${fileBase} - resources`} label={`every resource with its events${work ? ", cases, typical case time and main steps" : ""} (the workbook also lists the handovers)`} tables={() => [resourceTable(data, work, waits), handoverTable(data, withSelf)]} />}
+          {fileBase !== undefined && <TableExport file={`${fileBase} - resources`} label={`every resource with its events${work ? `, cases, typical case time and ${ends ? "how they end" : "main steps"}` : ""} (the workbook also lists the handovers)`} tables={() => [resourceTable(data, work, waits, ends), handoverTable(data, withSelf)]} />}
         </div>
         <LookalikeStepsNote kind="resource" activities={resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={mining}
           where="This table and the handovers below" />
@@ -175,7 +179,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
               {work && sortHead("cases", "Cases", "Cases with at least one step the resource did")}
               {work && sortHead("time", "Typical case", "Typical (median) time of the cases the resource worked on, first step to last")}
               {waits && sortHead("waits", "Waited for", "Share of the time of the finished cases that goes by before a step of the resource, and the typical wait each time")}
-              {work && <th title="The steps the resource did most">Main steps</th>}
+              {work && (ends ? <th title="The steps the resource's cases end with most, those still running not counted">How their cases end</th> : <th title="The steps the resource did most">Main steps</th>)}
               <th className="bar-col"></th>
               {actions && <th aria-label="Actions" />}
             </tr>
@@ -190,7 +194,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                 {work && <td className="num">{row ? numberFormat.format(row.cases) : "—"}</td>}
                 {work && <td className="num">{formatDuration(row?.caseTime)}{row?.versus && <span className="tag" title={`Cases ${resource.name} worked on typically take ${formatDuration(row.versus.median)}, the other cases ${formatDuration(row.versus.othersMedian)}`}>{row.versus.median > row.versus.othersMedian ? "longer" : "shorter"}</span>}</td>}
                 {waits && (() => { const wait = waitOf(resource.name); return <td className="num" title={wait?.steps.slice(0, 5).map((item) => `Before “${activityNames[item.step]}”: typically ${duration(item.typical)} (${numberFormat.format(item.times)} times)`).join("\n")}>{wait ? <>{shareText(wait.sum, waits.total)}<span className="resource-wait">{duration(wait.typical)}</span></> : "–"}</td>; })()}
-                {work && <td className="resource-steps" title={row?.steps.map((step) => `${step.name}: ${numberFormat.format(step.events)}`).join("\n")}>{row?.steps.map((step) => shortName(step.name)).join(" · ") ?? "—"}</td>}
+                {work && ends ? <td className="resource-steps" title={ends.get(resource.name)?.last.map(({ step, cases }) => `${activityNames[step]}: ${numberFormat.format(cases)}`).join("\n")}>{ends.has(resource.name) ? endsText(ends.get(resource.name)!, activityNames, 2, shortName) : "—"}</td> : work && <td className="resource-steps" title={row?.steps.map((step) => `${step.name}: ${numberFormat.format(step.events)}`).join("\n")}>{row?.steps.map((step) => shortName(step.name)).join(" · ") ?? "—"}</td>}
                 <td className="bar-col">
                   <div className="freq-bar">
                     <i
@@ -232,7 +236,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         {selfCount > 0 && <label className="query-check"><input type="checkbox" checked={withSelf} onChange={(event) => setWithSelf(event.target.checked)} /> Include work a resource passes to itself</label>}
         {shownHandovers.length === 0 ? (
           <div className="model-empty">
-            No handovers — every case stays with a single resource.
+            {oneOwner ? "Each case stays with one person from start to end, so nothing is handed over." : "No handovers — every case stays with a single resource."}
           </div>
         ) : (
           <div className="activity-table-scroll"><table className="activity-table">
@@ -277,8 +281,11 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         {shownHandovers.length > SHOWN && <button className="btn-ghost" onClick={() => setAllHandovers(!allHandovers)}>{allHandovers ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(shownHandovers.length)} handovers`}</button>}
       </section>
       {groups}
-      <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} fileBase={fileBase}
-        knownResources={network.resources.map((resource) => resource.name)} onKeepResource={onKeepResource} onKeepTie={onKeepTie} />
+      {/* Round LM-C169: a network of people tied to themselves alone says nothing; another field of the log may. */}
+      {oneOwner ? <Advanced title="Social network from another field" hint="Ties between the values of any field of the log">
+        <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} fileBase={fileBase} />
+      </Advanced> : <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} fileBase={fileBase}
+        knownResources={network.resources.map((resource) => resource.name)} onKeepResource={onKeepResource} onKeepTie={onKeepTie} />}
       <OrganizationalAnalysis data={data} available={available} mining={mining} />
     </div>
   );

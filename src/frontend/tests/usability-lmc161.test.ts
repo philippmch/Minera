@@ -107,7 +107,7 @@ it("the report says a pair once, not each half of it as well", () => {
   const report = reportOf(log({ refused: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 0.6 : 0.07 })), short = report("summary");
   expect(short).toMatch(/of the cases .{0,20}Tariff “Green”.{0,30}Office “Ulm”.{0,10} go through “Refused”/);
   expect(short.match(/go(es)? through “Refused”/g)).toHaveLength(1);
-  expect(report("differences")).toContain("Where a value is missing, or two things come together:");
+  expect(report("differences")).toContain("Where two things come together:");
 });
 
 describe("how a table's time zones were read", () => {

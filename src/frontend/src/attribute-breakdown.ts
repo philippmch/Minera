@@ -21,6 +21,7 @@ import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
+import { fromTheNumber } from "./limit-sides";
 import { bandLabel, bandLimits, bandWords, joinedBandLabel, numberBandsOf, type NumberBand } from "./number-bands";
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
@@ -2449,7 +2450,10 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).filter(numberEnds(kept)).sort(byGap).slice(0, STANDING_MOST);
   // A value read on a step is beside those of the whole case: both are about how long the case took.
   const own = yield* withoutStandIns(traces, told.filter((item) => item.step === null), breakdowns, () => ({ id: "", onStep: false }), () => timedCases(durationsOf));
-  const lines = toldOnce(numbersInOrder([...inARow(own, breakdowns, ({ row }) => rowDurations.get(row) ?? new Float64Array(), (item) => bases.get(item) ?? all), ...told.filter((item) => item.step !== null)]
+  // Round LM-C169: and those on one side of a number that parts the cases by how long they take.
+  const ranges = fromTheNumber(inARow(own, breakdowns, ({ row }) => rowDurations.get(row) ?? new Float64Array(), (item) => bases.get(item) ?? all), breakdowns, (entry, rows) => ascending(rows.flatMap((at) => Array.from(rowDurations.get(entry.values[at]) ?? []))),
+    (times, item) => compareMedians(bases.get(item) ?? all, times), (row, times) => rowDurations.set(row, times));
+  const lines = toldOnce(numbersInOrder([...ranges, ...told.filter((item) => item.step !== null)]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`)), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return yield* placed(traces, left ? yield* timesOfReached(traces, lines, breakdowns, left, durationsOf) : lines, breakdowns, (item) => {
@@ -3261,7 +3265,10 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const timesOf = (item: WaitStandOut): TimesOfCases => (item.direction === "after" ? allAfter : allBefore).get(item.step)!;
   const apartFrom = yield* withoutStandIns(traces, told, perCase, (item) => ({ id: `${item.step}:${item.direction}`, onStep: item.onStep }), timesOf);
   // Round LM-C141: ranges of a number beside each other that wait about as long for a step are one.
-  const own = [...new Set(apartFrom.map((item) => item.step))].flatMap((step) => inARow(apartFrom.filter((item) => item.step === step), perCase, (item) => parts.get(item) ?? new Float64Array(), () => allOf(allBefore, step))).sort(byGap).slice(0, WAITS_TOLD_APART);
+  const own = [...new Set(apartFrom.map((item) => item.step))].flatMap((step) => fromTheNumber(inARow(apartFrom.filter((item) => item.step === step), perCase, (item) => parts.get(item) ?? new Float64Array(), () => allOf(allBefore, step)), perCase, (entry, rows) => {
+    const { cases, times } = allBefore.get(step)!, row = rowsOfCases(traces, entry), asked = new Set(rows);
+    return inOrder(times.filter((_, at) => asked.has(row[cases[at]])));
+  }, (times) => compareMedians(allOf(allBefore, step), times))).sort(byGap).slice(0, WAITS_TOLD_APART);
   // Round LM-C158: the wait after a step with one column's value and the wait before the next with another's may be the same waits of the same cases.
   const between = ({ step, neighbour, direction }: WaitStandOut) => neighbour === null ? `${step}:${direction}` : direction === "after" ? `${step}>${neighbour}` : `${neighbour}>${step}`;
   const picked = oneLineAValue(numbersInOrder(toldOnce(sameCasesOnce((yield* alongTheSameWay(traces, own, perCase, timesOf, waits)).sort((a, b) => Number(a.onStep) - Number(b.onStep)), between)

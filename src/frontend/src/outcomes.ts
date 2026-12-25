@@ -16,10 +16,11 @@
 // Round LM-C145: where cases come to a step only after another one that not all of them take, those that took it are asked:
 // of the yearly plans whose payment failed 60% are cancelled, 15% of the monthly ones. "13% of the yearly plans are
 // cancelled, 4% of the others" hid at which step they part, and where few cases come to that step nothing was said at all.
-import { bandLabel, bandWords, type NumberBand } from "./number-bands";
+import { bandWords } from "./number-bands";
 import { comesAfterSlices } from "./comes-after";
 import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
+import { limitRow } from "./limit-sides";
 import { forOneSide, limitText, movedWords, MOVING, type StepLimit } from "./step-limits";
 import { requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
@@ -483,15 +484,6 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases), left = through[0] / kept[0] - through[1] / kept[1];
     return left * Math.sign(gap) >= LEFT * Math.abs(gap) && sharesApart(through[0], kept[0], through[1], kept[1]);
   }
-}
-
-/** All of a column's ranges from a number on (or below it) as one, as a Keep sends it. */
-function limitRow({ values }: AttributeBreakdown, from: number, above: boolean): AttributeValueRow | null {
-  const rows = values.filter(({ band }) => band && (above ? band.min >= from : band.max < from)), whole = rows.every(({ band }) => Number.isInteger(band!.min) && Number.isInteger(band!.max));
-  if (!rows.length) return null;
-  if (rows.length === 1) return rows[0];
-  const min = Math.min(...rows.map(({ band }) => band!.min)), max = Math.max(...rows.map(({ band }) => band!.max)), band: NumberBand = { min, max, ...(above ? { from } : { below: from }) };
-  return { label: bandLabel(band, whole, !above, above), value: `${min}..${max}`, band, cases: rows.reduce((sum, { cases }) => sum + cases, 0), events: rows.reduce((sum, { events }) => sum + events, 0), median: null, mean: null };
 }
 
 const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: number }) => { const value = column.entry.values[row]; return value.band ? bandWords(value.label) : value.period ? `in ${value.label}` : `“${value.label}”`; };

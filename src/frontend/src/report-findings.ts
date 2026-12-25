@@ -24,7 +24,7 @@ import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
-import { causeTable } from "./combined-causes";
+import { causeTable, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
@@ -33,6 +33,7 @@ import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from "./process-map-detail";
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
+import { oneOwnerLog, ownerEndSlices } from "./owner-cases";
 import { resourceWorkSlices } from "./resource-work";
 import { resourceWaitSlices } from "./resource-waits";
 import type { SheetTable } from "./sheet-export";
@@ -216,7 +217,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   rest ??= yield* others();
   const { people, hands } = byHelpers ? differences.further : yield* foundOf(byPeople, asked);
   return {
-    ...first, ...differences.found, ...rest, resourceWork: people ?? null, resourceWaits: hands ?? null,
+    ...first, ...differences.found, ...rest, resourceWork: people ?? null, resourceWaits: hands ?? null, ownerEnds: oneOwnerLog(data.resources) ? (yield* ownerEndSlices(asked)).ends : null,
     ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
@@ -235,7 +236,7 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
     ...further,
   };
   const { longer, through, waits, steps, outcomes, combined, late, week, queues, growing, people, hands } = yield* foundOf(find, asked);
-  return { found: { longer, byStep: through, waitingLonger: waits, stepsLonger: steps, outcomes, combined, lateOutcomes: late, weekTimes: week, queues, growing }, further: { people, hands } };
+  return { found: { longer, byStep: through, waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, outcomes, combined, lateOutcomes: late, weekTimes: week, queues, growing }, further: { people, hands } };
 }
 
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
@@ -355,7 +356,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   else if (findings.overview && sections.has(findings.overview.value.board ? "ends" : "comparison")) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Where the time goes" ? { ...table, name: "Time by group" } : table));
   if (findings.since && (findings.comparison || findings.overview) && sections.has("comparison")) tables.push(...sinceTables(findings.since.rows, findings.since.table));
   if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock, null, findings.worth && findings.amount ? { worth: findings.worth, label: findings.amount.label } : null));
-  if (sections.has("resources")) { tables.push(resourceTable(data, findings.resourceWork, findings.resourceWaits)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
+  if (sections.has("resources")) { tables.push(resourceTable(data, findings.resourceWork, findings.resourceWaits, findings.ownerEnds)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
   return tables;
 }
 

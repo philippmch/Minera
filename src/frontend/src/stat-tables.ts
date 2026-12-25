@@ -3,6 +3,7 @@
 // shares as fractions (sheet-export.ts writes them as percentages).
 import type { TargetColumn } from "./case-target";
 import type { ResourceWork } from "./resource-work";
+import { endsText, type OwnerEnds } from "./owner-cases";
 import type { ResourceWaits } from "./resource-waits";
 import type { DurationStats, MineraExport, Trace } from "./types";
 import { cumulativeCoverage } from "./variant-insights";
@@ -104,7 +105,7 @@ export function variantTable(data: MineraExport, startDurations?: readonly (Dura
 }
 
 /** Every resource, busiest first. */
-export function resourceTable(data: MineraExport, work?: ReadonlyMap<string, ResourceWork> | null, waits?: ResourceWaits | null): SheetTable {
+export function resourceTable(data: MineraExport, work?: ReadonlyMap<string, ResourceWork> | null, waits?: ResourceWaits | null, ends?: ReadonlyMap<string, OwnerEnds> | null): SheetTable {
   const network = data.resources;
   const total = network?.resources.reduce((sum, resource) => sum + resource.event_count, 0) ?? 0;
   const sorted = [...(network?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
@@ -115,12 +116,15 @@ export function resourceTable(data: MineraExport, work?: ReadonlyMap<string, Res
       columns: [{ header: "Resource" }, { header: "Events", kind: "count" }, { header: "Share of events", kind: "percent" }, { header: "Cases", kind: "count" },
         { header: "Typical case time (hours)", kind: "hours" }, { header: "The other cases' typical time, where notably different (hours)", kind: "hours" },
         // Round LM-C114: whom the cases wait for.
-        ...(waits ? [{ header: "Share of the cases' time waiting for them", kind: "percent" as const }, { header: "Typical wait for them (hours)", kind: "hours" as const }] : []), { header: "Main steps" }],
+        ...(waits ? [{ header: "Share of the cases' time waiting for them", kind: "percent" as const }, { header: "Typical wait for them (hours)", kind: "hours" as const }] : []),
+        // Round LM-C169: how each one's cases end, where one person has each case.
+        ...(ends ? [{ header: "How their cases end" }] : []), { header: "Main steps" }],
       rows: sorted.map((resource) => {
         const row = work.get(resource.name), wait = waits?.of.get(resource.name.trim().toLowerCase());
         return [resource.name, resource.event_count, total > 0 ? resource.event_count / total : null, row?.cases ?? null,
           row?.caseTime == null ? null : row.caseTime / 3600, row?.versus ? row.versus.othersMedian / 3600 : null,
           ...(waits ? [wait ? wait.sum / waits.total : null, wait ? hours(wait.typical) : null] : []),
+          ...(ends ? [ends.has(resource.name) ? endsText(ends.get(resource.name)!, data.activities.map(({ name }) => name), Infinity) : null] : []),
           row?.steps.map((step) => `${step.name} (${step.events})`).join(", ") ?? null];
       }),
     };
