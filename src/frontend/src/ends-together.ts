@@ -22,11 +22,13 @@ const APART = 0.15, ELSEWHERE = 0.35;
 /** Standard errors on the scale of odds: where nearly all or none end so, there is no room for a difference. Round LM-C169: as many as by the shares: 97% of 40 cases beside 75% was chance. */
 const ODDS = 3;
 const TOLD = 2;
+/** Round LM-C191: how closely two values must go together (their correlation) to say one thing: the cases due in January 2011 are those planned to end then. */
+const SAME = 0.6;
 /** Groups of a column looked at: those with the most cases. */
 const GROUPS = 12;
 
 export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<number>, width: number, asked: readonly boolean[]): Slices<EndTogether[]> {
-  const found: { item: EndTogether; errors: number; pair: string; by: string }[] = [], size = of.length;
+  const found: { item: EndTogether; errors: number; pair: string; by: string; both: readonly [Factor, number, Factor, number] }[] = [], size = of.length;
   let looked = 0;
   for (const [place, first] of factors.entries()) for (const second of factors.slice(place + 1)) {
     if (first.step && second.step) continue;
@@ -57,7 +59,7 @@ export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<nu
           if (value.step) continue;
           const here = share(inside.withIt) - share(inside.others), there = share(outside.withIt) - share(outside.others);
           if (Math.abs(here) < APART || Math.abs(there) > ELSEWHERE * Math.abs(here)) continue;
-          found.push({ item: { by: value.by, other: other.by, words: value.groups[at].words, among: other.groups[beside].among, without: other.step?.without ?? "the others", end, inside, outside }, errors, pair: [first.by, second.by].join("\u0000"), by: value.by });
+          found.push({ item: { by: value.by, other: other.by, words: value.groups[at].words, among: other.groups[beside].among, without: other.step?.without ?? "the others", end, inside, outside }, errors, pair: [first.by, second.by].join("\u0000"), by: value.by, both: [first, a.at, second, b.at] });
         }
       }
     }
@@ -66,9 +68,23 @@ export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<nu
   const least = errorsAmong(Math.max(1, looked)), told: typeof found = [];
   for (const item of found.filter(({ errors }) => errors >= least).sort((a, b) => b.errors - a.errors || Math.abs(gapOf(b.item)) - Math.abs(gapOf(a.item)))) {
     if (told.length === TOLD) break;
-    if (!told.some(({ pair }) => pair === item.pair)) told.push(item);
+    if (!told.some((other) => other.pair === item.pair || samePair(other.both, item.both, of))) told.push(item);
   }
   return told.map(({ item }) => item);
+}
+
+/** Whether two pairs of values part the cases that count nearly the same way, value by value; of "yes" and "no" either parts them as the other does. */
+function samePair([a, i, b, j]: readonly [Factor, number, Factor, number], [c, k, d, l]: readonly [Factor, number, Factor, number], of: ArrayLike<number>): boolean {
+  const alike = (one: Factor, value: number, other: Factor, its: number) => {
+    let all = 0, both = 0, ones = 0, others = 0;
+    for (let index = 0; index < of.length; index++) {
+      if (of[index] < 0) continue;
+      const here = one.of[index] === value, there = other.of[index] === its;
+      all++; ones += Number(here); others += Number(there); both += Number(here && there);
+    }
+    return Math.abs(all * both - ones * others) >= SAME * Math.sqrt(ones * (all - ones) * others * (all - others));
+  };
+  return alike(a, i, c, k) && alike(b, j, d, l) || alike(a, i, d, l) && alike(b, j, c, k);
 }
 
 /** Whether what is told of a factor by itself, `gap` apart, is only this. */

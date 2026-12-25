@@ -24,7 +24,7 @@ import type { LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
 import { withSameWorkSlices } from "./same-work";
-import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { amongCases } from "./share-words";
@@ -129,7 +129,8 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   steps.push(...limits);
   for (const change of replacedSteps(joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns))) if (!ofLimit(change, limits)) steps.push(yield* shareTakesSlices(change, cases, ended));
   // Round LM-C166: of more that leave off at a step it is told how many get to the end, not that fewer come to the next step as well.
-  const less = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns), ends = leavers ? yield* withReachSlices(less, leavers.steps, cases, when) : less;
+  const less = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns), stopped = leavers ? null : withStops(steps, less), ends = stopped ? stopped.ends : yield* withReachSlices(less, leavers!.steps, cases, when);
+  if (stopped) steps.splice(0, steps.length, ...stopped.steps);
   if (leavers) steps.splice(0, steps.length, ...steps.filter((step) => !ends.some((end) => followsLeaving(step, end, leavers.steps))));
   const kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step. Round LM-C137: of a part's cases as well.

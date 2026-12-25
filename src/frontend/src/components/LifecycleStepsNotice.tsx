@@ -1,4 +1,5 @@
 import { lifecycleSteps } from "../lifecycle-steps";
+import { FoldingNote } from "./FoldingNote";
 
 interface LifecycleStepsNoticeProps {
   state: "offer" | "merged";
@@ -21,13 +22,11 @@ export function LifecycleStepsNotice({ state, timing, lifecycles, onApply }: Lif
     // Timing reads the start events for how long each step takes; offering to drop them there would only cost.
     if (timing) return null;
     return (
-      <div className="lifecycle-steps-notice" role="status">
-        <p>
+      <FoldingNote role="status" short={<><strong>Each step is recorded as several events</strong>: {others} beside “{steps.complete.toLowerCase()}”.</>}
+        actions={<button type="button" className="lifecycle-steps-action" onClick={() => onApply(true)}>Count each step once</button>}>
           <strong>Each step is recorded as several events.</strong> This log has {others} events beside “{steps.complete.toLowerCase()}”,
           so the map, variants and models count {steps.others.length === 1 ? "each step twice" : `a step up to ${steps.others.length + 1} times`} and draw loops from a step to itself.
-        </p>
-        <button type="button" className="lifecycle-steps-action" onClick={() => onApply(true)}>Count each step once</button>
-      </div>
+      </FoldingNote>
     );
   }
   return (
@@ -61,14 +60,12 @@ export function LifecycleStatusNotice({ state, lifecycles, activities, onApply }
   const example = activities[0] ?? "";
   if (state === "offer") {
     return (
-      <div className="lifecycle-steps-notice" role="status">
-        <p>
+      <FoldingNote role="status" short={<><strong>Each event also records a status</strong>: {named.slice(0, 2).map((name) => `“${name}”`).join(", ")}{named.length > 2 ? ` and ${named.length - 2} more` : ""}.</>}
+        actions={<button type="button" className="lifecycle-steps-action" onClick={() => onApply(true)}>Name steps by status too</button>}>
           <strong>Each event also records a status.</strong> This log has {named.length} statuses ({shown}{more}),
           so the map shows {activities.length === 1 ? "one step" : `only ${activities.length} steps`} with loops from a step to itself.
           Naming each step by activity and status (“activity+status”) shows how cases move between statuses.
-        </p>
-        <button type="button" className="lifecycle-steps-action" onClick={() => onApply(true)}>Name steps by status too</button>
-      </div>
+      </FoldingNote>
     );
   }
   return (

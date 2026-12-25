@@ -74,6 +74,8 @@ export function joinedYears<Part>(all: readonly { part: Part; run: Run }[], peri
 }
 
 const WEEK = "the week of ";
+/** Months in a row on either side of one that is left out for that one to be named instead. */
+const LONG_RUN = 4;
 /** "Aug 2025", "Jul to Sep 2025", "Aug 2024 and Aug 2025", "the weeks of 15 to 22 Dec 2025" (round LM-C149). */
 export function whenWords(within: readonly number[], periods: readonly CaseGroup[]): string {
   const runs: number[][] = [], name = (at: number) => periods[at].name.words.replace("cases started in ", "");
@@ -85,5 +87,8 @@ export function whenWords(within: readonly number[], periods: readonly CaseGroup
   const months = runs.map((run) => run.map((at) => periods[at].from!.slice(5)).join()), short = (run: readonly number[]) => words(run).replace(/ \d{4}/g, "");
   if (runs.length > 2 && months.every((each) => each === months[0]) && /^\p{L}+ \d{4}$/u.test(name(within[0]))
     && !periods.some(({ from }, at) => !within.includes(at) && months[0].split(",").includes(from!.slice(5)))) return `${short(runs[0])} of each year`;
+  // Round LM-C191: "Sep 2010 to Jul 2011 and Sep 2011 to Jul 2012" is two years but one month, which is quicker read as that.
+  const [first, second] = runs;
+  if (runs.length === 2 && Math.min(first.length, second.length) >= LONG_RUN && second[0] - first.at(-1)! === 2) return `${words([first[0], second.at(-1)!])} except ${name(first.at(-1)! + 1)}`;
   return runs.map(words).join(", ").replace(/, ([^,]*)$/, " and $1");
 }

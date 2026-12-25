@@ -27,7 +27,7 @@ import { caseValues, compareMedians, countsUp, OWNER_KEY, restatesSpan, saysNoth
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
-import { errorsAmong } from "./chance";
+import { beyondLuck, errorsAmong } from "./chance";
 import { comesAfterSlices } from "./comes-after";
 import { meansDiffer, sharesApart, type ComparisonText } from "./compare";
 import { givenAfter } from "./given-late";
@@ -93,6 +93,8 @@ const BEYOND = 1.6, LEFT = 0.6;
 const LONGER = 1.5, LONGER_STEP = 1.3, LONGER_CASE = 1.2;
 /** Round LM-C183: the cases two things together need for what comes of them: 8 of the 27 business customers of a high risk are rejected, 2% of all others. */
 const FEWEST_BOTH = 20;
+/** Round LM-C191: from how many on the errors of a share say how sure it is: 13 of the 72 fines of one district sent on a Monday, 4% of its others, are less sure than they look. The more so as what is sent on one Monday goes the same way. */
+const PLENTY = 500;
 /** Round LM-C183: how much surer a pair with whoever does a step must be to be told before one of two columns. */
 const BY_WHOM = 0.95;
 /** Round LM-C183: of how many cases a column must say whether another has a value. */
@@ -728,6 +730,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   for (let first = 0; first < facets.length; first++) for (let second = first + 1; second < facets.length; second++) {
     const a = facets[first], b = facets[second];
     // Round LM-C180: and one who does a step with the time it is done at: only Dev's samples prepared at night have to be done again, in 42%.
+    // Round LM-C191: the day a case starts on with the day a step is done on is how long it took to get there.
+    if ([[a, b], [b, a]].some(([one, other]) => one.picks[0]?.cause.kind === "day" && other.picks[0]?.cause.kind === "when" && other.picks[0].cause.window.unit === "day")) continue;
     if ((a.at || a.people) && (b.at || b.people) && !(a.at && b.at && a.step === b.step && (a.moment ? a.moment !== b.moment : b.moment))) continue;
     yield;
     const cells = a.bins * b.bins, cases = new Float64Array(cells), held = new Float64Array(cells * steps.length), times = new Float64Array(cells * ways.length), sums = new Float64Array(times.length), squares = new Float64Array(times.length), doer = b.at ? b : a.at ? a : null, after = doer && (afters.get(doer) ?? afters.set(doer, comeAfter(read, doer)).get(doer)!);
@@ -821,7 +825,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       // Round LM-C185: who comes to the step at all is told of the one it comes after.
       const before = only === undefined && !at ? gateOf[step] : undefined, there = before === undefined ? undefined : countSides(side, overAt(before), does);
       if (there && Math.min(...there.cases) >= FEWEST_BOTH && !apartThere(there)) continue;
-      if (!together(shares[0], shares[1], shares[2], shares[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors))) continue;
+      if (!together(shares[0], shares[1], shares[2], shares[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors)) || cases[0] < PLENTY && !beyondLuck(held[0], cases[0], held[1] + held[2] + held[3], cases[1] + cases[2] + cases[3], errors + (causes.some(ofADay) ? SURER : 0))) continue;
       // Round LM-C180: "Nights under 3" where it is those of two nights alone, and one night is like the others.
       if (([[a, own], [b, other]] as const).some(([facet, range]) => facet.few && range.from !== range.to && Array.from({ length: facet.bins }, (_, bin) => bin).some((bin) => {
         if (!within(range, bin)) return false;
@@ -832,9 +836,12 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (Math.abs(shares[0] - shares[1] - shares[2] + shares[3]) < ADDED * Math.sqrt(shares.reduce((sum, share, place) => sum + Math.max(0.02, share * (1 - share)) / cases[place], 0))) continue;
       const more = Math.sign(shares[0] - shares[3]), worst = worstWeeks(read, side, (index) => (does[index] === 1) === more > 0, (index) => over[index] === 1, more > 0 ? Math.max(shares[1], shares[2]) : 1 - Math.min(shares[1], shares[2]));
       if (worst.size) { const rest = count((index) => side[index] !== 0 || !worst.has(read.weeks[index])); if (rest.cases[0] < FEWEST / 2 || !together(...rest.held.map((value, place) => value / rest.cases[place]) as [number, number, number, number])) continue; }
-      // What is left of it without the cases already told of.
-      const left = count((index) => !out[index]);
-      if (told.length && (Math.min(...left.cases) < FEWEST_BOTH || Math.abs(left.held[0] / left.cases[0] - Math.max(left.held[1] / left.cases[1], left.held[2] / left.cases[2])) < LEFT * Math.abs(shares[0] - Math.max(shares[1], shares[2])) || !together(...left.held.map((value, place) => value / left.cases[place]) as [number, number, number, number]))) continue;
+      // What is left of it without the cases already told of. Round LM-C191: from the nearer of the two also where fewer do, and the same way: a role and a team
+      // that are the same people were told one after the other, as the two dozen cases left went the other way.
+      if (told.length) {
+        const { cases: few, held: does } = count((index) => !out[index]), left = does.map((value, place) => value / few[place]) as [number, number, number, number];
+        if (Math.min(...few) < FEWEST_BOTH || Math.sign(left[0] - left[1]) !== more || beyond(left) < LEFT * beyond(shares) || !together(...left)) continue;
+      }
       if (onlyOtherMonths(does, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), periods)) continue;
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), Float64Array.from(does))) continue;
       const numbers = [candidate.a, candidate.b].filter(({ number }) => number), asked = (index: number) => side[index] >= 0 && over[index] === 1;
@@ -886,6 +893,9 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   return withValuesJoined(told, sides, ({ comes }, side) => countSides(side, comes!.after === undefined ? over : overAt(steps.indexOf(comes!.after)), going(steps.indexOf(comes!.step), undefined)));
 }
 
+const ofADay = (cause: Cause): boolean => cause.kind === "day" || cause.kind === "when" && cause.window.unit === "day";
+/** How far the share of both lies from that of either alone, the nearer of them. */
+const beyond = ([both, one, two]: readonly number[]): number => Math.min(Math.abs(both - one), Math.abs(both - two));
 /** By how many standard errors the share of both lies from that of either alone, the nearer of them. */
 const sureOf = ([both, one, two]: readonly number[], of: readonly number[]): number => Math.min(...[[one, of[1]], [two, of[2]]].map(([share, others]) => Math.abs(both - share) / Math.sqrt(Math.max(0.02, pooled(both, of[0], share, others)) * (1 / of[0] + 1 / others))));
 /** Whether the two together still stand apart from either alone among these cases. */

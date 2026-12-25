@@ -1,3 +1,4 @@
+import { FoldingNote } from "./FoldingNote";
 import { useId, useMemo, useState } from "react";
 import { lookalikeSteps, renamedSteps, resourceSpelling, type LookalikeSteps } from "../step-names";
 import { codedSteps } from "../sap-codes";
@@ -142,19 +143,19 @@ export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "
   const of = kind === "value" && column ? ` of ${column}` : "";
   const counter = where ?? (kind === "resource" ? "The Resources view and the handover network" : kind === "value" ? "This table, Keep and Leave out" : "The map and Timing");
   const unit = unitWord ?? (kind === "value" ? " cases" : "");
-  return <div className={`lifecycle-steps-notice lookalike-steps-note lookalike-${kind}s-note reveal`} role="note" aria-label={`${kind === "resource" ? "Resources" : kind === "value" ? "Values" : "Steps"} written in more than one way`}>
-    <p>
-      <strong>{one ? `A ${noun}${of} seems` : `${groups.length} ${noun}s${of} seem`} to be written in more than one way</strong>:{" "}
-      {shown.map((group, index) => <span key={group.target}>{index > 0 ? "; " : ""}{group.names.map((name, at) => `“${name}” (${numberFormat.format(counts.get(name) ?? 0)}${at === 0 ? unit : ""})`).join(", ")}</span>)}
-      {more > 0 ? ` and ${more} more` : ""}.
-      {" "}{counter} count {one ? "them" : "each"} as separate {noun}s; merged, {one ? "they take" : "each takes"} the name used most{one ? ` (“${groups[0].target}”)` : ""}.
-    </p>
-    <span className="carried-filters-actions">
+  const head = <strong>{one ? `A ${noun}${of} seems` : `${groups.length} ${noun}s${of} seem`} to be written in more than one way</strong>, [first] = groups;
+  return <FoldingNote className={`lookalike-steps-note lookalike-${kind}s-note reveal`} label={`${kind === "resource" ? "Resources" : kind === "value" ? "Values" : "Steps"} written in more than one way`}
+    short={<>{head}: {first.names.slice(0, 3).map((name) => `“${name}”`).join(", ")}{first.names.length > 3 || !one ? " …" : ""}</>}
+    actions={<>
       {onMerge && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onMerge(groups)}
         title={mergeTitle ?? (kind === "value" ? "Merge them in the filters (Values renamed or merged), where the merge can be removed" : `Merge them in the filters (Rename or merge ${noun}s), where the merge can be changed or removed`)}>Merge {one ? "them" : "each"}</button>}
       <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
-    </span>
-  </div>;
+    </>}>
+      {head}:{" "}
+      {shown.map((group, index) => <span key={group.target}>{index > 0 ? "; " : ""}{group.names.map((name, at) => `“${name}” (${numberFormat.format(counts.get(name) ?? 0)}${at === 0 ? unit : ""})`).join(", ")}</span>)}
+      {more > 0 ? ` and ${more} more` : ""}.
+      {" "}{counter} count {one ? "them" : "each"} as separate {noun}s; merged, {one ? "they take" : "each takes"} the name used most{one ? ` (“${groups[0].target}”)` : ""}.
+  </FoldingNote>;
 }
 
 /** Round LM-C152: a step that got another name while the log goes on: "Payment ordered" until March, "Payout initiated" from April on. */

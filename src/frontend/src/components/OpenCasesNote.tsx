@@ -4,6 +4,7 @@ import { cutName } from "../display-label";
 import { howFarTable, mostStop, STOPPED_CASES_TEXT, worstDropOff, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { durationCell, longDuration } from "../timing-overview";
 import { numberFormat } from "../types";
+import { FoldingNote } from "./FoldingNote";
 import { TableExport } from "./TableExport";
 
 const SHOWN_STEPS = 3;
@@ -39,14 +40,26 @@ function Side({ side, end, when }: { side: CutSide; end: boolean; when: string }
   );
 }
 
+/** "14 cases were probably", before what they were. */
+const runningWords = (cases: number) => `${numberFormat.format(cases)} case${cases === 1 ? " was" : "s were"} probably`;
+
+/** Whether cases move how long a case typically takes by enough to be said. */
+const movesTheMedian = (all: number, others: number) => Math.abs(others - all) >= 0.05 * Math.max(others, all);
+
+/** Round LM-C191: what leaving such cases out does to how long a case typically takes, where that is anything. */
+function WithoutThem({ one = false, typical }: { one?: boolean; /** With them and without, in words. */ typical?: readonly [string, string] | null }) {
+  return typical && typical[0] !== typical[1] ? <>: without {one ? "it" : "them"} a case typically takes <strong>{typical[1]}</strong>, not {typical[0]}.</> : <>.</>;
+}
+
 /**
  * Round LM-C23: the cases the log's time frame cuts short (still running
  * when it ends, already running when it begins), above the Event log: how
  * many, the steps they stop (start) at, how much shorter they look, and one
  * click to leave them out (or keep only them).
  */
-export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false }: {
+export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false, unfolded }: {
   open: OpenCases;
+  unfolded?: boolean;
   /** A time as the log writes it ("2025-01-07 10:12 +01:00"). */
   timeText: (ms: number) => string;
   /** How a duration is shown (working hours when they are counted). */
@@ -65,8 +78,20 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
   const one = open.ids.length === 1;
   const text = openCasesText(open);
   return (
-    <div className="lifecycle-steps-notice open-cases-note reveal" role="note" aria-label="Cases cut short by the log's time frame">
-      <p>
+    <FoldingNote open={unfolded} className="open-cases-note reveal" label="Cases cut short by the log's time frame"
+      short={<><strong>{[...(open.end ? [`${runningWords(open.end.ids.length)} still running when the log ends`] : []), ...(open.start ? [`${runningWords(open.start.ids.length)} already running when it begins`] : [])].join(", ")}</strong>
+        <WithoutThem one={one} typical={open.allMedian !== null && open.othersMedian !== null && movesTheMedian(open.allMedian, open.othersMedian) ? [shown(open.allMedian), shown(open.othersMedian)] : null} /></>}
+      actions={<>
+        {onFilter && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onFilter(open.ids, false, text)}
+          title={`Leave out the ${count} ${text}; the filter shows among the others and can be removed`}>
+          Leave {one ? "it" : "them"} out
+        </button>}
+        <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
+      </>}
+      further={onFilter && <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(open.ids, true, text)}
+        title={`Keep only the ${count} ${text}`}>
+        Keep only {one ? "it" : "these"}
+      </button>}>
         {open.end && <Side side={open.end} end when={`${timeText(open.end.at)}`} />}
         {open.end && open.start && " "}
         {open.start && <Side side={open.start} end={false} when={`${timeText(open.start.at)}`} />}
@@ -76,21 +101,7 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
             ? `; the median case duration is ${shown(open.allMedian)} with or without ${one ? "it" : "them"}.`
             : <>, so the median case duration reads {shown(open.allMedian)} with {one ? "it" : "them"} and <strong>{shown(open.othersMedian)}</strong> without.</>}
         </>}
-      </p>
-      <span className="carried-filters-actions">
-        {onFilter && <>
-          <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onFilter(open.ids, false, text)}
-            title={`Leave out the ${count} ${text}; the filter shows among the others and can be removed`}>
-            Leave {one ? "it" : "them"} out
-          </button>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(open.ids, true, text)}
-            title={`Keep only the ${count} ${text}`}>
-            Keep only {one ? "it" : "these"}
-          </button>
-        </>}
-        <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
-      </span>
-    </div>
+    </FoldingNote>
   );
 }
 
@@ -121,8 +132,9 @@ function HowFar({ along, total, onFilter, busy }: { along: readonly DropOff[]; t
  * unfinished): how many, where they stop, how short they look beside the
  * cases that end as usual, and one click to leave them out (or keep only them).
  */
-export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fileBase = "log" }: {
+export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fileBase = "log", unfolded }: {
   stopped: StoppedCases;
+  unfolded?: boolean;
   fileBase?: string;
   duration?: (seconds: number | null) => string;
   onFilter?: (ids: string[], keep: boolean, text: string) => void;
@@ -147,35 +159,57 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
     title={`Cases that end with “${steps[0].name}” are finished, though most go on from there: count them as finished everywhere. You can take it back here`}>“{cutName(steps[0].name)}” is an end too</button>;
   // The median case duration with and without them, said when it moves by 5 % or more.
   const changes = stopped.allMedian !== null && stopped.othersMedian !== null && shown(stopped.allMedian) !== shown(stopped.othersMedian)
-    && Math.abs(stopped.othersMedian - stopped.allMedian) >= 0.05 * Math.max(stopped.othersMedian, stopped.allMedian);
+    && movesTheMedian(stopped.allMedian, stopped.othersMedian);
   // Round LM-C87: where most cases leave off (visits to a shop, applications), they are no exception to be left out: how many get to the end is the finding.
   // Round LM-C164: nor where they leave off all along the way: how many get how far is what the owner of a sign-up asks.
   const { along } = stopped;
-  if (mostStop(stopped) || along) return (
-    <div className="lifecycle-steps-notice open-cases-note stopped-cases-note reveal" role="note" aria-label="Cases that stop early">
-      <p>
-        <strong>{stopped.finished && usual ? `${numberFormat.format(stopped.finished)} of ${numberFormat.format(stopped.total)} cases (${Math.round(100 * stopped.finished / stopped.total) || "under 1"}%) end with ${usual}` : `Most cases (${percent}) leave off on the way`}</strong>.{" "}
-        {along ? <>{count} ({percent}) leave off on the way.</> : <>{count} leave off earlier, at a step most cases go on from:{" "}
+  if (mostStop(stopped) || along) {
+    const reachOf = (ends: string) => <strong>{stopped.finished && ends ? `${numberFormat.format(stopped.finished)} of ${numberFormat.format(stopped.total)} cases (${Math.round(100 * stopped.finished / stopped.total) || "under 1"}%) end with ${ends}` : `Most cases (${percent}) leave off on the way`}</strong>, reach = reachOf(usual);
+    const [firstEnd, ...otherEnds] = stopped.usual, briefly = reachOf(firstEnd === undefined ? "" : `“${cutName(firstEnd)}”${otherEnds.length ? ` or ${otherEnds.length === 1 ? `“${cutName(otherEnds[0])}”` : `${otherEnds.length} other steps`}` : ""}`);
+    const took = durations ? <> They run typically {shown(stopped.median)}, the cases that get to the end <strong>{shown(stopped.finishedMedian)}</strong>.</> : "";
+    const keep = onFilter && <>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)} title={`Leave out the ${count} cases that leave off earlier; the filter shows among the others and can be removed`}>Keep those that end</button>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, true, text)} title={`Keep only the ${count} cases that leave off earlier, to see where and why`}>Keep those that leave off</button>
+    </>, notNow = <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>;
+    // How many get how far is a finding with a table of its own, and stays open.
+    return along ? (
+      <div className="lifecycle-steps-notice open-cases-note stopped-cases-note reveal" role="note" aria-label="Cases that stop early">
+        <p>{reach}. {count} ({percent}) leave off on the way.{took}</p>
+        <HowFar along={along} total={stopped.total} onFilter={onFilter} busy={busy} />
+        <span className="carried-filters-actions">
+          {keep}
+          {end}
+          <TableExport label="how far the cases get" file={`${fileBase} - how far the cases get`} tables={() => [howFarTable(stopped)]} />
+          {notNow}
+        </span>
+      </div>
+    ) : (
+      <FoldingNote open={unfolded} className="open-cases-note stopped-cases-note reveal" label="Cases that stop early" short={<>{briefly}{stopped.finished && usual ? "; the others leave off earlier" : ""}.</>} actions={notNow} further={<>{keep}{end}</>}>
+        {reach}.{" "}{count} leave off earlier, at a step most cases go on from:{" "}
         {steps.map((step, index) => <span key={step.activity}>{index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})</span>)}
-        {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.</>}
-        {durations ? <> They run typically {shown(stopped.median)}, the cases that get to the end <strong>{shown(stopped.finishedMedian)}</strong>.</> : ""}
-      </p>
-      {along && <HowFar along={along} total={stopped.total} onFilter={onFilter} busy={busy} />}
-      <span className="carried-filters-actions">
-        {onFilter && <>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)} title={`Leave out the ${count} cases that leave off earlier; the filter shows among the others and can be removed`}>Keep those that end</button>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, true, text)} title={`Keep only the ${count} cases that leave off earlier, to see where and why`}>Keep those that leave off</button>
-        </>}
-        {end}
-        {along && <TableExport label="how far the cases get" file={`${fileBase} - how far the cases get`} tables={() => [howFarTable(stopped)]} />}
-        <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
-      </span>
-    </div>
-  );
+        {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.{took}
+      </FoldingNote>
+    );
+  }
+  const early = <strong>{count} case{one ? "" : "s"} ({percent}) stop{one ? "s" : ""} early</strong>;
   return (
-    <div className="lifecycle-steps-notice open-cases-note stopped-cases-note reveal" role="note" aria-label="Cases that stop early">
-      <p>
-        <strong>{count} case{one ? "" : "s"} ({percent}) stop{one ? "s" : ""} early</strong>:{" "}
+    <FoldingNote open={unfolded} className="open-cases-note stopped-cases-note reveal" label="Cases that stop early"
+      short={<>{early}<WithoutThem one={one} typical={changes ? [shown(stopped.allMedian), shown(stopped.othersMedian)] : null} /></>}
+      actions={<>
+        {onFilter && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)}
+          title={`Leave out the ${count} ${text}; the filter shows among the others and can be removed`}>
+          Leave {one ? "it" : "them"} out
+        </button>}
+        <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
+      </>}
+      further={<>
+        {onFilter && <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, true, text)}
+          title={`Keep only the ${count} ${text}, to see where and why they stop`}>
+          Keep only {one ? "it" : "these"}
+        </button>}
+        {end}
+      </>}>
+        {early}:{" "}
         {one ? "it ends" : "they end"} at a step most cases go on from, long before the log ends:{" "}
         {steps.map((step, index) => (
           <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case went on from “${step.name}”, it did within ${longDuration(step.within)}; ${one ? "this case" : "these cases"} stopped there longer before the log's end`}>
@@ -187,22 +221,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
         {" "}{one ? "It may have been" : "They may have been"} closed outside the log, cancelled or left unfinished
         {durations ? <>; within the log {one ? "it runs" : "they run typically"} <strong>{shown(stopped.median)}</strong>, the cases that end as usual {shown(stopped.finishedMedian)}</> : ""}
         {changes ? <>, so the median case duration reads {shown(stopped.allMedian)} with {one ? "it" : "them"} and <strong>{shown(stopped.othersMedian)}</strong> without.</> : "."}
-      </p>
-      <span className="carried-filters-actions">
-        {onFilter && <>
-          <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)}
-            title={`Leave out the ${count} ${text}; the filter shows among the others and can be removed`}>
-            Leave {one ? "it" : "them"} out
-          </button>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, true, text)}
-            title={`Keep only the ${count} ${text}, to see where and why they stop`}>
-            Keep only {one ? "it" : "these"}
-          </button>
-        </>}
-        {end}
-        <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
-      </span>
-    </div>
+    </FoldingNote>
   );
 }
 
@@ -211,14 +230,15 @@ export function CarriedCasesNote({ ids, day, typical, onFilter, busy = false }: 
   const [dismissed, setDismissed] = useState("");
   if (dismissed === day) return null;
   return (
-    <div className="lifecycle-steps-notice open-cases-note carried-cases-note" role="note" aria-label="Cases carried over into the log">
-      <p><strong>{numberFormat.format(ids.length)} cases are older than the log's own time</strong>: they started before {day} and seem to be in it because they were still open then, while those already over are missing.
-        They are the slow ones of their time, so what changed over time is told without them.{typical && typical[0] !== typical[1] && <> The figures of all cases count them: a case typically takes {typical[0]}, without them <strong>{typical[1]}</strong>.</>}</p>
-      <span className="carried-filters-actions">
+    <FoldingNote className="open-cases-note carried-cases-note" label="Cases carried over into the log"
+      short={<><strong>{numberFormat.format(ids.length)} cases are older than the log's own time</strong><WithoutThem typical={typical} /></>}
+      actions={<>
         {onFilter && <button type="button" className="lifecycle-steps-action" disabled={busy} title={`Leave out the cases started before ${day}, on every view`} onClick={() => onFilter([...ids], false, `cases started before ${day}`)}>Leave them out</button>}
         <button type="button" className="btn-ghost" onClick={() => setDismissed(day)}>Not now</button>
-      </span>
-    </div>
+      </>}>
+      <strong>{numberFormat.format(ids.length)} cases are older than the log's own time</strong>: they started before {day} and seem to be in it because they were still open then, while those already over are missing.
+        They are the slow ones of their time, so what changed over time is told without them.{typical && typical[0] !== typical[1] && <> The figures of all cases count them: a case typically takes {typical[0]}, without them <strong>{typical[1]}</strong>.</>}
+    </FoldingNote>
   );
 }
 
@@ -263,13 +283,13 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
   const marked = useShownEndMarks();
   // A visit still going on cannot be told from one that left off, as most do.
   const open = endings.open && !mostStop(endings.stopped) ? endings.open : null, stopped = stoppedFiltered ? null : endings.stopped;
-  const openNote = open && <OpenCasesNote open={open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />;
-  const stoppedNote = stopped && <StoppedCasesNote stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} fileBase={fileBase} />;
   // Round LM-C126: 29 of 4,200 cases, with or without which half the cases take 5.9 days, stood in two boxes with seven
   // buttons before anything else. So few are a line, with all that was said of them behind it.
   const shown = duration ?? durationCell, few = (cases: OpenCases | StoppedCases | null) => cases !== null && cases.total >= FEW_OF && cases.ids.length < FEW * cases.total
     && (cases.allMedian === null || cases.othersMedian === null || shown(cases.allMedian) === shown(cases.othersMedian) || Math.abs(cases.allMedian - cases.othersMedian) <= SAME * cases.othersMedian);
   const fewOpen = few(open), fewStopped = few(stopped), said = fewWords(fewOpen ? open : null, fewStopped ? stopped : null);
+  const openNote = open && <OpenCasesNote unfolded={fewOpen} open={open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />;
+  const stoppedNote = stopped && <StoppedCasesNote unfolded={fewStopped} stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} fileBase={fileBase} />;
   return <>
     {!fewOpen && openNote}
     {!fewStopped && stoppedNote}

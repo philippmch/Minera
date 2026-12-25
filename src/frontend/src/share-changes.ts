@@ -56,6 +56,8 @@ export interface ShareChange {
     moves: readonly { low: number; high: number; at: number; since: string | null }[];
     /** Round LM-C129: the ranges it spares since then, or no longer does, whose cases take less, or more, time for it. */
     spared?: readonly { words: string; since: string | null; mean: readonly [number, number] }[] };
+  /** Round LM-C191: of fewer cases that come to a step, the ones they go no further than instead, and how many do, before and since. */
+  stops?: readonly { step: number; shares: readonly [number, number] }[];
   /** Round LM-C138: the part of the cases all of it lies in, and its shares before and since. */
   within?: { group: CaseGroup; shares: readonly [number, number] };
   /** Round LM-C166: of cases that leave off at a step on the way: the share that gets to its last step, before and since. */
@@ -390,6 +392,23 @@ export function* endChangeSlices(cases: Pick<LogCases, "table" | "running" | "la
   // more go through another step since then: "more is sent back", and so less stays at “Delivered”.
   return found.filter((change) => !told.some((other) => other.deed.kind === "through" && other.group?.id === change.group?.id && Math.abs(other.at - change.at) <= 1 && Math.sign(rise(other)) === -Math.sign(rise(change)) && Math.abs(rise(other)) >= 0.8 * Math.abs(rise(change)) && rise(change) < 0)).filter((change) => !told.some((other) => other.deed.kind === "through" && change.deed.kind === "ends" && other.deed.step === change.deed.step && Math.sign(rise(other)) === Math.sign(rise(change)) && Math.abs(rise(other)) >= 0.8 * Math.abs(rise(change))));
 }
+/** What part of the cases that no longer come to a step those that stop at the ones told of with it must make up. */
+const STOP_THERE = 0.6;
+/**
+ * Round LM-C191: an export made on a day most cases were still open said "64% go no further than “Test Repair”", "20% go no further than “Inform
+ * User”" and "13% go through “Archive Repair”, 99% before": they do not get to the end since then, which is one change. The step most of them miss
+ * has the two or more they stop at instead with it.
+ */
+export function withStops(steps: readonly ShareChange[], ends: readonly ShareChange[]): { steps: ShareChange[]; ends: ShareChange[] } {
+  const left = [...ends], out = [...steps];
+  for (const missed of steps.filter((change) => change.deed.kind === "through" && !change.limit && !change.replaces && rise(change) < 0).sort((a, b) => rise(a) - rise(b))) {
+    const stops = left.filter((end) => end.deed.kind === "ends" && !end.deed.last && end.group?.id === missed.group?.id && Math.abs(end.at - missed.at) <= 1 && rise(end) > 0);
+    if (stops.length < 2 || stops.reduce((sum, end) => sum + rise(end), 0) < -STOP_THERE * rise(missed)) continue;
+    out[out.indexOf(missed)] = { ...missed, takes: null, stops: stops.sort((a, b) => rise(b) - rise(a)).map(({ deed, cases, held }) => ({ step: (deed as { step: number }).step, shares: [held[0] / cases[0], held[1] / cases[1]] })) };
+    for (const end of stops) left.splice(left.indexOf(end), 1);
+  }
+  return { steps: out, ends: left };
+}
 /** The steps cases go no further than; `every`: also those nearly every case that comes to them ends with. */
 export function* endDeedSlices({ table, running }: Pick<LogCases, "table" | "running" | "later" | "goOn">, every = false): Slices<Deeds | null> {
   const { names, offsets, steps, ids } = table, size = ids.length, last = new Int32Array(size).fill(-1), ended = new Int32Array(names.length), through = new Int32Array(names.length), seen = new Int32Array(names.length).fill(-1);
@@ -647,7 +666,7 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
 /** "Since Sep 2025 30% of the cases with Plant “Lyon” go through “Correct price”, 7% before. Of the other cases 7% do, as before." */
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
 
-export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces, within, reach }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces, within, reach, stops }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
   if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${quoted(deed.step, names)} is for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through it before.` : `. Before, it was for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through it since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
@@ -678,6 +697,9 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
   else if (takes && duration && deed.kind === "of") take.push(" These take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, the rest of them ${duration(takes[1])}.`);
   else if (takes && duration) take.push(` Those ${instead && !replaces && (deed.kind === "through" || deed.kind === "ends" || deed.kind === "next") ? `with ${quoted(deed.step, names)}` : "that do"} take `, { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
   const from = texts(origins?.length && originShares(origins, names));
+  // Round LM-C191: "… 13% of the cases go through “Archive Repair”, 99% before. 64% go no further than “Test Repair”, under 1% before, and 20% no further than “Inform User”, under 1% before."
+  const stop: ComparisonText[] = stops ? [` ${stops.map(({ step, shares: [then, now] }) => `${shareText(now, 1)} go no further than ${quoted(step, names)}, ${said(shareText(then, 1), "none")} before`).join(", and ")}.`] : [];
+  far.push(...stop);
   rest.push(...far, ...where, ...take, ...from);
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); rest.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
   return { head: line, rest, why: [...far, ...where, ...(take.length ? take : from)] };

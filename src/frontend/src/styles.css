@@ -3035,6 +3035,21 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .long-note p { margin: 0; }
 .long-note-short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .long-note .reading-notes-toggle { margin: 4px 0 0; text-decoration: underline; }
+/* Round LM-C191: a note in one line, the rest of it behind "More". */
+.folding-note { flex-wrap: nowrap; gap: 14px; margin: 8px 0; padding: 6px 10px 6px 14px; }
+.folding-note details { flex: 1 1 auto; min-width: 0; }
+.folding-note summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; list-style: none; cursor: pointer; line-height: 1.45; }
+.folding-note summary::-webkit-details-marker { display: none; }
+.folding-note-short strong { margin-right: 0; }
+.folding-note-toggle { flex: none; color: var(--ink-70); font-size: 13px; text-decoration: underline; }
+.folding-note-toggle::before { content: "More"; }
+.folding-note summary:hover .folding-note-toggle { color: var(--ink); }
+.folding-note details[open] .folding-note-short { display: none; }
+.folding-note details[open] .folding-note-toggle::before { content: "Less"; }
+.folding-note details[open] summary { float: right; margin-left: 12px; }
+.folding-note details > .carried-filters-actions { justify-content: flex-start; margin-top: 8px; }
+.folding-note > .carried-filters-actions { flex: none; flex-wrap: nowrap; }
+@media (max-width: 720px) { .folding-note > .carried-filters-actions { flex-wrap: wrap; } }
 .reading-notes-folded .lifecycle-steps-notice { margin: 6px 0; padding: 7px 12px; font-size: 13px; }
 /* Round LM-C84: how a file's text was read, with a menu to read it another way. */
 .csv-column-picker .text-encoding-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; }
