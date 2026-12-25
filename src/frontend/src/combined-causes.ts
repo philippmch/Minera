@@ -23,6 +23,7 @@ import { errorsAmong } from "./chance";
 import { meansDiffer, sharesApart, type ComparisonText } from "./compare";
 import { clockWall, type LogClock } from "./log-clock";
 import { missingValueSlices } from "./missing-values";
+import { againCauseSlices } from "./done-again";
 import { bandWords, belowWords, fromWords, roundest } from "./number-bands";
 import type { LogCases } from "./over-time";
 import { onlyOtherMonths, startPeriods } from "./same-months";
@@ -46,7 +47,7 @@ export interface CombinedCause {
   /** Every case it is told of, running ones too, by its place in the log. */
   ids: Int32Array;
   /** Of the cases that are over: so many go through the step. */
-  comes?: { step: number; twin?: number; cases: number; held: number; others: number; othersHeld: number; /** Those with the first thing alone, and with the second. */ alone?: readonly [Share, Share] };
+  comes?: { step: number; twin?: number; /** Round LM-C170: not that they come to it, but that they do it more than once (done-again.ts). */ again?: true; cases: number; held: number; others: number; othersHeld: number; /** Those with the first thing alone, and with the second. */ alone?: readonly [Share, Share] };
   /** Or they wait longer from one step to the next (seconds). Round LM-C162: or a step itself takes longer (`from` null), or the whole case (`to` null too). */
   waits?: Way & { cases: number; median: number; others: number; othersMedian: number; alone?: readonly [Wait, Wait] };
 }
@@ -90,13 +91,15 @@ export interface Facet { of: Int16Array; bins: number; picks: readonly { from: n
 /** Every step's and every way's figures of the cases looked at. */
 interface Read { size: number; steps: number[]; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
 
-export function* combinedCauseSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, /** Who finds the pairs (`own`: the page). */ by: (facets: readonly Facet[], own: () => Slices<CombinedCause[]>) => Slices<CombinedCause[]> = (_, own) => own()): Slices<CombinedCause[]> {
+export function* combinedCauseSlices(traces: readonly Trace[], { table, running, later }: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, /** Who finds the pairs (`own`: the page). */ by: (facets: readonly Facet[], own: () => Slices<CombinedCause[]>) => Slices<CombinedCause[]> = (_, own) => own()): Slices<CombinedCause[]> {
   if (traces.length < 3 * FEWEST) return [];
   const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
   const facets = yield* facetSlices(traces, columns, table, clock), changing = yield* changingSlices(traces, breakdowns, table, facets);
   const all = [...facets, ...changing.slice(0, MOST_PAIRED)], gaps = yield* gapSlices(traces, columns, table, read), pairs = yield* by(all, () => pairSlices(all, read, table)), alone = yield* aloneSlices(changing, facets, pairs, read, table);
-  return [...gaps, ...alone, ...pairs];
+  // Round LM-C170: and whose cases do a step again: the columns and the weekday, as who does a step is held against what comes later (hands-next.ts).
+  const kinds = facets.filter(({ at, people }) => !at && !people), again = yield* againCauseSlices(traces, { table, running, later }, breakdowns, function* (made) { return yield* pairSlices(kinds, { ...yield* readCases(made, measure), ways: [] }, made.table); });
+  return [...gaps, ...alone, ...pairs, ...again];
 }
 /** Round NR: the pairs of a very large log, by a helper thread that has its case table: 5 s of the page's 6 for this finding on 3.1 million events. */
 export function* pairsOfFacets(facets: readonly Facet[], cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<CombinedCause[]> { return yield* pairSlices(facets, yield* readCases(cases, measure), cases.table); }
@@ -557,8 +560,8 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
   const { causes, comes, waits } = item, runs = runsOf(item, names), [first] = causes, also = first.kind === "gap" && first.also?.length ? ` (${first.also.join(", ")} missing too)` : "";
   const others = (at: 0 | 1) => `the others ${plain(causeRuns(causes[at]!, names, false))}`;
   if (comes) {
-    const { step, twin, cases, held, alone } = comes;
-    return [{ b: shareText(held, cases) }, " of the cases ", ...runs, `${also} go through ${twinWords(names, step, twin)}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
+    const { step, twin, again, cases, held, alone } = comes;
+    return [{ b: shareText(held, cases) }, " of the cases ", ...runs, `${also} ${again ? `do “${names[step]}” more than once` : `go through ${twinWords(names, step, twin)}`}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
   }
   const { from, to, median, othersMedian, alone } = waits!;
   if (to !== null && from === null) {
@@ -570,12 +573,12 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
 
 /** Whether a finding about one value, one person or one weekday says a part of this one: that the technician's repairs fail their test more often, or those of the model. */
 export const saysPartOf = ({ causes, comes }: CombinedCause, step: number, part: { label: string } | { name: string } | { day: number }): boolean =>
-  causes.length === 2 && comes !== undefined && (comes.step === step || comes.twin === step) && causes.some((cause) => "label" in part ? cause.kind === "value" && `${cause.key} ${cause.words}` === part.label
+  causes.length === 2 && comes !== undefined && !comes.again && (comes.step === step || comes.twin === step) && causes.some((cause) => "label" in part ? cause.kind === "value" && `${cause.key} ${cause.words}` === part.label
     : "name" in part ? cause.kind === "who" && cause.name.trim().toLowerCase() === part.name.trim().toLowerCase() : cause.kind === "day" && cause.day === part.day);
 
 /** Round LM-C166: the values that part the cases at a step, without those that do above all with a value of the other column of a pair told of there: "Supplier “Kern”: 19%, above all with Group “Electronics”: 67%" is that pair, 67%. */
 export const withoutPairs = <T extends { key: string; step: number; twin?: number; before?: number; within?: { label: string } }>(items: readonly T[], combined: readonly CombinedCause[]): T[] => items.filter(({ key, step, before, within }) => !within || before !== undefined || !combined.some(({ causes, comes }) =>
-  comes && (comes.step === step || comes.twin === step) && causes.length === 2 && causes.every((cause) => cause.kind === "value") && causes.some((cause, at) => { const other = causes[1 - at] as typeof cause; return cause.kind === "value" && other.kind === "value" && cause.key === key && within.label === `${other.key} ${other.words}`; })));
+  comes && !comes.again && (comes.step === step || comes.twin === step) && causes.length === 2 && causes.every((cause) => cause.kind === "value") && causes.some((cause, at) => { const other = causes[1 - at] as typeof cause; return cause.kind === "value" && other.kind === "value" && cause.key === key && within.label === `${other.key} ${other.words}`; })));
 
 /** Round LM-C162: the same of a finding about time: that cases with one of the two take longer, wait longer there, or that a step takes longer. */
 export const saysLongerPartOf = ({ causes, waits }: CombinedCause, way: Way, part: { label: string } | { name: string }): boolean =>
@@ -588,7 +591,7 @@ export const withoutSentOn = <T extends { label: string; direction: "before" | "
 
 /** What is said above a list of them. */
 export function combinedHead(items: readonly CombinedCause[]): string {
-  const parts = [items.some(({ causes }) => causes[0].kind === "gap") ? "a value is missing" : "", items.some(({ causes }) => causes.length === 1 && causes[0].kind === "on") ? "a step is done with one thing" : "", items.some(({ causes }) => causes.length === 2) ? "two things come together" : ""].filter(Boolean);
+  const parts = [items.some(({ causes }) => causes[0].kind === "gap") ? "a value is missing" : "", items.some(({ causes }) => causes.length === 1 && causes[0].kind === "on") ? "a step is done with one thing" : "", items.some(({ causes }) => causes.length === 2) ? "two things come together" : "", items.some(({ causes, comes }) => causes.length === 1 && comes?.again) ? "a step is done again" : ""].filter(Boolean);
   return `Where ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")}, or ${parts[parts.length - 1]}` : parts[0]}`;
 }
 
@@ -598,11 +601,11 @@ export const withoutLongerParts = <T extends { label: string }>(longer: readonly
 export function causeTable(items: readonly CombinedCause[], names: readonly string[], working: boolean): SheetTable {
   const unit = working ? "working hours" : "hours";
   return {
-    name: "Missing values and pairs",
+    name: "Gaps, pairs and repeats",
     columns: [{ header: "Cases" }, { header: "Step" }, { header: "Cases counted", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" }, { header: `Typical time (${unit})`, kind: "hours" },
       { header: "Other cases", kind: "count" }, { header: "Of them through the step", kind: "count" }, { header: "Share", kind: "percent" }, { header: `Typical time (${unit})`, kind: "hours" }],
     rows: items.flatMap((item) => {
-      const { comes, waits } = item, step = comes ? names[comes.step] : waits!.to === null ? "the whole case" : waits!.from === null ? `${names[waits!.to]} itself` : `${names[waits!.from]} to ${names[waits!.to]}`;
+      const { comes, waits } = item, step = comes ? `${names[comes.step]}${comes.again ? " more than once" : ""}` : waits!.to === null ? "the whole case" : waits!.from === null ? `${names[waits!.to]} itself` : `${names[waits!.from]} to ${names[waits!.to]}`;
       const row = (words: string, one: Share | Wait, others?: Share | Wait) => [words, step, ...[one, others].flatMap((side) => !side ? [null, null, null, null] : "held" in side ? [side.cases, side.held, side.held / side.cases, null] : [side.cases, null, null, hoursCell(side.median)])];
       const all: Share | Wait = comes ?? waits!, rest: Share | Wait = comes ? { cases: comes.others, held: comes.othersHeld } : { cases: waits!.others, median: waits!.othersMedian }, alone = (comes ?? waits!).alone;
       return [row(causeCasesWords(item, names), all, rest), ...(alone ?? []).map((one, at) => row(`others ${plain(causeRuns(item.causes[at]!, names, false))}`, one))];

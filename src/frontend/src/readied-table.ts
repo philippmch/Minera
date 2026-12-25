@@ -4,6 +4,7 @@
 
 import type {MineOptions} from "./api";
 import {csvDataRows, csvHeaderNames} from "./app-logic";
+import {fileWithShortNames, rolesInFile, rolesNamed} from "./column-paths";
 import {logColumnRoles} from "./components/LogColumnsLine";
 import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
 import {fileWithDatesRead} from "./csv-date-order";
@@ -12,6 +13,7 @@ import {fileOldestFirst} from "./csv-newest-first";
 import {fileInTieOrder} from "./csv-row-order";
 import {fileWithStepMarks, fileWithStepsTogether, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether} from "./csv-step-marks";
 import {keepLeftOutColumns} from "./opened-log-file";
+import {jsonTableNote} from "./json-table";
 import {fileWithLivedSteps, tellsWholeLives} from "./step-lifecycle";
 
 export interface TableToOpen {
@@ -69,6 +71,9 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
   // dates" offer); they are written as ISO times with their offsets before the first open instead (the same
   // instants).
   const names = csvHeaderNames(header, delimiter);
+  // Round LM-C170: a log opened again from its file may come with the short names its columns have on the pages.
+  options = rolesInFile(options, names, !!jsonTableNote(file));
+  if (miningOptions) miningOptions = rolesInFile(miningOptions, names, !!jsonTableNote(file));
   const column = options.timestampColumn ?? ["time:timestamp", "timestamp"].find(name => names.includes(name));
   const rows = csvDataRows(sample, file.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter));
   const rewrite = column ? timeColumnRewrite(rows, names.indexOf(column)) : null;
@@ -114,6 +119,13 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
       options = without(options);
       miningOptions = without(miningOptions);
     }
+  }
+  // Round LM-C170: "order.totals.grandTotal" is "grandTotal" in the log; the file as picked keeps its own names.
+  const short = await fileWithShortNames(file, delimiter);
+  if (!live()) return null;
+  if (short) {
+    file = keepLeftOutColumns(file, short.file);
+    options = rolesNamed(options, short.named);
   }
   return {file, picked, options, miningOptions, asPicked};
 }

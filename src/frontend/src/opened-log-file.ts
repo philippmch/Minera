@@ -5,6 +5,7 @@
 // path: OCEL XML and SQLite are imported into standard OCEL JSON, and a gzip
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
+import { CUT_OFF, onlyNames, onlyNamesMessage, pictureEnding, zipCutOff } from "./broken-files";
 import { closingOf, markClosing } from "./csv-closing";
 import { keepEveryEvent, keepsEveryEvent } from "./csv-step-marks";
 import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-archive";
@@ -143,7 +144,8 @@ export async function gunzipFile(file: Blob, name: string, type = "text/csv", si
   } catch (cause) {
     if (signal?.aborted) throw signal.reason;
     if (outOfMemory(cause)) throw new Error("the browser ran out of memory while decompressing the file; extract it first");
-    throw new Error("the file is not valid gzip");
+    const [first, second] = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    throw new Error(first === 0x1f && second === 0x8b ? "this compressed file is damaged or ends in the middle: its download broke off before it was done. Download it again, and open that file." : "the file is not valid gzip");
   } finally {
     signal?.removeEventListener("abort", cancel);
   }
@@ -435,6 +437,12 @@ async function openedLogFile(file: File, signal?: AbortSignal): Promise<File> {
   if (isOpenMarker(file.name)) throw new Error(`this is only the mark Excel or Word keeps beside a file that is open. Open “${file.name.slice(2)}” instead, the file without “~$” in front.`);
   // Round LM-C128: it opened as a log of no events.
   if (await isBlankFile(file)) throw new Error("this file is empty: whatever wrote it stopped before the first line, or found nothing to write. Export it again, over a time with something in it, and open that file.");
+  // Round LM-C170: a picture or a PDF under another ending, and a table of names only.
+  const picture = /\.(?:pdf|png|jpe?g|gif|webp)$/i.test(file.name) ? null : await pictureEnding(file);
+  if (picture) throw new Error(picture === ".pdf" ? `this is a PDF, whatever its name says; ${unsupportedLogFileMessage(picture)}` : "this is a picture, whatever its name says. Open the CSV, Excel, JSON or XES file the log was exported to.");
+  if (await zipCutOff(file)) throw new Error(CUT_OFF);
+  const columns = /\.(?:csv|tsv|txt)$/i.test(file.name) ? await onlyNames(file) : null;
+  if (columns !== null) throw new Error(onlyNamesMessage(columns));
   const opened = await convertedLogFile(file, signal);
   // Round LM-C83: names and cells with blanks around them, in a sheet as in a text.
   if (!/\.(csv|tsv|txt)$/i.test(opened.name) || programLogNote(opened) || hl7Note(opened) || /^\uFEFF?\s*</.test(await opened.slice(0, 1 << 10).text())) return opened;

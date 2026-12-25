@@ -440,7 +440,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C138: and whose cases take two steps the other way round.
   if (turned) { const [share, others] = outcomeShares(turned); tell({ view: "rules" }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
-  const late = f.lateOutcomes?.find(({ then: comes }) => !combined.some(({ causes, comes: own }) => own && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
+  const late = f.lateOutcomes?.find(({ then: comes }) => !combined.some(({ causes, comes: own }) => own && !own.again && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
   if (late) tell({ view: "timing", part: "What long waits lead to" }, lateOutcomeSentence(late, activityNames));
   if (when && when !== then && !sameWait && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART }, weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.

@@ -122,7 +122,9 @@ describe("round LM-C28: event logs saved as JSON open as tables", () => {
     expect(await jsonRecordsTable(json("analysis.json", { activities: [{ name: "A" }], edges: [], variants: [], trace_count: 1, event_count: 1 }))).toBeNull();
     const ocel = json("ocel2.json", { objectTypes: [], eventTypes: [], objects: [], events: [] });
     expect(await openableLogFile(ocel)).toBe(ocel);
-    await expect(jsonRecordsTable(new File(["[{\"a\": 1},"], "broken.json"))).rejects.toThrow(/broken\.json is not valid JSON/);
+    await expect(jsonRecordsTable(new File(["[{\"a\": 1,}]"], "broken.json"))).rejects.toThrow(/broken\.json is not valid JSON/);
+    // Round LM-C170: one that stops before its end says so.
+    await expect(jsonRecordsTable(new File(["[{\"a\": 1},"], "broken.json"))).rejects.toThrow(/this file ends in the middle/);
   });
 
   it("accepts .jsonl and .ndjson in the picker and in archives, and shows the name as picked", () => {

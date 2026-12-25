@@ -112,6 +112,8 @@ import { fileWithStepClocks, stepClocksText } from "./csv-step-clocks";
 import { fileOfTablesApart } from "./csv-tables-apart";
 import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-log";
 import { fileCaseColumn } from "./csv-file-cases";
+import { CUT_OFF, xmlCutOff } from "./broken-files";
+import { rolesInFile } from "./column-paths";
 import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, eventsOnlyFile, standInFiles, type CombinedLog } from "./combined-log";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest, type MapMode } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
@@ -993,6 +995,7 @@ export default function App() {
           // Round LM-C67: a log to compare with this one starts from this one's columns, where it has them all.
           const like = compareNext.current && source?.options ? Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => source.options![role] ? [[role, source.options![role]!]] : [])) as Partial<Record<CsvPickerRole, string>> : null;
           const header = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
+          if (like) Object.assign(like, rolesInFile(like, header, !!jsonTableNote(file)));
           const alike = own === undefined && !!like?.caseColumn && !!like.activityColumn && !!like.timestampColumn && Object.values(like).every(name => header.includes(name));
           const initial = own === undefined ? alike ? like! : undefined : ownColumnRoles(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), own, fileCaseColumn(file));
           const made = before?.chosen.made;
@@ -1122,6 +1125,8 @@ export default function App() {
         // Applied: the backend may now release the previous session it kept for a cancel.
         void acknowledgeMiningRequest(ticket.request_id);
     })()
+      // Round LM-C170: an XES file that stops in the middle is told so, not by the line at which the reader gave up.
+      .catch(async (cause: Error) => { throw posted && /not well-formed/.test(cause.message) && await xmlCutOff(posted.file) ? new Error(CUT_OFF) : cause; })
       .catch((cause: Error) => {
         if (accepts() && cause instanceof LogChoiceError) {failSourceLoad(sourceRequest.current); offerLogChoice(cause); return;}
         if (accepts() && cause instanceof MendedTable) {failSourceLoad(sourceRequest.current); loadFile(keepLeftOutColumns(opened, cause.file), xesActivityAttribute, xesOptions, miningOptions, columnsAs); return;}

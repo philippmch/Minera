@@ -2588,20 +2588,24 @@ function* timesOfReached(traces: readonly Trace[], items: readonly DurationStand
 
 /**
  * Round LM-C143: leaves out the values that are a step by another name: "Station “Bindery”" is written on every "Finished"
- * and on nothing else, and that cases through "Finished" take longer is told by the steps they take.
+ * and on nothing else, and that cases through "Finished" take longer is told by the steps they take. Round LM-C170: or several
+ * steps: the accounts department is on every invoice and payment and on nothing else, and "with Department “Accounts”: 16 days,
+ * the others 2.3" was only that refused requests never come to them.
  */
 function* leaveOutSteps(traces: readonly Trace[], found: DurationStandOut[], varying: ReadonlySet<string>): Slices<void> {
   const asked = found.filter((item) => item.step === null && item.level === "event" && varying.has(item.key));
   if (!asked.length) return;
-  // The one step each value is written on: -1 for none yet, -2 for several.
-  const on = asked.map(() => -1), written = asked.map(() => 0), times = new Map<number, number>();
+  // How often each value is written on each step.
+  const on = asked.map(() => new Map<number, number>()), times = new Map<number, number>();
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) for (const { activity, attributes } of traces[index].events) {
     times.set(activity, (times.get(activity) ?? 0) + 1);
-    for (const [at, item] of asked.entries()) if (attributes?.[item.key] === item.value) { on[at] = on[at] === -1 || on[at] === activity ? activity : -2; written[at]++; }
+    for (const [at, item] of asked.entries()) if (attributes?.[item.key] === item.value) on[at].set(activity, (on[at].get(activity) ?? 0) + 1);
   } });
-  const steps = new Set(asked.filter((_, at) => on[at] >= 0 && written[at] === times.get(on[at])));
+  const steps = new Set(asked.filter((_, at) => on[at].size > 0 && [...on[at]].every(([step, count]) => count >= ITS_STEPS * times.get(step)!)));
   if (steps.size) found.splice(0, found.length, ...found.filter((item) => !steps.has(item)));
 }
+/** The share of a step's events a value is on for the step to be its own. */
+const ITS_STEPS = 0.95;
 
 /**
  * Round LM-C86: a number with a few values ("Loan amount" 2000, 5000, 12000, 30000 and 180000) of which the high ones go

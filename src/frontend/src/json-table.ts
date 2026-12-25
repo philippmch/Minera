@@ -14,6 +14,7 @@
 // Round LM-C74: records that hold several dated lists (an order's payments and
 // shipments), or a document of such lists, have a step in each of them.
 
+import { jsonProblem } from "./broken-files";
 import { keepEncodingPick } from "./text-encoding";
 import { nameWords } from "./csv-step-pairs";
 import { isJsonFeed, jsonFeed } from "./json-feeds";
@@ -681,7 +682,7 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
       return await jsonArrayTable(file, signal);
     } catch (cause) {
       if (signal?.aborted) throw cause;
-      throw new Error(`${file.name} is not valid JSON (${cause instanceof Error ? cause.message : String(cause)}).`);
+      throw new Error(await jsonProblem(file, cause));
     }
   }
   if (file.size > JSON_DOCUMENT_LIMIT)
@@ -693,7 +694,7 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
     ocel = isObjectCentric(value) && !text.includes("\uFFFD");
   } catch (cause) {
     if (signal?.aborted) throw cause;
-    throw new Error(`${file.name} is not valid JSON (${cause instanceof Error ? cause.message : String(cause)}).`);
+    throw new Error(await jsonProblem(file, cause));
   }
   signal?.throwIfAborted();
   // Round LM-C101: the answer of a query, its columns named apart from its rows.
