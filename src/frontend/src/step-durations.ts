@@ -24,7 +24,9 @@ export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date))?$|^intime$|arri
 const LIFECYCLE_START = /^start$/i;
 const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 
-const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*([AaPp])?\.?[Mm]?\.?)?$/;
+// Round LM-C183: "05-01-2026 03.56", as Danish and Finnish files have the hour: unread here, the order of day and month was not
+// seen from the column, and from the thirteenth on the starts of a log's steps were lost.
+const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2})(?:[.,]\d+)?)?\s*([AaPp])?\.?[Mm]?\.?)?$/;
 
 const YEAR_FIRST = /^\d{4}-/;
 
@@ -140,20 +142,24 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
   }
   if (!best) return null;
   // The starts must come before the ends, or the column is something else (a "created" date of the case).
-  const source: StartSource = { kind: "column", key: best.key, dayFirst: best.dayFirst };
   // Round LM-C106: a column that repeats the event's own time is no start either: every step would have taken nothing.
-  let checked = 0, before = 0, took = false;
-  outer2: for (const trace of traces) for (const event of trace.events) {
-    const raw = cellAt(event, best.key);
-    if (raw === undefined || raw === null) continue;
-    const start = parseStartTime(raw, best.dayFirst), end = parseTime(event.timestamp);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    checked++;
-    if (start <= end && end - start < 366 * 86400_000) before++;
-    if (start < end) took = true;
-    if (checked >= 2000) break outer2;
-  }
-  return took && before >= checked * 0.9 ? source : null;
+  const { key } = best, comesBefore = (dayFirst: boolean) => {
+    let checked = 0, before = 0, took = false;
+    for (const trace of traces) for (const event of trace.events) {
+      const raw = cellAt(event, key);
+      if (raw === undefined || raw === null) continue;
+      const start = parseStartTime(raw, dayFirst), end = parseTime(event.timestamp);
+      if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+      checked++;
+      if (start <= end && end - start < 366 * 86400_000) before++;
+      if (start < end) took = true;
+      if (checked >= 2000) return took && before >= checked * 0.9;
+    }
+    return took && before >= checked * 0.9;
+  };
+  // Round LM-C183: where no day over twelve says which comes first (a file of one week), the order in which the starts are before the ends.
+  const dayFirst = [best.dayFirst, !best.dayFirst].find(comesBefore);
+  return dayFirst === undefined ? null : { kind: "column", key, dayFirst };
 }
 
 /**

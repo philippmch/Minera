@@ -29,7 +29,7 @@ import { meansDiffer, sharesApart, type ComparisonText } from "./compare";
 import { clockWall, type LogClock } from "./log-clock";
 import { fewerGiven, missingValueSlices, type MissingValues } from "./missing-values";
 import { againCauseSlices } from "./done-again";
-import { bandWords, belowWords, fromWords, roundest } from "./number-bands";
+import { isYear, bandWords, belowWords, fromWords, roundest } from "./number-bands";
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import type { OutcomeStandOut } from "./outcomes";
@@ -44,7 +44,7 @@ import type { Trace } from "./types";
 import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
 import { dayOf, hourOf, weekUnits, windowWords, type WeekWindow } from "./week-times";
 
-export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string } | { from: number } | { below: number });
+export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string } | { from: number; years?: true } | { below: number; years?: true });
 
 /** One thing the cases have in common. */
 export type Cause =
@@ -84,6 +84,12 @@ const RUNNING = 0.1;
 const BEYOND = 1.6, LEFT = 0.6;
 /** How many times as long the cases must wait, or a step take, or the whole case. */
 const LONGER = 1.5, LONGER_STEP = 1.3, LONGER_CASE = 1.2;
+/** Round LM-C183: the cases two things together need for what comes of them: 8 of the 27 business customers of a high risk are rejected, 2% of all others. */
+const FEWEST_BOTH = 20;
+/** Round LM-C183: how much surer a pair with whoever does a step must be to be told before one of two columns. */
+const BY_WHOM = 0.95;
+/** Round LM-C183: of how many cases a column must say whether another has a value. */
+const FOLLOWS = 0.98;
 const longerOf = ({ from, to }: Way) => to === null ? LONGER_CASE : from === null ? LONGER_STEP : LONGER;
 /** Round LM-C177: columns with cases that lack a value looked at together with the others. */
 const MOST_GAPS = 4;
@@ -121,7 +127,7 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
   const facets = yield* facetSlices(traces, columns, table, clock), changing = yield* changingSlices(traces, breakdowns, table, facets);
-  const { told, lacking } = yield* gapSlices(traces, columns, table, read);
+  const { told, lacking } = yield* gapSlices(traces, columns, table, read, facets.filter(({ at }) => !at));
   const all = [...facets, ...lacking, ...changing.slice(0, MOST_PAIRED), ...yield* momentFacetSlices(table, read, clock)], pairs = yield* pairSlices(all, read, table), alone = yield* aloneSlices(changing, facets, pairs, read, table);
   // Round LM-C170: and whose cases do a step again: the columns and the weekday, as who does a step is held against what comes later (hands-next.ts).
   const kinds = facets.filter(({ at, people }) => !at && !people), again = yield* againCauseSlices(traces, { table, running, later }, breakdowns, function* (made) { return yield* pairSlices(kinds, { ...yield* readCases(made, measure), ways: [] }, made.table); });
@@ -251,11 +257,12 @@ function idsOf(which: (index: number) => boolean, size: number): Int32Array {
 const gapCause = (gap: MissingValues): Cause => fewerGiven(gap) && gap.only !== undefined ? { kind: "value", key: gap.key, words: `“${gap.only}”` } : { kind: "gap", key: gap.key, ...(gap.also.length ? { also: gap.also } : {}), ...(fewerGiven(gap) ? { given: true as const } : {}) };
 
 /** The columns some cases have no value in, and what those cases come to or wait for more than the others; round LM-C177: and each of them as something to be looked at together with another (`lacking`): new patients who got no reminder. */
-function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], table: LogCases["table"], read: Read): Slices<{ told: CombinedCause[]; lacking: Facet[] }> {
+function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], table: LogCases["table"], read: Read, kinds: readonly Facet[]): Slices<{ told: CombinedCause[]; lacking: Facet[] }> {
   const { size, steps, again, start, did, over, ways, periods } = read, found = yield* missingValueSlices(traces, columns);
   interface Told { gap: (typeof found)[0]; weight: number; comes?: CombinedCause["comes"]; waits?: CombinedCause["waits"]; }
   const all: Told[] = [], lacking: Facet[] = [], errors = errorsAmong(Math.max(1, found.length * (steps.length + ways.length))) + SURER;
   for (const gap of found) {
+    if (kinds.some((kind) => insteadOfGap(kind, gap.lacks))) continue;
     const own = fewerGiven(gap) ? 0 : 1, rest = 1 - own, { lacks } = gap, cases = [0, 0], sides = [0, 0], held = [new Int32Array(steps.length), new Int32Array(steps.length)];
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       const side = lacks[index];
@@ -293,6 +300,19 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
     if (most) all.push(most);
   }
   return { lacking, told: all.sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ gap, comes, waits }) => ({ causes: [gapCause(gap)], ids: idsOf((index) => gap.lacks[index] === (fewerGiven(gap) ? 0 : 1), size), ...(comes ? { comes } : { waits }) })) };
+}
+
+/**
+ * Round LM-C183: whether a column says why the value is missing, and more: only the app's customers have a "device_os", and
+ * "32% of the cases with no device_os go through “Identified in branch”, none of the others" is that all of the branch's do,
+ * and none of the website's. What comes of either is told of the channel.
+ */
+function insteadOfGap({ of, bins }: Facet, lacks: Uint8Array): boolean {
+  const count = new Float64Array(2 * (bins + 1));
+  for (let index = 0; index < of.length; index++) count[2 * (of[index] + 1) + lacks[index]]++;
+  let follows = 0, without = 0;
+  for (let bin = 0; bin <= bins; bin++) { const [given, lacking] = [count[2 * bin], count[2 * bin + 1]]; follows += Math.max(given, lacking); if (lacking > given && lacking >= FEWEST) without++; }
+  return without > 1 && follows >= FOLLOWS * of.length;
 }
 
 /** Whether most of the cases without a value came in months in which others had one: a column that is there since June only parts the log by its time. */
@@ -338,8 +358,9 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     if (few || entry.values.some(({ band }) => band)) {
       const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => { const value = valueOf(index); return value ? Number(value) : NaN; }), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...(entry.jump == null ? [] : [entry.jump])]);
       if (!cuts.length) continue;
+      const years = numbers.every((value) => Number.isNaN(value) || isYear(value));
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(numbers[index])) { let bin = 0; while (bin < cuts.length && numbers[index] >= cuts[bin]) bin++; of[index] = bin; } });
-      facets.push({ of, bins: cuts.length + 1, number: true, numbers, ...(few ? { few: true as const } : {}), picks: [...cuts.flatMap((cut, at) => [{ from: at + 1, to: cuts.length, cause: { kind: "value", key: entry.key, words: bandWords(fromWords(cut)), sought: { level: entry.level, from: cut } } as Cause }, { from: 0, to: at, cause: { kind: "value", key: entry.key, words: bandWords(belowWords(cut)), sought: { level: entry.level, below: cut } } as Cause }]),
+      facets.push({ of, bins: cuts.length + 1, number: true, numbers, ...(few ? { few: true as const } : {}), picks: [...cuts.flatMap((cut, at) => [{ from: at + 1, to: cuts.length, cause: { kind: "value", key: entry.key, words: bandWords(fromWords(cut, years)), sought: { level: entry.level, from: cut, ...(years ? { years } : {}) } } as Cause }, { from: 0, to: at, cause: { kind: "value", key: entry.key, words: bandWords(belowWords(cut, years)), sought: { level: entry.level, below: cut, ...(years ? { years } : {}) } } as Cause }]),
         // One of a few by itself: "Nights “2”" where the offer is for two nights, no more and no fewer.
         ...(few ? cuts.slice(0, -1).map((cut, at) => ({ from: at + 1, to: at + 1, cause: { kind: "value", key: entry.key, words: `“${entry.values.find(({ value }) => Number(value) === cut)!.label}”`, sought: { level: entry.level, value: entry.values.find(({ value }) => Number(value) === cut)!.value } } as Cause })) : [])] });
       continue;
@@ -377,7 +398,7 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     if (busy.length < 2) continue;
     const bin = binsOf(people.names.length, busy), of = numbersOf(Int16Array, who, (person) => person < 0 ? -1 : bin[person]);
     const facet: Facet = { of, bins: busy.length + 1, at: where, step, picks: busy.map((person, at) => ({ from: at, to: at, cause: { kind: "who", name: (people.spelled ?? people.names)[person], step } })) };
-    const same = hands.find((other) => { let alike = 0, both = 0; for (let index = 0; index < size; index++) if (who[index] >= 0 && other.of[index] >= 0) { both++; const own = facet.picks[of[index]]?.cause, their = other.picks[other.of[index]]?.cause; if (own?.kind === "who" && their?.kind === "who" && own.name === their.name) alike++; } return both >= 0.9 * does[step] && alike >= 0.95 * both; });
+    const same = hands.find((other) => { let alike = 0, both = 0; for (let index = 0; index < size; index++) if (who[index] >= 0 && other.of[index] >= 0) { both++; const own = facet.picks[of[index]]?.cause, their = other.picks[other.of[index]]?.cause; if (own?.kind === "who" && their?.kind === "who" && own.name === their.name) alike++; } return both >= 0.9 * does[step] && does[step] - both < FEWEST / 2 && alike >= 0.95 * both; });
     if (same) (same.too ??= []).push(step); else hands.push(facet);
   }
   return [...facets, ...hands];
@@ -670,7 +691,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     const four = (from: Float64Array, width: number, at: number, own: Facet["picks"][number], other: Facet["picks"][number]) => { const both = added(from, width, at, own, other), one = added(from, width, at, own, null) - both, two = added(from, width, at, null, other) - both; return [both, one, two, added(from, width, at, null, null) - both - one - two]; };
     for (const own of a.picks) { yield; for (const other of b.picks) {
       const of = four(casesTo, 1, 0, own, other);
-      if (Math.min(...of) * every >= FEWEST) for (let step = 0; step < steps.length; step++) {
+      if (Math.min(...of) * every >= FEWEST_BOTH) for (let step = 0; step < steps.length; step++) {
         if (after ? !after[step] : again[step] === 1) continue;
         if (doer?.moment) timed++; else looked++;
         const [both, one, two, none] = four(heldTo, steps.length, step, own, other).map((count, side) => count / of[side]);
@@ -698,8 +719,10 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   const orders = new Map<number, Int32Array>(), placesOf = (way: number) => orders.get(way) ?? orders.set(way, timesInOrder(ways[way].waits)).get(way)!;
   let gates: number[][] | undefined;
   const asKinds = facets.filter(({ at, people, number }) => !at && !people && !number);
+  // Round LM-C183: where the works do all the street lights, the two say the same: the column's value, which a filter can keep, before who does it.
+  const rank = ({ a, b, weight }: Candidate) => weight * ([a, b].some(({ at, moment }) => at && !moment) ? BY_WHOM : 1);
   const plainly = errorsAmong(Math.max(1, looked)), byTime = errorsAmong(Math.max(1, looked + timed)), told: CombinedCause[] = [], out = new Uint8Array(size);
-  for (const { a, b, own, other, step, way, weight } of candidates.sort((x, y) => y.weight - x.weight)) {
+  for (const { a, b, own, other, step, way, weight } of candidates.sort((x, y) => rank(y) - rank(x))) {
     if (told.length === TOLD) break;
     const errors = a.moment || b.moment ? byTime : plainly;
     if (weight < errors * (every > 1 ? 0.8 : 1)) continue;
@@ -723,7 +746,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (worst.size) { const rest = count((index) => side[index] !== 0 || !worst.has(read.weeks[index])); if (rest.cases[0] < FEWEST / 2 || !together(...rest.held.map((value, place) => value / rest.cases[place]) as [number, number, number, number])) continue; }
       // What is left of it without the cases already told of.
       const left = count((index) => !out[index]);
-      if (told.length && (Math.min(...left.cases) < FEWEST || Math.abs(left.held[0] / left.cases[0] - Math.max(left.held[1] / left.cases[1], left.held[2] / left.cases[2])) < LEFT * Math.abs(shares[0] - Math.max(shares[1], shares[2])) || !together(...left.held.map((value, place) => value / left.cases[place]) as [number, number, number, number]))) continue;
+      if (told.length && (Math.min(...left.cases) < FEWEST_BOTH || Math.abs(left.held[0] / left.cases[0] - Math.max(left.held[1] / left.cases[1], left.held[2] / left.cases[2])) < LEFT * Math.abs(shares[0] - Math.max(shares[1], shares[2])) || !together(...left.held.map((value, place) => value / left.cases[place]) as [number, number, number, number]))) continue;
       if (onlyOtherMonths(does, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), periods)) continue;
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), Float64Array.from(does))) continue;
       const numbers = [a, b].filter(({ number }) => number), asked = (index: number) => side[index] >= 0 && over[index] === 1;
@@ -738,7 +761,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       // Round LM-C180: "Cases with nights of 2 or more and total_price of 220 or more wait 2.8 days from “Check-in” to “Check-out”": they booked them.
       if ([a, b].some(({ numbers }) => numbers && restatesSpan(size, (index) => Number.isNaN(numbers[index]) ? null : String(numbers[index]), (index) => ways[way!].waits[index], 1))) continue;
       const { from, to, waits } = ways[way!], longer = longerOf(ways[way!]), part = (which: (index: number) => boolean) => sortedBy(placesOf(way!), waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place));
-      const apart = alone.map((rest) => compareMedians(merged(both, rest), both, true, looked) && { cases: rest.length, median: middle(rest) });
+      const apart = alone.map((rest) => compareMedians(merged(both, rest), both) && { cases: rest.length, median: middle(rest) });
       if (!apart[0] || !apart[1] || apart.some((rest) => !far(middle(both), rest!.median, longer) || middle(both) < rest!.median)) continue;
       const level = Math.max(...apart.map((rest) => rest!.median)), worst = worstWeeks(read, side, (index) => waits[index] > longer * level, (index) => !Number.isNaN(waits[index]), 0.25), rest = part((index) => side[index] === 0 && !worst.has(read.weeks[index]));
       if (rest.length < FEWEST / 2 || !far(middle(rest), level, longer) || middle(rest) < level) continue;
@@ -824,7 +847,8 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
   const others = (at: 0 | 1) => `the others ${plain(causeRuns(causes[at]!, names, false))}`;
   if (comes) {
     const { step, again, cases, held, alone } = comes;
-    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also} ${again ? `do “${names[step]}” more than once` : comesTo(names, comes)}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
+    // Round LM-C183: "where Hold B does “Reparation” do it more than once", not its name twice in a row.
+    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also} ${again ? `do ${plain(runs).includes(`“${names[step]}”`) ? "it" : `“${names[step]}”`} more than once` : comesTo(names, comes)}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
   }
   const { from, to, median, othersMedian, alone } = waits!;
   if (to !== null && from === null) {
@@ -879,14 +903,14 @@ export function causeParts({ causes }: CombinedCause, traces: readonly Trace[]):
   const parts: NonNullable<BreakdownFilterRequest["parts"]>[number][] = [];
   for (const cause of causes) {
     if (cause.kind !== "value" || !cause.sought) return null;
-    const { key, sought } = cause, label = "value" in sought ? sought.value : "from" in sought ? fromWords(sought.from) : belowWords(sought.below);
+    const { key, sought } = cause, label = "value" in sought ? sought.value : "from" in sought ? fromWords(sought.from, sought.years) : belowWords(sought.below, sought.years);
     const row: AttributeValueRow = { label, value: label, cases: 0, events: 0, median: null, mean: null };
     if (!("value" in sought)) {
       let min = Infinity, max = -Infinity;
       const see = (text: string | null | undefined) => { const number = text?.trim() ? Number(text) : NaN; if ("from" in sought ? number >= sought.from : number < sought.below) { min = Math.min(min, number); max = Math.max(max, number); } };
       for (const trace of traces) if (sought.level === "case") see(trace.attributes?.[key]); else for (const event of trace.events) see(cellAt(event, key));
       if (min > max) return null;
-      row.band = { min, max, ...("from" in sought ? { from: sought.from } : { below: sought.below }) };
+      row.band = { min, max, ...("from" in sought ? { from: sought.from } : { below: sought.below }), ...(sought.years ? { years: true as const } : {}) };
     }
     parts.push({ key, level: sought.level, row });
   }

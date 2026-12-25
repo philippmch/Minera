@@ -44,7 +44,7 @@ describe("round LM-C180: one at some hours only", () => {
   }); };
   it("whose work has to be done again is told with the hours, and not once more of the whole day", () => {
     const traces = lab(), lines = short(traces, LAB);
-    expect(lines.filter((line) => line.includes("Dev"))).toEqual([expect.stringMatching(/^\d+% of the cases where Dev does “Prepared” between 2\d:00 and [4-7]:00 do “Prepared” more than once; \d+% of the others where Dev does “Prepared”, \d+% of the others with “Prepared” between/)]);
+    expect(lines.filter((line) => line.includes("Dev"))).toEqual([expect.stringMatching(/^\d+% of the cases where Dev does “Prepared” between 2\d:00 and [4-7]:00 do it more than once; \d+% of the others where Dev does “Prepared”, \d+% of the others with “Prepared” between/)]);
     expect(lines.some((line) => /^\d+% of the cases with “(Analysed|Prepared)” between .* do it more than once/.test(line))).toBe(false);
     expect(section(traces, LAB, "resources").some((line) => line.includes("after Dev"))).toBe(false);
   });

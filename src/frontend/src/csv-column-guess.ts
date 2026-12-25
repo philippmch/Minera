@@ -109,10 +109,11 @@ const STEP_PERSON = /(?:task|step|event|action|aktion|activity|status|stage)[ _-
 export const stepNamed = (name: string) => !hinted(name, STEP_PERSON) && (hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP) || hinted(name, MILESTONE_WORD));
 const MILESTONE_WORD = /(^|[^a-z])(?:milestone|meilenstein|jalon|hito|mijlpaal)([^a-z]|$)/;
 /** Round LM-C139: "Retourennr.", "Sendungsnr" as well as "Retourennummer": beside a "Vorgang", which says the step there, it was no id. */
+/** Round LM-C183: "Arbejdsordre", "Kundeordre" of Danish and Norwegian files, not the French "Ordre" of a list. */
 /** Round LM-C145: "linkedid" of Asterisk's call events, which all legs of a call share. */
 /** Round LM-C143: "URN", the unique reference number of British offices. */
 /** Round LM-C118: "N° retour", "Nº pedido", "№ заказа", "Numéro de colis". Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
-const CASE_HINT = /case|^pidm$|(?:execution|correlation|linked)id$|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
+const CASE_HINT = /case|^pidm$|[a-z]{4}s?ordre(?:nr|nummer)?$|(?:execution|correlation|linked)id$|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
 /** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
@@ -528,6 +529,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Nor is what was measured then; the machine is.
     const states = repeating.some(column => state(column) > 0 && column.together);
     const measured = (column: ColumnProfile) => howMany(rows, column) || !caseNamed(column.name) && column.numbers >= column.filled * 0.9 && rows.filter(row => /^-?\d+[.,]\d+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.5 ? 3 : 0;
+    // Round LM-C183: nor is one of a few kinds ("Fejltype", four of them over 1,150 work orders), though its rows stand together.
+    const kind = (column: ColumnProfile) => KIND_OF_CASE.test(folded(column.name).trim()) && column.distinct <= 20 && column.filled >= 40 ? 2 : 0;
     const machine = (column: ColumnProfile) => states && hinted(column.name, MACHINE_WORD) ? 4 : 0;
     // Round LM-C111: the number of a run under its plain name ("job" 22001 beside "host_name"), not where it ran.
     const run = (column: ColumnProfile) => /^(?:job|run|build|execution|deployment)$/.test(folded(column.name).trim()) && rows.every(row => /^\d*$/.test((row[column.index] ?? "").trim()));
@@ -540,7 +543,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       || surelyStep(column.name) && !caseNamed(column.name) && !subjectNamed(column.name) && column.distinct <= 20 && repeating.some(other => other.distinct >= column.distinct * 3 && other.filled >= most * 0.9 && !personNamed(other.name) && !surelyStep(other.name) && !hinted(other.name, AMOUNT_NAME)) ? 3 : 0;
     // Round LM-C134: a table of careers goes by the staff's numbers, one of orders has them for who did it.
     const ownStaff = (column: ColumnProfile) => hinted(column.name, PERSON_NUMBER) && caseNamed(column.name) && !repeating.some(other => other !== column && (whichCase(other.name) || subjectNamed(other.name) || other.distinct > column.distinct && other.numbers >= other.filled * 0.9 && !hinted(other.name, AMOUNT_NAME) && !hinted(other.name, PART_OF_TIME)));
-    const score = (column: ColumnProfile) => machine(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
+    const score = (column: ColumnProfile) => machine(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.

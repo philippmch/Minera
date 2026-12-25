@@ -808,7 +808,8 @@ export function weekSentence(item: WeekFinding, names: readonly string[], shown:
  * Round LM-C156: the hours or days at which the one who keeps a step waiting (or takes longer for it) does so, where that one is
  * about as quick as the others at any other time: "Dr Blanc takes 1.9 hours, the others 1.2" was said of evenings of 9 hours.
  */
-export const slowOnlyThen = ({ step, people, others, work }: SlowHands, week: readonly WeekFinding[]): WeekFinding | undefined => people.length !== 1 ? undefined
+export const slowOnlyThen = ({ step, people, others, work, after }: SlowHands, week: readonly WeekFinding[]): WeekFinding | undefined => people.length !== 1 ? undefined
+  : after ? week.find((item) => item.kind === "wait" && item.from === step && item.sent?.name.trim().toLowerCase() === people[0].name && item.median[1] <= LONGER * others)
   // Round LM-C159: or who does it on a Tuesday only.
   : week.find((item) => item.kind === "days" ? !work && item.step === step && item.by?.name.trim().toLowerCase() === people[0].name : (item.kind === "work" || item.kind === "wait") && (item.kind === "work") === Boolean(work) && (item.kind === "work" ? item.step : item.to) === step && item.by?.name.trim().toLowerCase() === people[0].name && item.median[1] <= LONGER * others);
 

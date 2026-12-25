@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 import { amountText } from "./amount-text";
 export { amountCell, amountShare, amountShort, amountText } from "./amount-text";
 import { restatesDuration } from "./attribute-breakdown";
+import { areYears } from "./number-bands";
 import { codedColumn, codedEvents, readColumns } from "./event-codes";
 import { cellAt } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -326,6 +327,8 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     if (kind === 0 && whole && values.size >= 0.9 * Math.min(cells, 5000) && cells > 12) continue;
     // Round LM-C107: nor are ids that come back ("MRN 101850", a patient's second visit): all of them as long as each other.
     if (kind === 0 && whole && (own.some((word) => ID_WORD.test(word)) || values.size >= 30 && sameLength(values))) continue;
+    // Round LM-C183: nor do the years lifts were built in add up to anything.
+    if (kind === 0 && whole && areYears([...values])) continue;
     if (kind < 2 && restatesDuration(traces, (trace) => trace.attributes?.[key] ?? lastOf(trace, key))) continue;
     // What is paid in and paid out again comes one by one, even where two payments are the same.
     // Round LM-C100: a visit's cost goes up and down with the visits, though many cost the same, and so does each one's

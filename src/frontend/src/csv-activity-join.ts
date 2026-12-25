@@ -251,7 +251,8 @@ export function longTextFields(columns: ChangeLogColumns, names: readonly string
 const MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 // Round LM-C75: PostgreSQL's "+01" stands for "+01:00" behind a time of day; behind a date alone it is no offset.
 const ISO_TIME = /^(?!\d{4}-\d{1,2}-\d{1,2}\s*[+-]\d{2}$)(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
-const NUMERIC_TIME = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*([ap]\.?m\.?)?)?$/i;
+// Round LM-C183: "13-01-2026 08.05" as well.
+const NUMERIC_TIME = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2})(?:[.,](\d{1,9}))?)?\s*([ap]\.?m\.?)?)?$/i;
 // Jira's own "18/Feb/25 10:00 AM" (and "18-Feb-2025 10:00").
 const NAMED_MONTH_TIME = /^(\d{1,2})[/ -]([a-z]{3})[a-z]*\.?[/ -](\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?)?$/i;
 

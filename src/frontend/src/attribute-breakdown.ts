@@ -146,8 +146,11 @@ export function restatesDuration(traces: readonly Trace[], valueOf: (trace: Trac
   const source = logStartSource(traces);
   return restatesSpan(traces.length, (index) => valueOf(traces[index]), (index) => { const span = caseSpan(traces[index], source); return span ? span.last - span.first : NaN; }, 1000);
 }
-/** `second`: how much a second is in what `spanOf` gives. */
-export function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number, second: number): boolean {
+/**
+ * `second`: how much a second is in what `spanOf` gives. Round LM-C183: `counted`, only where the number counts seconds, minutes,
+ * hours, days or weeks of the time, not where the time grows with it: the pages of a print job are why printing takes longer.
+ */
+export function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number, second: number, counted = false): boolean {
   const step = Math.max(1, Math.floor(cases / RESTATE_SAMPLE)), values: number[] = [], spans: number[] = [];
   for (let index = 0; index < cases; index += step) {
     const text = valueOf(index)?.trim();
@@ -160,7 +163,7 @@ export function restatesSpan(cases: number, valueOf: (index: number) => string |
   let both = 0, own = 0, other = 0;
   for (let index = 0; index < a.length; index++) { const x = a[index] - middle, y = b[index] - middle; both += x * y; own += x * x; other += y * y; }
   if (own <= 0 || other <= 0) return false;
-  if (both / Math.sqrt(own * other) >= RESTATE) return true;
+  if (both / Math.sqrt(own * other) >= RESTATE) return !counted || inUnits(values, spans, second);
   // Round LM-C179: a rental of one day is back after 22 to 26 hours: a third of the cases share a number and none a time, so the
   // order of the days booked could never be that of the days taken to more than 0.975. A number that is the time in a unit of
   // it is held to what it could be; one the time only grows with (the pieces of a batch) says what makes it longer.
@@ -169,12 +172,12 @@ export function restatesSpan(cases: number, valueOf: (index: number) => string |
 
 /** How far the time that one more of a number adds may be from a unit of time for the number to count them. */
 const NEAR_UNIT = 0.1;
-/** Whether a number counts the minutes, hours, days or weeks of the times beside it, or of all but as many of each ("called a day after the days booked"). */
+/** Whether a number counts the seconds, minutes, hours, days or weeks of the times beside it, or of all but as many of each ("called a day after the days booked"). */
 function inUnits(values: readonly number[], spans: readonly number[], second: number): boolean {
   const mean = (of: readonly number[]) => of.reduce((sum, value) => sum + value, 0) / of.length, value = mean(values), span = mean(spans);
   let both = 0, own = 0;
   for (let index = 0; index < values.length; index++) { both += (values[index] - value) * (spans[index] - span); own += (values[index] - value) ** 2; }
-  return [60, 3600, 86_400, 604_800].some((unit) => Math.abs(both / own / (unit * second) - 1) <= NEAR_UNIT);
+  return [1, 60, 3600, 86_400, 604_800].some((unit) => Math.abs(both / own / (unit * second) - 1) <= NEAR_UNIT);
 }
 
 export type DatePeriod = "month" | "quarter" | "year";

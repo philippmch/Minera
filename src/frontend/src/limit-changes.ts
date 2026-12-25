@@ -27,8 +27,8 @@ const TOLD = 2;
 export function* limitChangeSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], { periods, of, recent }: CasePeriods): Slices<ShareChange[]> {
   // The period a day lies in, by the first days of all of them.
   const periodOf = (day: number) => periods.reduce((last, { from }, place) => from && Date.parse(from) <= day + 7 * 86_400_000 ? place : last, 0);
-  const { offsets, steps } = table, found: ShareChange[] = [], moved = breakdowns.flatMap(({ key, limits = [] }) => limits.flatMap((limit) => limit.since === undefined ? [] : [{ ...limit, key, since: limit.since }]));
-  for (const { key, step, from, above, was, since, first } of moved) {
+  const { offsets, steps } = table, found: ShareChange[] = [], moved = breakdowns.flatMap(({ key, limits = [], values }) => limits.flatMap((limit) => limit.since === undefined ? [] : [{ ...limit, key, since: limit.since, years: Boolean(values[0]?.band?.years) }]));
+  for (const { key, step, from, above, was, since, first, years } of moved) {
     if (found.length === TOLD || found.some(({ deed }) => deed.kind === "through" && deed.step === step)) continue;
     const all = periods.map(() => 0), open = periods.map(() => 0), held = periods.map(() => 0), day = movedMonth(since) ?? since;
     let at = periods.length;
@@ -45,7 +45,7 @@ export function* limitChangeSlices(traces: readonly Trace[], { table, running }:
     // Whoever still runs without the step may yet come to it.
     const sides = (value: (period: number) => number) => [0, 1].map((side) => periods.reduce((sum, _, period) => sum + (usable[period] && Number(period >= at) === side ? value(period) : 0), 0)) as unknown as readonly [number, number], cases = sides((period) => all[period] - open[period]);
     if (at === periods.length || Math.min(...cases) < FEWEST) continue;
-    const range = (value: number) => bandWords(above ? fromWords(value) : belowWords(value));
+    const range = (value: number) => bandWords(above ? fromWords(value, years) : belowWords(value, years));
     found.push({
       deed: { kind: "through", step }, group: null, since: periods[at].name, from: periods[at].from ?? "", cases, held: sides((period) => held[period]), others: null, instead: null, at, behind: new Int32Array(0),
       periods: periods.map((period, place) => ({ name: period.name.short, cases: all[place] - open[place], held: held[place], usable: usable[place] })),

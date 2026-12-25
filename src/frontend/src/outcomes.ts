@@ -68,7 +68,8 @@ export interface OutcomeStandOut {
   /** Round LM-C128: null where the step came with its limit. */
   moved?: { was: string | null; since: string };
   /** Round LM-C119: the value of another column with which nearly all of the difference lies, and what is left without it. */
-  within?: { label: string; there: OutcomeShares; elsewhere: OutcomeShares };
+  /** Round LM-C183: or with one person (`by`) who does a step before it. */
+  within?: { label: string; there: OutcomeShares; elsewhere: OutcomeShares; by?: string };
   /** Round LM-C145: the step the cases part after, as many of either side come to it: the same counted among those that come to it. */
   after?: OutcomeShares & { step: number };
 }
@@ -83,6 +84,8 @@ const FEWEST = 30, HOLDERS = 20, MOST_STEPS = 200, MOST_COLUMNS = 60;
 const NEARLY_ALL = 0.9;
 /** Round LM-C179: and how much sooner the way fewer take from there is told than the one most do: that quotes from 200 on are refused, not that those below are accepted. Round LM-C182: so is it of all cases: that leasehold sales fall through, not that freehold ones are completed. */
 const RARER = 1.2;
+/** Round LM-C183: the same, by less, of steps on the way: that 38% of those without a lawyer get a default judgment, not that 61% of them send in a defence. */
+const RARER_STEP = 1.1;
 /** Cases end with a step when this share of them does. */
 const ENDS = 0.02;
 /** A value whose cases (nearly) all go through a step the others (nearly) never do decides it: that is how the process is laid out. */
@@ -209,7 +212,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errors) || goesWithLimit(column, row, step, share)) continue;
       // How far beyond chance it is; what cases end with, and what they do more often, is told first.
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases * others / (cases + others));
-      own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (ends.has(asked[step]) && 2 * column.allHeld[step] <= column.all ? RARER : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
+      own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (2 * column.allHeld[step] <= column.all ? ends.has(asked[step]) ? RARER : RARER_STEP : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
     }
     // A column that decides how cases end mostly says how they ended ("Decision"). Round LM-C182: but what is eaten at a table is
     // paid last, and all else handed over: that one app's orders are cooked again six times as often as the others handed over still tells something.
@@ -528,7 +531,59 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     }
     const bar = errorsAmong(Math.max(1, tried));
     for (const place of places.filter(({ sure }) => sure >= bar).sort((a, b) => b.sure - a.sure)) if (!out.has(place.item)) out.set(place.item, { label: labelOf(place), there: place.there, elsewhere: place.elsewhere });
+    yield* whoseItIs(out);
     return out;
+  }
+
+  /**
+   * Round LM-C183: or whose it is. "18% of the cases with Target language “ES” go through “Sent back to translator”, 5% of the
+   * others" said nothing of the two who translate into Spanish: it is one's texts, 34%, and the other's are like everyone's.
+   */
+  function* whoseItIs(out: Map<Found, NonNullable<OutcomeStandOut["within"]>>): Slices<void> {
+    const { people } = table, items = told.filter((item) => !out.has(item) && side(item) > 0 && 2 * item.column.allHeld[item.step] <= item.column.all);
+    if (!people || !items.length) return;
+    interface One { item: Found; who: number; step: number; there: OutcomeShares; elsewhere: OutcomeShares; sure: number; }
+    const ones: One[] = [], first = new Int32Array(size).fill(-1);
+    let tried = 0;
+    for (let step = 0; step < width; step++) {
+      if (through[step] < 2 * FEWEST) continue;
+      yield;
+      first.fill(-1);
+      for (const index of over) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) { first[index] = at; break; }
+      for (const item of items) {
+        const sought = asked[item.step], { of } = item.column, by = new Map<number, [number, number]>();
+        if (sought === step) continue;
+        let cases = 0, held = 0, others = 0, othersHeld = 0, all = 0, late = 0;
+        for (const index of over) {
+          if (of[index] < 0) continue;
+          let place = offsets[index];
+          while (place < offsets[index + 1] && steps[place] !== sought) place++;
+          const does = place < offsets[index + 1];
+          if (of[index] !== item.row) { others++; if (does) othersHeld++; continue; }
+          const who = first[index] < 0 ? -1 : people.of[first[index]];
+          if (does) all++;
+          if (does && (who < 0 || first[index] > place)) late++;
+          // Held against each other are those who do the step: who never comes to it says nothing of them.
+          if (who < 0) continue;
+          cases++; if (does) held++;
+          const own = by.get(who) ?? by.set(who, [0, 0]).get(who)!;
+          own[0]++; if (does) own[1]++;
+        }
+        // Whoever it is had the case before that came of it.
+        if (late > 0.05 * all || by.size < 2) continue;
+        for (const [who, [own, does]] of by) {
+          if (own < HOLDERS || cases - own < FEWEST) continue;
+          tried++;
+          const there = does / own, rest = (held - does) / (cases - own), usual = othersHeld / others;
+          if (there - usual < THERE * (held / cases - usual) || Math.abs(rest - usual) > ELSEWHERE * (there - usual)) continue;
+          const shares = { there: { cases: own, held: does, others, othersHeld }, elsewhere: { cases: cases - own, held: held - does, others, othersHeld } };
+          ones.push({ item, who, step, ...shares, sure: (there - rest) / Math.sqrt(errorOf({ cases: own, held: does, others: cases - own, othersHeld: held - does })) });
+        }
+      }
+    }
+    const bar = errorsAmong(Math.max(1, tried));
+    // Of steps the same person does the first one.
+    for (const { item, who, step, there, elsewhere } of ones.filter(({ sure }) => sure >= bar).sort((a, b) => b.sure - a.sure)) if (!out.has(item)) out.set(item, { by: people.names[who], label: `where ${(people.spelled ?? people.names)[who]} does “${names[step]}”`, there, elsewhere });
   }
 
   function sameCases(a: Found, b: Found): boolean {
@@ -628,7 +683,7 @@ const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => 
 /** "; and 17% go through “Withdrawn”, 6% of the others", or nothing. */
 export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareText(further.held, cases)} ${comesTo(activities, further)}, ${shareText(further.othersHeld, others)} of the others` : "";
 /** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", or nothing. */
-export const whereWords = ({ within }: OutcomeStandOut): string => within ? `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
+export const whereWords = ({ within }: OutcomeStandOut): string => within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
 
 /** "“Hired”", with the step that decided it where there is one. */
 export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[]) => twinWords(activities, item.step, item.twin);

@@ -78,7 +78,7 @@ describe("round LM-C171: what comes of a step by when it was done", () => {
 describe("round LM-C171: a step done again by what or who did it first", () => {
   it("names the tool of the first time, not that of the second", () => {
     const traces = changes(() => 0, ({ tool }) => tool === "Script" ? 0.4 : 0.05), [item] = combined(traces);
-    expect(told([item])[0]).toMatch(/^\d+% of the cases with Tool “Script” on “Put in” do “Put in” more than once, \d+% of the others\.$/);
+    expect(told([item])[0]).toMatch(/^\d+% of the cases with Tool “Script” on “Put in” do it more than once, \d+% of the others\.$/);
     const own = traces.filter(({ events }) => (events.find(({ activity }) => activity === 2)!.attributes as Record<string, string>).Tool === "Script");
     expect(item.comes).toMatchObject({ cases: own.length, held: own.filter(({ events }) => events.filter(({ activity }) => activity === 2).length > 1).length });
   });

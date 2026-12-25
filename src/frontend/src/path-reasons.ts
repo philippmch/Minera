@@ -14,7 +14,7 @@
 
 import { cellAt, columnsOf, leanLog } from "./lean-cases";
 import type { WeekFinding } from "./week-times";
-import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, saysNothing, type SpanMeasure } from "./attribute-breakdown";
+import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, restatesSpan, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseStarts, codedColumn } from "./event-codes";
 import { caseSteps, type StartSource, type StepInstance } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
@@ -249,15 +249,19 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       else if (ranges.size) yield* take(level, key, () => byText((position) => ranges.get(textAt(position) ?? "")?.label), new Map([...ranges.values()].map(({ label, value }) => [label, value])));
     };
     const persons = people.length > 1 ? who.all() : null;
+    /** Round LM-C183: the time itself, as a column has it: "Minutes of 140 or more: “Repair” typically takes 2.9 hours" says nothing of what makes it longer. */
+    const seconds = times.all(), saysTime = (textAt: (position: number) => string | null | undefined) => restatesSpan(size, textAt, (position) => seconds[position], 1, true);
     for (const key of persons && !eventKeys.includes("org:resource") ? ["org:resource", ...eventKeys] : eventKeys) {
       const coded = persons && key === "org:resource" ? null : codedColumn(traces, key);
       if (!coded) {
+        if (key !== "org:resource" && saysTime((position) => cellAt(traces[caseOf[position]].events[at[position]], key))) continue;
         const lacking = key === "org:resource" ? persons : null;
         yield* byRange("event", key, (position) => cellAt(traces[caseOf[position]].events[at[position]], key) || (lacking && people[lacking[position]]));
         continue;
       }
       const { codes, texts } = coded;
       const textAt = (position: number) => { const code = codes[starts[caseOf[position]] + at[position]]; return code ? texts[code - 1] : null; };
+      if (key !== "org:resource" && texts.length && NUMBER.test(texts[0].trim()) && saysTime(textAt)) continue;
       if (key !== "org:resource" && !NOT_COMPARED.has(key) && texts.length > MOST_NUMBERS && NUMBER.test(texts[0].trim())) { yield* byRange("event", key, textAt); continue; }
       yield* take("event", key, () => {
         const known = new Uint8Array(texts.length + 1);
