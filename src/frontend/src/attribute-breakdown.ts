@@ -1619,6 +1619,8 @@ export type BreakdownFilterRequest = {
    * going through that step (by its index, how events name it).
    */
   valueStep?: number;
+  /** Round LM-C178: the cases that end with that step, not all that go through it; `row.picked` holds them for where the filters name another end already. */
+  endsThere?: true;
 };
 
 /** Round LM-C17: the value of a request in words ("cases with Team “Risk” on “Approve”"). */
@@ -1660,6 +1662,8 @@ export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilte
  * `replaces`).
  */
 export function breakdownFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {
+  // Round LM-C178: the filters know the step cases end with, which the next log has as well.
+  if (request.endsThere && !applied?.endActivities?.length) return { filters: { ...applied, endActivities: [request.row.label], endActivitiesPositive: request.keep }, replaces: null };
   // Round LM-C168: the filters know who has a case as its resource.
   if (request.key === OWNER_KEY && request.level === "event" && !request.row.picked && request.valueStep === undefined) return { filters: resourceCaseFilters(applied, request.row.value, request.keep) ?? {}, replaces: null };
   // Round LM-C85: a column picked in the Filters panel is a condition already: its values join it there.
@@ -3672,12 +3676,13 @@ export function inWorkingHours(table: SheetTable): SheetTable {
  * Round LM-C22: a step that goes with notably longer (or shorter) cases: the
  * cases going through it against those that do not ("through “Send for
  * Credit Collection”"), or the cases taking it more than once against those
- * taking it once ("“Check credit” more than once", rework).
+ * taking it once ("“Check credit” more than once", rework). Round LM-C178: or
+ * the cases that end with it, where (nearly) all that go through it do.
  */
 export interface StepStandOut {
   step: number;
-  kind: "through" | "again";
-  /** "through “Send for Credit Collection”", "“Check credit” more than once". */
+  kind: "through" | "again" | "ends";
+  /** "through “Send for Credit Collection”", "“Check credit” more than once", "ending with “Refused”". */
   label: string;
   cases: number;
   median: number;
@@ -3690,6 +3695,9 @@ export interface StepStandOut {
   /** The ids of its cases (a Keep or Leave out of a repeated step sends them). */
   ids: string[];
 }
+
+/** Round LM-C178: the part of the cases through a step that must end with it for the line to be told of those that end so. */
+const NEARLY_ALL_END = 0.9;
 
 /** Round LM-C22: two case sets this alike (shared over either's size) are one finding. */
 const SAME_STEP_CASES = 0.9;
@@ -3866,6 +3874,15 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       if (further && onTheWay()) continue;
     }
     kept.push(item);
+  }
+  // Round LM-C178: "through “refused”: typically 5.5 hours, the others 1.4 days" is how these cases end: they are the ones done.
+  for (const [at, item] of kept.entries()) {
+    if (item.kind !== "through" || item.among) continue;
+    const ending = item.members.filter((index) => { const own = stepsIn(traces[index]); return own[own.length - 1] === item.step; });
+    if (ending.length < DURATION_CASES || ending.length < NEARLY_ALL_END * item.members.length) continue;
+    const part = sortedOf(ending), compared = apart(all, part, looked) ? compareMedians(all, part, false) : null;
+    if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(gap(item))) kept[at] = { ...item, ...compared, kind: "ends", label: `ending with ${name(item.step)}`, members: ending };
+    yield;
   }
   return kept
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(gap(b)) - Math.abs(gap(a)))

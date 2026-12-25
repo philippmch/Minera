@@ -176,7 +176,7 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   // Those that go on without a step come to an end that is closed to the others: they are cases of another kind, not the same without the step.
   const closedBehind = (rest: readonly number[], ways: readonly number[]) => { const [others, cases] = [rest, ways].map((counts) => counts.reduce((sum, own) => sum + own, 0)); return rest.some((count, end) => count / others >= 0.05 && ways[end] / cases <= NEVER); };
   const decided = yield* decidedSlices(table, of, width);
-  const steps = groupings.some(({ id }) => id === "step") ? yield* endStepSlices(table, of, width, FEWEST, decided) : [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
+  const steps = groupings.some(({ id }) => id === "step") ? yield* endStepSlices(table, of, width, FEWEST, decided, groups.flatMap(({ given }) => given === undefined ? [] : [given])) : [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
   for (const { step, again, cases: [rest, ways], open: [without, withIt], side, waited, matched } of steps) {
     yield;
     const cases = ways.reduce((sum, own) => sum + own, 0), others = rest.reduce((sum, own) => sum + own, 0), name = table.names[step];

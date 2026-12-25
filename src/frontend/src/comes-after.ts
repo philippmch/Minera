@@ -11,8 +11,9 @@ const MOST = 400;
 /**
  * For each step (below `width`) those its cases have come to before it and that only some of all cases take, the rarest
  * first. `did` holds what each case did in the order it first came to it, from `from[case]` on; `cases` which are read.
+ * `some`: the part of all cases that may take such a step.
  */
-export function* comesAfterSlices(from: Int32Array, did: ArrayLike<number>, cases: ArrayLike<number>, width: number): Slices<number[][]> {
+export function* comesAfterSlices(from: Int32Array, did: ArrayLike<number>, cases: ArrayLike<number>, width: number, some = SOME_TAKE): Slices<number[][]> {
   if (width > MOST) return Array.from({ length: width }, () => []);
   const before = new Int32Array(width * width), through = new Int32Array(width);
   yield* inChunks(cases.length, (start, to) => { for (let place = start; place < to; place++) for (let index = cases[place], at = from[index]; at < from[index + 1]; at++) {
@@ -20,5 +21,5 @@ export function* comesAfterSlices(from: Int32Array, did: ArrayLike<number>, case
     for (let earlier = from[index]; earlier < at; earlier++) before[did[at] * width + did[earlier]]++;
   } });
   const steps = Array.from({ length: width }, (_, step) => step);
-  return steps.map((step) => through[step] === 0 ? [] : steps.filter((gate) => gate !== step && through[gate] > 0 && through[gate] <= SOME_TAKE * cases.length && before[step * width + gate] >= ONLY_AFTER * through[step]).sort((a, b) => through[a] - through[b] || a - b));
+  return steps.map((step) => through[step] === 0 ? [] : steps.filter((gate) => gate !== step && through[gate] > 0 && through[gate] <= some * cases.length && before[step * width + gate] >= ONLY_AFTER * through[step]).sort((a, b) => through[a] - through[b] || a - b));
 }

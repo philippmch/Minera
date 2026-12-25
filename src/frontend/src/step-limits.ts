@@ -285,6 +285,17 @@ function cutsOf({ values }: Read, order: Int32Array): number[] {
   }
   return cuts;
 }
+/**
+ * Round LM-C178: every place between the cuts beside the surest one. Only a few hundred numbers are tried, so of 1,300
+ * applications every third one was, and a board that decides from 5,000 on was told to do so "of 4,980 or more".
+ */
+function closeCuts({ values }: Read, order: Int32Array, cuts: readonly number[], at: number): number[] {
+  const close: number[] = [];
+  for (let cut = Math.max(1, cuts[at - 1] ?? 1), end = Math.min(order.length - 1, cuts[at + 1] ?? order.length); cut <= end; cut++) if (values[order[cut]] !== values[order[cut - 1]]) close.push(cut);
+  return close;
+}
+/** The surest of some cuts, as its place among them. */
+const surestOf = (cuts: readonly number[], sureness: (at: number) => number): number => { let best = 0, most = -Infinity; for (let at = 0; at < cuts.length; at++) { const sure = sureness(at); if (sure > most) { most = sure; best = at; } } return best; };
 /** The surest of the cuts as the number it is told by, a rounder one near it if that is nearly as sure. */
 function jumpAt({ values, whole }: Read, order: Int32Array, cuts: readonly number[], at: number, sureness: (at: number) => number): Jump {
   const sure = sureness(at), cases = order.length;
@@ -319,7 +330,16 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[]): Sl
   const { step, at } = best, share = (low: number, high: number) => ((high < 0 ? 0 : below[high * width + step]) - (low < 0 ? 0 : below[low * width + step])) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low]));
   const jump = share(at, cuts.length) - share(-1, at), [down, up] = besideCut(cuts, at, cases);
   if (Math.abs(jump) < JUMP || (share(at, up) - share(down, at)) / jump < THERE_TOO) return null;
-  return jumpAt(read, order, cuts, at, (at) => sureness(step, at));
+  const close = closeCuts(read, order, cuts, at), heldBelow = new Float64Array(close.length), asks = asked[step];
+  yield;
+  const goes = (index: number) => { for (let one = from[index]; one < from[index + 1]; one++) if (did[one] === asks) return 1; return 0; };
+  let held = 0, nearby = 0;
+  // From the last cut before them on.
+  const begin = at > 0 ? cuts[at - 1] : 0;
+  if (at > 0) held = below[(at - 1) * width + step];
+  for (let place = begin; nearby < close.length; place++) { if (place === close[nearby]) heldBelow[nearby++] = held; held += goes(order[place]); }
+  const closely = (one: number) => { const cut = close[one], over = cases - cut; return cut < LIMIT_CASES || over < LIMIT_CASES ? 0 : Math.abs(angle(running[step] - heldBelow[one], over) - angle(heldBelow[one], cut)) * Math.sqrt(cut * over / cases); };
+  return jumpAt(read, order, close, surestOf(close, closely), closely);
 }
 
 /** Round LM-C145: the same among the cases that come to the step before one that comes only after it: the wagons with a crack are scrapped from 26 years on. */
@@ -391,7 +411,15 @@ function* waitJump(log: EventNumbers, read: Read, order: Int32Array): Slices<Jum
   if (!best) return null;
   const { step, at } = best, [down, up] = besideCut(cuts, at, order.length), jump = gap(step, at);
   if (Math.abs(jump) < WAITS_APART || !((mean(step, at, up) - mean(step, down, at)) / jump >= THERE_TOO)) return null;
-  return jumpAt(read, order, cuts, at, (at) => sureness(step, at));
+  const close = closeCuts(read, order, cuts, at), counts = new Float64Array(close.length), sums = new Float64Array(close.length);
+  let own = at > 0 ? count[(at - 1) * width + step] : 0, total = at > 0 ? sum[(at - 1) * width + step] : 0;
+  for (let place = at > 0 ? cuts[at - 1] : 0, nearby = 0; nearby < close.length; place++) {
+    if (place === close[nearby]) { counts[nearby] = own; sums[nearby++] = total; }
+    const index = read.cases[order[place]];
+    for (let one = from[index]; one < from[index + 1]; one++) if (steps[one] === step) { own++; total += places[one]; }
+  }
+  const closely = (one: number) => { const under = counts[one], over = counted[step] - under; return under < LIMIT_CASES || over < LIMIT_CASES ? 0 : Math.abs((summed[step] - sums[one]) / over - sums[one] / under) * Math.sqrt(under * over / counted[step]); };
+  return jumpAt(read, order, close, surestOf(close, closely), closely);
 }
 
 /** What the cases of the asked places in the log, from the lowest number up, went through. */

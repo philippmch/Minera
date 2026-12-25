@@ -253,13 +253,13 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // activity filter), or those taking it more than once (by id).
   const stepKeep = (item: StepStandOut) => {
     if (!onFilter) return null;
-    const words = item.kind === "through" ? `going through “${stepOfName(item.step)}”` : `taking “${stepOfName(item.step)}” more than once`;
+    const words = item.kind === "through" ? `going through “${stepOfName(item.step)}”` : item.kind === "ends" ? `ending with “${stepOfName(item.step)}”` : `taking “${stepOfName(item.step)}” more than once`;
     const send = (keep: boolean) => {
       keepWhole();
       const label = stepOfName(item.step);
       const row: AttributeValueRow = { label, value: label, cases: item.cases, events: 0, median: null, mean: null,
-        ...(item.kind === "again" ? { picked: { ids: item.ids, text: `cases with “${label}” more than once` } } : {}) };
-      onFilter({ key: "concept:name", level: "event", keep, row, shown: traces, ...(item.kind === "through" ? { valueStep: item.step } : {}) });
+        ...(item.kind === "through" ? {} : { picked: { ids: item.ids, text: item.kind === "ends" ? `cases ending with “${label}”` : `cases with “${label}” more than once` } }) };
+      onFilter({ key: "concept:name", level: "event", keep, row, shown: traces, ...(item.kind === "through" ? { valueStep: item.step } : item.kind === "ends" ? { endsThere: true } : {}) });
     };
     return (
       <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the cases ${words}`} aria-label={`Keep the cases ${words}`} onClick={() => send(true)}>Keep</button>

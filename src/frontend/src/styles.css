@@ -3499,3 +3499,14 @@ a.btn-ghost { text-decoration: none; }
 .in-short .compare-sentences a { white-space: nowrap; font-size: 13px; }
 .in-short .compare-sentences .btn-ghost { margin-left: 8px; }
 .in-short-more { margin: 0; }
+/* Round LM-C178: on a phone Compare's figures stand on the screen as a whole: headings break between words, and the bars, which say the shares over again, are left out. Groups side by
+ * side are wider: their names stay in view while the figures are moved past them. */
+@media (max-width: 600px) {
+  .compare-short .activity-table th, .compare-short .activity-table td, .compare-table .activity-table th, .compare-table .activity-table td { padding-right: 9px; }
+  .compare-short .activity-table th, .compare-table .activity-table th { letter-spacing: .03em; }
+  .compare-table .activity-table:not(.compare-every) th.num, .compare-short .activity-table:not(.compare-every) th.num { min-width: 72px; overflow-wrap: anywhere; }
+  .compare-short .activity-table .num, .compare-table .activity-table .num { font-size: 12px; }
+  .compare-every tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--paper); }
+  .compare-figures td.num { white-space: normal; }
+  .compare-table :is(.compare-shares, .compare-gap, th[aria-label="Shares as bars"], th[aria-label="Difference as a bar"]) { display: none; }
+}

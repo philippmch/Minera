@@ -64,7 +64,7 @@ describe("Steps that go with longer or shorter cases (round LM-C22)", () => {
     }) as unknown as Trace[];
     const found = stepStandOuts(fines, activities);
     const labels = found.map((item) => item.label);
-    expect(labels[0]).toBe("through “Collect”");
+    expect(labels[0]).toBe("ending with “Collect”");
     // Penalty cases are long only because most are collected.
     expect(labels).not.toContain("through “Penalty”");
     // Paying is the other side of being collected: one finding.

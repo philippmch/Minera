@@ -76,7 +76,7 @@ describe("cases told apart by how they end", () => {
   it("names the end that takes long, not each step on the way to it", () => {
     const found = stepStandOuts(applied, steps);
     // Not "through “Interviewed”"; without the rejected and the withdrawn only the hired are left.
-    expect(found.map((item) => [item.label, item.median > item.othersMedian])).toEqual([["through “Withdrawn”", true], ["through “Rejected”", false]]);
+    expect(found.map((item) => [item.label, item.median > item.othersMedian])).toEqual([["ending with “Withdrawn”", true], ["ending with “Rejected”", false]]);
   });
   it("sets how the cases of each group end side by side", () => {
     const overview = groupOverview(table, channel, calendarSeconds, false, { running: still })!, said = overviewSentences(overview, longDuration).map((line) => line.map((run: ComparisonText) => typeof run === "string" ? run : run.b).join(""));

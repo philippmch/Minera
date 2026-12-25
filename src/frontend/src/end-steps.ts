@@ -31,8 +31,11 @@ const SOONEST = 0.1;
 /** The others settled before that, for it to be said. */
 const SAID = 0.05;
 
-/** `of`: how each case ends, a place below `width`, or -1 for one that still runs. */
-export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, of: ArrayLike<number>, width: number, fewest: number, decided: Float64Array | null = null): Slices<EndStep[]> {
+/** The part of a step's cases that must come to an end's step after it for that to be where they are settled. */
+const LEADS_THERE = 0.9;
+
+/** `of`: how each case ends, a place below `width`, or -1 for one that still runs; `given`: the steps they end with. */
+export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, of: ArrayLike<number>, width: number, fewest: number, decided: Float64Array | null = null, given: readonly number[] = []): Slices<EndStep[]> {
   const size = ids.length, count = names.length;
   const through = new Int32Array(count), again = new Int32Array(count), last = new Int32Array(count), seen = new Int32Array(count).fill(-1), times = new Int32Array(count);
   const before = new Map<number, number>();
@@ -53,17 +56,29 @@ export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, 
   // From the step before to the step, and to where it was settled how a case without it ends: only what was open as long is held against it.
   const first = (index: number, step: number) => { for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) return ends[at]; return NaN; };
   const least = new Float64Array(items.length).fill(-Infinity), matched: (number[] | null)[] = items.map(() => null), waited: (number | null)[] = items.map(() => null);
+  // Round LM-C178: "87% of the cases going through “Digging” end with “Activation”, 64% of those that were open as long without it": every
+  // installation comes to the activation, and those with a fault repaired after it seemed to be open for the days until then. Where (nearly)
+  // all come there, with the step and without it, how they end is open until then, and each is held against all of the others.
+  const alsoThere = items.map(() => new Float64Array(given.length)), around = items.map(() => new Float64Array(given.length + 1));
+  if (decided && given.length) yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index] >= 0) for (let place = 0; place < items.length; place++) {
+    const took = first(index, items[place].step);
+    if (!Number.isNaN(took)) { for (let end = 0; end < given.length; end++) if (first(index, given[end]) >= took) alsoThere[place][end]++; }
+    else if (!Number.isNaN(first(index, follows[items[place].step]))) { around[place][given.length]++; for (let end = 0; end < given.length; end++) if (!Number.isNaN(first(index, given[end]))) around[place][end]++; }
+  } });
+  const openToAll = items.map(({ step }, place) => given.some((end, at) => end !== step && alsoThere[place][at] >= LEADS_THERE * through[step] && around[place][at] >= LEADS_THERE * around[place][given.length]));
+  const leadsTo = items.map(({ step }, place) => given.filter((end, at) => end !== step && alsoThere[place][at] >= LEADS_THERE * through[step]));
+  const settled = (index: number, place: number) => leadsTo[place].reduce((soonest, end) => { const came = first(index, end); return came < soonest ? came : soonest; }, decided![index]);
   // The steps that come right before each often enough.
   const passes = items.map(({ step }) => new Set(names.map((_, from) => from).filter((from) => from !== step && (before.get(from * count + step) ?? 0) >= 0.05 * through[step])));
   if (decided) for (let place = 0; place < items.length; place++) {
     const { step, again: twice } = items[place], from = follows[step], waits: number[] = [], opens: number[] = [];
-    if (twice) continue;
+    if (twice || openToAll[place]) continue;
     // How long each case stood at the step before it went on to this one, and those without it at each of their steps.
     const taken = new Map<number, number[]>(), stood = new Map<number, { waits: number[]; ends: number[] }>();
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
       if (of[index] < 0) continue;
       const came = first(index, from), took = first(index, step);
-      if (!Number.isNaN(came)) { if (Number.isNaN(took)) opens.push(decided[index] - came); else if (took >= came) waits.push(took - came); }
+      if (!Number.isNaN(came)) { if (Number.isNaN(took)) opens.push(settled(index, place) - came); else if (took >= came) waits.push(took - came); }
       for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) {
         const before = steps[at - 1], wait = ends[at] - ends[at - 1];
         if (steps[at] === step && !Number.isNaN(took)) { const own = taken.get(before); if (Number.isNaN(wait)) break; if (own) own.push(wait); else taken.set(before, [wait]); break; }
@@ -88,7 +103,7 @@ export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, 
   }
   const logEnd = decided ? ends.reduce((most, time) => time > most ? time : most, -Infinity) : NaN;
   // Settled before the others came to the step; one that still runs, where it came to the step before too recently.
-  const soon = (index: number, place: number) => least[place] > 0 && first(index, follows[items[place].step]) + least[place] > (of[index] >= 0 ? decided![index] : logEnd);
+  const soon = (index: number, place: number) => least[place] > 0 && first(index, follows[items[place].step]) + least[place] > (of[index] >= 0 ? settled(index, place) : logEnd);
   const counts = items.map(() => ({ cases: [new Array<number>(width).fill(0), new Array<number>(width).fill(0)] as const, open: [0, 0] as [number, number] }));
   seen.fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {

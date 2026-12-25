@@ -15,7 +15,7 @@ import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { endsInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
 import { shareText } from "./share-words";
-import { amountRows, comparisonSentences, durationFigures, eachTime, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
+import { amountRows, comparisonSentences, durationFigures, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import { FILTER_NAMES } from "./case-groups";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
@@ -430,9 +430,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     && !partlyLonger(null, step, { name: reason.value }) && !holding.some((item) => item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())));
   if (longWork) tell({ view: "resources", kind: "longer" }, slowWorkSentence(longWork, activityNames, duration));
   // Round LM-C137: and after whose work something else follows, where that is ten points or more.
-  const next = f.resourceWaits?.next.find(({ people: [first], others, then }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
+  // Round LM-C178: nor, where a carrier answers, that fewer go on to the refund there: more of its cases go on to “Claim denied”, which is told.
+  const rightAfter = (one: number, other: number) => data.variants.some(({ activities }) => activities.some((step, at) => step === one && activities[at + 1] === other));
+  const next = f.resourceWaits?.next.find(({ step, people: [first], others, then }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
     // Round LM-C168: of whoever has their cases from start to end it is said what comes of these.
-    && !(f.outcomes ?? []).some(({ row, step, twin }) => [step, twin].includes(then) && sameName(row.value, first.name)));
+    && !(f.outcomes ?? []).some(({ row, step: comes, twin }) => ([comes, twin].includes(then) || rightAfter(step, comes)) && sameName(row.value, first.name)));
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
   // Round LM-C173: that loans rated 5 take a day and the others a week is that they are refused, told already. Round LM-C177: and one portal's bookings are not quicker, but cancelled.
   const endsSooner = (item: DurationStandOut) => Boolean(board && item.median < item.othersMedian && toldOfEnds(board, { ...item, step: item.step ?? -1 }));
@@ -463,14 +465,19 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const known = (item: OutcomeStandOut) => Boolean(board && toldOfEnds(board, item));
   const second = also?.find((item) => !known(item));
   // Round LM-C176: a library's log had room for four lines more, and that students renew twice as often stood in the report alone.
-  const third = second || !outcome ? undefined : telling.find((item) => item.key !== outcome.key && ![outcome.step, outcome.twin].includes(item.step) && item.twin !== outcome.step && gap(item) >= 0.1 && !known(item));
+  // Round LM-C178: that visas for students need an interview hid that a third of those for business are withdrawn, 8% of the others: a value of the same column, and an end.
+  const otherEnd = (item: OutcomeStandOut) => item.label !== outcome.label && endsThere(data, item.step) && !endsThere(data, outcome.step);
+  const third = second || !outcome ? undefined : telling.find((item) => (item.key !== outcome.key || otherEnd(item)) && ![outcome.step, outcome.twin].includes(item.step) && item.twin !== outcome.step && gap(item) >= 0.1 && !known(item));
   const outcomesTold = [outcome && !known(outcome) && gap(outcome) >= 0.1 ? outcome : undefined, second, third].filter((item) => item !== undefined);
   // Round LM-C176: that 29% of the payments' tickets are reopened, 9% of the others, and that 13% of them are more than once, is one thing.
   const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => item.step === comes.step && item.label === `${cause.key} ${cause.words}`));
   for (const item of combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair))) tell({ view: "log", kind: !item.comes || endPairs.includes(item) || farApart(item.comes) && !goesWithout(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration));
-  if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART ? "plain" : "here");
+  // What comes of them before what they go through, where both are of one column.
+  const ending = third && third.key === outcome.key ? third : undefined;
+  if (ending) tellOutcome(ending, "plain");
+  if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART && !ending ? "plain" : "here");
   if (second) tellOutcome(second, "plain");
-  if (third) tellOutcome(third, "here");
+  if (third && !ending) tellOutcome(third, "here");
   // Round LM-C138: and whose cases take two steps the other way round.
   if (turned) { const [share, others] = outcomeShares(turned); tell({ view: "rules" }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
@@ -485,7 +492,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (when && when !== then && !sameWait && !saidOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART, ...(longestThen ? { kind: "longer" } as const : {}) }, weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) tell(null, [
-    step.kind === "again" ? "Cases with " : "Cases going ", { b: step.label },
+    step.kind === "again" ? "Cases with " : step.kind === "ends" ? "Cases " : "Cases going ", { b: step.label },
     ` take ${longerWord(step.median, step.othersMedian)}: typically ${duration(step.median)}, the others ${duration(step.othersMedian)}.`,
   ]);
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
@@ -741,7 +748,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   const heads: ReportColumn[] = names.map((name) => ({ header: name.short, right: true }));
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
-  const open = eachTime(compared), { far } = compared, each = timed && open ? timesEach(compared).slice(0, ROWS) : [], times = timed && !open ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
+  const open = eachTime(compared, given), { far } = compared, each = timed && open ? timesEach(compared).slice(0, ROWS) : [], times = timed && !open ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
   const hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
@@ -773,7 +780,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
     ] : []),
     ...(each.length ? [
       { kind: "subheading" as const, text: "How long each step is waited for" },
-      { kind: "text" as const, small: true, text: ["What each time typically took where it is over, the widest difference first."] },
+      { kind: "text" as const, small: true, text: [`${eachTimeWhy(compared, names, given)}What each time typically took where it is over, the widest difference first.`] },
       { kind: "table" as const, columns: [{ header: "Time" }, ...heads], rows: each.map((item) => [upper(timeWords(item, steps)), spent(item.median[0]), spent(item.median[1])]) },
     ] : []),
     ...(kinds.length ? [

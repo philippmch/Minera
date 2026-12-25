@@ -24,6 +24,7 @@ import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
 import { errorsAmong } from "./chance";
+import { comesAfterSlices } from "./comes-after";
 import { meansDiffer, sharesApart, type ComparisonText } from "./compare";
 import { clockWall, type LogClock } from "./log-clock";
 import { missingValueSlices } from "./missing-values";
@@ -511,6 +512,17 @@ function onlyItsKind(kinds: readonly Facet[], side: Int8Array, values: Float64Ar
   });
 }
 
+/**
+ * Round LM-C178: whether a number goes further by itself, from another limit on, than it does here with something else. "73%
+ * of the cases with Erstantrag “nein” and Betrag of 3,800 or more go to the board, 45% of the others of 3,800 or more" was
+ * told of a board that decides from 5,000 on: 83% of those go there, and none below.
+ */
+function furtherAlone({ of, picks }: Facet, asked: (index: number) => boolean, does: Uint8Array, share: number, more: number): boolean {
+  const bins = Math.max(...picks.map(({ to }) => to)) + 1, cases = new Float64Array(bins), held = new Float64Array(bins);
+  for (let index = 0; index < of.length; index++) if (asked(index)) { cases[of[index]]++; held[of[index]] += does[index]; }
+  return picks.some(({ from, to }) => { let all = 0, own = 0; for (let bin = from; bin <= to; bin++) { all += cases[bin]; own += held[bin]; } return all >= FEWEST && more * (own / all - share) >= 0; });
+}
+
 /** Round numbers near each tenth of the values. */
 function tenths(numbers: Float64Array): number[] {
   const values = numbers.filter((value) => Number.isFinite(value)).sort(), cuts: number[] = [];
@@ -591,6 +603,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       }
     } }
   }
+  let gates: number[][] | undefined;
   const asKinds = facets.filter(({ at, people, number }) => !at && !people && !number);
   const plainly = errorsAmong(Math.max(1, looked)), byTime = errorsAmong(Math.max(1, looked + timed)), told: CombinedCause[] = [], out = new Uint8Array(size);
   for (const { a, b, own, other, step, way, weight } of candidates.sort((x, y) => y.weight - x.weight)) {
@@ -614,6 +627,13 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (told.length && (Math.min(...left.cases) < FEWEST || Math.abs(left.held[0] / left.cases[0] - Math.max(left.held[1] / left.cases[1], left.held[2] / left.cases[2])) < LEFT * Math.abs(shares[0] - Math.max(shares[1], shares[2])) || !together(...left.held.map((value, place) => value / left.cases[place]) as [number, number, number, number]))) continue;
       if (onlyOtherMonths(does, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), periods)) continue;
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), Float64Array.from(does))) continue;
+      const numbers = [a, b].filter(({ number }) => number), asked = (index: number) => side[index] >= 0 && over[index] === 1;
+      if (numbers.some((facet) => furtherAlone(facet, asked, does, shares[0], more))) continue;
+      if (numbers.length) {
+        // Those refused at once never came to where the number decides, and only how many these are lies in the other thing.
+        const [gate] = (gates ??= yield* comesAfterSlices(start, did, Int32Array.from(over.keys()).filter((index) => over[index] === 1), steps.length, ALWAYS))[step];
+        if (gate !== undefined) { const came = goThrough(read, gate), there = count((index) => came[index] === 1); if (there.cases[0] >= FEWEST && numbers.some((facet) => furtherAlone(facet, (index) => asked(index) && came[index] === 1, does, there.held[0] / there.cases[0], more))) continue; }
+      }
       told.push({ causes, ids: idsOf((index) => side[index] === 0, size), comes: { step: steps[step], ...((a.at ? a : b).step === steps[step] ? { again: true as const } : { twin: firstTwin(table, steps[step]) }), cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } });
     } else {
       const { from, to, waits } = ways[way!], longer = longerOf(ways[way!]), part = (which: (index: number) => boolean) => sorted(waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place));

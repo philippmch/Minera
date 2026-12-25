@@ -187,8 +187,22 @@ export function durationFigures(compared: Pick<Comparison, "ends" | "groups" | "
     : [["Half finish within", shown(a.median), shown(b.median)], ["Nine in ten finish within", shown(a.p90), shown(b.p90)], ["Average duration", shown(a.mean), shown(b.mean)]];
 }
 
-/** Round LM-C165: whether an average case says nothing of the two: many still run, or left off before it came to the waits. How long each wait takes does. */
-export const eachTime = (compared: Pick<Comparison, "ends" | "groups" | "far">): boolean => mostlyOpen(compared) || Boolean(compared.far);
+/** Round LM-C178: the end that their durations differ by and that is told of as the reason; not one the first group was picked by (`given`). */
+const endTold = ({ ends, durationsApart, meansApart }: Pick<Comparison, "ends" | "durationsApart" | "meansApart">, given?: number | null) =>
+  !durationsApart && !meansApart || ends.behind === undefined || ends.behind === given ? undefined : ends.steps.find(({ step }) => step === ends.behind);
+
+/**
+ * Round LM-C165: whether an average case says nothing of the two: many still run, or left off before it came to the waits. How long each wait takes does.
+ * Round LM-C178: or more of the one are cancelled: below "as more of them end with “Cancelled”" stood that they spend 11 days less until “Check-in”, where nobody who cancels gets.
+ */
+export const eachTime = (compared: Pick<Comparison, "ends" | "groups" | "far" | "durationsApart" | "meansApart">, given?: number | null): boolean => mostlyOpen(compared) || Boolean(compared.far) || endTold(compared, given) !== undefined;
+
+/** Why it is told how long each time takes, where that is how the cases end: "More of the cases shown end with “Cancelled” and never come to the waits after it, which an average case would count as time saved. " */
+export function eachTimeWhy(compared: Comparison, group: Pair<GroupName>, given?: number | null): string {
+  const end = mostlyOpen(compared) || compared.far ? undefined : endTold(compared, given), { over } = compared.ends;
+  const more = end && group[end.cases[0] / over[0] > end.cases[1] / over[1] ? 0 : 1].words;
+  return end ? `More of ${more!.startsWith("cases ") ? "the " : ""}${more} end with “${compared.names[end.step]}” and never come to the waits after it, which an average case would count as time saved. ` : "";
+}
 
 /** Of cases that mostly still run: the times both have been through often enough, the widest difference between two typical ones first. */
 export const timesEach = ({ times }: Pick<Comparison, "times">): TimeShare[] => {
@@ -571,7 +585,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Round LM-C164: the applications left at “Email confirmed” "take 1.1 days shorter: 12 hours less between “Identity verified” and “Contract signed”", which they never come to.
   const far = open || options.byEnd ? null : compared.far ?? null, beyond = open || options.byEnd || far ? [] : neverReached(compared), byEnd = options.byEnd || beyond.length > 0 || far !== null;
   // Round LM-C177: bookings of one portal are not quicker, but cancelled.
-  const behind = open || byEnd || !compared.durationsApart && !compared.meansApart || ends.behind === options.given ? undefined : ends.steps.find(({ step }) => step === ends.behind);
+  const behind = open || byEnd ? undefined : endTold(compared, options.given);
   const why = behind && `as ${behind.cases[0] / ends.over[0] > behind.cases[1] / ends.over[1] ? "more" : "fewer"} of them end with “${names[behind.step]}”: ${share(behind.cases[0], ends.over[0])}${ends.running[0] + ends.running[1] ? " of those that are over" : ""}, ${share(behind.cases[1], ends.over[1])} of ${others}`;
   if (far) out.push(...farLines(far, names, first, others, duration));
   else if (beyond.length) {
