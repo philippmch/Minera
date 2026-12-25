@@ -10,7 +10,7 @@ import {
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { askAhead } from "../finding-help";
-import { causeCasesWords, causeSentence, causeTable, combinedHead, withoutLongerParts, withoutPairs, withoutSentOn, type CombinedCause } from "../combined-causes";
+import { causeCasesWords, causeSentence, causeTable, combinedHead, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import type { SheetTable } from "../sheet-export";
@@ -193,7 +193,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   }, [asked], false);
   const longer = useMemo(() => slower && withoutLongerParts(slower.items, slower.combined ?? []), [slower]);
   const byStep = slower?.steps ?? null;
-  const outcomes = slower?.outcomes ?? null, combined = slower?.combined ?? null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
+  const outcomes = slower?.outcomes ?? null, combined = slower?.combined ? withoutSaidAfter(slower.combined, outcomes ?? []) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   const allWaits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
@@ -410,6 +410,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const renameId = (row: AttributeValueRow) => `${entry.level}:${entry.key}\u0000${row.value}`;
   const sheetAmount = amount && worth && worth.cases > 0 ? { label: amount.label, total: worth.total } : null;
   const showWorth = worth !== null && worth.cases > 0;
+  // Round LM-C179: a log that says when a case started and nothing else (a list of cases opened again) had "0 seconds" beside every value.
+  const timed = entry.values.length === 0 || entry.values.some((row) => (row.mean ?? 0) > 0);
   // The answer of the column shown before stands until the new one is there.
   const reach = stepName === null && reachOf?.rows.has(entry.values[0]) ? reachOf : null, timesOfThose = reach ? `Of the cases that get to “${reach.end}”` : undefined;
   const sheetsOf = function* (others: readonly AttributeBreakdown[]): Slices<SheetTable[]> {
@@ -417,7 +419,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     for (const other of others) out.push(breakdownTable(other, total, null, wholeShares(other, null), sheetAmount, reach && asked ? yield* reachByValueSlices(asked, other) : null));
     return out;
   };
-  const columns = (filterable ? 7 : 6) + (reach ? 1 : 0) + (all ? 1 : 0) + (showWorth ? 1 : 0) + (stepName !== null ? 2 : 0);
+  const columns = (filterable ? 5 : 4) + (timed ? 2 : 0) + (reach ? 1 : 0) + (all ? 1 : 0) + (showWorth ? 1 : 0) + (stepName !== null ? 2 : 0);
   return (
     <section className="panel attribute-breakdown reveal" aria-label="Cases by attribute">
       <div className="panel-head">
@@ -597,7 +599,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           <table className="activity-table attribute-breakdown-table">
             <thead>
               <tr><th>{entry.key}</th><th className="num">Cases</th><th className="num">Share</th>{all && <th className="num" title={`Share of all ${count(all.cases)} cases of the log`}>Of all cases</th>}<th className="num">Events</th>{reach && <th className="num" title={`Of each row's cases that are over, those that get to “${reach.end}”; the others leave off on the way`}>Get to “{cutName(reach.end)}”</th>}
-                <th className="num" title={timesOfThose}>Median duration</th><th className="num" title={timesOfThose}>Mean duration</th>
+                {timed && <><th className="num" title={timesOfThose}>Median duration</th><th className="num" title={timesOfThose}>Mean duration</th></>}
                 {showWorth && <th className="num" title={`The ${amount!.label} of each row's cases added up`}>{amount!.label}, total</th>}
                 {stepName !== null && <><th className="num" title={`Typical time from the case's step before to “${stepName}”`}>Before it</th><th className="num" title={`Typical time from “${stepName}” to the case's next step`}>To the next step</th></>}
                 {filterable && <th aria-label="Filter" />}</tr>
@@ -605,21 +607,21 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             <tbody>
               {(showAll ? entry.values : entry.values.slice(0, shownRows)).map((row) => (
                 <Fragment key={row.value}><tr className={row.period ? "attribute-breakdown-period" : undefined}>
-                  <td className="attribute-breakdown-value">{row.label}{renamable(row) && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy}
+                  <td className="attribute-breakdown-value">{row.label}<span className="attribute-breakdown-tools">{renamable(row) && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy}
                     aria-expanded={renaming === renameId(row)} aria-label={`Rename or merge “${row.label}”`}
                     title={`Give the value another name, or another value's name to merge the two (every view, filter and download then uses it)`}
                     onClick={() => setRenaming(renaming === renameId(row) ? null : renameId(row))}>Rename…</button>}
                     {overTime && !row.band && !row.period && !row.item && !row.picked && <button type="button" className="btn-ghost timing-rename-toggle" aria-label={`“${row.label}” over time`}
                       title={`Work over time on the Timeline, split by ${entry.key} with “${row.label}” alone`} onClick={() => overTime(entry.level, entry.key, row.value)}>Over time</button>}
                     {onCompare && stepName === null && row.cases < total && <button type="button" className="btn-ghost timing-rename-toggle" aria-label={`Compare the ${casesWith(row)} with the others`}
-                      title={`The ${casesWith(row)} beside the others: how long they take, where the difference comes from, what each does`} onClick={() => onCompare(entry.level, entry.key, row.value)}>Compare</button>}</td>
+                      title={`The ${casesWith(row)} beside the others: how long they take, where the difference comes from, what each does`} onClick={() => onCompare(entry.level, entry.key, row.value)}>Compare</button>}</span></td>
                   <td className="num">{count(row.cases)}</td>
                   <ShareCell cases={row.cases} total={total} all={all ? allOf(row) : null} whole={all?.cases ?? 0} />
                   {all && <WholeShareCell cases={allOf(row)} whole={all.cases} />}
                   <td className="num">{count(row.events)}</td>
                   {reach && <td className="num" title={`${count(reach.rows.get(row)?.got ?? 0)} of ${count(reach.rows.get(row)?.cases ?? 0)} cases`}>{share(reach.rows.get(row)?.got ?? 0, reach.rows.get(row)?.cases ?? 0)}</td>}
-                  <td className="num">{duration((reach?.rows.get(row) ?? row).median)}</td>
-                  <td className="num">{duration((reach?.rows.get(row) ?? row).mean)}</td>
+                  {timed && <><td className="num">{duration((reach?.rows.get(row) ?? row).median)}</td>
+                  <td className="num">{duration((reach?.rows.get(row) ?? row).mean)}</td></>}
                   {showWorth && <td className="num" title={row.amount?.cases ? `${amountShare(row.amount.total, worth.total) === null ? "" : `${share(row.amount.total, worth.total)} of the ${amount!.label} of all these cases; `}an average of ${amountText(row.amount.total / row.amount.cases)} a case` : "None of these cases has one"}>{row.amount?.cases ? amountText(row.amount.total) : "–"}</td>}
                   {stepName !== null && <><td className="num">{duration(row.before ?? null)}</td><td className="num">{duration(row.after ?? null)}</td></>}
                   {filterable && (

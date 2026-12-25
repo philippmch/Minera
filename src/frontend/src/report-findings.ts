@@ -24,7 +24,7 @@ import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
-import { causeTable, withoutSentOn } from "./combined-causes";
+import { causeTable, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
@@ -237,7 +237,7 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
     ...further,
   };
   const { longer, through, waits, steps, outcomes, combined, late, week, queues, growing, people, hands, changes } = yield* foundOf(find, asked);
-  return { found: { longer, byStep: through, waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, outcomes, combined, lateOutcomes: late, weekTimes: week, queues, growing }, further: { people, hands, changes } };
+  return { found: { longer, byStep: through, waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, outcomes, combined: withoutSaidAfter(combined, outcomes), lateOutcomes: late, weekTimes: week, queues, growing }, further: { people, hands, changes } };
 }
 
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */

@@ -31,6 +31,7 @@ import { missingValueSlices } from "./missing-values";
 import { againCauseSlices } from "./done-again";
 import { bandWords, belowWords, fromWords, roundest } from "./number-bands";
 import type { LogCases } from "./over-time";
+import type { OutcomeStandOut } from "./outcomes";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { shareOfCases } from "./share-words";
 import { hours as hoursCell, type SheetTable } from "./sheet-export";
@@ -65,6 +66,8 @@ interface Way { from: number | null; to: number | null; }
 interface Share { cases: number; held: number; }
 interface Wait { cases: number; median: number; }
 
+/** Round LM-C179: by which part of its cases two counts of a finding may differ and be the same (a pair knows a number by ranges, "210 or more" for 200). */
+const SAME_CASES = 0.08;
 /** Cases on either side, columns, steps by who does them and ways from step to step looked at, and what is told of each kind. */
 const FEWEST = 30, MOST_COLUMNS = 14, MOST_HANDS = 5, MOST_WAYS = 12, MOST_STEPS = 40, TOLD = 3;
 /** Cases read to look for pairs; what is found is counted among all. */
@@ -643,6 +646,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (rest.length < FEWEST / 2 || !far(middle(rest), level, longer) || middle(rest) < level) continue;
       if (told.length) { const left = part((index) => side[index] === 0 && !out[index]); if (left.length < FEWEST || !alone.every((rest) => far(middle(left), middle(rest), longer))) continue; }
       if (to === null && restRuns(side, over)) continue;
+      if (to === null && onlyItsEnd(table, side, logs[way!])) continue;
       if (onlyOtherMonths(waits.map((wait) => Number.isNaN(wait) ? 0 : wait), side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), periods)) continue;
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), logs[way!])) continue;
       // Who operates also closes: of how long the operation takes that is told, not who closes.
@@ -652,6 +656,26 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     for (const index of told.at(-1)!.ids) out[index] = 1;
   }
   return told;
+}
+
+/**
+ * Round LM-C179: whether the cases of both take no longer than those of one of the two alone that end the same way. Half of the
+ * quotes from 200 on are refused, and what is refused is over soon: "Cases with Warranty “no” and Cost under 210 typically take
+ * 5.9 days, the others with Warranty “no” 3" was about how they end, which is told by itself.
+ */
+function onlyItsEnd({ offsets, steps }: Pick<LogCases["table"], "offsets" | "steps">, side: Int8Array, logs: Float64Array): boolean {
+  const ends = new Map<number, { cases: number[]; sums: number[] }>(), cases = [0, 0, 0], sums = [0, 0, 0];
+  side.forEach((place, index) => {
+    if (place < 0 || place > 2 || Number.isNaN(logs[index]) || offsets[index] === offsets[index + 1]) return;
+    const step = steps[offsets[index + 1] - 1], end = ends.get(step) ?? { cases: [0, 0, 0], sums: [0, 0, 0] };
+    end.cases[place]++; end.sums[place] += logs[index]; cases[place]++; sums[place] += logs[index];
+    ends.set(step, end);
+  });
+  return [1, 2].some((place) => {
+    let beside = 0, gap = 0;
+    for (const end of ends.values()) if (end.cases[0] && end.cases[place] >= SAME_KIND) { beside += end.cases[0]; gap += end.cases[0] * (end.sums[0] / end.cases[0] - end.sums[place] / end.cases[place]); }
+    return beside >= BESIDE_KIND * cases[0] && gap / beside < LEFT_KIND * (sums[0] / cases[0] - sums[place] / cases[place]);
+  });
 }
 
 /** Whether more of the others still run than of the cases of both: theirs that are over are the short ones. */
@@ -719,6 +743,17 @@ export const saysPartOf = ({ causes, comes }: CombinedCause, step: number, part:
 /** Round LM-C166: the values that part the cases at a step, without those that do above all with a value of the other column of a pair told of there: "Supplier “Kern”: 19%, above all with Group “Electronics”: 67%" is that pair, 67%. */
 export const withoutPairs = <T extends { key: string; step: number; twin?: number; before?: number; within?: { label: string } }>(items: readonly T[], combined: readonly CombinedCause[]): T[] => items.filter(({ key, step, before, within }) => !within || before !== undefined || !combined.some(({ causes, comes }) =>
   comes && !comes.again && (comes.step === step || comes.twin === step) && causes.length === 2 && causes.every((cause) => cause.kind === "value") && causes.some((cause, at) => { const other = causes[1 - at] as typeof cause; return cause.kind === "value" && other.kind === "value" && cause.key === key && within.label === `${other.key} ${other.words}`; })));
+
+/**
+ * Round LM-C179: the pairs without those that are one number among the cases that come to a step: only repairs out of warranty
+ * are quoted, and 43% of the quotes of 200 or more are refused, so "57% of the cases with Sous garantie “non” and Coût of 200
+ * or more go through “Réparation”" is that once more, the other way round and with a column that has nothing to do with it.
+ */
+export const withoutSaidAfter = (combined: readonly CombinedCause[], outcomes: readonly Pick<OutcomeStandOut, "key" | "after">[]): CombinedCause[] => combined.filter(({ causes, comes }) => !comes || comes.again || causes.length < 2 || !outcomes.some(({ key, after }) => {
+  if (!after || !causes.some((cause) => cause.kind === "value" && cause.key === key)) return false;
+  const near = (one: number, other: number) => Math.abs(one - other) <= SAME_CASES * comes.cases;
+  return ([[after.cases, after.held], [after.others, after.othersHeld]] as const).some(([cases, held]) => near(cases, comes.cases) && (near(held, comes.held) || near(cases - held, comes.held)));
+}));
 
 /** Round LM-C162: the same of a finding about time: that cases with one of the two take longer, wait longer there, or that a step takes longer. */
 export const saysLongerPartOf = ({ causes, waits }: CombinedCause, way: Way, part: { label: string } | { name: string }): boolean =>

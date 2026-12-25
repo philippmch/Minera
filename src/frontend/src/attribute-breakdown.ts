@@ -144,9 +144,10 @@ const RESTATE_SAMPLE = 2000, RESTATE_CASES = 20, RESTATE = 0.97;
  */
 export function restatesDuration(traces: readonly Trace[], valueOf: (trace: Trace) => string | null | undefined): boolean {
   const source = logStartSource(traces);
-  return restatesSpan(traces.length, (index) => valueOf(traces[index]), (index) => { const span = caseSpan(traces[index], source); return span ? span.last - span.first : NaN; });
+  return restatesSpan(traces.length, (index) => valueOf(traces[index]), (index) => { const span = caseSpan(traces[index], source); return span ? span.last - span.first : NaN; }, 1000);
 }
-function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number): boolean {
+/** `second`: how much a second is in what `spanOf` gives. */
+function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number, second: number): boolean {
   const step = Math.max(1, Math.floor(cases / RESTATE_SAMPLE)), values: number[] = [], spans: number[] = [];
   for (let index = 0; index < cases; index += step) {
     const text = valueOf(index)?.trim();
@@ -158,7 +159,22 @@ function restatesSpan(cases: number, valueOf: (index: number) => string | null |
   const a = ranks(values), b = ranks(spans), middle = (values.length - 1) / 2;
   let both = 0, own = 0, other = 0;
   for (let index = 0; index < a.length; index++) { const x = a[index] - middle, y = b[index] - middle; both += x * y; own += x * x; other += y * y; }
-  return own > 0 && other > 0 && both / Math.sqrt(own * other) >= RESTATE;
+  if (own <= 0 || other <= 0) return false;
+  if (both / Math.sqrt(own * other) >= RESTATE) return true;
+  // Round LM-C179: a rental of one day is back after 22 to 26 hours: a third of the cases share a number and none a time, so the
+  // order of the days booked could never be that of the days taken to more than 0.975. A number that is the time in a unit of
+  // it is held to what it could be; one the time only grows with (the pieces of a batch) says what makes it longer.
+  return both / own >= RESTATE && inUnits(values, spans, second);
+}
+
+/** How far the time that one more of a number adds may be from a unit of time for the number to count them. */
+const NEAR_UNIT = 0.1;
+/** Whether a number counts the minutes, hours, days or weeks of the times beside it, or of all but as many of each ("called a day after the days booked"). */
+function inUnits(values: readonly number[], spans: readonly number[], second: number): boolean {
+  const mean = (of: readonly number[]) => of.reduce((sum, value) => sum + value, 0) / of.length, value = mean(values), span = mean(spans);
+  let both = 0, own = 0;
+  for (let index = 0; index < values.length; index++) { both += (values[index] - value) * (spans[index] - span); own += (values[index] - value) ** 2; }
+  return [60, 3600, 86_400, 604_800].some((unit) => Math.abs(both / own / (unit * second) - 1) <= NEAR_UNIT);
 }
 
 export type DatePeriod = "month" | "quarter" | "year";
@@ -889,7 +905,7 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
   // Round LM-C92: a step's time on hold is part of how long its case took.
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
-    && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index]))) entry.restates = "duration";
+    && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index], 1000))) entry.restates = "duration";
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
@@ -2616,7 +2632,7 @@ function* leaveOutWaits(traces: readonly Trace[], found: DurationStandOut[], bre
   for (const entry of numbers) {
     yield;
     const valueOf = caseValues(traces, entry), sampled = traces.length / stride;
-    const way = [...waits].find(([, { cases, times }]) => cases.length >= HAVE_WAIT * sampled && restatesSpan(cases.length, (at) => valueOf(cases[at]), (at) => times[at]))?.[0];
+    const way = [...waits].find(([, { cases, times }]) => cases.length >= HAVE_WAIT * sampled && restatesSpan(cases.length, (at) => valueOf(cases[at]), (at) => times[at], 1))?.[0];
     if (way === undefined) continue;
     const without = new Float64Array(traces.length).fill(NaN);
     yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
@@ -3561,6 +3577,8 @@ function oneLineAValue(sorted: readonly WaitStandOut[], limit: number): WaitStan
 export const furtherWaitWords = ({ further }: WaitStandOut, activities: readonly string[], duration: (seconds: number) => string): string =>
   further?.map((item) => `${waitWords(item, activities)} (${duration(item.median)}, the others ${duration(item.othersMedian)})`).join(" and ") ?? "";
 
+/** Of a value's waits at a step it is come to on several ways, the part with others beside them on the same way for these to be asked, and of the difference what must be left there. */
+const WAY_BY_WAY = 0.5;
 /** The widest waits told apart by the step on their other side before the few shown are picked. */
 const WAITS_TOLD_APART = 24;
 const byGap = (a: { median: number; othersMedian: number }, b: { median: number; othersMedian: number }) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian);
@@ -3613,7 +3631,18 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     const entry = perCase.find(({ key, level }) => key === item.key && level === item.level)!;
     if (!entry.numeric || way < 0) return false;
     const own = timesOf(item), sideways = waysOf.get(own)!, along = numbersOf(Int32Array, sideways, (_, place) => place).filter((place) => sideways[place] === way), valueOf = caseValues(traces, entry);
-    return restatesSpan(along.length, (index) => valueOf(own.cases[along[index]]), (index) => own.times[along[index]]);
+    return restatesSpan(along.length, (index) => valueOf(own.cases[along[index]]), (index) => own.times[along[index]], 1);
+  };
+  /** Whether a value that comes to the step on several ways waits longer (or shorter) than the others along each of them too, all in all. */
+  const leftWayByWay = (item: WaitStandOut, all: readonly Sides[], total: number): boolean => {
+    const sign = Math.sign(item.median - item.othersMedian);
+    let beside = 0, gap = 0, score = 0, weights = 0;
+    for (const { part, others } of all) if (others.length >= DURATION_CASES && part.length) {
+      const own = inOrder(part.all()), both = new Float64Array(own.length + others.length), weight = own.length * others.length / both.length;
+      both.set(own); both.set(others.all(), own.length);
+      beside += own.length; gap += own.length * (median(own)! - median(inOrder(others.all()))!); score += Math.sqrt(weight) * rankScore(inOrder(both), own); weights += weight;
+    }
+    return beside < WAY_BY_WAY * total || sign * gap / beside >= WAY_BY_WAY * Math.abs(item.median - item.othersMedian) && sign * score / Math.sqrt(weights) >= errorsAmong(1);
   };
   const kept: WaitStandOut[] = [];
   items.forEach((item, at) => {
@@ -3622,7 +3651,8 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     // Round LM-C176: a booking's seven nights are the days from "Check-in" to "Check-out": the number is the wait itself.
     if (tests[at] && saysTheWait(item, way)) return;
     const sides = ways[at].get(way);
-    if (!sides || most < 0.9 * total) { kept.push(item); return; }
+    // Round LM-C179: a third of the trailers come back after a reminder only: the hours from that call were told as "“Trailer”, from the step before to “Returned”: 1.1 days, the others 2.1 days", of what is brought back latest.
+    if (!sides || most < 0.9 * total) { if (leftWayByWay(item, [...ways[at].values()], total)) kept.push(item); return; }
     if (sides.others.length === others && most === total) { kept.push({ ...item, neighbour: way }); return; }
     if (sides.others.length < DURATION_CASES) { kept.push(item); return; }
     const all = new Float64Array(sides.part.length + sides.others.length), part = inOrder(sides.part.all());

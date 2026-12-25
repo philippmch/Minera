@@ -3164,6 +3164,14 @@ td.attribute-breakdown-more-common { font-weight: 600; }
 .timing-rename-toggle { font-size: 11px; padding: 1px 6px; margin-left: 8px; opacity: 0; transition: opacity 0.12s; }
 tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-rename-toggle[aria-expanded="true"] { opacity: 1; }
 @media (hover: none) { .timing-rename-toggle { opacity: 1; } }
+/* Round LM-C179: the buttons shown on hover lie over the row, so that they make no row taller while they are hidden. */
+@media (hover: hover) {
+  .attribute-breakdown-table td.attribute-breakdown-value { position: relative; width: 320px; }
+  .attribute-breakdown-tools { position: absolute; z-index: 1; white-space: nowrap; pointer-events: none; }
+  .attribute-breakdown-tools .timing-rename-toggle { margin-left: 5px; }
+  tr:hover .attribute-breakdown-tools, .attribute-breakdown-tools:focus-within { background: var(--paper); pointer-events: auto; }
+}
+@media (hover: hover) and (min-width: 1200px) { .attribute-breakdown-tools { right: 0; } }
 .timing-rename-row td { padding-top: 4px; padding-bottom: 8px; }
 
 /* Round LM-C49: a case id that opens its case in the Event log; the case opened that way, shown alone. */
