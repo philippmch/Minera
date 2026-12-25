@@ -21,6 +21,7 @@ import { endSteps, shownEndMarks } from "./end-marks";
 import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
+import { leaverSlices } from "./how-far";
 import { numbersOf } from "./number-list";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
@@ -238,7 +239,7 @@ export function targetCasesWords({ span, by, due, words }: CaseTarget, met: bool
 }
 
 /** Cases that kept the target and that missed it; the others are still running, or have no time. */
-export interface TargetCount { met: number; missed: number; }
+export interface TargetCount { met: number; missed: number; /** Round LM-C166: only cases that get to the end are counted, as many leave off on the way. */ ended?: true; }
 
 /** What became of a case: it kept the target, missed it, is still running within it, or the target is not for it. */
 export const RUNNING = 1, STOPPED = 2;
@@ -252,6 +253,8 @@ export interface TargetResult {
   took: Float64Array;
   /** Round LM-C71: 1 for a case late without having got there yet (its time so far). */
   waits: Uint8Array;
+  /** Round LM-C166: the target is for the cases that get to the end: one that leaves off early did not finish in time. */
+  ended?: true;
   /** Of a target by a date: seconds of the calendar from the date to when the case got there, less than 0 for those early. */
   margin?: Float64Array;
 }
@@ -266,10 +269,10 @@ const over = (seconds: number, limit: number) => seconds > limit + 0.001;
 export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarget[], measure: (start: number, end: number) => number, running: Uint8Array,
   logEnds: readonly { until: number; end: number }[] = [{ until: table.ids.length, end: flatSpan(table)?.[1] ?? NaN }]): Slices<TargetResult[]> {
   const { offsets, steps, ends, starts, names } = table, size = table.ids.length;
-  const results: TargetResult[] = [];
+  const results: TargetResult[] = [], leavers = targets.some(({ span, due }) => !span && !due?.step) ? yield* leaverSlices(table, running) : null;
   for (const target of targets) {
     const met = new Int8Array(size).fill(NOT_FOR), took = new Float64Array(size).fill(NaN), waits = new Uint8Array(size);
-    if (target.due) { const margin = new Float64Array(size).fill(NaN); yield* dueSlices(table, target.due, { met, took, waits, margin }, measure, running, logEnds); results.push({ target, met, took, waits, margin }); continue; }
+    if (target.due) { const margin = new Float64Array(size).fill(NaN); yield* dueSlices(table, target.due, { met, took, waits, margin }, measure, running, logEnds); results.push(finished({ target, met, took, waits, margin })); continue; }
     const column = target.by ? table.columns?.get(target.by.id) : undefined, own = column?.values.map((value) => target.by!.own.get(value) ?? target.seconds);
     const from = target.span ? names.indexOf(target.span[0]) : -1, to = target.span ? names.indexOf(target.span[1]) : -1;
     let log = 0;
@@ -309,13 +312,19 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
         if (met[index] === MISSED && running[index] === RUNNING && !target.span) waits[index] = 1;
       }
     });
-    results.push({ target, met, took, waits });
+    results.push(finished({ target, met, took, waits }));
   }
   return results;
+
+  function finished(result: TargetResult): TargetResult {
+    if (!leavers || result.target.span || result.target.due?.step) return result;
+    leavers.left.forEach((left, index) => { if (left) { result.met[index] = NOT_FOR; result.took[index] = NaN; result.waits[index] = 0; if (result.margin) result.margin[index] = NaN; } });
+    return { ...result, ended: true };
+  }
 }
 
 /** Round LM-C70: the same for a target by each case's date: against its last step, or the last time it reached the target's. */
-function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met, took, waits: waiting, margin }: Required<Omit<TargetResult, "target">>, measure: (start: number, end: number) => number, running: Uint8Array,
+function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met, took, waits: waiting, margin }: Required<Omit<TargetResult, "target" | "ended">>, measure: (start: number, end: number) => number, running: Uint8Array,
   logEnds: readonly { until: number; end: number }[]): Slices<void> {
   const { offsets, steps, ends } = table, dates = table.dates?.get(due.id)?.at, wanted = due.step === null ? -1 : table.names.indexOf(due.step);
   if (!dates || (due.step !== null && wanted < 0)) return;
@@ -347,8 +356,8 @@ export function targetLateness({ target, met, took }: TargetResult): number {
 }
 
 /** How many cases (of those `holds` names) kept and missed a target. */
-export function countTarget({ met }: Pick<TargetResult, "met">, holds?: (index: number) => boolean): TargetCount {
-  const kept = { met: 0, missed: 0 };
+export function countTarget({ met, ended }: Pick<TargetResult, "met" | "ended">, holds?: (index: number) => boolean): TargetCount {
+  const kept: TargetCount = { met: 0, missed: 0, ...(ended ? { ended } : {}) };
   for (let index = 0; index < met.length; index++) {
     if (holds && !holds(index)) continue;
     if (met[index] === MET) kept.met++; else if (met[index] === MISSED) kept.missed++;

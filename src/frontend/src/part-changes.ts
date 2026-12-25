@@ -42,6 +42,8 @@ export interface PartChange {
   ofStep?: true;
   /** Round LM-C114: who does the step now that most of the difference goes by before. */
   hands?: NewHands;
+  /** Round LM-C166: only its cases that get to the end are counted, in a log that many leave off in on the way (how-far.ts). */
+  ended?: true;
 }
 
 /** Standard errors a change must have: hundreds of parts are looked at. Parts told at most. */
@@ -184,11 +186,11 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
 export const partChangeSentence = (change: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] => inFull(partChangeTold(change, duration, names));
 
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeTold({ group, since, mean, others, reasons, origins, hands }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
+export function partChangeTold({ group, since, mean, others, reasons, origins, hands, ended }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration), causes = originTimes(origins, gap, names, duration, shares), without = goneWithout(origins, gap, names, shares);
   const where = reasons && names.length && !origins?.[0]?.gone ? reasonsText(reasons, names, duration) : "", who = names.length ? handsText(hands, names, true) : "";
   if (without) return { head: [`${sinceWords(since)} `, { b: `${without[0]} ${group.name.words}` }, ` ${without[1]}, so they take ${duration(-gap)} less: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
     rest: texts(who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(who) };
-  return { head: [`${sinceWords(since)} `, { b: group.name.words }, " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
+  return { head: [`${sinceWords(since)} `, { b: group.name.words }, ended ? " that get to the end take " : " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
     rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(causes || where || who) };
 }

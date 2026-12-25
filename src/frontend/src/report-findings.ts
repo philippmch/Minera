@@ -19,7 +19,7 @@ import { computeLayout, edgeKey, type GraphLayout } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
-import { caseEndingSlices, caseEndWords, howFarTable, type CaseEndings } from "./open-cases";
+import { caseEndingSlices, caseEndWords, howFarTable, reachedEnd, type CaseEndings } from "./open-cases";
 import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices } from "./week-times";
@@ -104,7 +104,7 @@ function* reportDurationSlices(request: ReportRequest) {
   const durations = yield* fromStarts ? caseDurationWithStartSlices(traces, source, measure) : caseDurationSlices(traces, measure);
   const summary = summarizeDurations(durations);
   const buckets = schedule ? workingBuckets(durations, schedule.dayHours) : durationBuckets(durations, dateOnly);
-  return { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, buckets, bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null };
+  return { clock, dateOnly, schedule, measure, duration, source, fromStarts, durations, summary, buckets, bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null };
 }
 
 /** The working hours durations count, in words. */
@@ -165,7 +165,7 @@ export function* reportFindingSlices(request: ReportRequest, tell?: (findings: R
 function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings) => void): Slices<ReportFindings> {
   const { data, traces } = request;
   const activities = data.activities.map((activity) => activity.name);
-  const { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, buckets, bucketsPicture: durationsPicture } = yield* reportDurationSlices(request);
+  const { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, durations, buckets, bucketsPicture: durationsPicture } = yield* reportDurationSlices(request);
   yield;
   const { waits, stepDurations } = yield* longestSlices(request, source, schedule !== null, measure);
   const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS);
@@ -202,7 +202,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     ? repeatedSteps(traces.map((trace) => ({ steps: caseSteps(trace, source).map((step) => step.activity), cases: 1 })), activities)
     : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
   yield;
-  const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure);
+  const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);
   const asked = { traces, activities, logSpan: request.logSpan, measure: schedule?.measure, cases };
   // Round NH: helper threads begin with the differences now, if there are any; the page then does the rest first.
   const byHelpers = askAhead(asked), breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
@@ -217,6 +217,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const { people, hands } = byHelpers ? differences.further : yield* foundOf(byPeople, asked);
   return {
     ...first, ...differences.found, ...rest, resourceWork: people ?? null, resourceWaits: hands ?? null,
+    ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
 }

@@ -40,6 +40,7 @@ import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { stillUsualSlices, usualWait } from "./usual-waits";
 import type { SheetTable } from "./sheet-export";
+import { leaversIn, summarizeDurations, type CaseDuration, type DurationBucket, type DurationSummary } from "./timing-overview";
 
 export interface CutStep {
   /** The step's index in the log's activities. */
@@ -103,6 +104,24 @@ export interface DropOff { activity: number; name: string; came: number; ids: st
 /** Round LM-C165: and that as a sheet. */
 export const howFarTable = ({ along, total }: StoppedCases): SheetTable => ({ name: "How far the cases get", columns: [{ header: "Step" }, { header: "Cases that get there", kind: "count" }, { header: "Of all", kind: "percent" }, { header: "Leave off there", kind: "count" }, { header: "Of those that come to it", kind: "percent" }],
   rows: (along ?? []).map(({ name, came, ids }) => [name, came, came / Math.max(1, total), ids.length, ids.length / Math.max(1, came)]) });
+
+/** How long the cases take that get to the end `name` of a way others leave off along, how many leave off, and the bands with those in each. */
+export interface ReachedEnd { name: string; left: number; summary: DurationSummary; buckets: DurationBucket[]; }
+
+/**
+ * Round LM-C166: "Half the cases finish within 17 minutes" of a sign-up is when the first half of the people have left it.
+ * Null in a log that cases do not leave off in all along the way (`dropOffs`).
+ */
+export function reachedEnd(durations: readonly CaseDuration[], buckets: readonly DurationBucket[], endings: CaseEndings | null | undefined): ReachedEnd | null {
+  const along = endings?.stopped?.along;
+  if (!along) return null;
+  const left = new Set(endings!.stopped!.ids), open = new Set(endings!.open?.end?.ids), summary = summarizeDurations(durations.filter(({ caseId }) => !left.has(caseId) && !open.has(caseId)));
+  return summary && { name: along[along.length - 1].name, left: left.size, summary, buckets: leaversIn(buckets, durations, left) };
+}
+
+/** What the figures of `reached` leave out, under them. */
+export const leaversNote = ({ name, left }: ReachedEnd, all: number, duration: (seconds: number) => string): string =>
+  `These are the times of the cases that get to “${name}”. The ${left.toLocaleString("en-US")} that leave off on the way are the darker part of the bars; with them half of all cases are over within ${duration(all)}.`;
 
 /** The step the largest share of those that come to it leave off at. */
 export const worstDropOff = (along: readonly DropOff[]): DropOff => along.reduce((most, step) => step.ids.length / step.came > most.ids.length / most.came ? step : most);

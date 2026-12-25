@@ -8,7 +8,7 @@ import { RUNNING, STOPPED } from "./case-target";
 import { errorsAmong } from "./chance";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { FlatCases } from "./flat-cases";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 
 /** Where no more leave off than this in all, by these many steps, they are single cases and no way cases go. */
 const DROP_SHARE = 0.15, DROP_STEPS = 3, DROP_CASES = 50;
@@ -51,22 +51,41 @@ export interface FarCounts {
 
 export interface HowFar { /** The steps, in the order cases take them. */ steps: readonly number[]; groups: readonly FarCounts[]; }
 
-/** How far the cases of each of `size` groups get: `into` names the groups a case is in. Null for a log that is no such way, or where fewer than two groups have cases that get to its end. */
-export function* howFarSlices(table: FlatCases, running: Uint8Array | null, size: number, groupsOf: (index: number, into: (group: number) => void) => void, measure: SpanMeasure): Slices<HowFar | null> {
-  if (!running) return null;
-  const { ids, offsets, steps, ends, starts, names } = table, width = names.length, member = new Uint8Array(ids.length);
+/** The steps of the way (`leftAlong`) that the cases marked in `member`, or all of them, leave off along; null for a log that is no such way. */
+function* waySlices({ ids, offsets, steps, names }: FlatCases, running: Uint8Array, member: Uint8Array | null): Slices<number[] | null> {
   let cases = 0, early = 0;
-  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) { groupsOf(index, () => { member[index] = 1; }); if (member[index]) { cases++; if (running[index] === STOPPED) early++; } } });
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) if (!member || member[index]) { cases++; if (running[index] === STOPPED) early++; } });
   if (fewLeave(early, cases)) return null;
-  const seen = new Int32Array(width).fill(-1), withStep = new Uint32Array(width), leftAt = new Uint32Array(width), ways = new Map<string, number>();
+  const width = names.length, seen = new Int32Array(width).fill(-1), withStep = new Uint32Array(width), leftAt = new Uint32Array(width), ways = new Map<string, number>();
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
-    if (!member[index] || offsets[index] === offsets[index + 1]) continue;
+    if (member && !member[index] || offsets[index] === offsets[index + 1]) continue;
     const way: number[] = [];
     for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; withStep[steps[at]]++; way.push(steps[at]); }
     if (running[index] === STOPPED) leftAt[steps[offsets[index + 1] - 1]]++;
     else if (running[index] !== RUNNING && offsets[index + 1] - offsets[index] <= LONGEST_WAY) { const key = way.join(" "); ways.set(key, (ways.get(key) ?? 0) + 1); }
   } });
-  const along = leftAlong({ cases, early, leftAt, withStep, ways });
+  return leftAlong({ cases, early, leftAt, withStep, ways });
+}
+
+/** The steps of the way cases leave off along, and 1 for each case that left off. */
+export interface Leavers { steps: readonly number[]; left: Uint8Array; }
+
+/**
+ * Round LM-C166: the cases that left off, in a log that cases leave off in all along the way; null elsewhere. How long
+ * such a case lasted says how far it came: "since May cases take 13 hours less" was only that more of them left at the price.
+ */
+export const leaverSlices = (table: FlatCases, running: Uint8Array): Slices<Leavers | null> => leaversOf(table, [running], function* () {
+  const steps = yield* waySlices(table, running, null);
+  return steps && { steps, left: running.map((state) => Number(state === STOPPED)) };
+});
+const leaversOf = sharedSlices<Leavers | null>();
+
+/** How far the cases of each of `size` groups get: `into` names the groups a case is in. Null for a log that is no such way, or where fewer than two groups have cases that get to its end. */
+export function* howFarSlices(table: FlatCases, running: Uint8Array | null, size: number, groupsOf: (index: number, into: (group: number) => void) => void, measure: SpanMeasure): Slices<HowFar | null> {
+  if (!running) return null;
+  const { ids, offsets, steps, ends, starts, names } = table, width = names.length, member = new Uint8Array(ids.length);
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) groupsOf(index, () => { member[index] = 1; }); });
+  const along = yield* waySlices(table, running, member);
   if (!along) return null;
   const place = new Int32Array(width).fill(-1), none = () => Array.from({ length: size }, () => new Array<number>(along.length).fill(0));
   along.forEach((step, at) => { place[step] = at; });

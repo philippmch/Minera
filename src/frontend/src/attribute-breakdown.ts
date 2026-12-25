@@ -1533,7 +1533,7 @@ export function columnSteps(traces: readonly Trace[], key: string, level: "case"
 const hoursOf = (seconds: number | null) => seconds === null ? null : seconds / 3600;
 
 /** One column's breakdown as a sheet (every listed value, durations in hours); `step` names the step it was read on. */
-export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null, whole?: WholeShares, amount?: { label: string; total: number } | null): SheetTable {
+export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null, whole?: WholeShares, amount?: { label: string; total: number } | null, reach?: { end: string; rows: ReadonlyMap<AttributeValueRow, RowReach> } | null): SheetTable {
   const header = step !== null ? `${entry.key} on ${step}` : entry.datePeriod ? `${entry.key} (${entry.datePeriod})` : entry.key;
   return {
     name: step !== null ? `${entry.key} on ${step}` : entry.key,
@@ -1542,21 +1542,45 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
       // Round LM-C18: beside a filtered view, the value's share of all cases.
       ...(whole ? [{ header: "Cases in the whole log", kind: "count" as const }, { header: "Share of all cases", kind: "percent" as const }] : []),
       { header: "Events", kind: "count" },
-      { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
+      ...(reach ? [{ header: `Get to ${reach.end}`, kind: "count" as const }, { header: `Share that gets to ${reach.end}`, kind: "percent" as const }] : []),
+      { header: `Median case duration ${reach ? "of those " : ""}(hours)`, kind: "hours" }, { header: `Mean case duration ${reach ? "of those " : ""}(hours)`, kind: "hours" },
       // Round LM-C94: what the value's cases are worth.
       ...(amount ? [{ header: `${amount.label}, total`, kind: "number" as const }, { header: `Share of ${amount.label}`, kind: "percent" as const }, { header: `${amount.label}, average case`, kind: "number" as const }] : []),
       // Round LM-C20: on one step, the waits around it.
       ...(step !== null ? [{ header: `Median time before ${step} (hours)`, kind: "hours" as const }, { header: `Median time from ${step} to the next step (hours)`, kind: "hours" as const }] : []),
     ],
     rows: entry.values.map((row) => {
-      const all = whole ? whole.count(row) : null;
+      const all = whole ? whole.count(row) : null, far = reach?.rows.get(row);
       return [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null,
         ...(whole ? [all, all !== null && whole.cases > 0 ? all / whole.cases : null] : []),
-        row.events, hoursOf(row.median), hoursOf(row.mean),
+        row.events, ...(reach ? [far?.got ?? null, far?.cases ? far.got / far.cases : null] : []), hoursOf((far ?? row).median), hoursOf((far ?? row).mean),
         ...(amount ? row.amount?.cases ? [amountCell(row.amount.total), amountShare(row.amount.total, amount.total), amountCell(row.amount.total / row.amount.cases)] : [null, null, null] : []),
         ...(step !== null ? [hoursOf(row.before ?? null), hoursOf(row.after ?? null)] : [])];
     }),
   };
+}
+
+/** Round LM-C166: of a value's cases that are over, those that get to the end, and how long these take (seconds). */
+export interface RowReach { cases: number; got: number; median: number | null; mean: number | null; }
+
+/**
+ * Round LM-C166: the rows of a column in a log that cases leave off in all along the way (`left`; `running` may still get to
+ * the end). The cases with the long form "took 22 minutes", those with the short one 11 hours: more of the first had left
+ * before the first wait. Asked is how many get to the end, and how long those take.
+ */
+export function* rowReachSlices(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "values">, left: ReadonlySet<string>, running: ReadonlySet<string>, measure?: SpanMeasure): Slices<Map<AttributeValueRow, RowReach>> {
+  const valueOf = entry.level === "case" || entry.perCase ? caseValues(traces, entry) : null, took = yield* caseDurations(traces, measure);
+  const rows = entry.values.map((row) => ({ row, hit: rowTest(row), among: requestTest({ key: entry.key, level: entry.level, row }), cases: 0, own: numberList() }));
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+    const id = traces[index].case_id;
+    if (running.has(id)) continue;
+    const value = valueOf?.(index), gone = left.has(id), seconds = took[index];
+    for (const row of rows) if (valueOf ? row.hit(value) : row.among(traces[index])) { row.cases++; if (!gone && seconds !== null) row.own.push(seconds); }
+  } });
+  return new Map(rows.map(({ row, cases, own }) => {
+    const times = inOrder(own.all());
+    return [row, { cases, got: times.length, median: median(times), mean: times.length ? times.reduce((sum, seconds) => sum + seconds, 0) / times.length : null }];
+  }));
 }
 
 /** Round LM-C18: the whole log's cases, and a row's cases in it (null when not known). */

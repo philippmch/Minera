@@ -447,6 +447,10 @@ export const saysPartOf = ({ causes, comes }: CombinedCause, step: number, part:
   causes.length === 2 && comes !== undefined && (comes.step === step || comes.twin === step) && causes.some((cause) => "label" in part ? cause.kind === "value" && `${cause.key} ${cause.words}` === part.label
     : "name" in part ? cause.kind === "who" && cause.name.trim().toLowerCase() === part.name.trim().toLowerCase() : cause.kind === "day" && cause.day === part.day);
 
+/** Round LM-C166: the values that part the cases at a step, without those that do above all with a value of the other column of a pair told of there: "Supplier “Kern”: 19%, above all with Group “Electronics”: 67%" is that pair, 67%. */
+export const withoutPairs = <T extends { key: string; step: number; twin?: number; before?: number; within?: { label: string } }>(items: readonly T[], combined: readonly CombinedCause[]): T[] => items.filter(({ key, step, before, within }) => !within || before !== undefined || !combined.some(({ causes, comes }) =>
+  comes && (comes.step === step || comes.twin === step) && causes.length === 2 && causes.every((cause) => cause.kind === "value") && causes.some((cause, at) => { const other = causes[1 - at] as typeof cause; return cause.kind === "value" && other.kind === "value" && cause.key === key && within.label === `${other.key} ${other.words}`; })));
+
 /** Round LM-C162: the same of a finding about time: that cases with one of the two take longer, wait longer there, or that a step takes longer. */
 export const saysLongerPartOf = ({ causes, waits }: CombinedCause, way: Way, part: { label: string } | { name: string }): boolean =>
   causes.length === 2 && waits !== undefined && waits.from === way.from && waits.to === way.to && causes.some((cause) => "label" in part ? cause.kind === "value" && `${cause.key} ${cause.words}` === part.label

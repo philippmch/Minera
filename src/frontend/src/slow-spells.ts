@@ -43,6 +43,8 @@ export interface SlowSpell {
   origins?: readonly ChangeOrigin[];
   /** Round LM-C130: how much of it (seconds) is days nobody worked, though their weekday is a working day, and which. */
   off?: { seconds: number; days: readonly string[] };
+  /** Round LM-C166: only the cases that get to the end are counted (as `PartChange.ended`). */
+  ended?: true;
 }
 
 /** Standard errors on each side, and how much longer they take at least. */
@@ -121,8 +123,8 @@ export function* slowSpellSlices({ table, running }: Pick<LogCases, "table" | "r
 /** "Cases started in Aug 2024 and Aug 2025 took 5 days longer than those before and after: 15 days on average, 10 days otherwise. 4 days more between …" */
 export const slowSpellSentence = (spell: SlowSpell, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] => inFull(slowSpellTold(spell, names, duration));
 
-export function slowSpellTold({ group, when, mean, others, reasons, origins, off }: SlowSpell, names: readonly string[], duration: (seconds: number) => string): Told {
-  const gap = mean[1] - mean[0], who = group ? group.name.words : "cases", [around, within] = others?.map(duration) ?? [];
+export function slowSpellTold({ group, when, mean, others, reasons, origins, off, ended }: SlowSpell, names: readonly string[], duration: (seconds: number) => string): Told {
+  const gap = mean[1] - mean[0], who = `${group ? group.name.words : "cases"}${ended ? " that get to the end," : ""}`, [around, within] = others?.map(duration) ?? [];
   const where = reasonsText(reasons, names, duration, "spent"), from = originTimes(origins, gap, names, duration);
   const free = off ? ` ${off.seconds >= MOSTLY * Math.abs(gap) ? "That comes from" : `${duration(off.seconds)} of that ${duration(off.seconds) === "1 day" ? "is" : "are"}`} days nobody worked: ${daysOffWords(off.days)}.` : "";
   return { head: [{ b: `${who.charAt(0).toUpperCase()}${who.slice(1)} started in ${when}` }, " took ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, ` than those before and after: ${duration(mean[1])} on average, not ${duration(mean[0])}.`],

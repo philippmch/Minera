@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
-import { mostStop, STOPPED_CASES_TEXT, worstDropOff, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
+import { howFarTable, mostStop, STOPPED_CASES_TEXT, worstDropOff, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { formatDuration, numberFormat } from "../types";
+import { TableExport } from "./TableExport";
 
 const SHOWN_STEPS = 3;
 
@@ -113,8 +114,9 @@ function HowFar({ along, total, onFilter, busy }: { along: readonly DropOff[]; t
  * unfinished): how many, where they stop, how short they look beside the
  * cases that end as usual, and one click to leave them out (or keep only them).
  */
-export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: {
+export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fileBase = "log" }: {
   stopped: StoppedCases;
+  fileBase?: string;
   duration?: (seconds: number | null) => string;
   onFilter?: (ids: string[], keep: boolean, text: string) => void;
   busy?: boolean;
@@ -158,6 +160,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, true, text)} title={`Keep only the ${count} cases that leave off earlier, to see where and why`}>Keep those that leave off</button>
         </>}
         {end}
+        {along && <TableExport label="how far the cases get" file={`${fileBase} - how far the cases get`} tables={() => [howFarTable(stopped)]} />}
         <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
       </span>
     </div>
@@ -239,10 +242,12 @@ function fewWords(open: OpenCases | null, stopped: StoppedCases | null): string 
 }
 
 /** Round LM-C24: both notes on how cases end, for the Event log and Timing. */
-export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stoppedFiltered = false }: {
+export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stoppedFiltered = false, fileBase }: {
   endings: { open: OpenCases | null; stopped: StoppedCases | null };
   /** The filters already keep or leave out the cases that stop early (`stoppedCasesFiltered`). */
   stoppedFiltered?: boolean;
+  /** Names the downloads. */
+  fileBase?: string;
   timeText: (ms: number) => string;
   duration?: (seconds: number | null) => string;
   onFilter?: (ids: string[], keep: boolean, text: string) => void;
@@ -252,7 +257,7 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
   // A visit still going on cannot be told from one that left off, as most do.
   const open = endings.open && !mostStop(endings.stopped) ? endings.open : null, stopped = stoppedFiltered ? null : endings.stopped;
   const openNote = open && <OpenCasesNote open={open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />;
-  const stoppedNote = stopped && <StoppedCasesNote stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} />;
+  const stoppedNote = stopped && <StoppedCasesNote stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} fileBase={fileBase} />;
   // Round LM-C126: 29 of 4,200 cases, with or without which half the cases take 5.9 days, stood in two boxes with seven
   // buttons before anything else. So few are a line, with all that was said of them behind it.
   const shown = duration ?? formatDuration, few = (cases: OpenCases | StoppedCases | null) => cases !== null && cases.total >= FEW_OF && cases.ids.length < FEW * cases.total

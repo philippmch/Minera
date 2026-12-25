@@ -22,7 +22,7 @@ import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { growingSentence, type GrowingWait } from "./growing-waits";
 import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
-import { causeSentence, saysLongerPartOf, saysPartOf, withoutLongerParts, type CombinedCause } from "./combined-causes";
+import { causeSentence, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { slowHandsLines, slowOnlyThen, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
@@ -32,7 +32,7 @@ import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { FarCounts } from "./how-far";
-import { mostStop, worstDropOff, type CaseEndings, type DropOff, type StoppedCases } from "./open-cases";
+import { leaversNote, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import { longestWaitedSentence, slowHandsSentences, type ResourceWaits } from "./resource-waits";
 import { handsNextSentence } from "./hands-next";
@@ -110,6 +110,8 @@ export interface ReportFindings {
   filters: readonly string[];
   allCases: number | null;
   summary: DurationSummary | null;
+  /** Round LM-C166: the same of the cases that get to the end, where many leave off on the way. */
+  reached?: ReachedEnd | null;
   buckets: readonly DurationBucket[];
   /** Cases with a step more than once, and the step most of them repeat. */
   repeats: { cases: number; step: string; stepCases: number } | null;
@@ -316,7 +318,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (f.far) tell(null, [
     { b: `${counted(f.far.events, "event")} ${f.far.events === 1 ? "is" : "are"} dated far from all the others` }, `: ${farDaysText(f.far)}. ${f.far.cases.length === 1 ? "Its case reads" : `Their ${counted(f.far.cases.length, "case")} read`} much too long.`,
   ]);
-  if (f.summary && f.summary.max > 0) tell(null, [
+  if (f.summary && f.summary.max > 0 && !f.reached) tell(null, [
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
@@ -336,7 +338,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C162: nor that cases of one hall take longer, or one surgeon's operations, where it is those of low priority, or the hernias.
   const partlyLonger = (from: number | null, to: number | null, part: Parameters<typeof saysLongerPartOf>[2]) => combined.some((item) => saysLongerPartOf(item, { from, to }, part));
   // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
-  const telling = (f.outcomes ?? []).filter((item) => { const { limit, before, label, step } = item; return (!limit && !forSomeOnly(item) || endsThere(data, step)) && before === undefined && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); }), [outcome] = telling;
+  const telling = withoutPairs(f.outcomes ?? [], combined).filter((item) => { const { limit, before, label, step } = item; return (!limit && !forSomeOnly(item) || endsThere(data, step)) && before === undefined && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); }), [outcome] = telling;
   // Round LM-C145: how much more often the cases that come to a step end so says more than how much more often all of them do.
   // Round LM-C146: referrals are hired four times as often, and night shifts lose six in ten to a withdrawal: only the first was told.
   const gap = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return Math.abs(held / cases - othersHeld / others); };
@@ -347,6 +349,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along));
+  if (f.reached && f.reached.summary.max > 0) tell({ view: "timing" }, [`Half of those that get to “${f.reached.name}” are there within `, { b: duration(f.reached.summary.median) }, `, nine in ten within ${duration(f.reached.summary.p90)}; the longest took ${duration(f.reached.summary.max)}.`]);
   if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames).slice(along ? 1 : 0));
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
   if (grows) tell({ view: "timing", kind: "news", part: GROWING_PART }, growingSentence(grows, activityNames, f.clock, duration));
@@ -407,14 +410,19 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
-  const held = longestHeld(combined.length ? { ...f, waitingLonger: f.waitingLonger.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) } : f), told = held && value && apart(value) >= FAR_LONGER && (value.label === held.label || Boolean(value.within));
-  if (held && !told && !newly.some((line) => line.includes(held.label))) tell({ view: "log", kind: "longer" }, [
-    "Cases with ", { b: held.label }, ` typically wait ${duration(held.median)} ${waitWords(held, activityNames)}, the others ${duration(held.othersMedian)}.${held.within ? ` ${whereLongerWords(held.within, duration)}.` : ""}`,
+  const waitsApart = combined.length ? f.waitingLonger.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : f.waitingLonger;
+  const held = longestHeld({ ...f, waitingLonger: waitsApart }), told = (item: WaitStandOut | undefined) => item && value && apart(value) >= FAR_LONGER && (value.label === item.label || Boolean(value.within));
+  // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
+  const alsoHeld = held && longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== held.key && (item.step !== held.step || item.direction !== held.direction) && item.step !== (held.neighbour ?? -1)) });
+  for (const [at, item] of [held, alsoHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [
+    "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitWords(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
   // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
   const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "here") => { const [share, others] = outcomeShares(item); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}.${item.within ? ` ${whereWords(item)}` : ""}`]); };
-  for (const item of combined) tell({ view: "log", kind: !item.comes || Math.abs(item.comes.held / item.comes.cases - (item.comes.alone ? Math.max(...item.comes.alone.map(({ held, cases }) => held / cases)) : item.comes.othersHeld / item.comes.others)) >= FAR_APART ? "plain" : "here" }, causeSentence(item, activityNames, duration));
+  // Round LM-C166: that fewer phones with the long form come to the price is that more of them leave off at the step before.
+  const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
+  for (const item of combined.filter((pair) => !leftSooner(pair))) tell({ view: "log", kind: !item.comes || Math.abs(item.comes.held / item.comes.cases - (item.comes.alone ? Math.max(...item.comes.alone.map(({ held, cases }) => held / cases)) : item.comes.othersHeld / item.comes.others)) >= FAR_APART ? "plain" : "here" }, causeSentence(item, activityNames, duration));
   const known = (item: OutcomeStandOut) => Boolean(board && toldOfEnds(board, item.label));
   if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART ? "plain" : "here");
   const second = also?.find((item) => !known(item));
@@ -500,7 +508,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     { kind: "figures", items: [
       { value: count(data.trace_count), label: "cases" }, { value: count(data.event_count), label: "events" },
       { value: count(data.activities.length), label: "different steps" }, { value: count(data.variants.length), label: "different paths" },
-      ...(f.summary && f.summary.max > 0 ? [{ value: duration(f.summary.median), label: "typical case duration" }] : []),
+      ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: "typical case duration" }] : []),
       ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },
     { kind: "list", items: summaryItems(f).map(({ text }) => text) },
@@ -524,12 +532,14 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ]);
   }
 
+  const took = (f.reached?.summary ?? f.summary)!;
   if (f.summary && f.summary.max > 0) add("durations", [
     { kind: "text", text: [`From each case's ${f.fromStarts ? "first step's start to its last step's end" : "first to its last event"}.${measured}`], small: true },
     { kind: "figures", items: [
-      { value: duration(f.summary.median), label: "half the cases finish within" }, { value: duration(f.summary.p90), label: "nine in ten finish within" },
-      { value: duration(f.summary.mean), label: "average" }, { value: duration(f.summary.max), label: "longest case" },
+      { value: duration(took.median), label: f.reached ? "half are there within" : "half the cases finish within" }, { value: duration(took.p90), label: f.reached ? "nine in ten are there within" : "nine in ten finish within" },
+      { value: duration(took.mean), label: "average" }, { value: duration(took.max), label: "longest case" },
     ] },
+    ...(f.reached ? [{ kind: "text" as const, small: true, text: [leaversNote(f.reached, f.summary.median, duration)] }] : []),
     ...(f.bucketsPicture ? [{ kind: "picture" as const, ...f.bucketsPicture }] : []),
     ...targetBlocks(f),
     ...periodBlocks(f),
@@ -573,7 +583,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...withoutLongerParts(f.longer, f.combined ?? []).map((item) => compared(item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within)),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
-  const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = f.outcomes?.filter(({ limit }) => !limit) ?? [];
+  const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = withoutPairs(f.outcomes ?? [], f.combined ?? []).filter(({ limit }) => !limit);
   if (limits.length) differences.push({ kind: "text", text: [`${limits.length === 1 ? "One step is" : "Some steps are"} for some cases only, by a number they carry:`] }, { kind: "list", items: limits.map((item) => {
     const [share, others] = outcomeShares(item);
     return [{ b: item.label }, `: ${movedLimit(item)[0]}${share} of the ${counted(item.cases, "case")} ${outcomeDeed(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${movedLimit(item)[1]}.`];

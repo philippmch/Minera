@@ -75,7 +75,12 @@ export function summarizeDurations(durations: readonly CaseDuration[]): Duration
   };
 }
 
-export interface DurationBucket { label: string; from: number; to: number; count: number; }
+export interface DurationBucket { label: string; from: number; to: number; count: number; /** Round LM-C166: those of them that leave off on the way (`leaversIn`). */ left?: number; }
+
+/** The bands with how many of each one's cases are among `ids`. */
+export function leaversIn(buckets: readonly DurationBucket[], durations: readonly CaseDuration[], ids: ReadonlySet<string>): DurationBucket[] {
+  return buckets.map((band, at) => ({ ...band, left: durations.reduce((sum, { caseId, seconds }) => sum + (ids.has(caseId) && seconds >= band.from && (seconds < band.to || at === buckets.length - 1) ? 1 : 0), 0) }));
+}
 
 const STEPS: [number, string][] = [[0, "0"], [60, "1 min"], [3600, "1 hour"], [86400, "1 day"], [7 * 86400, "1 week"], [30 * 86400, "30 days"], [91 * 86400, "3 months"], [365 * 86400, "1 year"]];
 

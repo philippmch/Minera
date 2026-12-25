@@ -2912,6 +2912,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .timing-bucket { display: grid; grid-template-columns: 9.5rem 1fr 4.5rem; gap: .6rem; align-items: center; font-size: .82rem; }
 .timing-bucket-bar { height: .8rem; background: var(--line-soft); border-radius: .2rem; overflow: hidden; }
 .timing-bucket-bar i { display: block; height: 100%; background: var(--copper, var(--accent)); }
+/* Round LM-C166: those of a band that leave off on the way. */
+.timing-buckets-left .timing-bucket-bar i { background: color-mix(in srgb, var(--copper) 32%, var(--paper)); }
+.timing-bucket-bar i u { display: block; height: 100%; margin-left: auto; background: var(--copper); }
 .timing-bucket-count { text-align: right; font-variant-numeric: tabular-nums; }
 .timing-buckets:has(.timing-bucket-keep) .timing-bucket { grid-template-columns: 9.5rem 1fr 4.5rem 3.5rem; }
 .timing-bucket-keep { padding: .05rem .4rem; font-size: .75rem; }

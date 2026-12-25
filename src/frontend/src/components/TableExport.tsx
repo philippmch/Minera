@@ -11,7 +11,8 @@ import { inSlices, wholly, type Slices } from "../slices";
  * goes on answering while a big log's tables are counted for the workbook.
  */
 export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true, names }: {
-  tables: () => SheetTable[] | Slices<SheetTable[]>;
+  /** `only`: the first alone is wanted, to be copied, and at once. */
+  tables: (only?: "first") => SheetTable[] | Slices<SheetTable[]>;
   /** The workbook's file name, without ".xlsx". */
   file: string;
   /** What the buttons export, for their titles ("the activities"). */
@@ -32,7 +33,7 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   };
   const doCopy = async () => {
     try {
-      const made = tables(), [first] = Array.isArray(made) ? made : wholly(made);
+      const made = tables("first"), [first] = Array.isArray(made) ? made : wholly(made);
       if (!first) return;
       const text = tableTsv(first);
       await copyText(text);

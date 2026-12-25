@@ -19,7 +19,7 @@ import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
 export interface ReportPicture { svg: string; width: number; height: number; alt: string; }
 
 export const REPORT_FONT = `"Familjen Grotesk", "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
-const INK = "#201d18", SOFT = "#6b655b", COPPER = "#b04a1e", LINE = "#d9d4c8", PALE = "#fbf9f4", STEP = "#c98a63", EARLY = "#3f7d4f";
+const INK = "#201d18", SOFT = "#6b655b", COPPER = "#b04a1e", LINE = "#d9d4c8", PALE = "#fbf9f4", STEP = "#c98a63", EARLY = "#3f7d4f", GO_ON = "#e6c5b7";
 
 const at = (value: number) => String(Math.round(value * 10) / 10);
 const text = (x: number, y: number, words: string, extra = "") => `<text x="${at(x)}" y="${at(y)}"${extra ? ` ${extra}` : ""}>${xmlEscape(words)}</text>`;
@@ -53,7 +53,9 @@ export function bucketsPicture(buckets: readonly (Partial<DurationBucket> & { la
   const body = buckets.map((bucket, i) => {
     const y = i * row, long = bucket.count ? Math.max(2, (bucket.count / most) * (width - left - right)) : 0;
     return text(left - 10, y + 16, bucket.label, `text-anchor="end" font-size="12" fill="${SOFT}"`)
-      + `<rect x="${left}" y="${y + 5}" width="${at(long)}" height="${row - 9}" fill="${bucket.late === undefined ? STEP : bucket.late ? COPPER : EARLY}"/>`
+      + `<rect x="${left}" y="${y + 5}" width="${at(long)}" height="${row - 9}" fill="${bucket.left !== undefined ? GO_ON : bucket.late === undefined ? STEP : bucket.late ? COPPER : EARLY}"/>`
+      // Round LM-C166: those of a band that leave off on the way, darker and at its end, as in the table of how far cases get.
+      + (bucket.left ? `<rect x="${at(left + long * (1 - bucket.left / bucket.count))}" y="${y + 5}" width="${at(long * bucket.left / bucket.count)}" height="${row - 9}" fill="${COPPER}"/>` : "")
       + text(left + long + 7, y + 16, numberFormat.format(bucket.count), `font-size="12"`);
   }).join("");
   return picture(width, buckets.length * row + 2, alt, body);

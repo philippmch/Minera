@@ -3,7 +3,7 @@
 // comes of them), and each took half a minute's work on 860,000 events: a report opened from the Event log began it all
 // again.
 
-import { areUsualColumns, durationStandOutSlices, logStartSource, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type DurationStandOut, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
+import { areUsualColumns, durationStandOutSlices, logStartSource, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
 import { shownEndMarks } from "./end-marks";
@@ -43,6 +43,12 @@ const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepSt
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
   () => byHelper("longer", asked, () => durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); })));
+
+/** Round LM-C166: how many of the cases with each value of a column get to the end, in a log cases leave off in all along the way (`rowReachSlices`); null elsewhere. */
+export function* reachByValueSlices(asked: FindingsAsked, entry: AttributeBreakdown): Slices<{ end: string; rows: ReadonlyMap<AttributeValueRow, RowReach> } | null> {
+  const endings = yield* endingsOf(asked), along = endings.stopped?.along;
+  return along && entry.values.length ? { end: along[along.length - 1].name, rows: yield* rowReachSlices(asked.traces, entry, new Set(endings.stopped!.ids), runningIds(endings), asked.measure) } : null;
+}
 
 /** The steps that go with longer or shorter cases. */
 export const longerThroughSlices = (asked: FindingsAsked): Slices<StepStandOut[]> => through(asked.traces, keyOf({ ...asked, breakdowns: [] }),
