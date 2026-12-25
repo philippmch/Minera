@@ -41,6 +41,7 @@ import { inChunks, sharedSlices, type Slices } from "./slices";
 import { placed } from "./sorted";
 import { pairTimes, stepPairSlices } from "./step-spans";
 import { firstTwin, twinWords } from "./step-twins";
+import { calendarSeconds } from "./calendar-seconds";
 import { workingDuration } from "./timing-overview";
 import { workCalendarSlices } from "./work-calendar";
 import { scheduleDayHours } from "./working-hours";
@@ -88,6 +89,10 @@ const LESS = 0.5, ALONE = 0.25;
 const PAUSE = 0.05;
 /** Work, or a wait, this long (seconds) may lie over a pause. */
 const OVER_NIGHT = 6 * 3600;
+/** Of what a wait is longer in working hours, the part that days of the calendar may explain; and the waits looked at for it. */
+const EXPLAINS = 0.5, LOOKED_AT = 4_000;
+/** The pauses (hours) a wait may have ended in, and the working time after them in which what was done meanwhile is written down. */
+const PAUSES = Array.from({ length: 13 }, (_, at) => 12 + 8 * at), WRITTEN_DOWN = 3600;
 /** The log's working hours are true to an hour or so: counted in them, a wait is longer by this much of a working day. */
 const HALF_A_DAY = 0.5;
 /** What must be left of a difference among cases of one kind, how many of those inside must have others beside them there, and how sure it must be. */
@@ -179,6 +184,27 @@ export function* ownHours(table: FlatCases, clock: LogClock): Slices<{ measure: 
 }
 
 /** The windows looked at for one question. */
+/**
+ * Round LM-C162: how much longer (in working hours) the waits that begin in a window would be if all of them took the
+ * same days of the calendar, whichever day they begin on. A bank that pays three to five days after the approval has no
+ * slow Mondays, but from a Monday those days hold no weekend: 4 working days, from a Thursday 2.6. Of 40 random logs with
+ * such a wait all 40 named Monday. What was done over a pause is written down after it, so such a wait may have been over
+ * at any time in the pause.
+ */
+function byCalendar({ places, when }: Asked, calendar: Float64Array, window: WeekWindow, office: SpanMeasure): number {
+  const count = calendar.length, every = Math.max(1, Math.floor(count / LOOKED_AT)), took: number[] = [];
+  for (let place = 0; place < count; place += every) {
+    const until = when(place) + calendar[place] * 1000, pause = PAUSES.reduce((longest, hours) => office(until - hours * HOUR, until) <= WRITTEN_DOWN ? hours : longest, 0);
+    took.push(Math.max(0, calendar[place] * 1000 - Math.min(calendar[place] * 1000, pause * HOUR) * (took.length * 0.618034 % 1)));
+  }
+  const sides = [numberList(), numberList()];
+  for (let place = 0, at = 0; place < count; place += every, at++) for (let other = 0; other < 3; other++) {
+    const from = when(place);
+    sides[inside(window, places[place]) ? 0 : 1].push(office(from, from + took[(at * 7919 + other * 104_729) % took.length]));
+  }
+  return sides[0].length && sides[1].length ? median(sides[0].all()) - median(sides[1].all()) : 0;
+}
+
 const windowsOf = (unit: WeekWindow["unit"]) => unit === "hour" ? 24 * (HOURS[1] - HOURS[0] + 1) : unit === "day" ? 7 * DAYS[1] : MONTH_DAYS[1] * (MONTH_DAYS[1] + 3) / 2;
 
 /** Five points or more, and a quarter more or fewer of those that do it, or do not. */
@@ -263,7 +289,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   interface Candidate { best: Best; weight: number; /** Lies over a pause: told only where the others' does not. */ night?: true; asked: Asked; seconds?: Float64Array; /** In the log's working hours. */ office?: boolean; what: { kind: "wait"; from: number; to: number; who: number } | { kind: "work"; step: number; who: number } | { kind: "case" } | { kind: "step"; step: number }; }
   const found: Candidate[] = [];
   /** Times are held against each other by how many are over the middle of all: a few cases of a month each move no typical time. */
-  const timed = (cases: Int32Array, at: (unit: WeekWindow["unit"], place: number) => number, when: Asked["when"], calendar: Float64Array, inOffice: () => Float64Array | null, until: number, what: Candidate["what"]) => {
+  const timed = (cases: Int32Array, at: (unit: WeekWindow["unit"], place: number) => number, when: Asked["when"], calendar: Float64Array, inOffice: () => Float64Array | null, elapsed: () => Float64Array, until: number, what: Candidate["what"]) => {
     let counted: Float64Array | null | undefined;
     for (const unit of units) {
       const paused = pauses(unit, until);
@@ -284,7 +310,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
           const [own, others] = [true, false].map((side) => median(seconds.filter((_, place) => inside(best.window, asked.places[place]) === side)));
           // Round LM-C156: a supplier's answer that takes three days whatever the week takes fewer working hours over a weekend: that is the weekend's doing.
           const [thenAll, elseAll] = byHours ? [true, false].map((side) => median(calendar.filter((_, place) => inside(best.window, asked.places[place]) === side))) : [1, 0];
-          if (thenAll >= elseAll && own >= LONGER * others && own - others >= (byHours ? HALF_A_DAY * office!.dayHours * 3600 : 60)) found.push({ best, weight: best.weight, asked, seconds, office: byHours, what, ...(night ? { night } : {}) });
+          if (thenAll >= elseAll && own >= LONGER * others && own - others >= (byHours ? HALF_A_DAY * office!.dayHours * 3600 : 60) && !((byHours || working) && byCalendar(asked, working ? elapsed() : calendar, best.window, working ? measure : office!.measure) >= EXPLAINS * (own - others))) found.push({ best, weight: best.weight, asked, seconds, office: byHours, what, ...(night ? { night } : {}) });
         }
         break;
       }
@@ -292,13 +318,13 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   };
   for (const times of longest) {
     const { from, step, who } = times, own = timesOf.get(keyOf(from, step, who))!;
-    timed(own.cases, (unit, place) => (from < 0 ? since! : placeOf)[unit][own.at[place]], (place) => from < 0 ? moment(own.at[place]) : ends[own.at[place]], own.seconds, () => officeTimes(own), step, from < 0 ? { kind: "work", step, who } : { kind: "wait", from, to: step, who });
+    timed(own.cases, (unit, place) => (from < 0 ? since! : placeOf)[unit][own.at[place]], (place) => from < 0 ? moment(own.at[place]) : ends[own.at[place]], own.seconds, () => officeTimes(own), () => numbersOf(Float64Array, own.at, (place, index) => Math.max(0, calendarSeconds(from < 0 ? starts![place] : ends[place], from < 0 ? ends[place] : moment(own.done[index])))), step, from < 0 ? { kind: "work", step, who } : { kind: "wait", from, to: step, who });
     yield;
   }
   if (over.length >= 2 * FEWEST) {
     const cases = Int32Array.from(over);
     const lasted = (by: SpanMeasure) => numbersOf(Float64Array, cases, (index) => { const until = ends[offsets[index + 1] - 1], from = moment(began[index]); return until >= from ? by(from, until) : 0; });
-    timed(cases, (unit, place) => start[unit][cases[place]], (place) => moment(began[cases[place]]), lasted(measure), () => office && lasted(office.measure), width, { kind: "case" });
+    timed(cases, (unit, place) => start[unit][cases[place]], (place) => moment(began[cases[place]]), lasted(measure), () => office && lasted(office.measure), () => lasted(calendarSeconds), width, { kind: "case" });
     yield;
     for (const step of asked) {
       const does = new Uint8Array(cases.length);

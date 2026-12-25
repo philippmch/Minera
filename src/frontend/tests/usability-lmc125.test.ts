@@ -110,7 +110,7 @@ describe("the ranges of a number", () => {
     expect(labels(Array.from({ length: 200 }, (_, at) => at % 2 ? 0 : at + 0.5))[0]).toMatchObject({ label: "0", cases: 100, limits: { min: 0, max: 0 } });
   });
   it("read well in a sentence and joined", () => {
-    expect(["under 1,000", "1,000 – 2,500", "4,000 or more", "7"].map(bandWords)).toEqual(["under 1,000", "in 1,000 – 2,500", "of 4,000 or more", "in 7"]);
+    expect(["under 1,000", "1,000 – 2,500", "4,000 or more", "7"].map(bandWords)).toEqual(["under 1,000", "in 1,000 – 2,500", "of 4,000 or more", "of 7"]);
     expect([joinedBandLabel("under 1,000", "1,000 – 2,500", 2500), joinedBandLabel("under 30", "30 – 39", 40), joinedBandLabel("1,000 – 2,500", "2,500 – 4,000", 4000), joinedBandLabel("2,500 – 4,000", "4,000 or more")]).toEqual(["under 2,500", "under 40", "1,000 – 4,000", "2,500 or more"]);
   });
 });

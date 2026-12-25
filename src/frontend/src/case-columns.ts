@@ -28,8 +28,10 @@ const MOST_VALUES = 20;
 const CHANGING = 0.1;
 
 const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wynik|status|state|stato|statut|estado|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)/i;
+/** Round LM-C162: "Accepted: true" by itself is one, "Approved by" and "Approved amount" are not. */
+const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|declined|cancell?ed|selected|withdrawn|granted|denied|won|lost)\??$/i;
 /** Round LM-C117: what came of a case is no kind of it: among the rejected ones nobody rejects more than another. */
-export const saysOutcome = (label: string): boolean => OUTCOME.test(label);
+export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim());
 
 /**
  * Round LM-C140: the columns that say what kind of case each is: not what came of it, and not in whose hands it is

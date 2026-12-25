@@ -95,8 +95,8 @@ export function bandLabel({ min, max, from, below }: NumberBand, whole: boolean,
 export const bandLimits = ({ min, max, from, below }: NumberBand, label: string): { min?: number; max?: number } =>
   /^(under|up to) /.test(label) ? { max } : label.endsWith(MORE) || label.startsWith(OVER) ? { min: from } : { min: from ?? min, max: below !== undefined && label.endsWith(` ${numberText(below - 1)}`) ? below - 1 : max };
 
-/** A range in a sentence, after its column's name: "in 1,000 – 2,500", "under 1,000", "of 4,000 or more". */
-export const bandWords = (label: string): string => OPEN.test(label) ? label : label.endsWith(MORE) ? `of ${label}` : `in ${label}`;
+/** A range in a sentence, after its column's name: "in 1,000 – 2,500", "under 1,000", "of 4,000 or more", "of 0". */
+export const bandWords = (label: string): string => OPEN.test(label) ? label : label.endsWith(MORE) || !label.includes(" – ") ? `of ${label}` : `in ${label}`;
 
 /** Two ranges beside each other as one; `below`: where the higher one ends. */
 export function joinedBandLabel(low: string, high: string, below?: number): string {

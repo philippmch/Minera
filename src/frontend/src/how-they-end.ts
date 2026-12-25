@@ -133,7 +133,7 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   const monthsOf = (side: (index: number) => number) => (end: number) => Boolean(when) && onlyOtherMonths(numbersOf(Float64Array, of, (way) => way === end ? 1 : 0), numbersOf(Int8Array, of, (_, index) => side(index)), when!.of);
   let looked = 0;
   for (const item of groupings) {
-    if (!item.column || saysOutcome(item.label)) continue;
+    if (!item.column || item.lacking || saysOutcome(item.label)) continue;
     const crossing = yield* crossed(item);
     if (crossing.several > SEVERAL * size) continue;
     read.push({ item, crossing });

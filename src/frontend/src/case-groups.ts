@@ -5,7 +5,7 @@
 
 import { codedColumn } from "./event-codes";
 import { bandWords, type NumberBand } from "./number-bands";
-import { caseValues, rowsOfCases, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, saysNothing, rowsOfCases, rowTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
@@ -42,6 +42,8 @@ export interface Grouping {
   /** "Columns" of the log, or what Minera reads from every log. */
   column: boolean;
   groups: readonly CaseGroup[];
+  /** Round LM-C162: a column of numbers of their own (an order number), whose cases are only told apart by whether they have one. */
+  lacking?: true;
   /** Round LM-C105: the group to begin with, where that is not the first. */
   first?: string;
   /** Round MV: calls `into` with the place in `groups` of each group the case is in, once each: every group's cases in one look at a case. */
@@ -59,6 +61,8 @@ export const RULES = "rules";
 export const brokenGroup = (rule: CaseRule): string => `broken:${ruleKey(rule)}`, keptGroup = (rule: CaseRule): string => `kept:${ruleKey(rule)}`;
 /** Round LM-C112: whether people worked on the cases, or systems did it all. */
 export const HANDS = "hands";
+/** The cases without a value in a column. */
+export const NO_VALUE_GROUP = "\u0000none";
 /** What a group of cases is set beside at first: those that break a rule beside those that keep it, any other beside all the other cases. */
 export const besideAtFirst = (id: string): string => id.startsWith("broken:") ? `kept:${id.slice(7)}` : OTHERS;
 /** "filter", LOGS, RULES, HANDS, "duration", "start", "weekday", "daytime", "monthpart", "step", "end", "resource", or a column ("case:region", "event:Team"). */
@@ -440,7 +444,7 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
       name: { short: row.label, words: `cases with ${key} ${row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
   });
   const without = traces.length - entry.cases;
-  if (groups.length && without > 0) groups.push({ id: "\u0000none", cases: without, name: { short: `No ${key}`, words: `cases without ${key}` },
+  if (groups.length && without > 0) groups.push({ id: NO_VALUE_GROUP, cases: without, name: { short: `No ${key}`, words: `cases without ${key}` },
     holds: (index) => of(index).includes(rows.length) });
   const tests = rows.map(rowTest), none = groups.length > rows.length ? rows.length : -1, known = new Map<string, readonly number[]>(), met = new Int32Array(groups.length).fill(-1);
   const read = (value: string | null | undefined): readonly number[] => {
@@ -523,8 +527,25 @@ function* findGroupings(traces: readonly Trace[], cases: FlatCases, breakdowns: 
   yield;
   found.push(resourceGrouping(traces), options.hands ?? null);
   yield;
-  for (const entry of tellingColumns(breakdowns)) found.push(columnGrouping(traces, entry));
+  for (const entry of tellingColumns(breakdowns)) found.push(entry.values.length ? columnGrouping(traces, entry) : yield* lackingGrouping(traces, entry));
   return found.filter((grouping): grouping is Grouping => grouping !== null);
+}
+
+/**
+ * Round LM-C162: the invoices without an order number beside those with one. A column whose values are not listed, as
+ * nearly every case has its own, was not among those to compare by; what goes wrong without one is told since LM-C161.
+ */
+function* lackingGrouping(traces: readonly Trace[], entry: AttributeBreakdown): Slices<Grouping | null> {
+  const { key, level } = entry, size = traces.length;
+  if (level === "event" && !entry.perCase) return null;
+  const valueOf = caseValues(traces, entry), lacks = new Uint8Array(size);
+  let cases = 0;
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const value = valueOf(index); if (!value || saysNothing(value)) { lacks[index] = 1; cases++; } } });
+  if (!cases || cases === size) return null;
+  return { id: `${level}:${key}`, label: key, column: true, lacking: true, groups: [
+    { id: NO_VALUE_GROUP, cases, holds: (index) => lacks[index] === 1, name: { short: `No ${key}`, words: `cases without ${key}` } },
+    { id: "\u0000any", cases: size - cases, holds: (index) => lacks[index] === 0, name: { short: `With ${key}`, words: `cases with ${key}` } },
+  ], placesOf: (index, into) => into(lacks[index] ? 0 : 1) };
 }
 
 /** Round LM-C110: the cases that break each rule, and those that keep it. Null where every case keeps them all. */

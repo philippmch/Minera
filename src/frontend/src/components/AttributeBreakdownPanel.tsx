@@ -3,12 +3,13 @@ import { bandWords } from "../number-bands";
 import { dottedColorColumnSlices } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
-  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
+  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
+import { NO_VALUE_GROUP } from "../case-groups";
 import { askAhead } from "../finding-help";
-import { causeCasesWords, causeSentence, causeTable, type CombinedCause } from "../combined-causes";
+import { causeCasesWords, causeSentence, causeTable, withoutLongerParts, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
@@ -180,7 +181,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       // Round LM-C161: and where a value is missing, or two things come together.
       combined: yield* combinedSlices(asked) };
   }, [asked], false);
-  const longer = slower?.items ?? null;
+  const longer = useMemo(() => slower && withoutLongerParts(slower.items, slower.combined ?? []), [slower]);
   const byStep = slower?.steps ?? null;
   const outcomes = slower?.outcomes ?? null, combined = slower?.combined ?? null;
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
@@ -277,17 +278,18 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     );
   };
   // Round LM-C161: the cases without a value, or of two things together, by id.
-  const causeKeep = (item: CombinedCause) => {
+  const keepCases = (words: string, cases: number, ids: () => string[]) => {
     if (!onFilter) return null;
-    const words = causeCasesWords(item, activities), send = (keep: boolean) => {
+    const send = (keep: boolean) => {
       keepWhole();
-      onFilter({ key: words, level: "case", keep, row: { label: words, value: words, cases: item.ids.length, events: 0, median: null, mean: null, picked: { ids: Array.from(item.ids, (index) => traces[index].case_id), text: words } }, shown: traces });
+      onFilter({ key: words, level: "case", keep, row: { label: words, value: words, cases, events: 0, median: null, mean: null, picked: { ids: ids(), text: words } }, shown: traces });
     };
     return (
-      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(item.ids.length)} ${words}`} aria-label={`Keep the ${words}`} onClick={() => send(true)}>Keep</button>
-        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the ${count(item.ids.length)} ${words}`} aria-label={`Leave out the ${words}`} onClick={() => send(false)}>Leave out</button></>
+      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(cases)} ${words}`} aria-label={`Keep the ${words}`} onClick={() => send(true)}>Keep</button>
+        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the ${count(cases)} ${words}`} aria-label={`Leave out the ${words}`} onClick={() => send(false)}>Leave out</button></>
     );
   };
+  const causeKeep = (item: CombinedCause) => keepCases(causeCasesWords(item, activities), item.ids.length, () => Array.from(item.ids, (index) => traces[index].case_id));
   const stepTimesBlock = ownTimes && ownTimes.length > 0 && (
     <div className="attribute-breakdown-standout attribute-breakdown-step-times">
       <p className="filters-hint">Steps take notably longer or shorter{filtered ? " (among these cases)" : ""} with:</p>
@@ -551,6 +553,13 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         {stepName !== null && onFilter && (caseOnStep ? ` Keep and Leave out pick the cases by their ${entry.key}, with or without “${stepName}”.` : ` Keep and Leave out pick the cases by what “${stepName}” had.`)}
         {working && ` Durations and waits count working hours only (${working.words}; “wh” working hours, “wd” working days of ${Math.round(working.schedule.dayHours * 10) / 10} h), as Timing does.`}
       </p>
+      {/* Round LM-C162: the table lists the values, and nothing said that a sixth of the cases had none. */}
+      {stepName === null && entry.cases < total && <p className="filters-hint attribute-breakdown-lacking">
+        <strong>{count(total - entry.cases)} case{total - entry.cases === 1 ? " has" : "s have"} no <bdi>{entry.key}</bdi></strong> ({share(total - entry.cases, total)}).
+        {keepCases(`cases with no ${entry.key}`, total - entry.cases, () => { const valueOf = caseValues(traces, entry); return traces.filter((_, index) => !valueOf(index)).map(({ case_id }) => case_id); })}
+        {onCompare && (entry.values.length > 0 || entry.level === "case" || entry.perCase) && <button type="button" className="btn-ghost attribute-breakdown-standout-keep" aria-label={`Compare the cases with no ${entry.key} with the others`}
+          title={`The cases with no ${entry.key} beside the others: how long they take, where the difference comes from, what each does`} onClick={() => onCompare(entry.level, entry.key, NO_VALUE_GROUP)}>Compare</button>}
+      </p>}
       {whole.lookalikes && <LookalikeStepsNote kind="value" column={whole.key} activities={whole.lookalikes} busy={busy}
         onMerge={onMergeValues ? (groups) => onMergeValues(whole.key, groups) : undefined} />}
       {entry.values.length > 0 && (
