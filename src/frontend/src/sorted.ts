@@ -3,9 +3,18 @@
 
 /** Fewer numbers than this are sorted as quickly by the browser; bits looked at in one round, and how many different ones they can be. */
 const FEWEST = 2_000, BITS = 11, DIGITS = 1 << BITS;
-/** Lists of up to this many share their working space (2 MB). */
-const SHARED = 1 << 17;
+/**
+ * Lists of up to this many share their working space, which grows as they need it (2 to 32 MB). Round NQ: the browser looks
+ * through all a log's objects again after every 64 MB of new arrays, half a second each time with 3.1 million events, and
+ * the space for sorting them was a quarter of all arrays "In short" makes.
+ */
+const LEAST = 1 << 17, SHARED = 1 << 21;
 let space: Uint32Array | null = null;
+function roomFor(size: number): Uint32Array {
+  if (size > SHARED) return new Uint32Array(4 * size);
+  if (!space || space.length < 4 * size) space = new Uint32Array(4 * Math.max(LEAST, 2 ** Math.ceil(Math.log2(size))));
+  return space;
+}
 /**
  * Round NL: whole numbers from 0 to 4 billion (seconds, nearly always) in order, sorted by their last 11 bits, then by the
  * next ones: a fifth of the time the browser takes for a long list. `order`: their places too, equal ones as they stand.
@@ -14,7 +23,7 @@ let space: Uint32Array | null = null;
 function byDigits(values: ArrayLike<number>, places: boolean): { keys: Uint32Array; order: Uint32Array } | null {
   const size = values.length;
   if (size < FEWEST) return null;
-  const room = size > SHARED ? new Uint32Array(4 * size) : space ??= new Uint32Array(4 * SHARED);
+  const room = roomFor(size);
   let keys = room.subarray(0, size), order = room.subarray(size, 2 * size), nextKeys = room.subarray(2 * size, 3 * size), nextOrder = room.subarray(3 * size, 4 * size), bits = 0;
   const counts = new Uint32Array(3 * DIGITS);
   for (let at = 0; at < size; at++) {
@@ -133,4 +142,8 @@ export function placed(values: Float64Array, place: number): number {
 }
 
 /** The same as a share of all of them, above 0 and below 1. */
-export const shareRanks = (values: ArrayLike<number>): Float64Array => ranks(values).map((place) => (place + 0.5) / values.length);
+export const shareRanks = (values: ArrayLike<number>): Float64Array => {
+  const places = ranks(values), size = values.length;
+  for (let at = 0; at < size; at++) places[at] = (places[at] + 0.5) / size;
+  return places;
+};

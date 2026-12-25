@@ -435,6 +435,8 @@ export function amountPicks(): readonly AmountPick[] {
   } catch { picks = []; }
   return picks;
 }
+/** The picks of the page, for a helper thread of it: it has no storage to read them from. */
+export function picksGiven(given: readonly AmountPick[]): void { if (JSON.stringify(given) !== JSON.stringify(amountPicks())) picks = given; }
 export function pickAmount(pick: AmountPick): void {
   picks = [pick, ...amountPicks().filter((other) => other.ids.join("\n") !== pick.ids.join("\n"))].slice(0, 50);
   writeStored(PICKS, JSON.stringify(picks));

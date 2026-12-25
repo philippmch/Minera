@@ -17502,6 +17502,65 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NQ, the eighty-ninth usability round: 3 million events get their groups of similar cases (refused before), their
+handover network at once, and "In short" sooner (big logs/speed/memory line, beside LM-C161 to LM-C165). C++ and frontend.
+
+In a Chrome nobody watches, old (NP) and new page and server, four cores; big is 3,142,882 events of 14 columns (400,000
+cases), claims 943,141:
+
+| | before | now |
+|---|---|---|
+| big: all of "In short", from picking the file | 95 s (89-100, four runs) | 79 s (72-86, five runs) |
+| the same with what LM-C161 to LM-C165 find in addition, one run each | 106 s | 92 s |
+| big: Resources, right after the cases are listed | 7.4 s | 1.1 s |
+| big: its handover network on the server | 5.1 s | 0.1 s |
+| claims: the same | 1.9-2.1 s | 0.06-0.08 s |
+| big: Clustering | "too big to group" | 8.2 s |
+| claims: Clustering on the server, first time | 3.0 s, 1.7 GB on top | 2.5 s, 0.14 GB on top |
+
+- **Handover network** (`numbered_resources`, `finished_network` in `organizational_mining.cpp`): the resource of each
+  event is a number, read on up to four threads, and the handovers are counted from the numbers; before, a frame
+  view of the whole log was built for it. Only the plain handover (beta 0) of a column of texts; everything else goes
+  the old way.
+- **Case profiles in blocks** (`BlockFeatures` in `log_to_features.cpp`, `dataframe_frame_part`): the frame view held every
+  cell of the log once more (the server peaked at 11.2 GB on big, now at 5.5). It is now made for 32,768 events at a time on
+  each thread. First the blocks tell what each column holds, then each block's cases are read with the columns chosen. A
+  table's column of numbers, dates or more than 12 texts without gaps is settled after the first block. A column that mixes
+  kinds is typed by the first element of the set of its cells: the blocks' distinct cells one after another give the same
+  set. What cannot be read so (attributes chosen by hand, extra features, a name two kinds share) takes the whole view, and
+  the memory check now holds for that alone (`LogToFeaturesOptions::memory_budget`).
+- **A helper thread above 2 million events** (`BY_TABLE` in `finding-help.ts`): it is given the case table (typed arrays)
+  and no log, and finds weekdays, queues, growing waits, late cases and hands. The page's memory at its highest is about as
+  before (3.5-4.4 GB; the last two runs 3.8 and 4.1).
+- **Weekdays and hours** (`week-times.ts`): each day's place in the month is looked up once, and people are counted in
+  lists instead of maps: in Node, with LM-C162's part, 18.7 to 8.8 s on big and 5.4 to 2.3 on claims.
+- **Fewer full collections**: V8 goes through all objects again after every 64 MB of new typed arrays
+  (`--trace-incremental-marking`: "external memory pressure"), about 0.45 s each on big. The space for sorting is
+  kept (`roomFor` in `sorted.ts`), and three findings write into one array again and again. All findings of
+  big in Node make 3.5 GB of arrays above 4 KB instead of 5.0.
+- A helper goes by the amount picked on the page (`picksGiven`): "late cases" went by the likely one there.
+
+Tried and left out: the same table helper as a second one from 700,000 to 2 million events. "In short" came no sooner on claims
+(18.0 and 20.5 s, 18.9 and 20.1 without) and the table slightly later.
+
+Looked at: big's process map is there at once; only its models take 11 s behind it, on all cores (temporal profile 3.5 s, replay
+2.5 s). Compare takes 12.4 s right after opening, as it waits for the columns to be counted, and 0.6 s later.
+
+Same answers: the findings worked out in Node are equal byte for byte, claims with LM-C165 (before the merges in working hours
+too), big with LM-C162. Before LM-C163: Event log, report and Timing of claims say the same on both pages, and its twelve views
+after a filter and Undo with old server and page and new. The network and the groups of big and claims come as the same
+bytes; replay 2,673 unchanged. ctest 901 of 901; vitest 13,822 of 13,822 on exactly this code.
+
+Tests: `minera_review_nq_tests` (both networks on 180 tables and XES logs; profiles in blocks of 1, 7 and 40 events
+against the whole view on 240 random logs, with cells of many kinds mixed) and `usability-nq.test.ts`. Harness: `round-nq.tgz`
+(README.nq; `sna.py` and `cl.py` one server request with its memory, `alloc-gc.mjs` which arrays set off each collection).
+
+Leads for NR, biggest first: counting the columns of big takes the page 8 s, and "Cases by attribute" (30 s) and Compare wait
+for it: the server could count them, or a helper that is given the columns as numbers; `logChangeSlices` 11 s, steps 7 and the
+board 3 (Node). big's models 11 s. Clustering of big 7.5 s on the server, most of it building cells.
+`NumberList`'s blocks are the largest maker of arrays left (0.55 GB on big, blocks of numbers and of places together). NP's
+other leads are still open.
+
 Round NP, the eighty-eighth usability round: a big log's attribute table comes sooner, most of all on 3
 million events, where "In short" now also comes by itself (big logs/speed/memory line, beside LM-C159
 and LM-C160). Frontend only.

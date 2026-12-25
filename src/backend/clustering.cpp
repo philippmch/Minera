@@ -1547,6 +1547,9 @@ ProfileClusteringFeatures read_profile_clustering_features(
   auto feature_options = reference_profile_features(options);
   feature_options.numbers_only = true;
   feature_options.let_go = let_go;
+  feature_options.memory_budget = options.memory_budget;
+  feature_options.over_budget = "profile clustering: memory bound exceeded (" + std::to_string(log.traces.size()) +
+                                " cases, " + std::to_string(log.event_count()) + " events)";
   auto features = log_to_features(log, feature_options);
   if (features.feature_names.size() > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");

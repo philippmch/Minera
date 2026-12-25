@@ -3314,9 +3314,6 @@ constexpr std::size_t kServerChaoticMaxEvents = 1'000'000;
 constexpr std::size_t kServerProfileMaxClusters = 10'000;
 constexpr std::size_t kServerProfileMaxIterations = 10'000;
 constexpr std::size_t kServerProfileMaxTraces = 1'000'000;
-// What one cell of a log's frame view costs case profiles (round LT, measured
-// on Road Traffic Fines: 3.5 GB for 10.1 million cells), with some headroom.
-constexpr std::uint64_t kProfileBytesPerFrameCell = 400;
 constexpr std::size_t kServerProfileMaxFeatures = 10'000;
 constexpr std::size_t kServerAttributeKdeMaxGraphPoints = 10'000;
 constexpr std::size_t kServerAttributeKdeMaxSamples = 100'000;
@@ -13341,20 +13338,10 @@ void handle_profile_clustering(const httplib::Request& request,
       throw std::invalid_argument("profile clustering safety bound exceeded");
     }
     const auto& prepared = require_prepared_log(*session);
-    // Round LT: case profiles read a CSV or XES log through its frame view,
-    // every column on every event (about 350 bytes a cell: Road Traffic
-    // Fines' 561,470 events of 18 columns took 3.5 GB beside the session).
-    // A log whose view would not fit the memory budget is refused before
-    // any of it is built.
-    if (prepared.dataframe_columns && options.max_traces >= prepared.traces.size()) {
-      const auto& frame = *prepared.dataframe_columns;
-      const std::uint64_t cells = static_cast<std::uint64_t>(prepared.event_count()) *
-                                  (frame.columns.size() + frame.trace_columns.size() + 2);
-      if (cells * kProfileBytesPerFrameCell > mine_memory_budget())
-        throw std::invalid_argument("profile clustering: memory bound exceeded (" +
-                                    std::to_string(prepared.traces.size()) + " cases, " +
-                                    std::to_string(prepared.event_count()) + " events)");
-    }
+    // Round LT: a log whose case profiles would not fit the memory budget is
+    // refused before they are read. Since round NQ they are read a block of
+    // cases at a time, which fits for nearly every log that is open.
+    profile_request.options.memory_budget = mine_memory_budget();
     const auto result = minera::run_profile_clustering(prepared, profile_request, session->profile_features.get());
     auto body = minera::profile_clustering_json(result);
     if (include_cases) {

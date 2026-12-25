@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -68,6 +69,16 @@ struct LogToFeaturesOptions {
   // are read, to free it when nobody waits for it (0.3 s on 864,295 events).
   // Without one it is freed before the call returns.
   std::function<void(std::shared_ptr<void>)> let_go;
+  // Round NQ: a case profile (TRACE_BASED, numbers_only, its attributes
+  // inferred, no extra features) of a log with frame columns reads the frame
+  // of this many events at a time, not of the whole log at once: 3.1 million
+  // events of 14 columns took 5.6 GB for it. 0: always the whole log.
+  std::size_t frame_block_events = 32'768;
+  // The bytes the features may take, 0 for any number, and what the call
+  // throws (std::invalid_argument) when they, or the whole log's frame where
+  // the log cannot be read in blocks, would take more.
+  std::uint64_t memory_budget = 0;
+  std::string over_budget = "log_to_features: memory bound exceeded";
   bool enable_times_from_first_occurrence = false;
   bool enable_times_from_last_occurrence = false;
   bool enable_direct_paths_times_last_occ = false;

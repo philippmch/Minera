@@ -520,11 +520,17 @@ class FramedCells {
   std::vector<SharedCell> missing_;
 };
 
-void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, const EventLog* source = nullptr) {
+// `first_source`: the source's trace that result's first one is; `most_events`
+// the most of each trace's events that are copied from the source; `all_but`:
+// event_keys are the keys left out (round NQ).
+void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, const EventLog* source = nullptr,
+                    std::size_t first_source = 0,
+                    std::size_t most_events = std::numeric_limits<std::size_t>::max(), bool all_but = false) {
   if (!result.dataframe_columns) return;
-  const auto wanted = [event_keys](const std::string& key) {
-    return !event_keys || event_keys->contains(key);
+  const auto wanted = [event_keys, all_but](const std::string& key) {
+    return !event_keys || event_keys->contains(key) != all_but;
   };
+  const bool index_wanted = wanted("@@index"), case_index_wanted = wanted("@@case_index");
   const auto columns_holder = result.dataframe_columns;
   const auto& frame = *columns_holder;
   // Each event's list holds one cell per wanted column, the CSV index cells
@@ -568,11 +574,13 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
     auto& trace = result.traces[trace_index];
     // From a source, the trace's context is copied and each event's fields
     // but its attributes; the cells are read from the source's event.
-    const Trace* from_trace = source ? &source->traces[trace_index] : nullptr;
+    const Trace* from_trace = source ? &source->traces[first_source + trace_index] : nullptr;
     if (from_trace) {
       copy_trace_context(*from_trace, trace);
-      trace.events.reserve(from_trace->events.size());
-      for (const auto& event : from_trace->events) trace.events.push_back(copy_event_without_attributes(event));
+      const auto count = std::min(most_events, from_trace->events.size());
+      trace.events.reserve(count);
+      for (std::size_t e = 0; e < count; ++e)
+        trace.events.push_back(copy_event_without_attributes(from_trace->events[e]));
     }
     // A trace holds every case: column too (typed by the column, a missing
     // one NaN or NaT), in place of its own attribute of that key.
@@ -665,14 +673,14 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
         else attributes.push_back_cell(cells.missing(c, column));
       }
       if (frame.csv_text) {
-        const auto index_cell = [&](const char* key, const std::vector<std::int64_t>& values) {
-          if (from.input_order >= values.size() || !wanted(key)) return;
+        const auto index_cell = [&](const char* key, const std::vector<std::int64_t>& values, bool taken) {
+          if (from.input_order >= values.size() || !taken) return;
           EventAttribute cell{key, std::to_string(values[from.input_order]), AttributeKind::kInt};
           cell.typed_value = values[from.input_order];
           attributes.push_back(std::move(cell));
         };
-        index_cell("@@index", frame.row_index);
-        index_cell("@@case_index", frame.case_index);
+        index_cell("@@index", frame.row_index, index_wanted);
+        index_cell("@@case_index", frame.case_index, case_index_wanted);
         // format_dataframe overwrites a concept:name column with the
         // activity column's copy.
         if (from.activity_source_key != "concept:name")
@@ -719,6 +727,15 @@ EventLog dataframe_frame_event_log(const EventLog& log, const std::set<std::stri
   // then cut down).
   result.traces.resize(log.traces.size());
   frame_in_place(result, &event_keys, &log);
+  return result;
+}
+
+EventLog dataframe_frame_part(const EventLog& log, std::size_t first, std::size_t last,
+                              const std::set<std::string>* event_keys, std::size_t most_events, bool all_but) {
+  EventLog result;
+  copy_event_log_context(log, result);
+  result.traces.resize(last - first);
+  frame_in_place(result, event_keys, &log, first, most_events, all_but);
   return result;
 }
 

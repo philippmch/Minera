@@ -203,7 +203,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
   yield;
   const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure);
-  const asked = { traces, activities, logSpan: request.logSpan, measure: schedule?.measure };
+  const asked = { traces, activities, logSpan: request.logSpan, measure: schedule?.measure, cases };
   // Round NH: helper threads begin with the differences now, if there are any; the page then does the rest first.
   const byHelpers = askAhead(asked), breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
   const others = () => restSlices(request, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });

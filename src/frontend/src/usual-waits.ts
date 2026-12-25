@@ -5,6 +5,7 @@
 // of the others" was told of cases nobody had decided on yet. Those that would be given up on are held to what their own kind waits.
 import { NO_VALUE, saysOutcome } from "./case-columns";
 import type { FlatCases } from "./flat-cases";
+import { numberList, placeList } from "./number-list";
 import { inChunks, type Slices } from "./slices";
 import { ascending, placed } from "./sorted";
 
@@ -27,7 +28,7 @@ const FEWEST = 30, MOST_VALUES = 12, FAR_LONGER = 2;
 export function* stillUsualSlices({ offsets, steps, ends, columns }: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
   const kinds = [...columns?.values() ?? []].filter(({ tells, label, values }) => tells && values.length <= MOST_VALUES && !saysOutcome(label)), still = new Set<number>();
   if (!stopped.length || !kinds.length) return still;
-  const asked = new Map<number, { cases: number[]; waits: number[] }>(stopped.map(({ step }) => [step, { cases: [], waits: [] }]));
+  const asked = new Map(stopped.map(({ step }) => [step, { cases: placeList(), waits: numberList() }]));
   yield* inChunks(offsets.length - 1, (from, to) => { for (let index = from; index < to; index++) {
     let before = -1;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
@@ -38,16 +39,22 @@ export function* stillUsualSlices({ offsets, steps, ends, columns }: FlatCases, 
     }
   } });
   const typical = (waits: Float64Array) => placed(waits, Math.ceil(0.5 * waits.length) - 1);
-  for (const [step, { cases, waits }] of asked) for (const { values, of } of kinds) {
-    const theirs = stopped.filter((item) => item.step === step && !still.has(item.index) && of[item.index] !== NO_VALUE);
-    for (let value = 0; value < values.length; value++) {
-      const mine = theirs.filter(({ index }) => of[index] === value);
-      if (!mine.length) continue;
-      const own = Float64Array.from(waits.filter((_, place) => of[cases[place]] === value)), others = Float64Array.from(waits.filter((_, place) => of[cases[place]] !== value));
-      if (own.length < FEWEST || others.length < FEWEST || !(typical(own) >= FAR_LONGER * typical(others))) continue;
-      const usual = usualWait(own);
-      for (const { index, waited } of mine) if (waited <= usual) still.add(index);
-      yield;
+  for (const [step, found] of asked) {
+    const cases = found.cases.all(), waits = found.waits.all(), room = new Float64Array(waits.length);
+    for (const { values, of } of kinds) {
+      const theirs = stopped.filter((item) => item.step === step && !still.has(item.index) && of[item.index] !== NO_VALUE);
+      for (let value = 0; value < values.length; value++) {
+        const mine = theirs.filter(({ index }) => of[index] === value);
+        if (!mine.length) continue;
+        // Theirs from the front of one array, the others' from its end.
+        let front = 0, back = waits.length;
+        for (let place = 0; place < waits.length; place++) if (of[cases[place]] === value) room[front++] = waits[place]; else room[--back] = waits[place];
+        const own = room.subarray(0, front), others = room.subarray(back);
+        if (own.length < FEWEST || others.length < FEWEST || !(typical(own) >= FAR_LONGER * typical(others))) continue;
+        const usual = usualWait(own);
+        for (const { index, waited } of mine) if (waited <= usual) still.add(index);
+        yield;
+      }
     }
   }
   return still;

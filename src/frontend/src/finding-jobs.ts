@@ -2,14 +2,14 @@
 // is asked by the page's own functions.
 import { attributeBreakdownSlices, columnsSent, columnsToSend, countedColumns, takeColumns, type SentColumns } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
-import { amountsOfLogSlices, chosenAmount, type AmountPick } from "./case-amounts";
+import { amountsOfLogSlices, chosenAmount, picksGiven, type AmountPick } from "./case-amounts";
 import { growingWaitSlices } from "./growing-waits";
 import { queueWaitSlices } from "./queue-waits";
 import { repeatsEventSlices } from "./csv-doubled-rows";
 import { snapshotSlices } from "./csv-snapshots";
 import { unorderedStepsSlices } from "./csv-usual-order";
 import { setEndMarks, showEndMarksOf, shownEndMarks } from "./end-marks";
-import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog } from "./finding-help";
+import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog, SentCases } from "./finding-help";
 import { casesOfLogSlices } from "./flat-cases";
 import { lateOutcomeSlices } from "./late-outcomes";
 import { logClock, sameClock, type LogClock } from "./log-clock";
@@ -18,23 +18,23 @@ import { casePeriodSlices } from "./log-parts";
 import { burstSlices } from "./log-pauses";
 import { roundSlices } from "./log-rounds";
 import { requestTraces } from "./mine-traces";
-import { logCasesSlices } from "./over-time";
+import { logCasesSlices, type LogCases } from "./over-time";
 import { showPageLog } from "./page-log";
 import { resourceWaitSlices } from "./resource-waits";
 import { resourceWorkSlices } from "./resource-work";
 import { lookCountSlices } from "./row-looks";
-import { wholly, type Slices } from "./slices";
+import { known, wholly, type Slices } from "./slices";
 import { findStartSource } from "./step-durations";
 import type { Trace } from "./types";
 import { weekTimeSlices } from "./week-times";
 import { workingSchedule, type WorkingSchedule } from "./working-hours";
 
-interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; }
+interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; /** Given by the page, and nothing else of the log. */ cases: LogCases | null; }
 
 /** The columns with the picked amount added up for each value, as the Event log shows them: whoever does not ask for it is told the same of the cases. */
 function* columnsOf({ asked: { traces, activities, measure }, picks }: Prepared) { return yield* attributeBreakdownSlices(traces, { measure, amounts: chosenAmount(yield* amountsOfLogSlices(traces, activities), picks)?.values }); }
 function* byColumns<T>(prepared: Prepared, find: (asked: FindingsAsked) => Slices<T>): Slices<T> { return yield* find({ ...prepared.asked, breakdowns: countedColumns(prepared.asked.traces, prepared.asked.measure!) ?? (yield* columnsOf(prepared)) }); }
-const casesOf = ({ asked: { traces, activities, logSpan } }: Prepared) => logCasesSlices(traces, activities, logSpan?.[1] ?? null);
+const casesOf = ({ asked: { traces, activities, logSpan }, cases }: Prepared) => cases ? known(cases) : logCasesSlices(traces, activities, logSpan?.[1] ?? null);
 
 const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   * cases({ asked: { traces, activities } }) { yield* casesOfLogSlices(traces, activities); return null; },
@@ -62,10 +62,10 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   rounds: ({ asked: { traces, activities } }) => roundSlices(traces, activities),
 };
 
-function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks }: FindingSettings): Prepared {
+function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks }: FindingSettings, cases: LogCases | null): Prepared {
   // The clock the cases themselves give, where it is the same: what is found by it then answers every question.
-  const own = logClock(traces), clock = sameClock(own, given) ? own : given, schedule = hours && workingSchedule(hours, clock);
-  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks };
+  const own = cases ? given : logClock(traces), clock = sameClock(own, given) ? own : given, schedule = hours && workingSchedule(hours, clock);
+  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks, cases };
 }
 
 /** Reads a log's cases as the page does, and names it as the page does: another tab may have opened another one since. */
@@ -76,16 +76,20 @@ async function read({ names, run_id, counts, ...log }: HelpedLog, body?: Readabl
   return traces;
 }
 
+/** The cases of a page that sent their table: of their names only how many there are. */
+const casesSent = ({ count, table, ...cases }: SentCases): LogCases => ({ ...cases, table: { ...table, ids: new Array<string>(count) } });
+
 const MARKS = "helped";
 /** What a helper does with each message, one after another; `reply` sends an answer back. */
 export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = read): (asked: unknown) => void {
   let traces: Promise<Trace[] | null> = Promise.resolve(null), turn: Promise<void> = Promise.resolve();
-  const given = new Map<number, FindingSettings>(), prepared = new Map<number, Prepared>();
+  const given = new Map<number, FindingSettings>(), tables = new Map<number, LogCases>(), prepared = new Map<number, Prepared>();
   const ready = (cases: readonly Trace[], settings: number) => {
     const are = given.get(settings)!;
     if (are.endMarks.join("\u0000") !== shownEndMarks().join("\u0000")) setEndMarks(MARKS, are.endMarks);
+    picksGiven(are.picks);
     let made = prepared.get(settings);
-    if (!made) prepared.set(settings, made = prepare(cases, are));
+    if (!made) prepared.set(settings, made = prepare(cases, are, tables.get(settings) ?? null));
     return made;
   };
   showEndMarksOf(MARKS);
@@ -98,9 +102,11 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
       if (!await traces) reply({ ask: -1 });
       return;
     }
+    if ("table" in asked) { traces = Promise.resolve([]); tables.set(asked.settings, casesSent(asked.table)); return; }
     const cases = await traces;
-    if (!cases) return;
+    if (!cases && !("are" in asked)) return;
     if ("are" in asked) given.set(asked.settings, asked.are);
+    else if (!cases) return;
     else if ("columns" in asked) takeColumns(cases, columnsSent(cases, asked.columns as SentColumns), ready(cases, asked.settings).asked.measure!);
     else {
       let value: unknown;

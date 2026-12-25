@@ -320,9 +320,10 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     const among = ofAll ?? (yield* lookedSlices());
     if (times.length < 2 * DURATION_CASES) return [];
     const waits = times.all(), caseOf = cases.all();
-    const timesOf = (positions: Int32Array) => { const times = new Float64Array(positions.length); for (let at = 0; at < times.length; at++) times[at] = waits[positions[at]]; return times; };
+    const timesOf = (positions: Int32Array, times = new Float64Array(positions.length)) => { for (let at = 0; at < positions.length; at++) times[at] = waits[positions[at]]; return times; };
     const sorted = (positions: Int32Array) => inOrder(timesOf(positions));
-    const all = ascending(waits);
+    // Round NQ: those of one candidate after another go into the same space (see `roomFor`, sorted.ts).
+    const all = ascending(waits), room = new Float64Array(waits.length);
     type Found = Omit<PathWaitReason, "ids"> & { members: Int32Array; column: string };
     const found: Found[] = [];
     for (const candidate of candidates) {
@@ -330,7 +331,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       if (!comparable(waits.length, candidate.members.length) || !told(candidate)) continue;
       const members = candidate.members.all();
       // Round NA: put in order only once they are known to lie apart.
-      const part = timesOf(members), compared = apart(all, part, among) ? compareMedians(all, inOrder(part), false) : null;
+      const part = timesOf(members, room.subarray(0, members.length)), compared = apart(all, part, among) ? compareMedians(all, inOrder(part), false) : null;
       if (compared) found.push({ kind: candidate.kind, step: candidate.step, name: candidate.name, value: candidate.value, ...(candidate.level ? { level: candidate.level } : {}), label: candidate.label, short: candidate.short,
         times: compared.cases, median: compared.median, others: compared.others, othersMedian: compared.othersMedian, members, column: columnOf(candidate) });
     }

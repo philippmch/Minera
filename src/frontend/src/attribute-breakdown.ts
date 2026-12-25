@@ -2899,17 +2899,21 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     if (comparable(allBefore.get(step)?.times.length ?? 0, before.length)) looked++;
     if (comparable(allAfter.get(step)?.times.length ?? 0, after.length)) looked++;
   }
+  // Round NQ: the waits of every value go into the same space, one column after another (see `roomFor`, sorted.ts).
+  let room = new Float64Array(0);
   for (const [step, { cases, times }] of allBefore) {
     yield;
     const all = allOf(allBefore, step);
     if (all.length < 2 * DURATION_CASES) continue;
+    if (room.length < cases.length) room = new Float64Array(cases.length);
     for (const [column, entry] of perCase.entries()) {
       const counts = counted.get(step)![column], rows = rowsOfCases(traces, entry);
       // Too few cases, or too few others: nothing is said of the value (`apart`).
       const told = (row: number) => comparable(all.length, counts[row]) && !saysNothing(entry.values[row].value);
       if (!entry.values.some((_, row) => told(row))) continue;
       yield;
-      const parts = Array.from(counts, (count) => new Float64Array(count)), filled = new Int32Array(counts.length);
+      let taken = 0;
+      const parts = Array.from(counts, (count) => room.subarray(taken, taken += count)), filled = new Int32Array(counts.length);
       for (let at = 0; at < cases.length; at++) { const row = rows[cases[at]]; if (row >= 0) parts[row][filled[row]++] = times[at]; }
       const none = entry.values.findIndex((value) => saysNothing(value.value)), given = none >= 0 && counts[none] > 0 ? without(all, ascending(parts[none])) : all;
       for (let place = 0; place < parts.length; place++) {
@@ -2920,7 +2924,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       const base = given;
       if (base !== all && !apart(base, part, looked)) continue;
       const compared = compareMedians(base, part);
-      if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: null, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, row }, part);
+      if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: null, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, row }, part.slice());
       }
     }
   }
@@ -3207,7 +3211,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     const own = new Float64Array(members.length);
     let size = 0;
     for (const index of members) if (!without?.[index]) own[size++] = durations[index]!;
-    return ascending(own.subarray(0, size));
+    return inOrder(own.subarray(0, size));
   };
   type Found = StepStandOut & { members: readonly number[]; base: readonly number[] | null };
   const found: Found[] = [];

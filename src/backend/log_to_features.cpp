@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <ctime>
 #include <deque>
+#include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -22,6 +24,7 @@
 
 #include "minera/dataframe_columns.hpp"
 #include "minera/timestamp.hpp"
+#include "dataframe_frame_in_place.hpp"
 #include "frame_cells.hpp"
 #include "frame_cells_found.hpp"
 #include "frame_times.hpp"
@@ -725,9 +728,12 @@ struct EventKeyInference {
   std::vector<char> object_first, date_first;
 };
 
-EventKeyInference infer_event_keys(const EventLog& log, bool standard_keys, bool frame) {
+// `left_out`: keys not asked about.
+EventKeyInference infer_event_keys(const EventLog& log, bool standard_keys, bool frame,
+                                   const std::set<std::string>* left_out = nullptr) {
   EventKeyInference out;
   out.keys = event_feature_keys(log, standard_keys);
+  if (left_out) std::erase_if(out.keys, [&](const std::string& key) { return left_out->contains(key); });
   const auto key_count = out.keys.size();
   std::unordered_map<std::string_view, std::size_t> key_index;
   for (std::size_t k = 0; k < key_count; ++k) key_index.emplace(out.keys[k], k);
@@ -845,9 +851,27 @@ EventKeyInference infer_event_keys(const EventLog& log, bool standard_keys, bool
   return out;
 }
 
-std::vector<std::string> inferred_event_attributes(const EventLog& log, const EventKeyInference& inference,
-                                                   bool numeric, bool frame) {
-  const auto trace_count = log.trace_count();
+// Whether a column whose set of cells starts with a text beside numbers or
+// dates is a string attribute (see inferred_event_attributes).
+bool object_column_taken(const EventLog& log, const std::string& key) {
+  std::set<std::string> values;
+  bool every = true;
+  for (const auto& trace : log.traces) {
+    bool present = false;
+    for (const auto& event : trace.events)
+      if (const auto cell = frame_row_scalar(log, trace, event, key); cell && !python::is_missing(*cell)) {
+        values.insert(python::str(*cell));
+        present = true;
+      }
+    every = every && present;
+    if (!every || values.size() > 12) break;
+  }
+  return every && values.size() <= 12;
+}
+
+std::vector<std::string> inferred_event_attributes(std::size_t trace_count, const EventKeyInference& inference,
+                                                   bool numeric, bool frame,
+                                                   const std::function<bool(std::size_t)>& object_taken) {
   const auto& keys = inference.keys;
   const auto occurrences = [&](std::size_t k) {
     return numeric ? inference.numeric_traces[k] : inference.any_traces[k];
@@ -876,19 +900,7 @@ std::vector<std::string> inferred_event_attributes(const EventLog& log, const Ev
     for (std::size_t k = 0; k < keys.size(); ++k) {
       const auto& key = keys[k];
       if (inference.set_numeric[k] || !inference.object_first[k] || key == "lifecycle:transition") continue;
-      std::set<std::string> values;
-      bool every = true;
-      for (const auto& trace : log.traces) {
-        bool present = false;
-        for (const auto& event : trace.events)
-          if (const auto cell = frame_row_scalar(log, trace, event, key); cell && !python::is_missing(*cell)) {
-            values.insert(python::str(*cell));
-            present = true;
-          }
-        every = every && present;
-        if (!every || values.size() > 12) break;
-      }
-      if (every && values.size() <= 12) object_first_keys.insert(key);
+      if (object_taken(k)) object_first_keys.insert(key);
     }
   std::vector<std::string> result;
   for (const auto& key : object_first_keys) result.push_back(key);
@@ -1689,8 +1701,20 @@ void temporal_object_sort(std::vector<std::size_t>& order, const Less& less) {
 
 }  // namespace
 
-LogToFeaturesResult log_to_features(const EventLog& source,
-                                    const LogToFeaturesOptions& options) {
+namespace {
+
+// The attributes a case profile reads, once they are known (round NQ).
+struct ProfileAttributes {
+  std::vector<std::string> event_strings, event_numbers, case_strings, case_numbers;
+};
+
+// log_to_features. `given`: `source` is the frame already, whole or a part of
+// it, and these are its attributes; `segments` then takes where each kind of
+// name ends in the names: those of each case_strings key, of each
+// event_strings key, the case numbers, the event numbers, the successions.
+LogToFeaturesResult read_features(const EventLog& source, const LogToFeaturesOptions& options,
+                                  const ProfileAttributes* given = nullptr,
+                                  std::vector<std::size_t>* segments = nullptr) {
   // The trace- and event-based variants read an EventLog: a log read on the
   // DataFrame path is then the frame as convert_to_event_log gives it (every
   // column on every event, NaN cells, frame dtypes; observed black-box).
@@ -1722,7 +1746,7 @@ LogToFeaturesResult log_to_features(const EventLog& source,
       }
     }
   } release_frame{frame, options.let_go};
-  if (source.dataframe_columns &&
+  if (!given && source.dataframe_columns &&
       (options.variant != LogToFeaturesVariant::TEMPORAL || !options.grouper_freq.empty()))
     frame = dataframe_frame_event_log(source);
   // With the reference keys of a CSV log, the frame's trace has no attribute
@@ -1784,10 +1808,16 @@ LogToFeaturesResult log_to_features(const EventLog& source,
       options.case_numeric_attributes_supplied || !event_strings.empty() ||
       !event_numbers.empty() || !case_strings.empty() || !case_numbers.empty();
   if (options.variant == LogToFeaturesVariant::TRACE_BASED) {
-    if (!explicit_trace_selection) {
+    if (given) {
+      event_strings = given->event_strings;
+      event_numbers = given->event_numbers;
+      case_strings = given->case_strings;
+      case_numbers = given->case_numbers;
+    } else if (!explicit_trace_selection) {
       const auto inference = infer_event_keys(log, options.standard_keys, frame.has_value());
-      event_strings = inferred_event_attributes(log, inference, false, frame.has_value());
-      event_numbers = inferred_event_attributes(log, inference, true, frame.has_value());
+      const auto object_taken = [&](std::size_t k) { return object_column_taken(log, inference.keys[k]); };
+      event_strings = inferred_event_attributes(log.trace_count(), inference, false, frame.has_value(), object_taken);
+      event_numbers = inferred_event_attributes(log.trace_count(), inference, true, frame.has_value(), object_taken);
       case_strings = inferred_trace_attributes(log, false, options.standard_keys, frame.has_value());
       case_numbers = inferred_trace_attributes(log, true, options.standard_keys, frame.has_value());
       if (options.enable_activity_def_representation &&
@@ -1911,6 +1941,9 @@ LogToFeaturesResult log_to_features(const EventLog& source,
         }
     }
     std::vector<std::string> names;
+    const auto end_segment = [&] {
+      if (segments) segments->push_back(names.size());
+    };
     auto add_name = [&](std::string name) {
       if (std::find(names.begin(), names.end(), name) == names.end())
         names.push_back(std::move(name));
@@ -1918,6 +1951,7 @@ LogToFeaturesResult log_to_features(const EventLog& source,
     for (const auto& n : case_strings) {
       for (const auto& value : distinct_trace_values(log, n))
         names.push_back("trace:" + n + "@" + value);
+      end_segment();
     }
     std::vector<std::string> cell_keys = event_strings;
     cell_keys.insert(cell_keys.end(), event_numbers.begin(), event_numbers.end());
@@ -1928,9 +1962,12 @@ LogToFeaturesResult log_to_features(const EventLog& source,
     for (const auto& n : event_strings) {
       const auto values = distinct_event_values(log, n, sole_cells);
       for (const auto& value : values) names.push_back("event:" + n + "@" + value);
+      end_segment();
     }
     for (const auto& n : case_numbers) names.push_back("trace:" + n);
+    end_segment();
     for (const auto& n : event_numbers) names.push_back("event:" + n);
+    end_segment();
     std::vector<std::string> successor_attributes;
     if (explicit_trace_selection) successor_attributes = options.event_successor_attributes;
     else if (options.enable_succ_def_representation)
@@ -1973,6 +2010,7 @@ LogToFeaturesResult log_to_features(const EventLog& source,
       std::set<std::string> values = std::move(parts.front());
       for (std::size_t p = 1; p < parts.size(); ++p) values.merge(parts[p]);
       for (const auto& value : values) names.push_back("succession:" + key + "@" + value);
+      end_segment();
     }
     const auto core_feature_count = names.size();
     const bool all_extra = options.enable_all_extra_features;
@@ -3199,6 +3237,380 @@ LogToFeaturesResult log_to_features(const EventLog& source,
     out.temporal_rows.push_back(std::move(row));
   }
   return out;
+}
+
+// Round NQ: a case profile of a log with frame columns, its frame read a
+// block of cases at a time on up to four threads: the attributes are inferred
+// from what each block tells of its columns, then the blocks' cases are read
+// with them and their features put together. The same result as from the
+// whole log's frame; nullopt where one is needed after all.
+class BlockFeatures {
+ public:
+  BlockFeatures(const EventLog& log, const LogToFeaturesOptions& options) : log_(log), options_(options) {
+    std::size_t events = 0;
+    starts_.push_back(0);
+    for (std::size_t t = 0; t < log.traces.size(); ++t) {
+      events += log.traces[t].events.size();
+      if (events < options.frame_block_events && t - starts_.back() + 1 < kMostCases && t + 1 < log.traces.size())
+        continue;
+      starts_.push_back(t + 1);
+      events = 0;
+    }
+  }
+
+  [[nodiscard]] static bool possible(const EventLog& log, const LogToFeaturesOptions& options) {
+    const bool extras = options.enable_all_extra_features || options.enable_case_duration ||
+                        options.add_case_identifier_column || options.enable_times_from_first_occurrence ||
+                        options.enable_times_from_last_occurrence || options.enable_direct_paths_times_last_occ ||
+                        options.enable_indirect_paths_times_last_occ || options.enable_work_in_progress ||
+                        options.enable_resource_workload || options.enable_first_last_activity_index ||
+                        options.enable_max_concurrent_events || options.enable_max_concurrent_events_per_activity;
+    const bool selected = options.event_string_attributes_supplied || options.event_numeric_attributes_supplied ||
+                          options.case_string_attributes_supplied || options.case_numeric_attributes_supplied ||
+                          options.feature_names_supplied || !options.feature_names.empty() ||
+                          !options.event_string_attributes.empty() || !options.event_numeric_attributes.empty() ||
+                          !options.case_string_attributes.empty() || !options.case_numeric_attributes.empty() ||
+                          !options.event_attributes.empty() || !options.case_attributes.empty();
+    return log.dataframe_columns && options.variant == LogToFeaturesVariant::TRACE_BASED && options.numbers_only &&
+           options.frame_block_events > 0 && !extras && !selected && log.event_count() > options.frame_block_events;
+  }
+
+  std::optional<LogToFeaturesResult> read() {
+    infer_events();
+    ProfileAttributes given;
+    const auto taken = [&](std::size_t k) { return static_cast<bool>(object_taken_[k]); };
+    given.event_strings = inferred_event_attributes(log_.trace_count(), inference_, false, true, taken);
+    given.event_numbers = inferred_event_attributes(log_.trace_count(), inference_, true, true, taken);
+    {
+      // The cases' own attributes, and their first events, by which a case:
+      // column is read.
+      const std::set<std::string> none;
+      EventLog cases = block(0, log_.traces.size(), &none, 1);
+      given.case_strings = inferred_trace_attributes(cases, false, options_.standard_keys, true);
+      given.case_numbers = inferred_trace_attributes(cases, true, options_.standard_keys, true);
+    }
+    if (options_.enable_activity_def_representation &&
+        std::find(given.event_strings.begin(), given.event_strings.end(), options_.activity_key) ==
+            given.event_strings.end())
+      given.event_strings.push_back(options_.activity_key);
+    return joined(given);
+  }
+
+ private:
+  static constexpr std::size_t kMostCases = 4096;  // a block of more would share its work among threads
+
+  // What the cells of a column are in a block, as frame_set_numeric tells
+  // them apart.
+  struct Cells {
+    bool typed = false, date = false, numbers = false, bools = false, dates = false, strs = false, other = false;
+    std::size_t count = 0;
+    void add(const Cells& more) {
+      typed = typed || more.typed;
+      date = date || more.date;
+      numbers = numbers || more.numbers;
+      bools = bools || more.bools;
+      dates = dates || more.dates;
+      strs = strs || more.strs;
+      other = other || more.other;
+      count += more.count;
+    }
+  };
+
+  EventLog block(std::size_t first, std::size_t last, const std::set<std::string>* keys = nullptr,
+                 std::size_t most_events = std::numeric_limits<std::size_t>::max(), bool all_but = false) const {
+    auto part = dataframe_frame_part(log_, first, last, keys, most_events, all_but);
+    // As read_features leaves the whole frame.
+    if (options_.standard_keys && log_.dataframe_columns->csv_text)
+      for (auto& trace : part.traces) trace.case_id_source_key.clear();
+    return part;
+  }
+
+  // work(b) for every block, each thread taking the next one.
+  template <class Work>
+  void over_blocks(const Work& work, std::size_t first = 0) const {
+    const auto blocks = starts_.size() - 1;
+    std::atomic<std::size_t> next{first};
+    in_parallel_parts(std::min<std::size_t>(blocks - first, 4), 1, [&](std::size_t, std::size_t) {
+      for (std::size_t b = next++; b < blocks; b = next++) work(b);
+    });
+  }
+
+  static python::Scalar cell_of(const EventLog& frame, const Trace& trace, const Event& event, const std::string& key) {
+    auto cell = frame_row_scalar(frame, trace, event, key);
+    return cell ? std::move(*cell) : python::real(std::numeric_limits<double>::quiet_NaN());
+  }
+
+  static Cells cells_of(const EventLog& frame, const std::string& key, unsigned shown) {
+    Cells out;
+    const auto type = frame_column_type(frame, key);
+    out.typed = type.has_value();
+    out.count = frame.event_count();
+    if (type == DataFrameColumnType::kDate) {
+      out.date = true;
+      return out;
+    }
+    if (shown && !(shown & FrameKeyCells::kOther)) {
+      out.strs = shown & FrameKeyCells::kText;
+      out.bools = shown & FrameKeyCells::kBool;
+      out.numbers = out.bools || (shown & FrameKeyCells::kNumber);
+      return out;
+    }
+    for (const auto& trace : frame.traces)
+      for (const auto& event : trace.events) {
+        const auto cell = cell_of(frame, trace, event, key);
+        if (cell.kind == python::Scalar::Kind::kText) out.strs = true;
+        else if (cell.kind == python::Scalar::Kind::kDate) out.dates = true;
+        else if (cell.kind == python::Scalar::Kind::kBool) out.bools = out.numbers = true;
+        else if (python::is_number(cell)) out.numbers = true;
+        else out.other = true;
+      }
+    return out;
+  }
+
+  // Whether a table's column is known for good from a block with this many
+  // texts in it: read_csv holds one kind of cell in a column of numbers or
+  // dates, and in one of texts without gaps, which is no attribute once it
+  // has more than 12 of them.
+  [[nodiscard]] bool settles(const std::string& key, std::size_t texts) const {
+    const auto& frame = *log_.dataframe_columns;
+    if (!frame.csv_text) return false;
+    for (const auto& column : frame.columns)
+      if (column.key == key)
+        return column.type == DataFrameColumnType::kInt64 || column.type == DataFrameColumnType::kFloat64 ||
+               column.type == DataFrameColumnType::kDate ||
+               (column.type == DataFrameColumnType::kString && !column.missing_cell && texts > 12);
+    return false;
+  }
+
+  // infer_event_keys, from the blocks.
+  void infer_events() {
+    const auto blocks = starts_.size() - 1;
+    std::vector<EventKeyInference> told(blocks);
+    std::vector<std::vector<Cells>> cells(blocks);
+    std::vector<std::size_t> events(blocks);
+    std::set<std::string> settled;
+    const auto infer = [&](std::size_t b) {
+      const auto frame = block(starts_[b], starts_[b + 1], &settled, std::numeric_limits<std::size_t>::max(), true);
+      told[b] = infer_event_keys(frame, options_.standard_keys, false, &settled);
+      events[b] = frame.event_count();
+      const auto& keys = told[b].keys;
+      const FrameKeyCells key_cells(frame, keys);
+      for (std::size_t k = 0; k < keys.size(); ++k)
+        cells[b].push_back(cells_of(frame, keys[k], key_cells.ready() ? key_cells.kinds(k) : 0U));
+    };
+    // The first block settles most columns of a table: the others need not
+    // be asked about them.
+    infer(0);
+    for (std::size_t k = 0; k < told[0].keys.size(); ++k)
+      if (settles(told[0].keys[k], told[0].string_values[k].size())) settled.insert(told[0].keys[k]);
+    if (blocks > 1) over_blocks(infer, 1);
+    std::map<std::string, std::size_t> places;
+    for (const auto& part : told)
+      for (const auto& key : part.keys) places.emplace(key, 0);
+    auto& all = inference_;
+    for (auto& [key, place] : places) {
+      place = all.keys.size();
+      all.keys.push_back(key);
+    }
+    const auto size = all.keys.size();
+    all.numeric_traces.assign(size, 0);
+    all.any_traces.assign(size, 0);
+    all.has_string.assign(size, 0);
+    all.string_values.resize(size);
+    all.set_numeric.assign(size, std::nullopt);
+    all.object_first.assign(size, 0);
+    all.date_first.assign(size, 0);
+    object_taken_.assign(size, 0);
+    std::vector<Cells> columns(size);
+    for (std::size_t b = 0; b < blocks; ++b) {
+      std::vector<char> met(size, 0);
+      for (std::size_t own = 0; own < told[b].keys.size(); ++own) {
+        const auto k = places.at(told[b].keys[own]);
+        met[k] = 1;
+        all.numeric_traces[k] += told[b].numeric_traces[own];
+        all.any_traces[k] += told[b].any_traces[own];
+        all.has_string[k] = all.has_string[k] || told[b].has_string[own];
+        // At most 12 values are asked for.
+        for (auto& value : told[b].string_values[own])
+          if (all.string_values[k].size() < 13) all.string_values[k].insert(value);
+        columns[k].add(cells[b][own]);
+      }
+      // A key no event of the block holds is a gap in each of them.
+      for (std::size_t k = 0; k < size; ++k)
+        if (!met[k] && events[b] && !settled.contains(all.keys[k])) columns[k].add({.numbers = true, .count = events[b]});
+    }
+    std::vector<std::size_t> mixed;
+    for (std::size_t k = 0; k < size; ++k) {
+      const auto& of = columns[k];
+      if (!of.typed) continue;
+      if (of.date) all.date_first[k] = 1;
+      else if (of.count == 0 || of.other || (!of.numbers && !(of.dates && of.strs))) continue;
+      else if (!of.bools && !of.dates && !of.strs) all.set_numeric[k] = true;
+      else mixed.push_back(k);
+    }
+    if (!mixed.empty()) infer_mixed(mixed);
+  }
+
+  // The columns whose type hangs on the order of the set of their cells
+  // (cells_set_numeric): each block's distinct cells in the order they come,
+  // one block's after the other's, give the same set as all of them.
+  void infer_mixed(const std::vector<std::size_t>& mixed) {
+    struct Column {
+      std::vector<python::Scalar> cells;
+      std::set<std::string> values;  // as object_column_taken gathers them
+      bool every = true;
+    };
+    std::set<std::string> keys;
+    for (const auto k : mixed) keys.insert(inference_.keys[k]);
+    std::vector<std::vector<Column>> found(starts_.size() - 1);
+    over_blocks([&](std::size_t b) {
+      const auto frame = block(starts_[b], starts_[b + 1], &keys);
+      auto& columns = found[b];
+      columns.resize(mixed.size());
+      for (std::size_t m = 0; m < mixed.size(); ++m) {
+        auto& column = columns[m];
+        std::unordered_set<std::string> met;
+        for (const auto& trace : frame.traces) {
+          bool present = false;
+          for (const auto& event : trace.events) {
+            auto cell = cell_of(frame, trace, event, inference_.keys[mixed[m]]);
+            const bool there = !python::is_missing(cell);
+            present = present || there;
+            if (!met.insert(python::identity(cell)).second) {
+              // 1, 1.0 and True are one element of a set, but not one text.
+              if (there && cell.kind != python::Scalar::Kind::kText && column.values.size() <= 12)
+                column.values.insert(python::str(cell));
+              continue;
+            }
+            if (there && column.values.size() <= 12) column.values.insert(python::str(cell));
+            column.cells.push_back(std::move(cell));
+          }
+          column.every = column.every && present;
+        }
+      }
+    });
+    for (std::size_t m = 0; m < mixed.size(); ++m) {
+      Column all;
+      for (auto& columns : found) {
+        auto& column = columns[m];
+        all.cells.insert(all.cells.end(), std::make_move_iterator(column.cells.begin()),
+                         std::make_move_iterator(column.cells.end()));
+        std::vector<python::Scalar>().swap(column.cells);
+        if (all.values.size() <= 12) all.values.merge(column.values);
+        all.every = all.every && column.every;
+      }
+      bool object_first = false, date_first = false;
+      const auto k = mixed[m];
+      inference_.set_numeric[k] = cells_set_numeric(std::move(all.cells), &object_first, &date_first);
+      inference_.object_first[k] = object_first;
+      inference_.date_first[k] = date_first;
+      object_taken_[k] = all.every && all.values.size() <= 12;
+    }
+  }
+
+  // Every block's features, their names put together kind by kind.
+  std::optional<LogToFeaturesResult> joined(const ProfileAttributes& given) const {
+    const auto blocks = starts_.size() - 1;
+    std::set<std::string> keys(given.event_strings.begin(), given.event_strings.end());
+    keys.insert(given.event_numbers.begin(), given.event_numbers.end());
+    keys.insert(options_.activity_key);
+    auto options = options_;
+    options.let_go = {};
+    std::vector<LogToFeaturesResult> parts(blocks);
+    std::vector<std::vector<std::size_t>> ends(blocks);
+    over_blocks([&](std::size_t b) {
+      const auto frame = block(starts_[b], starts_[b + 1], &keys);
+      parts[b] = read_features(frame, options, &given, &ends[b]);
+    });
+    // Each kind's names are sorted, except for the numbers' own, which are
+    // the same in every block.
+    const auto kinds = ends.front().size(), first_numbers = given.case_strings.size() + given.event_strings.size();
+    LogToFeaturesResult out;
+    out.variant = options_.variant;
+    std::vector<std::vector<std::size_t>> place(blocks);
+    for (std::size_t kind = 0; kind < kinds; ++kind) {
+      const bool numbers = kind == first_numbers || kind == first_numbers + 1;
+      const auto range = [&](std::size_t b) {
+        const auto begin = parts[b].feature_names.begin();
+        return std::pair{begin + static_cast<std::ptrdiff_t>(kind ? ends[b][kind - 1] : 0),
+                         begin + static_cast<std::ptrdiff_t>(ends[b][kind])};
+      };
+      std::vector<std::string> names;
+      if (numbers) {
+        const auto [from, to] = range(0);
+        names.assign(from, to);
+      } else {
+        std::set<std::string> values;
+        for (std::size_t b = 0; b < blocks; ++b) {
+          const auto [from, to] = range(b);
+          values.insert(from, to);
+        }
+        names.assign(values.begin(), values.end());
+      }
+      std::unordered_map<std::string_view, std::size_t> at;
+      for (std::size_t i = 0; i < names.size(); ++i) at.emplace(names[i], out.feature_names.size() + i);
+      for (std::size_t b = 0; b < blocks; ++b) {
+        const auto [from, to] = range(b);
+        for (auto name = from; name != to; ++name) place[b].push_back(at.at(*name));
+      }
+      out.feature_names.insert(out.feature_names.end(), names.begin(), names.end());
+    }
+    // Two kinds may share a name; the whole log's reading knows which counts.
+    if (std::set<std::string_view>(out.feature_names.begin(), out.feature_names.end()).size() != out.feature_names.size())
+      return std::nullopt;
+    const auto width = out.feature_names.size();
+    if (options_.memory_budget && width * sizeof(double) * log_.traces.size() > options_.memory_budget)
+      throw std::invalid_argument(options_.over_budget);
+    out.trace_numbers.resize(log_.traces.size());
+    over_blocks([&](std::size_t b) {
+      for (std::size_t t = starts_[b]; t < starts_[b + 1]; ++t) {
+        auto& own = parts[b].trace_numbers[t - starts_[b]];
+        std::vector<double> row(width, 0.0);
+        for (std::size_t i = 0; i < own.size(); ++i) row[place[b][i]] = own[i];
+        std::vector<double>().swap(own);
+        out.trace_numbers[t] = std::move(row);
+      }
+    });
+    return out;
+  }
+
+  const EventLog& log_;
+  const LogToFeaturesOptions& options_;
+  std::vector<std::size_t> starts_;  // each block's first case, and the end
+  EventKeyInference inference_;
+  std::vector<char> object_taken_;
+};
+
+// Bytes a cell of the whole log's frame takes with what is read from it
+// (round LT, measured on Road Traffic Fines: 3.5 GB for 10.1 million cells),
+// with some headroom.
+constexpr std::uint64_t kBytesPerFrameCell = 400;
+
+}  // namespace
+
+LogToFeaturesResult log_to_features(const EventLog& source, const LogToFeaturesOptions& options) {
+  if (BlockFeatures::possible(source, options)) {
+    const detail::RootCauseNanosecondDates nanosecond_dates(source.dataframe_columns->csv_text);
+    std::optional<LogToFeaturesResult> read;
+    bool over = false;
+    try {
+      read = BlockFeatures(source, options).read();
+    } catch (const std::invalid_argument& error) {
+      // Whatever a block cannot read, the whole log's frame tells of in log
+      // order.
+      over = options.memory_budget && error.what() == options.over_budget;
+    }
+    if (over) throw std::invalid_argument(options.over_budget);
+    if (read) return std::move(*read);
+  }
+  if (options.memory_budget && source.dataframe_columns) {
+    const auto& frame = *source.dataframe_columns;
+    if (static_cast<std::uint64_t>(source.event_count()) * (frame.columns.size() + frame.trace_columns.size() + 2) *
+            kBytesPerFrameCell >
+        options.memory_budget)
+      throw std::invalid_argument(options.over_budget);
+  }
+  return read_features(source, options);
 }
 
 }  // namespace minera

@@ -120,8 +120,20 @@ export function hourAndDay(clock: LogClock, time: number): readonly [hour: numbe
  * Round LM-C156: the day of the month, the first 15 from its beginning and the others from its end, so that the last day is one
  * place whatever the month; and which turn of the month it is nearest to, counted from 1970 on.
  */
-export function monthPlace(clock: LogClock, time: number): readonly [place: number, turn: number, date: number] {
-  const date = new Date(time + clockOffset(clock, time) * 60_000), day = date.getUTCDate(), month = 12 * (date.getUTCFullYear() - 1970) + date.getUTCMonth();
+export function monthPlace(clock: LogClock, time: number): MonthPlace {
+  const day = Math.floor((time + clockOffset(clock, time) * 60_000) / DAY);
+  let place = MONTH_PLACES.get(day);
+  if (!place) {
+    if (MONTH_PLACES.size >= 20_000) MONTH_PLACES.clear();
+    MONTH_PLACES.set(day, place = placeOfDay(new Date(day * DAY)));
+  }
+  return place;
+}
+type MonthPlace = readonly [place: number, turn: number, date: number];
+/** Round NQ: of each day once: three million events are of a few hundred days, and a calendar date was made twice for each of them. */
+const MONTH_PLACES = new Map<number, MonthPlace>();
+function placeOfDay(date: Date): MonthPlace {
+  const day = date.getUTCDate(), month = 12 * (date.getUTCFullYear() - 1970) + date.getUTCMonth();
   return day <= 15 ? [day - 1, month, day] : [30 - (new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate() - day), month + 1, day];
 }
 
@@ -224,13 +236,13 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   if (!units.length || size < 4 * FEWEST) return [];
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
   // When everything was done, and what each step was done at.
-  const byMonth = units.includes("month"), hour = new Uint8Array(steps.length), day = new Uint8Array(steps.length), month = new Uint8Array(byMonth ? steps.length : 0), busy = { hour: Array.from({ length: width + 1 }, () => new Float64Array(24)), day: Array.from({ length: width + 1 }, () => new Float64Array(7)), month: names.map(() => new Float64Array(PLACES.month)), date: names.map(() => new Float64Array(PLACES.month)) };
+  const byMonth = units.includes("month"), hour = new Uint8Array(steps.length), day = new Uint8Array(steps.length), month = new Uint8Array(byMonth ? steps.length : 0), dateOf = new Uint8Array(month.length), busy = { hour: Array.from({ length: width + 1 }, () => new Float64Array(24)), day: Array.from({ length: width + 1 }, () => new Float64Array(7)), month: names.map(() => new Float64Array(PLACES.month)), date: names.map(() => new Float64Array(PLACES.month)) };
   const since = starts && { hour: new Uint8Array(steps.length), day: new Uint8Array(steps.length), month: new Uint8Array(month.length) };
   yield* inChunks(size, (from, to) => { for (let at = offsets[from]; at < offsets[to]; at++) {
     if (Number.isNaN(ends[at])) continue;
     [hour[at], day[at]] = hourAndDay(clock, ends[at]);
     if (since) [since.hour[at], since.day[at]] = hourAndDay(clock, moment(at));
-    if (byMonth) { const [place, , date] = monthPlace(clock, ends[at]); month[at] = place; busy.month[steps[at]][place]++; busy.date[steps[at]][date - 1]++; if (since) [since.month[at]] = monthPlace(clock, moment(at)); }
+    if (byMonth) { const [place, , date] = monthPlace(clock, ends[at]); month[at] = place; dateOf[at] = date; busy.month[steps[at]][place]++; busy.date[steps[at]][date - 1]++; if (since) [since.month[at]] = monthPlace(clock, moment(at)); }
     for (const step of [steps[at], width]) { busy.hour[step][hour[at]]++; busy.day[step][day[at]]++; }
   } });
   // Nights and weekends lie in every part of a month alike.
@@ -400,32 +412,46 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       if (!byMonth) return [];
       // Round LM-C157: wages paid on the 25th, or on the working day before it; books closed on the last two days of a month.
       const turn = fewDays(busy.month, all, true), dated = fewDays(busy.date, all, false);
-      if (dated && !(turn && turn.length <= dated.length)) { const { from, length, held } = dated, dates = [from + 1, from + length] as const; return [{ step, who, days: [], dates, window: { unit: "month", from, length }, held, all, there: (at) => { const date = monthPlace(clock, ends[at])[2]; return date >= dates[0] && date <= dates[1]; } }]; }
+      if (dated && !(turn && turn.length <= dated.length)) { const { from, length, held } = dated, dates = [from + 1, from + length] as const; return [{ step, who, days: [], dates, window: { unit: "month", from, length }, held, all, there: (at) => dateOf[at] >= dates[0] && dateOf[at] <= dates[1] }]; }
       if (turn) { const { from, length, held } = turn, window: WeekWindow = { unit: "month", from, length }; return [{ step, who, days: [], window, held, all, there: (at) => inside(window, month[at]) }]; }
       return [];
     };
     const own = names.flatMap((_, step) => ownOf(step, -1, { day: busy.day[step], month: busy.month[step], date: busy.date[step] })), known = new Set(own.map(({ step }) => step));
     // By each who does it and each value of the columns, where it is not so with all.
     if (everybody > 1) {
-      const often = new Map<number, number>(), counts = new Map<number, Counts>(), rows = names.map((_, step) => !known.has(step) && busy.day[step].reduce((sum, count) => sum + count, 0) >= 5 * FEWEST), none = (places: number) => new Float64Array(places);
+      const rows = names.map((_, step) => !known.has(step) && busy.day[step].reduce((sum, count) => sum + count, 0) >= 5 * FEWEST);
+      // Round NQ: counted in one list by numbers in a row, those who did too little to be told of left out.
+      const did = new Int32Array(staff), asked: number[] = [];
+      if (people) for (const who of people.of) if (who >= 0) did[who]++;
+      for (let who = 0; who < staff + valued.length; who++) if (who >= staff || did[who] >= 4 * FEWEST) asked.push(who);
+      const many = asked.length, placeAmong = new Int32Array(staff + valued.length).fill(-1);
+      asked.forEach((who, place) => { placeAmong[who] = place; });
       const each = function* (visit: (key: number, at: number) => void): Slices<void> {
-        yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
-          if (!rows[steps[at]] || Number.isNaN(ends[at])) continue;
-          const who = doer(at);
-          if (who >= 0) visit(steps[at] * everybody + who, at);
+        const ofCase: number[] = [];
+        yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
           let first = staff;
-          for (const { values, of } of kindsOf) { if (of[index] !== NO_VALUE) visit(steps[at] * everybody + first + of[index], at); first += values.length; }
+          ofCase.length = 0;
+          for (const { values, of } of kindsOf) { if (of[index] !== NO_VALUE) ofCase.push(placeAmong[first + of[index]]); first += values.length; }
+          for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+            if (!rows[steps[at]] || Number.isNaN(ends[at])) continue;
+            const who = doer(at), row = steps[at] * many;
+            if (who >= 0 && placeAmong[who] >= 0) visit(row + placeAmong[who], at);
+            for (let place = 0; place < ofCase.length; place++) visit(row + ofCase[place], at);
+          }
         } });
       };
-      yield* each((key) => often.set(key, (often.get(key) ?? 0) + 1));
-      for (const [key, count] of often) if (count >= 4 * FEWEST) counts.set(key, { day: none(PLACES.day), month: none(PLACES.month), date: none(PLACES.month) });
-      if (counts.size) yield* each((key, at) => {
-        const own = counts.get(key);
-        if (!own) return;
-        own.day[day[at]]++;
-        if (byMonth) { own.month[month[at]]++; own.date[monthPlace(clock, ends[at])[2] - 1]++; }
+      const often = new Int32Array(width * many), met: number[] = [];
+      yield* each((key) => { if (!often[key]++) met.push(key); });
+      // The days of the week, the places in the month and its dates of each that is done often enough.
+      const kept = met.filter((key) => often[key] >= 4 * FEWEST), lineOf = new Int32Array(often.length).fill(-1), dates = PLACES.day + PLACES.month, line = dates + PLACES.month, counts = new Float64Array(kept.length * line);
+      kept.forEach((key, place) => { lineOf[key] = place * line; });
+      if (kept.length) yield* each((key, at) => {
+        const own = lineOf[key];
+        if (own < 0) return;
+        counts[own + day[at]]++;
+        if (byMonth) { counts[own + PLACES.day + month[at]]++; counts[own + dates + dateOf[at] - 1]++; }
       });
-      for (const [key, busy] of counts) own.push(...ownOf(Math.floor(key / everybody), key % everybody, busy));
+      kept.forEach((key, place) => { const these = counts.subarray(place * line, (place + 1) * line); own.push(...ownOf(Math.floor(key / many), asked[key % many], { day: these.subarray(0, PLACES.day), month: these.subarray(PLACES.day, dates), date: these.subarray(dates) })); });
     }
     if (!own.length) return [];
     const byStep = new Map<number, { item: Own; dates: Set<number>; months: Set<number>; before: number; waited: Numbers; real: Numbers; cases: Places; time: number; last: number }[]>();

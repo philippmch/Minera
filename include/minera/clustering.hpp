@@ -124,6 +124,8 @@ struct ProfileClusteringOptions {
   // value in every case, such as a CSV's ticket number), which would
   // otherwise split the cases into bands of their numbers. Off by default.
   bool skip_identifiers = false;
+  // Reference engine only: LogToFeaturesOptions::memory_budget (0: any).
+  std::uint64_t memory_budget = 0;
 };
 
 struct ProfileClusteringDiagnostics {

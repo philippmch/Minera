@@ -6,12 +6,15 @@
 #include "numpy_object_sort.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
+#include "parallel_parts.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -215,6 +218,223 @@ void require_sortable_variants(const std::vector<std::vector<python::Scalar>>& s
   }
 }
 
+// The Resources view's network on a log with more people than it can draw
+// (BPIC 2013 incidents: 1,440) keeps the ones with the most events, their
+// ties weighed over the whole log; the reference route refuses.
+struct KeptResources {
+  std::size_t all = 0;
+  bool most_active = false;
+};
+KeptResources kept_resources(std::size_t all, const OrganizationalSnaOptions& options, bool skip_missing_resources) {
+  const bool most_active = skip_missing_resources && all > options.max_resources && all <= kHardResources;
+  if (all > options.max_resources && !most_active)
+    throw std::invalid_argument("organizational SNA resource bound exceeded");
+  return {all, most_active};
+}
+
+// The network of these weights: normalized where asked for, cut to the
+// resources kept and to the edge bound.
+OrganizationalSnaResult finished_network(OrganizationalSnaResult result, std::map<Pair, double> weights,
+                                         std::unordered_map<std::string, std::size_t>& event_counts,
+                                         const OrganizationalSnaOptions& options, const KeptResources& kept) {
+  if (options.metric_normalization) {
+    // np.max over the absolute weights is NaN when any weight is NaN, and
+    // the reference then skips normalization (NaN > 0 is false).
+    double maximum = 0.0;
+    for (const auto& [pair, weight] : weights) {
+      (void)pair;
+      if (std::isnan(weight)) { maximum = 0.0; break; }
+      maximum = std::max(maximum, std::abs(weight));
+    }
+    if (maximum > 0.0)
+      for (auto& [pair, weight] : weights) { (void)pair; weight /= maximum; }
+  }
+  if (kept.most_active) {
+    std::vector<std::size_t> ranked(result.resources.size());
+    std::iota(ranked.begin(), ranked.end(), std::size_t{0});
+    std::stable_sort(ranked.begin(), ranked.end(), [&](std::size_t a, std::size_t b) {
+      return event_counts[result.resources[a]] > event_counts[result.resources[b]];
+    });
+    ranked.resize(options.max_resources);
+    std::sort(ranked.begin(), ranked.end());
+    std::vector<std::size_t> shown(result.resources.size(), result.resources.size());
+    std::vector<std::string> kept;
+    for (const auto index : ranked) {
+      shown[index] = kept.size();
+      kept.push_back(result.resources[index]);
+    }
+    std::map<Pair, double> kept_weights;
+    for (const auto& [pair, weight] : weights)
+      if (shown[pair.first] < kept.size() && shown[pair.second] < kept.size())
+        kept_weights.emplace(Pair{shown[pair.first], shown[pair.second]}, weight);
+    result.resources = std::move(kept);
+    weights = std::move(kept_weights);
+    result.diagnostics.resource_count = result.resources.size();
+    result.diagnostics.output_truncated = true;
+  }
+  // Every reference SNA variant takes np.max over the connection values and
+  // raises ValueError ("zero-size array to reduction operation maximum which
+  // has no identity") when there is no connection. The empty network stays
+  // available, reported as not computed, as other reference exceptions are.
+  if (weights.empty()) {
+    result.diagnostics.computed = false;
+    result.diagnostics.message =
+        "the reference raises ValueError: zero-size array to reduction operation "
+        "maximum which has no identity (no connections)";
+    return result;
+  }
+  emit_edges(weights, result, options.max_edges);
+  result.diagnostics.edge_count = result.edges.size();
+  result.diagnostics.computed = true;
+  result.diagnostics.message =
+      kept.most_active
+          ? "showing the " + std::to_string(result.resources.size()) +
+                " resources with the most events out of " + std::to_string(kept.all)
+          : result.diagnostics.output_truncated
+                ? "edge safety bound applied"
+                : (result.resources.empty() ? "no resources" : "ok");
+  return result;
+}
+
+// The resource of every event of an upload's frame as a number, case after
+// case (round NQ): the frame view of 3.1 million events, a cell and a text
+// for each, took 6.7 s and gigabytes to count who follows whom.
+struct NumberedResources {
+  static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+  std::vector<std::string> names;  // sorted
+  std::vector<std::uint32_t> of_event;
+  std::vector<std::size_t> starts;  // of each case, and the end
+};
+
+// nullopt unless `key` is a column of text the frame reads as it stands, and
+// `gaps` or every event has a resource: the frame view names what pm4py
+// raises on the others.
+std::optional<NumberedResources> numbered_resources(const EventLog& log, const std::string& key, bool gaps) {
+  if (!log.dataframe_columns || key == "concept:name" || key == "time:timestamp" || key.starts_with("case:"))
+    return std::nullopt;
+  const auto& frame = *log.dataframe_columns;
+  const DataFrameColumn* column = nullptr;
+  for (const auto& candidate : frame.columns)
+    if (candidate.key == key) {
+      if (column) return std::nullopt;
+      column = &candidate;
+    }
+  if (!column || column->type != DataFrameColumnType::kString) return std::nullopt;
+  const bool own_field = frame.csv_text && column->role == FirstClassAttributeRole::kResource;
+  if (frame.csv_text && !own_field) return std::nullopt;
+
+  NumberedResources result;
+  result.starts.reserve(log.traces.size() + 1);
+  result.starts.push_back(0);
+  for (const auto& trace : log.traces) result.starts.push_back(result.starts.back() + trace.events.size());
+  result.of_event.assign(result.starts.back(), NumberedResources::kNone);
+
+  // Each part numbers the names it meets by itself.
+  struct Part {
+    std::size_t first = 0, last = 0;
+    std::vector<std::string> names;
+    bool fits = true;
+  };
+  std::mutex mutex;
+  std::vector<Part> parts;
+  detail::in_parallel_parts(log.traces.size(), 20000, [&](std::size_t first, std::size_t last) {
+    Part part{first, last, {}, true};
+    std::unordered_map<std::string, std::uint32_t> numbers;
+    const auto number = [&](const std::string& text, const auto& cell) {
+      const auto known = numbers.find(text);
+      if (known != numbers.end()) return known->second;
+      const auto value = frame_attribute_value(cell());
+      auto own = NumberedResources::kNone;
+      if (value.value_class == FrameValueClass::kText) {
+        own = static_cast<std::uint32_t>(part.names.size());
+        part.names.push_back(value.text);
+      } else if (!value.missing()) {
+        part.fits = false;
+      }
+      numbers.emplace(text, own);
+      return own;
+    };
+    for (std::size_t t = first; t < last && part.fits; ++t) {
+      std::size_t at = result.starts[t];
+      for (const auto& event : log.traces[t].events) {
+        auto own = NumberedResources::kNone;
+        if (event.activity_source_key == key) {
+          part.fits = false;
+        } else if (own_field) {
+          if (event.resource_state == FirstClassAttributeState::kPresent && !event.resource.empty())
+            own = number(event.resource, [&] { return csv_dataframe_cell(*column, event.resource); });
+        } else if (const auto cell = dataframe_event_cell(frame, *column, event)) {
+          const auto value = frame_attribute_value(*cell);
+          if (value.value_class == FrameValueClass::kText) own = number(value.text, [&] { return *cell; });
+          else if (!value.missing()) part.fits = false;
+        }
+        if (own == NumberedResources::kNone && !gaps) part.fits = false;
+        result.of_event[at++] = own;
+      }
+    }
+    const std::lock_guard<std::mutex> lock(mutex);
+    parts.push_back(std::move(part));
+  });
+  std::set<std::string> names;
+  for (const auto& part : parts) {
+    if (!part.fits) return std::nullopt;
+    names.insert(part.names.begin(), part.names.end());
+  }
+  result.names.assign(names.begin(), names.end());
+  for (const auto& part : parts) {
+    std::vector<std::uint32_t> places;
+    places.reserve(part.names.size());
+    for (const auto& name : part.names)
+      places.push_back(static_cast<std::uint32_t>(
+          std::lower_bound(result.names.begin(), result.names.end(), name) - result.names.begin()));
+    for (std::size_t e = result.starts[part.first]; e < result.starts[part.last]; ++e)
+      if (result.of_event[e] != NumberedResources::kNone) result.of_event[e] = places[result.of_event[e]];
+  }
+  return result;
+}
+
+// Who hands work to whom (the handover variant without distance decay): each
+// event and the one after it in its case, by the share of all such pairs.
+OrganizationalSnaResult numbered_handovers(const EventLog& log, const NumberedResources& resources,
+                                           const OrganizationalSnaOptions& options, bool skip_missing_resources) {
+  OrganizationalSnaResult result;
+  result.variant = options.variant;
+  result.directed = true;
+  result.diagnostics.trace_count = log.trace_count();
+  result.diagnostics.event_count = resources.of_event.size();
+  const auto kept = kept_resources(resources.names.size(), options, skip_missing_resources);
+  result.resources = resources.names;
+  result.diagnostics.resource_count = result.resources.size();
+
+  std::vector<std::size_t> events(resources.names.size());
+  for (const auto own : resources.of_event)
+    if (own != NumberedResources::kNone) ++events[own];
+  std::unordered_map<std::string, std::size_t> event_counts;
+  for (std::size_t i = 0; i < events.size(); ++i) event_counts.emplace(resources.names[i], events[i]);
+
+  // A resource's followers: a row of counts where there are few resources.
+  const std::size_t count = resources.names.size();
+  const bool table = count <= 2000;
+  std::vector<std::size_t> counts(table ? count * count : 0);
+  std::unordered_map<std::uint64_t, std::size_t> others;
+  std::size_t pairs = 0;
+  for (std::size_t t = 0; t + 1 < resources.starts.size(); ++t)
+    for (std::size_t e = resources.starts[t]; e + 1 < resources.starts[t + 1]; ++e) {
+      ++pairs;
+      const std::size_t from = resources.of_event[e], to = resources.of_event[e + 1];
+      if (from == NumberedResources::kNone || to == NumberedResources::kNone) continue;
+      if (table) ++counts[from * count + to]; else ++others[from * count + to];
+    }
+  std::map<Pair, double> weights;
+  const auto weigh = [&](std::size_t place, std::size_t times) {
+    weights.emplace(Pair{place / count, place % count}, static_cast<double>(times) / static_cast<double>(pairs));
+  };
+  for (std::size_t place = 0; place < counts.size(); ++place)
+    if (counts[place]) weigh(place, counts[place]);
+  for (const auto& [place, times] : others) weigh(place, times);
+  return finished_network(std::move(result), std::move(weights), event_counts, options, kept);
+}
+
 }  // namespace
 
 namespace {
@@ -247,6 +467,10 @@ OrganizationalSnaResult discover_organizational_sna_impl(
       !case_id_variant(options.variant))
     throw std::invalid_argument(
         "organizational SNA case selector requires a handover, working-together, or subcontracting pandas variant");
+
+  if (options.variant == OrganizationalSnaVariant::kHandover && options.beta == 0.0)
+    if (const auto numbered = numbered_resources(input, options.resource_attribute, skip_missing_resources))
+      return numbered_handovers(input, *numbered, options, skip_missing_resources);
 
   // A log read on the DataFrame path (CSV and XES uploads) is read as
   // pm4py reads its frame: keys are column names (no org:resource alias), a
@@ -398,14 +622,7 @@ OrganizationalSnaResult discover_organizational_sna_impl(
       names.insert(*resource);
       ++event_counts[*resource];
     }
-  // The Resources view's network on a log with more people than it can draw
-  // (BPIC 2013 incidents: 1,440) keeps the ones with the most events, their
-  // ties weighed over the whole log; the reference route refuses.
-  const std::size_t all_resources = names.size();
-  const bool keep_most_active = skip_missing_resources && all_resources > options.max_resources &&
-                                all_resources <= kHardResources;
-  if (all_resources > options.max_resources && !keep_most_active)
-    throw std::invalid_argument("organizational SNA resource bound exceeded");
+  const auto kept = kept_resources(names.size(), options, skip_missing_resources);
   result.resources.assign(names.begin(), names.end());
   result.diagnostics.resource_count = result.resources.size();
   std::unordered_map<std::string, std::size_t> ids;
@@ -584,63 +801,7 @@ OrganizationalSnaResult discover_organizational_sna_impl(
       break;
     }
   }
-  if (options.metric_normalization) {
-    // np.max over the absolute weights is NaN when any weight is NaN, and
-    // the reference then skips normalization (NaN > 0 is false).
-    double maximum = 0.0;
-    for (const auto& [pair, weight] : weights) {
-      (void)pair;
-      if (std::isnan(weight)) { maximum = 0.0; break; }
-      maximum = std::max(maximum, std::abs(weight));
-    }
-    if (maximum > 0.0)
-      for (auto& [pair, weight] : weights) { (void)pair; weight /= maximum; }
-  }
-  if (keep_most_active) {
-    std::vector<std::size_t> ranked(result.resources.size());
-    std::iota(ranked.begin(), ranked.end(), std::size_t{0});
-    std::stable_sort(ranked.begin(), ranked.end(), [&](std::size_t a, std::size_t b) {
-      return event_counts[result.resources[a]] > event_counts[result.resources[b]];
-    });
-    ranked.resize(options.max_resources);
-    std::sort(ranked.begin(), ranked.end());
-    std::vector<std::size_t> shown(result.resources.size(), result.resources.size());
-    std::vector<std::string> kept;
-    for (const auto index : ranked) {
-      shown[index] = kept.size();
-      kept.push_back(result.resources[index]);
-    }
-    std::map<Pair, double> kept_weights;
-    for (const auto& [pair, weight] : weights)
-      if (shown[pair.first] < kept.size() && shown[pair.second] < kept.size())
-        kept_weights.emplace(Pair{shown[pair.first], shown[pair.second]}, weight);
-    result.resources = std::move(kept);
-    weights = std::move(kept_weights);
-    result.diagnostics.resource_count = result.resources.size();
-    result.diagnostics.output_truncated = true;
-  }
-  // Every reference SNA variant takes np.max over the connection values and
-  // raises ValueError ("zero-size array to reduction operation maximum which
-  // has no identity") when there is no connection. The empty network stays
-  // available, reported as not computed, as other reference exceptions are.
-  if (weights.empty()) {
-    result.diagnostics.computed = false;
-    result.diagnostics.message =
-        "the reference raises ValueError: zero-size array to reduction operation "
-        "maximum which has no identity (no connections)";
-    return result;
-  }
-  emit_edges(weights, result, options.max_edges);
-  result.diagnostics.edge_count = result.edges.size();
-  result.diagnostics.computed = true;
-  result.diagnostics.message =
-      keep_most_active
-          ? "showing the " + std::to_string(result.resources.size()) +
-                " resources with the most events out of " + std::to_string(all_resources)
-          : result.diagnostics.output_truncated
-                ? "edge safety bound applied"
-                : (result.resources.empty() ? "no resources" : "ok");
-  return result;
+  return finished_network(std::move(result), std::move(weights), event_counts, options, kept);
 }
 }  // namespace
 

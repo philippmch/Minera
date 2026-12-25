@@ -76,6 +76,6 @@ export const longerStepSlices = (asked: FindingsAsked): Slices<StepDurationStand
   if (!source) return [];
   const found = yield* stepDurationStandOutSlices(asked.traces, asked.activities, source, measure, TOLD);
   if (!found.some(({ reason }) => reason.kind === "value")) return found;
-  const week = yield* weekTimeSlices(yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), logClock(asked.traces), measure, measure !== calendarSeconds);
+  const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), week = yield* weekTimeSlices(cases, logClock(asked.traces), measure, measure !== calendarSeconds, { ...asked, cases });
   return found.map((item) => { const when = week.find((other) => other.kind === "work" && other.step === item.step && other.by && (other.by.name === item.reason.value || othersOf(other, item.reason))); return when?.kind === "work" ? { ...item, when } : item; });
 }, true));
