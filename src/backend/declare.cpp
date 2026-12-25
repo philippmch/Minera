@@ -6,6 +6,7 @@
 #include "minera/log_conversion.hpp"
 #include "frame_cells.hpp"
 #include "frame_key_column.hpp"
+#include "log_reads.hpp"
 #include "minera/dataframe_validation.hpp"
 #include "numpy_object_sort.hpp"
 #include "parallel_parts.hpp"
@@ -815,10 +816,14 @@ std::size_t DeclareModel::size() const noexcept {
 }
 
 DeclareModel discover_declare(const EventLog& log, const DeclareDiscoveryOptions& options) {
-  const auto selected = selected_traces(log, options.activity_key);
+  // Round NX: the log's distinct ways through its steps, where they were read
+  // already, in place of a copy of every trace's steps.
+  const auto reads = detail::log_reads(log);
+  const bool ways_read = reads && reads->selects_plain_activities(options.activity_key);
+  const auto selected = ways_read ? std::vector<std::vector<std::string>>{} : selected_traces(log, options.activity_key);
   const auto activities = options.considered_activities.has_value()
                               ? to_set(*options.considered_activities)
-                              : default_activities(selected);
+                              : ways_read ? to_set(reads->names()) : default_activities(selected);
   std::set<std::string> allowed;
   if (!options.allowed_templates.has_value())
     allowed.insert(families().begin(), families().end());
@@ -833,6 +838,19 @@ DeclareModel discover_declare(const EventLog& log, const DeclareDiscoveryOptions
   std::unordered_map<std::string_view, std::size_t> ids;
   for (std::size_t i = 0; i < names.size(); ++i) ids.emplace(names[i], i);
   std::map<std::vector<std::size_t>, int> projected;
+  if (ways_read) {
+    std::vector<std::optional<std::size_t>> known;
+    for (const auto& name : reads->names()) {
+      const auto found = ids.find(name);
+      known.push_back(found == ids.end() ? std::nullopt : std::optional(found->second));
+    }
+    for (const auto& way : reads->variants()) {
+      std::vector<std::size_t> variant;
+      for (auto at = reads->begin(way.first_trace); at < reads->end(way.first_trace); ++at)
+        if (const auto id = known[reads->steps()[at]]) variant.push_back(*id);
+      projected[std::move(variant)] += static_cast<int>(way.count);
+    }
+  }
   for (const auto& trace : selected) {
     std::vector<std::size_t> variant;
     variant.reserve(trace.size());
@@ -1115,6 +1133,26 @@ std::vector<DeclareConformance> check_declare_conformance(
     const DeclareConformanceOptions& options) {
   validate_activity_key(options.activity_key);
   std::vector<DeclareConformance> result(log.traces.size());
+  if (const auto reads = detail::log_reads(log); reads && reads->selects_plain_activities(options.activity_key)) {
+    const auto& ways = reads->variants();
+    std::vector<DeclareConformance> distinct(ways.size());
+    detail::in_parallel_parts(ways.size(), 4000, [&](std::size_t begin, std::size_t end) {
+      DeclareChecker checker(model);
+      std::vector<const std::string*> labels;
+      std::vector<std::uint32_t> ids;
+      for (std::size_t v = begin; v < end; ++v) {
+        labels.clear();
+        for (auto at = reads->begin(ways[v].first_trace); at < reads->end(ways[v].first_trace); ++at)
+          labels.push_back(&reads->names()[reads->steps()[at]]);
+        checker.intern(labels, ids);
+        distinct[v] = checker.check(ids);
+      }
+    });
+    detail::in_parallel_parts(result.size(), 10'000, [&](std::size_t begin, std::size_t end) {
+      for (std::size_t t = begin; t < end; ++t) result[t] = distinct[reads->variant_of()[t]];
+    });
+    return result;
+  }
   // Round ME: a big log's traces are checked in parts on up to four threads
   // (BPIC 2017's 15,930 traces took 0.45 s at the end of its open), each
   // part with a checker of its own; the first trace's error is raised.

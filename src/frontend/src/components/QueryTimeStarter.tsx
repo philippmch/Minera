@@ -16,9 +16,11 @@ export function QueryTimeStarter({ schema, engine, roles, table, disabled, onAsk
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [span, setSpan] = useState<[string, string] | null>(null);
+  // How many cases the days hold, read again a moment after they change.
+  const [count, setCount] = useState<{ sql: string; value: number } | null>(null);
   const load = useRef<AbortController | null>(null);
   useEffect(() => {
-    load.current?.abort(); setSpan(null); setFrom(""); setTo("");
+    load.current?.abort(); setSpan(null); setFrom(""); setTo(""); setCount(null);
     const sql = logDaysSql(roles, table);
     if (!sql) return;
     const controller = new AbortController(); load.current = controller;
@@ -30,11 +32,13 @@ export function QueryTimeStarter({ schema, engine, roles, table, disabled, onAsk
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [schema.source_id, engine, roles.timestamp, table]);
-  // How many cases the days hold, read again a moment after they change.
-  const [count, setCount] = useState<{ sql: string; value: number } | null>(null);
   const countSql = timeFrameCountSql(roles, table, from, to, frame);
+  const counted = count && count.sql === countSql ? count.value : null;
+  const known = counted !== null;
   useEffect(() => {
-    if (!countSql || disabled) return;
+    // Round NX: a count that is known stays while a question of the page is answered (it was asked again after each
+    // one, a second and more on 3 million events, and the next question waited for it).
+    if (!countSql || disabled || known) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       requestLogQuery(schema, engine, countSql, 1, controller.signal).then((result) => {
@@ -43,10 +47,9 @@ export function QueryTimeStarter({ schema, engine, roles, table, disabled, onAsk
       }, () => { /* The count is a hint; the query itself says what went wrong. */ });
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [countSql, disabled, schema, engine]);
+  }, [countSql, disabled, known, schema, engine]);
   if (!roles.timestamp) return null;
   const sql = casesInTimeFrameSql(roles, table, from, to, frame);
-  const counted = count && count.sql === countSql ? count.value : null;
   const unit = roles.case ? "cases" : "events";
   return <div className="query-starter-row query-time-starter"><span>Keep {unit} that</span>
     {roles.case ? <select aria-label="Start, end or are open" value={frame} onChange={(event) => setFrame(event.target.value as CaseTimeFrame)}>

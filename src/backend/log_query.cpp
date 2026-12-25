@@ -1,4 +1,5 @@
 #include "minera/log_query.hpp"
+#include "minera/cancellation.hpp"
 #include "minera/log_conversion.hpp"
 #include "minera/event_table_json.hpp"
 #include <algorithm>
@@ -92,8 +93,13 @@ int authorize(void*,int action,const char*,const char* function,const char*,cons
   if(action==SQLITE_FUNCTION)return function&&lower(function)=="load_extension"?SQLITE_DENY:SQLITE_OK;
   return SQLITE_DENY;
 }
-struct Budget {std::size_t used=0;std::size_t maximum=0;};
-int progress(void* value){auto* budget=static_cast<Budget*>(value);budget->used+=1000;return budget->used>budget->maximum;}
+struct Budget {std::size_t used=0;std::size_t maximum=0;const std::function<bool()>* cancelled=nullptr;unsigned calls=0;bool gave_up=false;};
+// Asks whether the client is still there every 64,000 steps: a system call.
+int progress(void* value){
+  auto* budget=static_cast<Budget*>(value);budget->used+=1000;
+  if(*budget->cancelled&&(++budget->calls&63u)==1u&&(*budget->cancelled)()){budget->gave_up=true;return 1;}
+  return budget->used>budget->maximum;
+}
 QueryValue value(sqlite3_stmt* statement,int column){
   switch(sqlite3_column_type(statement,column)){
    case SQLITE_NULL:return std::monostate{};
@@ -164,7 +170,7 @@ LogQueryResult run_query(sqlite3* database,std::size_t row_count,const std::stri
  // the query (zeroblob, randomblob, replace, group_concat...) may exceed the
  // output limit, so SQLite fails before allocating it.
  sqlite3_limit(database,SQLITE_LIMIT_LENGTH,static_cast<int>(std::min<std::size_t>(options.max_output_bytes,0x7fffffff)));
- Budget budget{0,options.max_vm_steps};sqlite3_progress_handler(database,1000,progress,&budget);
+ Budget budget{0,options.max_vm_steps,&options.cancelled};sqlite3_progress_handler(database,1000,progress,&budget);
  struct ClearProgress{sqlite3* database;~ClearProgress(){sqlite3_progress_handler(database,0,nullptr,nullptr);}} clear{database};
  Statement statement;const char* tail=nullptr;const std::string text(sql);require_ok(database,sqlite3_prepare_v2(database,text.c_str(),-1,&statement.value,&tail));
  if(!statement.value||!sqlite3_stmt_readonly(statement.value)||sqlite3_column_count(statement.value)==0)throw std::invalid_argument("expected one read-only result query");
@@ -176,7 +182,17 @@ LogQueryResult run_query(sqlite3* database,std::size_t row_count,const std::stri
  if(index_columns!=1)index_column=-1;
  result.can_filter=index_column>=0;std::set<std::size_t> selected;
  int status=SQLITE_ROW;std::size_t output_bytes=0;
- while((status=sqlite3_step(statement.value))==SQLITE_ROW){
+ if(options.indices_only){
+  std::vector<bool> chosen(row_count);
+  while((status=sqlite3_step(statement.value))==SQLITE_ROW){
+   if(index_column<0)break;
+   if(sqlite3_column_type(statement.value,index_column)!=SQLITE_INTEGER){result.can_filter=false;break;}
+   const auto index=sqlite3_column_int64(statement.value,index_column);
+   if(index<0||static_cast<std::uint64_t>(index)>=row_count){result.can_filter=false;break;}
+   chosen[static_cast<std::size_t>(index)]=true;
+  }
+  if(result.can_filter&&status==SQLITE_DONE)for(std::size_t i=0;i<row_count;++i)if(chosen[i])result.selected_event_indices.push_back(i);
+ }else while((status=sqlite3_step(statement.value))==SQLITE_ROW){
   if(result.rows.size()>=options.max_rows){result.output_truncated=true;break;}
   std::vector<QueryValue> row;for(int c=0;c<sqlite3_column_count(statement.value);++c){row.push_back(value(statement.value,c));if(const auto* text=std::get_if<std::string>(&row.back()))output_bytes+=text->size();else if(const auto* blob=std::get_if<QueryBlob>(&row.back()))output_bytes+=blob->hex.size();else output_bytes+=8;}
   if(output_bytes>options.max_output_bytes)throw output_limit();
@@ -184,8 +200,10 @@ LogQueryResult run_query(sqlite3* database,std::size_t row_count,const std::stri
   result.rows.push_back(std::move(row));
  }
  if(status==SQLITE_TOOBIG)throw output_limit();
+ if(status==SQLITE_INTERRUPT&&budget.gave_up)throw OperationCancelled("the query was cancelled");
+ if(status==SQLITE_INTERRUPT)throw std::runtime_error("the query was stopped after "+std::to_string(options.max_vm_steps)+" steps, the most it may take: it reads the table too many times over. Look at fewer rows (WHERE), or join on fewer of them");
  if(status!=SQLITE_DONE&&status!=SQLITE_ROW)throw std::runtime_error(sqlite3_errmsg(database));
- if(result.can_filter&&!result.output_truncated)result.selected_event_indices.assign(selected.begin(),selected.end());
+ if(result.can_filter&&!result.output_truncated&&!options.indices_only)result.selected_event_indices.assign(selected.begin(),selected.end());
  return result;
 }
 } // namespace
@@ -242,9 +260,20 @@ LogQueryResult LogQueryDatabase::query(std::string_view sql,const LogQueryOption
 }
 
 EventLog filter_query_events(const EventLog& log,const std::vector<std::size_t>& indices,bool whole_cases){
- std::set<std::size_t> selected(indices.begin(),indices.end());for(auto index:selected)if(index>=log.event_count())throw std::invalid_argument("selected event index is outside the source log");
- EventLog result;copy_event_log_context(log,result);std::size_t global=0;
- for(const auto& trace:log.traces){Trace copy=trace;copy.events.clear();bool matched=false;for(const auto& event:trace.events){if(selected.contains(global++)){matched=true;copy.events.push_back(event);}}if(matched){if(whole_cases)copy.events=trace.events;result.traces.push_back(std::move(copy));}}
+ std::vector<bool> selected(log.event_count());
+ for(auto index:indices){if(index>=selected.size())throw std::invalid_argument("selected event index is outside the source log");selected[index]=true;}
+ EventLog result;copy_event_log_context(log,result);std::size_t first=0;
+ for(const auto& trace:log.traces){
+  const std::size_t begin=first;first+=trace.events.size();
+  const auto from=selected.begin()+static_cast<std::ptrdiff_t>(begin),to=selected.begin()+static_cast<std::ptrdiff_t>(first);
+  const auto matched=static_cast<std::size_t>(std::count(from,to,true));
+  if(!matched)continue;
+  auto& copy=result.traces.emplace_back(trace);
+  if(whole_cases||matched==trace.events.size())continue;
+  std::size_t kept=0;
+  for(std::size_t e=0;e<copy.events.size();++e)if(selected[begin+e]){if(kept!=e)copy.events[kept]=std::move(copy.events[e]);++kept;}
+  copy.events.erase(copy.events.begin()+static_cast<std::ptrdiff_t>(kept),copy.events.end());
+ }
  return result;
 }
 

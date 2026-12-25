@@ -907,18 +907,35 @@ std::vector<std::vector<std::size_t>> active_source_trace_table_rows(const Mined
   require_prepared_log(session);
   const auto& source = *session.active_source;
   const auto& ordinals = source.source_row_ordinals();
-  if (ordinals.size() != source.checked_table().rows.size()) throw std::invalid_argument("checked source row provenance is unavailable");
-  std::map<std::size_t, std::vector<std::size_t>> occurrences;
-  std::map<std::size_t, std::size_t> used;
-  for (std::size_t i = 0; i < ordinals.size(); ++i) occurrences[ordinals[i]].push_back(i);
+  if (ordinals.size() != source.checked_table_row_count()) throw std::invalid_argument("checked source row provenance is unavailable");
+  // The table's rows by the source row each came from, in table order where
+  // several did. An upload's are numbered in turn, so a place is told by the
+  // number (round NX: 3 million were kept in two maps).
+  std::vector<std::size_t> rows_of(ordinals.size());
+  std::iota(rows_of.begin(), rows_of.end(), std::size_t{0});
+  const auto by_ordinal = [&](std::size_t a, std::size_t b) { return ordinals[a] < ordinals[b]; };
+  if (!std::is_sorted(rows_of.begin(), rows_of.end(), by_ordinal)) std::stable_sort(rows_of.begin(), rows_of.end(), by_ordinal);
+  bool in_turn = true;
+  for (std::size_t i = 0; in_turn && i < rows_of.size(); ++i) in_turn = ordinals[rows_of[i]] == ordinals[rows_of[0]] + i;
+  const auto place_of = [&](std::size_t ordinal) {
+    if (in_turn) return rows_of.empty() || ordinal < ordinals[rows_of[0]] ? rows_of.size() : ordinal - ordinals[rows_of[0]];
+    return static_cast<std::size_t>(std::lower_bound(rows_of.begin(), rows_of.end(), ordinal, [&](std::size_t row, std::size_t wanted) {
+      return ordinals[row] < wanted;
+    }) - rows_of.begin());
+  };
+  std::vector<std::size_t> used(rows_of.size(), 0);
   std::vector<std::vector<std::size_t>> result;
   std::size_t event_count = 0;
   for (const auto& trace : source.representative_row_ordinals()) {
     std::vector<std::size_t> rows;
+    rows.reserve(trace.size());
     for (const auto& ordinal : trace) {
-      if (!ordinal || !occurrences.contains(*ordinal) || used[*ordinal] >= occurrences.at(*ordinal).size())
+      const auto place = ordinal ? place_of(*ordinal) : rows_of.size();
+      const auto at = place < rows_of.size() ? place + used[place] : rows_of.size();
+      if (at >= rows_of.size() || ordinals[rows_of[at]] != *ordinal)
         throw std::invalid_argument("prepared event provenance is unavailable");
-      rows.push_back(occurrences.at(*ordinal).at(used[*ordinal]++)); ++event_count;
+      ++used[place];
+      rows.push_back(rows_of[at]); ++event_count;
     }
     result.push_back(std::move(rows));
   }
@@ -931,17 +948,16 @@ std::vector<std::size_t> active_source_expanded_table_indices(
     const MinedSession& session, const std::vector<std::size_t>& indices, bool cases) {
   if (!session.active_source) return indices;
   const auto& source = *session.active_source;
-  const auto& table = source.checked_table();
-  std::set<std::size_t> selected;
-  for (auto i : indices) {if (i >= table.rows.size()) throw std::invalid_argument("selected source row is out of range"); selected.insert(i);}
+  std::vector<bool> selected(source.checked_table_row_count());
+  for (auto i : indices) {if (i >= selected.size()) throw std::invalid_argument("selected source row is out of range"); selected[i] = true;}
   if (cases) {
     for (const auto& trace : active_source_trace_table_rows(session)) {
-      bool keep = false;
-      for (auto row : trace) keep = keep || selected.contains(row);
-      if (keep) for (auto row : trace) selected.insert(row);
+      if (std::any_of(trace.begin(), trace.end(), [&](auto row) {return bool(selected[row]);})) for (auto row : trace) selected[row] = true;
     }
   }
-  return {selected.begin(), selected.end()};
+  std::vector<std::size_t> rows;
+  for (std::size_t i = 0; i < selected.size(); ++i) if (selected[i]) rows.push_back(i);
+  return rows;
 }
 
 std::size_t active_source_selected_row_count(const MinedSession& session,
@@ -977,11 +993,12 @@ minera::EventLog select_active_source_rows(const MinedSession& session,
     const std::vector<std::size_t>& indices, bool cases) {
   if (!session.active_source) return minera::filter_query_events(require_prepared_log(session), indices, cases);
   const auto selected = active_source_expanded_table_indices(session, indices, cases);
-  const std::set<std::size_t> selected_rows(selected.begin(), selected.end());
+  std::vector<bool> selected_rows(session.active_source->checked_table_row_count());
+  for (auto row : selected) selected_rows[row] = true;
   std::vector<std::size_t> log_indices;
   std::size_t index = 0;
   for (const auto& trace : active_source_trace_table_rows(session)) for (auto row : trace) {
-    if (selected_rows.contains(row)) log_indices.push_back(index);
+    if (selected_rows[row]) log_indices.push_back(index);
     ++index;
   }
   const auto& log = require_prepared_log(session);

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "distinct_sequences.hpp"
+#include "log_reads.hpp"
 #include "polars_missing_column.hpp"
 #include "python_object_set.hpp"
 #include "python_str_set.hpp"
@@ -478,6 +479,22 @@ struct DistinctSequences {
 };
 
 DistinctSequences distinct_event_log_sequences(const EventLog& log, std::string_view activity_key) {
+  if (const auto reads = detail::log_reads(log); reads && reads->selects_plain_activities(activity_key)) {
+    DistinctSequences result;
+    result.sequences.reserve(reads->variants().size());
+    for (const auto& way : reads->variants()) {
+      auto& sequence = result.sequences.emplace_back();
+      sequence.occurrence_trace_index = way.first_trace;
+      for (auto at = reads->begin(way.first_trace); at < reads->end(way.first_trace); ++at) {
+        sequence.event_indices.push_back(sequence.activities.size());
+        sequence.activities.emplace_back(reads->names()[reads->steps()[at]]);
+      }
+    }
+    result.visits.reserve(log.traces.size());
+    for (std::size_t trace = 0; trace < log.traces.size(); ++trace)
+      result.visits.push_back({reads->variant_of()[trace], trace});
+    return result;
+  }
   const auto distinct = detail::distinct_value_sequences(
       log, [&](const Event& event) { return selected_activity_text(event, activity_key); });
   DistinctSequences result;

@@ -30,6 +30,7 @@
 #include "minera/timestamp.hpp"
 #include "minera/token_integer.hpp"
 #include "inductive/semantics.hpp"
+#include "log_reads.hpp"
 #include "numpy_object_sort.hpp"
 #include "parallel_parts.hpp"
 #include "polars_missing_column.hpp"
@@ -3100,10 +3101,20 @@ ProcessTree InductiveMinerFramework::discover(
 
 ProcessTree discover_from_event_log(const EventLog& event_log,
                                     const InductiveMinerOptions& options) {
+  // Each way through the steps once, where the log was read already (round
+  // NX: three passes over 3 million events held the thread the models wait
+  // for).
+  const auto reads = detail::log_reads(event_log);
+  const bool ways_read = reads && reads->plain_activities();
+  const std::size_t ways = ways_read ? reads->variants().size() : event_log.traces.size();
+  const auto trace_of = [&](std::size_t way) -> const Trace& {
+    return event_log.traces[ways_read ? reads->variants()[way].first_trace : way];
+  };
   bool has_null = false;
   bool has_string = false;
   bool repeated_null = false;
-  for (const auto& trace : event_log.traces) {
+  for (std::size_t way = 0; way < ways; ++way) {
+    const auto& trace = trace_of(way);
     for (const auto& event : trace.events) {
       if (event.activity_state == FirstClassAttributeState::kNull) {
         has_null = true;
@@ -3123,8 +3134,8 @@ ProcessTree discover_from_event_log(const EventLog& event_log,
     return ProcessTree({}, ProcessTreeNode::tau());
   }
   std::set<std::string> alphabet;
-  for (const auto& trace : event_log.traces)
-    for (const auto& event : trace.events) alphabet.insert(event.activity);
+  for (std::size_t way = 0; way < ways; ++way)
+    for (const auto& event : trace_of(way).events) alphabet.insert(event.activity);
   std::vector<std::string> names(alphabet.begin(), alphabet.end());
   std::unordered_map<std::string, ActId> ids;
   for (ActId id = 0; id < names.size(); ++id) ids.emplace(names[id], id);
@@ -3142,7 +3153,9 @@ ProcessTree discover_from_event_log(const EventLog& event_log,
 
   Sublog sublog;
   std::unordered_map<std::string, std::size_t> variant_index;
-  for (const auto& trace : event_log.traces) {
+  for (std::size_t way = 0; way < ways; ++way) {
+    const auto& trace = trace_of(way);
+    const std::uint64_t times = ways_read ? reads->variants()[way].count : 1;
     std::vector<ActId> activities;
     activities.reserve(trace.events.size());
     for (const auto& event : trace.events) {
@@ -3152,9 +3165,9 @@ ProcessTree discover_from_event_log(const EventLog& event_log,
     auto [vit, vinserted] =
         variant_index.emplace(trace_key(activities), sublog.size());
     if (vinserted) {
-      sublog.push_back(WeightedTrace{std::move(activities), 1});
+      sublog.push_back(WeightedTrace{std::move(activities), times});
     } else {
-      ++sublog[vit->second].count;
+      sublog[vit->second].count += times;
     }
   }
 

@@ -4,6 +4,7 @@
 #include "minera/token_replay_error.hpp"
 #include "alignment_variant_search.hpp"
 #include "evaluation_internal.hpp"
+#include "log_reads.hpp"
 #include "petri_replay_internal.hpp"
 #include "model_decoration_internal.hpp"
 #include "model_footprints.hpp"
@@ -3701,6 +3702,23 @@ struct StepCodesHash {
 ReplayVariants collect_replay_variants(
     const EventLog& log, const Replayer& resolver, std::string_view selector) {
   ReplayVariants result;
+  if (const auto reads = detail::log_reads(log); reads && reads->names_plain_activities(selector)) {
+    result.steps.reserve(reads->names().size());
+    for (const auto& name : reads->names()) {
+      auto activity = replay_activity_from_legacy_string(name);
+      const auto id = resolver.activity_id(*activity.model_label);
+      result.steps.push_back({std::move(activity.display_name), std::move(activity.model_label),
+                              std::move(activity.variant_key), id});
+    }
+    result.variants.reserve(reads->variants().size());
+    for (const auto& variant : reads->variants()) {
+      const auto steps = reads->steps().begin();
+      result.variants.push_back({{steps + static_cast<std::ptrdiff_t>(reads->begin(variant.first_trace)),
+                                  steps + static_cast<std::ptrdiff_t>(reads->end(variant.first_trace))},
+                                 variant.count, {}});
+    }
+    return result;
+  }
   std::unordered_map<std::string, std::uint32_t> step_codes;
   std::unordered_map<std::vector<std::uint32_t>, std::size_t, StepCodesHash> index;
   // Plain activities by their text alone, without building the step's
@@ -7213,6 +7231,16 @@ using Relation = std::set<std::pair<std::string, std::string>>;
 // activities seen in some trace. The pairs are collected as activity numbers
 // and named once each.
 Relation log_footprint(const EventLog& log) {
+  if (const auto reads = detail::log_reads(log)) {
+    std::unordered_set<std::uint64_t> pairs;
+    for (const auto& way : reads->variants())
+      for (std::size_t e = reads->begin(way.first_trace) + 1; e < reads->end(way.first_trace); ++e)
+        pairs.insert(std::uint64_t{reads->steps()[e - 1]} << 32 | reads->steps()[e]);
+    Relation relation;
+    for (const std::uint64_t pair : pairs)
+      relation.emplace(reads->names()[pair >> 32], reads->names()[pair & 0xFFFFFFFFu]);
+    return relation;
+  }
   std::unordered_map<std::string_view, std::uint32_t> ids;
   std::vector<std::string_view> names;
   std::unordered_set<std::uint64_t> pairs;

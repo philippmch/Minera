@@ -26,6 +26,7 @@
 #include "minera/inductive_miner.hpp"
 #include "minera/timestamp.hpp"
 #include "frame_cells.hpp"
+#include "log_reads.hpp"
 #include "polars_missing_column.hpp"
 #include "python_object_set.hpp"
 #include "xes_legacy_cell.hpp"
@@ -356,6 +357,18 @@ std::string selected_activity(const Event& event,
 
 UVCL make_uvcl(const EventLog& log, const PowlDiscoveryOptions& options) {
   UVCL out;
+  // Each way through the steps once, where the log was read already (round NX).
+  if (options.activity_key == "concept:name" || activity_alias_key(options.activity_key))
+    if (const auto reads = detail::log_reads(log)) {
+      for (const auto& way : reads->variants()) {
+        Sequence seq;
+        seq.reserve(reads->end(way.first_trace) - reads->begin(way.first_trace));
+        for (std::size_t e = reads->begin(way.first_trace); e < reads->end(way.first_trace); ++e)
+          seq.push_back(reads->names()[reads->steps()[e]]);
+        add_variant(out, std::move(seq), way.count);
+      }
+      return out;
+    }
   for (const auto& trace : log.traces) {
     Sequence seq;
     seq.reserve(trace.events.size());

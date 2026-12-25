@@ -7,6 +7,8 @@
 //   sending the file mines, and so does a re-mine with a filter.
 // - A name the server no longer has, or never gave, is answered 410, and the
 //   open log stays.
+// - POST /api/log-query/export keeps the cases a query finds the same way
+//   (review NX).
 //
 // Usage: minera_server_review_mn_tests <minera_server>
 #include <netinet/in.h>
@@ -205,6 +207,28 @@ int main(int argc, char** argv) {
     expect_same_analysis("opened by name again", unfiltered, by_name);
     const auto after = mine(client, "", "group 1.xes", named);
     expect("after another log it is gone", after && after->status == 410, describe(after));
+
+    // Round NX: the cases a query finds are kept and opened the same way.
+    const auto reopened = mine(client, csv(), "steps.csv", columns);
+    expect("the log opens again", reopened && reopened->status == 200, describe(reopened));
+    const auto queried = [&](const std::string& keep) {
+      const auto source = json_value(client.Get("/api/log-query/schema")->body, "source_id");
+      const auto id = source.find('"') == std::string::npos ? source : source.substr(1, source.size() - 2);
+      return client.Post("/api/log-query/export?engine=sqlite&mode=cases&format=xes&source_id=" + id + keep,
+                         "SELECT * FROM dataframe WHERE activity = 'Notify'", "text/plain");
+    };
+    const auto query_plain = queried(""), query_kept = queried("&keep=true");
+    expect("a query's cases are exported", query_plain && query_plain->status == 200 &&
+                                               query_plain->body.find("<trace>") != std::string::npos,
+           describe(query_plain));
+    expect("a query's cases kept are the same file",
+           query_kept && query_plain && query_kept->status == 200 && query_kept->body == query_plain->body, describe(query_kept));
+    expect("only a query's kept file is named", query_plain && !query_plain->has_header("X-Minera-Kept-Upload"),
+           describe(query_plain));
+    const auto query_name = query_kept ? query_kept->get_header_value("X-Minera-Kept-Upload") : std::string();
+    expect("a query's kept file is named", !query_name.empty(), describe(query_kept));
+    const auto query_opened = mine(client, "", "query.xes", {{"kept_upload", query_name}});
+    expect_same_analysis("a query's cases by name", query_opened, mine(client, query_kept ? query_kept->body : "", "query.xes", {}));
   }
   stop(server);
   if (g_failures) return 1;

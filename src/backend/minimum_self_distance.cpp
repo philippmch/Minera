@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "distinct_sequences.hpp"
+#include "log_reads.hpp"
 #include "minera/log_conversion.hpp"
 
 namespace minera {
@@ -268,7 +269,17 @@ std::vector<ActivitySequence> event_log_sequences(
   std::vector<ActivitySequence> sequences;
   if (canonical_case_selector(case_id_key)) {
     // Distances and witnesses are minima and sets, so a sequence many cases
-    // share is read once (round MN).
+    // share is read once (round MN), and not at all where the log was read
+    // already (round NX).
+    if (const auto reads = detail::log_reads(log); reads && reads->selects_plain_activities(activity_key)) {
+      for (const auto& way : reads->variants()) {
+        auto& sequence = sequences.emplace_back();
+        sequence.case_id = log.traces[way.first_trace].case_id;
+        for (auto at = reads->begin(way.first_trace); at < reads->end(way.first_trace); ++at)
+          sequence.activities.emplace_back(reads->names()[reads->steps()[at]]);
+      }
+      return sequences;
+    }
     const auto distinct = detail::distinct_value_sequences(
         log, [&](const Event& event) {
           return selected_activity_text(event, activity_key);

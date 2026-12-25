@@ -20,6 +20,12 @@ struct LogQueryOptions {
   // Exceeding it throws std::length_error naming the limit.
   std::size_t max_output_bytes=16u*1024u*1024u;
   std::vector<QueryValue> parameters;
+  // Round NX: asked now and then while a query runs; true stops it with
+  // OperationCancelled (the server's client gave up).
+  std::function<bool()> cancelled;
+  // Round NX: only selected_event_indices of every row, without the rows:
+  // max_rows and max_output_bytes do not bound a selection then.
+  bool indices_only=false;
 };
 struct LogQueryTable {
   EventTable table;

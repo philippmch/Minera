@@ -9,6 +9,8 @@
 #include "minera/conformance.hpp"
 #include "minera/request_params.hpp"
 
+#include "../log_reads.hpp"
+
 namespace minera::tools {
 
 // The application imports CSV activity columns into Event::activity while
@@ -21,6 +23,13 @@ namespace minera::tools {
   if (activity_selector_supplied || options.activity_attribute != "concept:name")
     return options;
 
+  if (const auto reads = minera::detail::log_reads(log); reads && reads->plain_activities()) {
+    const auto& key = *reads->activity_source_key();
+    if (!reads->steps().empty() && !key.empty() && key != options.activity_attribute &&
+        !reads->keyed(options.activity_attribute))
+      options.activity_attribute = key;
+    return options;
+  }
   std::optional<std::string> source;
   for (const auto& trace : log.traces) {
     for (const auto& event : trace.events) {

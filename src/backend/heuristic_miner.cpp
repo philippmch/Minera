@@ -7,6 +7,7 @@
 #include "exact_stdev.hpp"
 #include "frame_times.hpp"
 #include "heuristic_plus_frame_intervals.hpp"
+#include "log_reads.hpp"
 #include "minera/csv_event_log_importer.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/log_conversion.hpp"
@@ -2017,26 +2018,34 @@ HeuristicClassicDfgInput build_classic_input(
   std::map<std::string, std::uint64_t> ends;
   if (options.decoration == HeuristicNetDecoration::kPerformance)
     input.performance_dfg.emplace();
-  std::size_t trace_index = 0;
-  for (const auto& trace : log.traces) {
+  // Counting alone needs each way through the steps once, where the log was
+  // read already (round NX); waits are each case's own.
+  const auto reads = options.decoration != HeuristicNetDecoration::kPerformance &&
+                             standard_activity_attribute(options.activity_attribute)
+                         ? detail::log_reads(log)
+                         : nullptr;
+  const std::size_t ways = reads ? reads->variants().size() : log.traces.size();
+  for (std::size_t way = 0; way < ways; ++way) {
+    const std::size_t trace_index = reads ? reads->variants()[way].first_trace : way;
+    const std::uint64_t times = reads ? reads->variants()[way].count : 1;
+    const auto& trace = log.traces[trace_index];
     const auto* trace_waits = waits ? &(*waits)[trace_index] : nullptr;
-    ++trace_index;
     if (!trace.events.empty()) {
-      ++starts[selected_activity(trace.events.front(), options)];
-      ++ends[selected_activity(trace.events.back(), options)];
+      starts[selected_activity(trace.events.front(), options)] += times;
+      ends[selected_activity(trace.events.back(), options)] += times;
     }
     std::set<NamePair> seen_direct;
     std::set<NamePair> seen_window_two;
     for (const auto& event : trace.events) {
       const auto& activity = selected_activity(event, options);
       if (known.insert(activity).second) activities.push_back(activity);
-      ++occurrences[activity];
+      occurrences[activity] += times;
     }
     for (std::size_t i = 1; i < trace.events.size(); ++i) {
       const NamePair pair{selected_activity(trace.events[i - 1], options),
                           selected_activity(trace.events[i], options)};
       if (!options.keep_once_per_case || seen_direct.insert(pair).second)
-        ++input.dfg[pair];
+        input.dfg[pair] += times;
       if (options.decoration == HeuristicNetDecoration::kPerformance && trace_waits) {
         (*input.performance_dfg)[pair].push_back((*trace_waits)[i]);
         continue;
@@ -2098,10 +2107,10 @@ HeuristicClassicDfgInput build_classic_input(
       const NamePair pair{selected_activity(trace.events[i - 2], options),
                           selected_activity(trace.events[i], options)};
       if (!options.keep_once_per_case || seen_window_two.insert(pair).second)
-        ++input.window_two_dfg[pair];
-      ++input.frequency_triples[{selected_activity(trace.events[i - 2], options),
-                                 selected_activity(trace.events[i - 1], options),
-                                 selected_activity(trace.events[i], options)}];
+        input.window_two_dfg[pair] += times;
+      input.frequency_triples[{selected_activity(trace.events[i - 2], options),
+                               selected_activity(trace.events[i - 1], options),
+                               selected_activity(trace.events[i], options)}] += times;
     }
   }
   input.activities = std::move(activities);

@@ -1999,6 +1999,8 @@ export interface MineResponseOptions {
 
 /** The server's default ceiling for xes_max_decompressed_bytes (--max-xes-decompressed-bytes). */
 export const GZIP_XES_CEILING_BYTES = 2147483648;
+/** What a request that says nothing about it may read of an XES log. */
+const XES_REQUEST_DEFAULT_BYTES = 268435456;
 
 /**
  * Upload the unchanged original file and retain typed source-only outcomes.
@@ -2015,7 +2017,9 @@ export async function mineActiveDataset(
   // Round MN: a file the backend wrote and still has is named, not sent.
   const keptId = hasExactFilters(options) ? undefined : keptUpload(original);
   if (keptId) {
-    try {return (await mineActiveDatasetOnce(new File([], original.name, {type: original.type}), options, signal, {keptId})).value;}
+    // Round NX: one it wrote uncompressed is read whatever its size, as a .xes.gz is ("Open these cases" of a group of
+    // 700,000 events was refused as larger than 256 MiB).
+    try {return (await mineActiveDatasetRaised(new File([], original.name, {type: original.type}), options, signal, keptId, original.size > XES_REQUEST_DEFAULT_BYTES)).value;}
     catch (cause) {
       if (!(cause instanceof KeptUploadGoneError)) throw cause;
       forgetKeptUpload(original);
@@ -2057,9 +2061,9 @@ const readName = (name: string) => /\.xes\.gz$/i.test(name) ? name : name.replac
 /** A log mined, with the name the backend keeps its upload under. */
 interface MinedUpload {value: ActiveDatasetResult; keptId?: string}
 
-async function mineActiveDatasetRaised(file: File, options: MineOptions & MineResponseOptions, signal?: AbortSignal, keptId?: string): Promise<MinedUpload> {
+async function mineActiveDatasetRaised(file: File, options: MineOptions & MineResponseOptions, signal?: AbortSignal, keptId?: string, large = false): Promise<MinedUpload> {
   const kept = keptId === undefined ? undefined : {keptId};
-  const raise = /\.xes\.gz$/i.test(file.name) && options.xesMaxDecompressedBytes === undefined && !hasExactFilters(options) && options.miningInputFormat !== "table";
+  const raise = (large || /\.xes\.gz$/i.test(file.name)) && options.xesMaxDecompressedBytes === undefined && !hasExactFilters(options) && options.miningInputFormat !== "table";
   if (!raise) return mineActiveDatasetOnce(file, options, signal, kept);
   try {
     return await mineActiveDatasetOnce(file, {...options, xesMaxDecompressedBytes: GZIP_XES_CEILING_BYTES}, signal, kept);

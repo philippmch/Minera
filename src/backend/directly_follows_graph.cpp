@@ -147,15 +147,17 @@ DirectlyFollowsGraph DirectlyFollowsGraph::with_flow_from(
 
 std::size_t DirectlyFollowsGraph::intern_activity(
     const std::string& activity) {
-  auto [it, inserted] = activity_ids_.emplace(activity, activities_.size());
-  if (inserted) {
-    activities_.push_back(activity);
-    activity_counts_.push_back(0);
-    start_activity_counts_.push_back(0);
-    end_activity_counts_.push_back(0);
-    rework_case_counts_.push_back(0);
-  }
-  return it->second;
+  // Asked for every deviation of every case, nearly always of a known one: no
+  // entry is made to find that out (round NX).
+  if (const auto known = activity_ids_.find(activity); known != activity_ids_.end()) return known->second;
+  const std::size_t id = activities_.size();
+  activity_ids_.emplace(activity, id);
+  activities_.push_back(activity);
+  activity_counts_.push_back(0);
+  start_activity_counts_.push_back(0);
+  end_activity_counts_.push_back(0);
+  rework_case_counts_.push_back(0);
+  return id;
 }
 
 void DirectlyFollowsGraph::add_edge(std::size_t source, std::size_t target) {

@@ -18,6 +18,7 @@
 #include "footprints/conformance_log_model.hpp"
 #include "footprints/conformance_trace_extensive.hpp"
 #include "footprints/discovery_registry.hpp"
+#include "log_reads.hpp"
 #include "parallel_parts.hpp"
 #include "minera/log_conversion.hpp"
 
@@ -461,6 +462,34 @@ std::optional<DistinctFootprintsLog> prepare_distinct_footprints_log(const Event
   const auto text = [](const Event& event) -> const std::string& {
     return event.activity_attribute ? event.activity_attribute->value : event.activity;
   };
+  // The distinct paths' logs, each with the events of the first trace on it.
+  const auto of_paths = [&](DistinctFootprintsLog distinct, const std::vector<std::size_t>& first) {
+    distinct.log.traces.resize(first.size());
+    for (std::size_t p = 0; p < first.size(); ++p) {
+      const auto& source = log.traces[first[p]];
+      auto& trace = distinct.log.traces[p];
+      trace.case_id = source.case_id;
+      trace.case_id_state = source.case_id_state;
+      trace.events.resize(source.events.size());
+      for (std::size_t e = 0; e < source.events.size(); ++e) {
+        trace.events[e].activity = text(source.events[e]);
+        trace.events[e].activity_state = FirstClassAttributeState::kPresent;
+        trace.events[e].activity_source_key = options.activity_attribute;
+      }
+    }
+    return distinct;
+  };
+  if (const auto reads = detail::log_reads(log); reads && reads->plain_activities()) {
+    const auto& ways = reads->variants();
+    if (ways.size() > 1000 && ways.size() > log.traces.size() / 2) return std::nullopt;
+    DistinctFootprintsLog distinct;
+    std::vector<std::size_t> first;
+    for (const auto& way : ways) {
+      first.push_back(way.first_trace);
+      distinct.counts.push_back(way.count);
+    }
+    return of_paths(std::move(distinct), first);
+  }
   // What tells one path from another, asked of each trace on its own.
   std::vector<std::uint64_t> paths(log.traces.size());
   std::atomic<bool> plain{true};
@@ -502,20 +531,7 @@ std::optional<DistinctFootprintsLog> prepare_distinct_footprints_log(const Event
     first.push_back(t);
     distinct.counts.push_back(1);
   }
-  distinct.log.traces.resize(first.size());
-  for (std::size_t p = 0; p < first.size(); ++p) {
-    const auto& source = log.traces[first[p]];
-    auto& trace = distinct.log.traces[p];
-    trace.case_id = source.case_id;
-    trace.case_id_state = source.case_id_state;
-    trace.events.resize(source.events.size());
-    for (std::size_t e = 0; e < source.events.size(); ++e) {
-      trace.events[e].activity = text(source.events[e]);
-      trace.events[e].activity_state = FirstClassAttributeState::kPresent;
-      trace.events[e].activity_source_key = options.activity_attribute;
-    }
-  }
-  return distinct;
+  return of_paths(std::move(distinct), first);
 }
 
 Footprint discover_footprints(const DistinctFootprintsLog& distinct, const FootprintsDiscoveryOptions& options) {

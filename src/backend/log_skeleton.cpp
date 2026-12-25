@@ -26,6 +26,7 @@
 #include "xes_frame_columns.hpp"
 #include "xes_frame_activity.hpp"
 #include "frame_key_column.hpp"
+#include "log_reads.hpp"
 
 namespace minera {
 namespace {
@@ -168,6 +169,14 @@ void selected_activities(const Trace& trace, std::string_view activity_key,
           std::string(activity_key) + "'");
     result.push_back(value);
   }
+}
+
+// The labels of one way through a log's steps (round NX).
+void read_labels(const minera::detail::LogReads& reads, const minera::detail::LogReads::Variant& way,
+                 std::vector<const std::string*>& result) {
+  result.clear();
+  for (auto at = reads.begin(way.first_trace); at < reads.end(way.first_trace); ++at)
+    result.push_back(&reads.names()[reads.steps()[at]]);
 }
 
 Activities activities_of(const Trace& trace, std::string_view activity_key) {
@@ -402,7 +411,7 @@ struct IdSequenceHash {
 // pointers, then renumbers the activities into string order.
 class VariantCollector {
  public:
-  void add(const std::vector<const std::string*>& sequence) {
+  void add(const std::vector<const std::string*>& sequence, std::size_t times = 1) {
     scratch_.clear();
     for (const auto* name : sequence) {
       const auto [it, added] =
@@ -413,9 +422,9 @@ class VariantCollector {
     const auto [it, added] = variant_ids_.try_emplace(scratch_, result_.variants.size());
     if (added) {
       result_.variants.push_back(scratch_);
-      result_.weights.push_back(1);
+      result_.weights.push_back(times);
     } else {
-      ++result_.weights[it->second];
+      result_.weights[it->second] += times;
     }
   }
   // An activity no trace holds (counted only outside the traces).
@@ -654,6 +663,13 @@ LogSkeletonModel discover_log_skeleton(const EventLog& log,
   validate_activity_key(options.activity_key);
   VariantCollector variants;
   std::vector<const std::string*> sequence;
+  if (const auto reads = minera::detail::log_reads(log); reads && reads->selects_plain_activities(options.activity_key)) {
+    for (const auto& way : reads->variants()) {
+      read_labels(*reads, way, sequence);
+      variants.add(sequence, way.count);
+    }
+    return discover_from_variants(variants.finish(), options);
+  }
   for (const auto& trace : log.traces) {
     selected_activities(trace, options.activity_key, sequence);
     variants.add(sequence);
@@ -669,6 +685,21 @@ LogSkeletonModel discover_log_skeleton(const EventLog& log,
     throw std::invalid_argument("log skeleton: trace order must list every trace once");
   VariantCollector variants;
   std::vector<const std::string*> sequence;
+  if (const auto reads = minera::detail::log_reads(log); reads && reads->selects_plain_activities(options.activity_key)) {
+    // The ways as this order first meets them, each with its traces in it.
+    std::vector<std::size_t> times(reads->variants().size(), 0), met;
+    for (const auto index : trace_order) {
+      if (index >= log.traces.size())
+        throw std::invalid_argument("log skeleton: trace order position out of range");
+      const auto way = reads->variant_of()[index];
+      if (times[way]++ == 0) met.push_back(way);
+    }
+    for (const auto way : met) {
+      read_labels(*reads, reads->variants()[way], sequence);
+      variants.add(sequence, times[way]);
+    }
+    return discover_from_variants(variants.finish(), options);
+  }
   for (const auto index : trace_order) {
     if (index >= log.traces.size())
       throw std::invalid_argument("log skeleton: trace order position out of range");
@@ -1426,8 +1457,19 @@ std::vector<LogSkeletonConformance> check_log_skeleton_conformance_impl(
   std::unordered_map<std::vector<std::uint32_t>, std::size_t, IdSequenceHash> checked;
   std::vector<const std::string*> labels;
   std::vector<std::uint32_t> ids;
-  for (const auto& trace : log.traces) {
-    selected_activities(trace, options.activity_key, labels);
+  const auto reads = minera::detail::log_reads(log);
+  const bool ways_read = reads && reads->selects_plain_activities(options.activity_key);
+  if (ways_read) {
+    distinct.reserve(reads->variants().size());
+    for (const auto& way : reads->variants()) {
+      read_labels(*reads, way, labels);
+      checker.intern(labels, ids);
+      distinct.push_back(checker.check(ids));
+    }
+    of_trace.assign(reads->variant_of().begin(), reads->variant_of().end());
+  }
+  for (std::size_t t = 0; !ways_read && t < log.traces.size(); ++t) {
+    selected_activities(log.traces[t], options.activity_key, labels);
     checker.intern(labels, ids);
     const auto [found, added] = checked.try_emplace(ids, distinct.size());
     if (added) distinct.push_back(checker.check(ids));

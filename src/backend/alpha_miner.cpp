@@ -2,6 +2,7 @@
 #include "mine_shared_logs_internal.hpp"
 #include "minera/activity_alias.hpp"
 #include "alpha_python_nan.hpp"
+#include "log_reads.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -653,7 +654,20 @@ PetriNet discover_alpha_classic(const EventLog& log,
   std::vector<std::optional<std::string>> labels;
   std::unordered_map<std::optional<std::string>, std::size_t> ids;
   std::vector<std::vector<std::optional<std::size_t>>> traces;
-  for (const auto& trace : log.traces) {
+  // The footprint is a set of relations: each way through the steps once does,
+  // where the log was read already (round NX).
+  const auto reads = detail::log_reads(log);
+  const bool ways_read = reads && reads->selects_plain_activities(selector);
+  if (ways_read) {
+    for (const auto& name : reads->names()) labels.push_back(name);
+    for (const auto& way : reads->variants()) {
+      const auto steps = reads->steps().begin();
+      traces.emplace_back(steps + static_cast<std::ptrdiff_t>(reads->begin(way.first_trace)),
+                          steps + static_cast<std::ptrdiff_t>(reads->end(way.first_trace)));
+    }
+  }
+  for (std::size_t t = 0; !ways_read && t < log.traces.size(); ++t) {
+    const auto& trace = log.traces[t];
     std::vector<std::optional<std::size_t>> sequence;
     sequence.reserve(trace.events.size());
     for (const auto& event : trace.events) {

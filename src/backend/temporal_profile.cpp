@@ -35,6 +35,7 @@
 #include "frame_cells.hpp"
 #include "frame_temporal_profile.hpp"
 #include "frame_times.hpp"
+#include "log_reads.hpp"
 #include "polars_sort.hpp"
 #include "xes_frame_checks.hpp"
 #include "xes_frame_activity.hpp"
@@ -2735,6 +2736,146 @@ Event event_without_attributes(const Event& event) {
   return copy;
 }
 
+// chunked_frame_temporal_profile's answer on a CSV upload whose three columns
+// are what its events say: the steps as plain text, the case ids, and the
+// timestamp column's instants, which framing copies cell by cell and reads
+// back (round NX: 3 of the 8 seconds the models of 3 million events took).
+// `known` is false where the frame may hold something else, or where the
+// pairs are too many or measured in working hours: then it is framed.
+struct ReadProfile {
+  bool known = false;
+  std::optional<TemporalProfile> profile;  // none: a row without a time
+};
+ReadProfile read_frame_profile(const EventLog& log, const std::function<bool()>& cancelled) {
+  if (g_frame_pair_listener || !log.dataframe_columns || !log.dataframe_columns->csv_text) return {};
+  std::size_t time_columns = 0;
+  for (const auto& column : log.dataframe_columns->columns) {
+    if (column.key == "case:concept:name") return {};
+    if (column.key != "time:timestamp") continue;
+    if (column.role != FirstClassAttributeRole::kTimestamp) return {};
+    ++time_columns;
+  }
+  if (time_columns != 1) return {};
+  const auto reads = detail::log_reads(log);
+  if (!reads || !reads->plain_activities() || reads->names().size() > 1024 || reads->keyed("time:timestamp") ||
+      reads->keyed("case:concept:name"))
+    return {};
+  const auto& source = *reads->activity_source_key();
+  if (source == "time:timestamp" || source == "case:concept:name") return {};
+  // A null time beside its text, and an instant the frame cannot print, are
+  // the frame's to judge.
+  if (reads->null_timestamps()) return {};
+  constexpr std::int64_t kFirst = -62135596800, kLast = 253402300799;  // years 1 to 9999
+  const auto& instants = reads->instants();
+  for (const auto& instant : instants) {
+    if (!instant.timed()) return {true, std::nullopt};
+    if (instant.seconds < kFirst || instant.seconds > kLast) return {};
+  }
+  // The cases by id, as frame_cases_ordered lists them.
+  std::uint64_t total = 0;
+  std::vector<std::uint32_t> order;
+  for (std::size_t t = 0; t < log.traces.size(); ++t) {
+    if (!log.traces[t].has_case_id()) return {};
+    if (log.traces[t].events.empty()) continue;
+    total += pairs_of(log.traces[t].events.size());
+    order.push_back(static_cast<std::uint32_t>(t));
+  }
+  if (total >= detail::temporal_long_cases().profile_pairs) return {};
+  const auto by_id = [&](std::uint32_t a, std::uint32_t b) { return log.traces[a].case_id < log.traces[b].case_id; };
+  if (!std::is_sorted(order.begin(), order.end(), by_id)) std::stable_sort(order.begin(), order.end(), by_id);
+
+  struct Sums {
+    std::uint64_t count = 0;
+    double sum = 0.0, compensation = 0.0;  // Kahan
+    double mean = 0.0, squares = 0.0;      // Welford
+  };
+  struct Step {
+    std::int64_t seconds;
+    std::uint32_t nanoseconds, step;
+  };
+  const std::size_t width = reads->names().size();
+  std::vector<Sums> sums(width * width);
+  // A few million pairs at a time: their values are measured by several
+  // threads, each its own cases, and summed up by several threads, each its
+  // own pairs of steps, in the order one thread would have taken them.
+  constexpr std::uint64_t kPairs = 4'000'000;
+  std::vector<double> values;
+  std::vector<std::uint32_t> pairs;
+  std::vector<std::uint64_t> starts;
+  for (std::size_t first = 0; first < order.size();) {
+    throw_if_cancelled(cancelled, "temporal profile discovery was cancelled");
+    starts.assign(1, 0);
+    std::size_t last = first;
+    while (last < order.size() && (last == first || starts.back() < kPairs))
+      starts.push_back(starts.back() + pairs_of(log.traces[order[last++]].events.size()));
+    const std::uint64_t held = starts.back();
+    values.resize(held);
+    pairs.resize(held);
+    detail::in_parallel_parts(last - first, 4096, [&](std::size_t from, std::size_t to) {
+      std::vector<Step> steps;
+      for (std::size_t c = from; c < to; ++c) {
+        const std::size_t t = order[first + c];
+        steps.clear();
+        for (auto at = reads->begin(t); at < reads->end(t); ++at)
+          steps.push_back({instants[at].seconds, instants[at].nanoseconds, reads->steps()[at]});
+        const auto earlier = [](const Step& a, const Step& b) {
+          return a.seconds != b.seconds ? a.seconds < b.seconds : a.nanoseconds < b.nanoseconds;
+        };
+        if (!std::is_sorted(steps.begin(), steps.end(), earlier)) std::stable_sort(steps.begin(), steps.end(), earlier);
+        std::uint64_t at = starts[c];
+        for (std::size_t i = 0; i < steps.size(); ++i)
+          for (std::size_t j = i + 1; j < steps.size(); ++j, ++at) {
+            std::int64_t whole = steps[j].seconds - steps[i].seconds;
+            std::int64_t fraction = static_cast<std::int64_t>(steps[j].nanoseconds) - steps[i].nanoseconds;
+            if (fraction < 0) {
+              fraction += 1000000000;
+              --whole;
+            }
+            values[at] = static_cast<double>(whole) + static_cast<double>(fraction / 1000) * 1e-6 +
+                         static_cast<double>(fraction % 1000) * 1e-9;
+            pairs[at] = static_cast<std::uint32_t>(steps[i].step * width + steps[j].step);
+          }
+      }
+    });
+    detail::in_parallel_parts(held < 200000 ? 1 : 4, 1, [&](std::size_t from, std::size_t to) {
+      const std::size_t shares = held < 200000 ? 1 : 4;
+      for (std::uint64_t at = 0; at < held; ++at) {
+        const auto share = pairs[at] % shares;
+        if (share < from || share >= to) continue;
+        auto& pair = sums[pairs[at]];
+        const double value = values[at];
+        ++pair.count;
+        const double y = value - pair.compensation;
+        const double t = pair.sum + y;
+        pair.compensation = t - pair.sum - y;
+        pair.sum = t;
+        const double previous = pair.mean;
+        pair.mean += (value - previous) / static_cast<double>(pair.count);
+        pair.squares += (value - pair.mean) * (value - previous);
+      }
+    });
+    first = last;
+  }
+  std::vector<std::uint32_t> by_name(width);
+  std::iota(by_name.begin(), by_name.end(), 0U);
+  std::sort(by_name.begin(), by_name.end(), [&](std::uint32_t a, std::uint32_t b) { return reads->names()[a] < reads->names()[b]; });
+  ReadProfile read{true, TemporalProfile{}};
+  for (const auto from : by_name)
+    for (const auto to : by_name) {
+      const auto& pair = sums[from * width + to];
+      if (pair.count == 0) continue;
+      TemporalProfileEntry entry;
+      entry.source = reads->names()[from];
+      entry.target = reads->names()[to];
+      entry.count = pair.count;
+      entry.mean_seconds = pair.sum / static_cast<double>(pair.count);
+      entry.standard_deviation_seconds =
+          pair.count > 1 ? std::sqrt(pair.squares / static_cast<double>(pair.count - 1)) : 0.0;
+      read.profile->entries.push_back(std::move(entry));
+    }
+  return read;
+}
+
 // The same on the log itself, framed a few hundred traces at a time: each
 // chunk's typed copy is built and dropped in turn, so mining a big upload
 // never holds a second copy of the whole log (round KT: ~0.9 GB on BPIC
@@ -2744,6 +2885,8 @@ Event event_without_attributes(const Event& event) {
 std::optional<TemporalProfile> chunked_frame_temporal_profile(const EventLog& log,
                                                               const std::function<bool()>& cancelled,
                                                               const std::vector<BusinessHourSlot>* slots = nullptr) {
+  if (!slots)
+    if (auto read = read_frame_profile(log, cancelled); read.known) return std::move(read.profile);
   bool in_file_order = log.dataframe_columns && log.dataframe_columns->csv_text;
   if (!in_file_order) {
     in_file_order = true;

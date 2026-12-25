@@ -53,6 +53,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -6384,6 +6385,9 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
     // The checked log lives in active_source, which the session keeps; it is
     // read in place rather than copied.
     const auto& log = active_source->checked_log();
+    // The miners and checks below read its steps and times once, together
+    // (round NX).
+    const minera::detail::LogReadsScope log_reads(log);
     std::optional<minera::CsvEventData> csv_data;
     if (!xes_input && !params.correlation_variants.empty())
       csv_data = minera::CsvEventData{active_source->original_log(), active_source->original_table()};
@@ -7362,10 +7366,26 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
         if (rule.binary) graph.ensure_activity(rule.second);
       }
     }
-    for (const auto& result : declare_conformance) {
-      for (const auto& deviation : result.deviations) {
-        graph.ensure_activity(deviation.first);
-        if (deviation.binary) graph.ensure_activity(deviation.second);
+    // A deviation names a rule, whose steps are known by now: every case's are
+    // looked up on several threads, and what is not known is added in their
+    // order (round NX: 0.6 s of 3 million events' models, on the thread the
+    // answer waits for).
+    {
+      std::map<std::size_t, std::vector<const std::string*>> unknown;
+      std::mutex unknown_mutex;
+      minera::detail::in_parallel_parts(declare_conformance.size(), 10'000, [&](std::size_t first, std::size_t last) {
+        std::vector<const std::string*> found;
+        for (std::size_t t = first; t < last; ++t)
+          for (const auto& deviation : declare_conformance[t].deviations) {
+            if (!graph.activity_id(deviation.first)) found.push_back(&deviation.first);
+            if (deviation.binary && !graph.activity_id(deviation.second)) found.push_back(&deviation.second);
+          }
+        const std::lock_guard<std::mutex> lock(unknown_mutex);
+        unknown.emplace(first, std::move(found));
+      });
+      for (const auto& [first, names] : unknown) {
+        (void)first;
+        for (const auto* name : names) graph.ensure_activity(*name);
       }
     }
     // Round MC: the process map is final here; its frame edges are worked
@@ -12970,7 +12990,7 @@ std::shared_ptr<const MinedSession> query_session(const httplib::Request& reques
   return session;
 }
 void validate_query_fields(const httplib::Request& request){
-  static const std::set<std::string> allowed={"engine","limit","source_id","mode","format","preserve_nulls"};
+  static const std::set<std::string> allowed={"engine","limit","source_id","mode","format","preserve_nulls","keep"};
   for(const auto& [key,value]:request.params){(void)value;if(!allowed.contains(key))throw std::invalid_argument("unknown query parameter: "+key);}
   if(request.body.empty()||request.body.size()>1024u*1024u)throw std::invalid_argument("SQL must be nonempty and within 1 MiB");
 }
@@ -13013,12 +13033,22 @@ void handle_log_query_schema(const httplib::Request& request,httplib::Response& 
   body+='}';response.set_content(body,"application/json");
  }catch(const std::exception& error){response.status=400;response.set_content(error_json(error.what()),"application/json");}
 }
+// Round NX: how long a query of the page may run. The library's 50 million
+// steps are 15 for each event of 3 million, and grouping by a column takes 18:
+// every ready-made question of the Query page was stopped as "interrupted".
+// A query whose client gave up stops by itself, so the bound is only for the
+// joins that would never end.
+void allow_long_query(minera::LogQueryOptions& options,const MinedSession& session,const httplib::Request& request){
+ const std::size_t rows=session.active_source?session.active_source->checked_table_row_count():session_log(session).event_count();
+ options.max_vm_steps=std::max<std::size_t>(2'000'000'000,rows*1000);
+ options.cancelled=connection_cancel_hook(request);
+}
 void handle_log_query(const httplib::Request& request,httplib::Response& response){
  if(exact_log_query_requested(request)){handle_exact_log_query(request,response,false);return;}
  try{
   validate_query_fields(request);const auto session=query_session(request);const auto engine=query_engine(request);const auto limit=query_limit(request,1000);const auto source=std::to_string(session->query_source_id);
   if(engine=="sqlite"){
-   minera::LogQueryOptions options;options.max_rows=limit;const auto result=query_session_sqlite(*session,request.body,options);auto body=minera::log_query_json(result);body.pop_back();body+=",\"source_id\":\""+source+"\"}";response.set_content(body,"application/json");
+   minera::LogQueryOptions options;options.max_rows=limit;allow_long_query(options,*session,request);const auto result=query_session_sqlite(*session,request.body,options);auto body=minera::log_query_json(result);body.pop_back();body+=",\"source_id\":\""+source+"\"}";response.set_content(body,"application/json");
   }else{
    // Refused before the table is built (round LU: 6 s and 6 GB first).
    if(g_query_runtime_url.empty())throw std::invalid_argument("DuckDB requires --query-runtime-url and scripts/query_runtime.py");
@@ -13033,7 +13063,7 @@ void handle_log_query_export(const httplib::Request& request,httplib::Response& 
   validate_query_fields(request);if(!request.has_param("source_id"))throw std::invalid_argument("source_id is required for filtered log export");
   const auto session=query_session(request);const auto engine=query_engine(request);std::vector<std::size_t> indices;
   if(engine=="sqlite"){
-   minera::LogQueryOptions options;options.max_rows=1000000;options.max_output_bytes=256u*1024u*1024u;const auto result=query_session_sqlite(*session,request.body,options);if(!result.can_filter||result.output_truncated)throw std::invalid_argument("filter SQL must return valid event indices for a complete selection");indices=result.selected_event_indices;
+   minera::LogQueryOptions options;options.indices_only=true;allow_long_query(options,*session,request);auto result=query_session_sqlite(*session,request.body,options);if(!result.can_filter)throw std::invalid_argument("filter SQL must return valid event indices for a complete selection");indices=std::move(result.selected_event_indices);
   }else{
    if(g_query_runtime_url.empty())throw std::invalid_argument("DuckDB requires --query-runtime-url");
    const auto table=cached_source_query_table(*session);
@@ -13049,7 +13079,10 @@ void handle_log_query_export(const httplib::Request& request,httplib::Response& 
   }else if(format=="xes"){
     const auto filtered=select_active_source_rows(*session,indices,mode=="cases");
     response.set_header("X-Minera-Event-Count",std::to_string(filtered.event_count()));response.set_header("X-Minera-Case-Count",std::to_string(filtered.trace_count()));
-    minera::XesExportOptions options;options.preserve_nulls=ocel_query_bool(request,"preserve_nulls",false);options.standard_keys=standard_keys_for_session(*session);options.utc_timestamps=options.standard_keys;/* pandas-normalized UTC clock (W1-2) */response.set_content(minera::serialize_xes(filtered,options),"application/xml");
+    minera::XesExportOptions options;options.preserve_nulls=ocel_query_bool(request,"preserve_nulls",false);options.standard_keys=standard_keys_for_session(*session);options.utc_timestamps=options.standard_keys;/* pandas-normalized UTC clock (W1-2) */
+    auto xes=minera::serialize_xes(filtered,options);
+    // Round NX: kept for the app to open next, as a group's cases are (round MN).
+    if(ocel_query_bool(request,"keep",false))respond_kept_xes(response,std::move(xes));else response.set_content(std::move(xes),"application/xml");
   }else throw std::invalid_argument("filter export format must be xes or json");
  }catch(const std::exception& error){response.status=400;response.set_content(error_json(error.what()),"application/json");}
 }

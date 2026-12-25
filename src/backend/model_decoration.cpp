@@ -15,6 +15,7 @@
 #include "minera/conformance.hpp"
 #include "minera/petri_reference_arcs.hpp"
 #include "minera/timestamp.hpp"
+#include "log_reads.hpp"
 #include "model_decoration_internal.hpp"
 #include "parallel_parts.hpp"
 #include "performance_arithmetic.hpp"
@@ -228,7 +229,24 @@ ModelDecoration detail::decorate_model(const EventLog& log, const PetriNet& net,
   std::vector<std::vector<std::string>> variants;
   std::unordered_map<std::string, std::size_t> variant_ids;
   std::vector<std::size_t> variant_of(log.traces.size());
-  for (std::size_t i = 0; i < log.traces.size(); ++i) {
+  // Round NX: what the miners and checks of one request all read of the log
+  // is read once (log_reads.hpp): the ways through its steps here, and each
+  // event's instant below.
+  const auto reads = detail::log_reads(log);
+  const bool ways_read = reads && (standard_activity_attribute(activity_attribute) ||
+                                   reads->names_plain_activities(activity_attribute));
+  const bool instants_read = reads && standard_timestamp_attribute(timestamp_attribute);
+  if (ways_read) {
+    variants.reserve(reads->variants().size());
+    for (const auto& variant : reads->variants()) {
+      auto& activities = variants.emplace_back();
+      activities.reserve(reads->end(variant.first_trace) - reads->begin(variant.first_trace));
+      for (auto at = reads->begin(variant.first_trace); at < reads->end(variant.first_trace); ++at)
+        activities.push_back(reads->names()[reads->steps()[at]]);
+    }
+    variant_of.assign(reads->variant_of().begin(), reads->variant_of().end());
+  }
+  for (std::size_t i = 0; !ways_read && i < log.traces.size(); ++i) {
     std::string key;
     for (const auto& event : log.traces[i].events) {
       key.push_back('\x1f');
@@ -335,7 +353,13 @@ ModelDecoration detail::decorate_model(const EventLog& log, const PetriNet& net,
 
     // Each event's instant, read once.
     instants.clear();
-    for (const auto& event : trace.events)
+    if (instants_read) {
+      for (auto at = reads->begin(i); at < reads->end(i); ++at) {
+        const auto& read = reads->instants()[at];
+        auto& instant = instants.emplace_back();
+        if (read.timed()) instant = ParsedExactTimestamp{read.seconds, read.nanoseconds};
+      }
+    } else for (const auto& event : trace.events)
       instants.push_back(exact_instant(selected_timestamp(event, timestamp_attribute)));
     // The initial token carries the case's first instant, so its wait in the
     // source measures delay before the process starts moving, not the span

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NT (2026-11-05 to 2026-12-25, cloud container)
+## Review-fix loop, rounds T–NX (2026-11-05 to 2026-12-25, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,55 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NX, the ninety-sixth usability round: the models of a big log come in a third of the time, the Query page answers on 3 million events, and the cases a
+query or a group of similar cases finds open as a log of their own whatever their size (big logs/speed/memory line, on LM-C183). C++ and frontend.
+
+Main with round NW and the new server and page, four cores, nothing else running, seconds; big is 3,142,882 events of 14 columns (431 MB), claims has 943,141:
+
+| | before | now |
+|---|---|---|
+| big: the models (`/api/mine-models`), the server alone, two runs | 7.6 and 9.1 | 2.5 and 2.5 |
+| claims: the same | 2.6 | 0.8 |
+| big: "How often each activity happens", "Which cases take longest", "How cases end", the server alone | refused | 1.7, 1.7, 2.7 |
+| big: the same three in Chrome, the first with loading the table | refused | 5.0, 1.5, 3.0 |
+| claims: a query's 4,803 cases (32,255 events) as XES, the server alone | 18.5 and 19.3 | 1.1 and 0.6 |
+| claims: "Open these cases as a new log" with them, in Chrome | 23.6 | 2.7 |
+| big: the same with 16,061 cases (108,418 events), in Chrome | not timed | 7.0 |
+| claims: the same with 101,743 cases (806,583 events), in Chrome | not timed | 15.3 |
+| claims: "Open these cases" of a group of 580,395 events in Clustering, in Chrome | refused | 12.3 |
+
+**Query stopped on big logs** (the 400 of round NW's lead): the query engine allowed 50 million steps, about 15 an event, so every question that counts by case
+or by activity ended with "interrupted" from about 1.07 million events on. The app's own questions may now take 1,000 steps an event, at least 2 billion,
+and stop when the page that asked has gone. What a query says when it is stopped is told in plain words. `query_log` itself keeps its limit for other callers.
+
+**Cases of a query as a log**: which events are chosen was asked with `event_count()` for each of them, which adds up all cases, and every case not chosen was copied first.
+Rows are flags now (`filter_query_events`, `active_source_route.hpp`), and an export asks the query for its event numbers only (`indices_only`), not for its cells.
+
+**Opening them**: the page sent a query's cases back to the server, 552 MB for 806,583 events. The server keeps the file and the page names it (`keep=true`, as round MN
+does for groups of similar cases). A kept file above 256 MB was refused by the limit for XES that come from outside ("XES input exceeds the XES size limit"), so
+"Open these cases" failed in Clustering for a group of 580,395 events: the page now asks for the server's ceiling (2 GB) there, as it does for `.xes.gz`.
+
+**Models**: a dozen miners and checks each went through all events again, reading each step's name, time and attribute keys from memory: 23 seconds of
+work on big, most of it waiting for memory. `LogReads` (`log_reads.hpp`) reads them once on up to four threads (steps as numbers, the distinct ways through them, instants,
+which keys there are); while `mine_checked_log` holds a `LogReadsScope` the miners ask it, and without one, or where a log has anything odd in what they need (steps missing, null or of another
+column), they read the events as before.
+
+Highest memory of the server is as it was (5.65 GB on big, 1.7 on claims).
+
+The Query page asked how many cases there are again after each answer: only when the log changes now.
+
+Same answers: `/api/mine-models` byte for byte on big and claims; `/api/mine` and `/api/mine-models` whole on 269 small logs in five ways of asking, five samples and eight with everything
+wrong in them; 2,673 recorded answers unchanged; exports of a query's cases identical. vitest 14,124 of 14,124 and ctest 906 of 906 on exactly this code, `tsc` clean.
+In Chrome: all ready questions on big, a query's cases and a group's cases opened on claims, and the buttons of twelve views pressed on claims.
+
+Tests: `minera_review_nx_tests` (queries stopped, cancelled and asked for numbers only; seventeen miners and checks with and without the shared reads on random logs, odd ones among them),
+`usability-nx.test.ts`, more in `minera_server_review_mn_tests`. Harness: `round-nx.tgz` (README.nx; `api.py` times models, clustering and Query on a server of its own,
+`modcmp.py` compares whole answers of two servers, `crawl.js` presses the buttons of a view and tells what fails or takes long, `ctwalk.py` runs tests while others are still built).
+
+Leads for NY, biggest first: Clustering 6.4 s the first time on big: its two framings (infer the columns, then join them; `BlockFeatures` in `log_to_features.cpp`) could be one pass, about a fifth less, and
+k-means' `over_rows` is a third of a second answer; Anonymize's "Release activity variants" takes 8 to 9 s on claims and answers with 190 MB; the first question on the Query page waits 2.5 s on big for
+its table; opening 806,583 kept events takes 15 s, 4 of them writing and fetching an XES that only a download needs. Report and Event log were not crawled.
 
 Round NW, the ninety-fifth usability round: what is found out about a big log takes a tenth to a sixth less work, suggested rules come in half the
 time, and Resources opens without its freeze (big logs/speed/memory line, on LM-C181). Frontend only, and one C++ test.
