@@ -17502,6 +17502,55 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NV, the ninety-fourth usability round: a big log's cases come to the page as ready-made numbers, and after a first Keep the page no
+longer finds out by itself what its helper threads do (big logs/speed/memory line, on LM-C178). C++ and frontend.
+
+In a Chrome nobody watches, main with LM-C178 and the new page and server, four cores, seconds; big is 3,142,882 events of 14
+columns (431 MB), claims has 943,141, wide 870,091 of 24 columns. Two runs each of big, in turns, one each of the others:
+
+| | before | now |
+|---|---|---|
+| big: "Cases by attribute", from picking the file | 19.9 and 18.6 | 14.2 and 14.5 |
+| big: all of "In short" | 37.6 and 37.4 | 33.5 and 32.9 |
+| big: "Cases by attribute" after a first Keep (814,026 events) | 6.0 and 5.8 | 5.1 and 4.2 |
+| big: all of "In short" after it | 15.7 and 15.3 | 11.6 and 9.5 |
+| the server's answer to that Keep alone | 1.9 | 1.5 to 1.6 |
+| claims: "Cases by attribute"; all of "In short" | 6.9; 12.6 | 6.0; 13.1 |
+| wide: "Cases by attribute"; all of "In short" | 14.0; 19.3 | 10.1; 15.6 |
+
+Claims and wide were timed before the rebase onto LM-C178. Of big all 400,000 cases are listed 2.5 s after its overview, where the first 20 were
+shown 0.7 s after it and the rest some 6 s later. The highest memory is about as it was: page 3.5 to 3.9 GB, page and server together 7.4 GB (7.2 before, one run each).
+
+**Cases as numbers** (`GET /api/traces?shape=compact&columns=<most>`; the layout is told in `analysis_json_traces.hpp`):
+
+- The server makes the numbers the page keeps a big log's cases in (`case_columns.cpp`, on up to four threads) and sends them as they are: 174 MB
+  for big in place of 263 MB of JSON. Reading them takes the page and each helper 0.2 s instead of 2.7 (`sent-cases.ts`).
+- `most` is up to how many different values a column's are numbered (`mostCodes`); above it a column is sent as times (instant and form)
+  or as texts put together by 4,096, as `lean-cases.ts` keeps them.
+- What cannot be told so (a column named twice on an event, text that is no UTF-8, more than 2 GB) is answered in JSON as before: a reader
+  looks at the first byte ("M" of "MNRC", or "{"). Logs under 150,000 events are asked for in JSON by the page; helpers read either.
+- No percentage of cases read is shown on this way, as there is next to nothing to wait for.
+
+**After a filter**: a filtered view reads as lists the columns the whole log does, and was therefore counted by the page itself, with all that goes by the
+columns (which cases take longer, wait longer, end otherwise, two things together) worked out by the page after the helpers had. `attributeBreakdownSlices` now
+takes the usual columns where they read the same lists, which is nearly always.
+
+**The server on a Keep**: a value looked for in whole cases is not looked for in the kept ones again (`without_decided_values`) and the first kept
+value of a case is enough; keys of cells that events share are read once; a column whose values are mostly its own is counted by all threads, each a part of the values.
+
+Same answers: Event log, report and Timing say the same on both pages (claims, wide, big; claims in working hours; claims and wide after a Keep), as do
+twelve views of claims after a filter and Undo. `/api/mine` and `/api/traces` equal byte for byte in 38 ways of asking for two logs with everything wrong in them,
+and their cases are the same read from JSON and from numbers, as are all of big, claims and wide; 2,673 recorded answers unchanged.
+vitest 14,067 of 14,067 with LM-C179, ctest 903 of 903 on exactly this code, `tsc` clean; after the rebase onto LM-C179 the texts of claims and wide after a Keep, and of wide, were compared once more.
+
+Tests: `minera_review_nv_tests`, `usability-nv.test.ts` (with `fixtures/case-columns.json`, written by the harness's `mkfix.py`), more in `minera_review_lmc35_tests` and
+`minera_server_traces_route_tests`. Harness: `round-nv.tgz` (README.nv; `cols.py` and `bench/cmpc.ts` for the two ways, `keepsrv.py` for the server on a Keep, `undob.sh` with
+TL=keep for which helper does what).
+
+Leads for NW, biggest first: `changes` is still a helper's longest job (12 s on big; its time is spread over many small things) and holds back `combined`; `week` 6 s, columns 5 s;
+the page's own comparison of the kept cases with the rest takes 2 to 3 s after a Keep (`compareSlices`) and could be a helper's; the server's first filter of a log reads all its
+keys (0.3 s) and compares every kept cell with its row (0.25 s). Models 11 s and Clustering 7.5 s are still open.
+
 Round NU, the ninety-third usability round: a log of 3 million events is on the screen in 8 seconds instead of 12, its first cases in 9 instead
 of 17, and Undo and Redo show it again with all that was found out (big logs/speed/memory line, on LM-C176). C++ and frontend.
 

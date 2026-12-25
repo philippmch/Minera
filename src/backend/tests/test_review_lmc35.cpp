@@ -92,6 +92,17 @@ void same_with_and_without(const minera::ActiveEventSource& source, const LogFil
   check(plain->representative_row_ordinals() == tested->representative_row_ordinals(), what + ": the same representatives");
   check(plain->checked_table().rows == tested->checked_table().rows && plain->checked_table().columns == tested->checked_table().columns,
         what + ": the same table");
+  // Round NV: once the test has left out the cases, their values are not looked at a second time.
+  if (test) {
+    const auto decided = source.with_filters(
+        [&](minera::EventLog&& log) {
+          const auto rest = minera::without_decided_values(options);
+          return rest.any() ? minera::filter_event_log(std::move(log), rest) : std::move(log);
+        }, {"region", "team"}, test);
+    check(log_text(decided.checked_log()) == log_text(plain->checked_log()) && decided.checked_table().rows == plain->checked_table().rows &&
+              decided.source_row_ordinals() == plain->source_row_ordinals(),
+          what + ": the same without a second look at the values");
+  }
   // Filtered again (a Keep on top of a Keep).
   LogFilterOptions again;
   again.remove_case_ids = {"k1", "k2", "k8"};

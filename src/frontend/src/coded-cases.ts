@@ -15,6 +15,9 @@ export interface ReadColumns { starts: Int32Array; steps: Int32Array; width: num
 /** Values from which on it is asked whether a column has too many to keep them all (attribute-breakdown.ts). */
 export const FEWEST_APART = 10_000;
 
+/** The most values a column is numbered by in a log of so many cases. With more than half the cases' it may be one that is not broken down. */
+export const mostCodes = (cases: number): number => Math.min(MOST_CODES, Math.max(FEWEST_APART, Math.floor(cases / 2) + 1) - 1);
+
 /** One column. */
 export class ReadColumn {
   codes: Uint16Array | null = null;
@@ -29,6 +32,13 @@ export class ReadColumn {
   private events = 0;
 
   constructor(private readonly log: ColumnReader, readonly key: string) { if (log.room >= log.events) { log.room -= log.events; this.codes = new Uint16Array(log.events); } }
+
+  /** Round NV: a column numbered already, or (null) one with too many values for that. */
+  static of(log: ColumnReader, key: string, codes: Uint16Array | null, texts: string[]): ReadColumn {
+    const column = new ReadColumn(log, key);
+    column.codes = codes; column.texts = texts;
+    return column;
+  }
 
   /** The value of the event being read, null or empty for none; gives the text to keep, one for all events that have it. */
   take(text: string | null): string | null {
@@ -94,13 +104,14 @@ export class ColumnReader {
   readonly starts: Int32Array;
   readonly steps: Int32Array;
   private readonly columns = new Map<string, ReadColumn>();
-  /** The most values a column is numbered by. With more than half the cases' it may be one that is not broken down. */
   readonly most: number;
   room = MOST_CODED;
 
-  constructor(readonly events: number, cases: number) {
-    this.starts = new Int32Array(cases + 1); this.steps = new Int32Array(events);
-    this.most = Math.min(MOST_CODES, Math.max(FEWEST_APART, Math.floor(cases / 2) + 1) - 1);
+  /** `given` (round NV): all of them are read already. */
+  constructor(readonly events: number, cases: number, given?: { starts: Int32Array; steps: Int32Array }) {
+    this.starts = given?.starts ?? new Int32Array(cases + 1); this.steps = given?.steps ?? new Int32Array(events);
+    this.most = mostCodes(cases);
+    if (given) { this.at = events - 1; this.index = cases - 1; this.room = 0; }
   }
 
   column(key: string): ReadColumn { let column = this.columns.get(key); if (!column) this.columns.set(key, column = new ReadColumn(this, key)); return column; }

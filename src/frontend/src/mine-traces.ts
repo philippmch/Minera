@@ -15,7 +15,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
-import { ColumnReader, type ReadColumn } from "./coded-cases";
+import { columnsCases, columnsHead, ColumnsBody, isColumns } from "./sent-cases";
+import { ColumnReader, mostCodes, type ReadColumn } from "./coded-cases";
 import { keepLean, LeanCases, type LeanLayout } from "./lean-cases";
 import { parseInstant } from "./log-clock";
 import { keepRead, tellColumnCounts, type ColumnCount } from "./event-codes";
@@ -421,6 +422,9 @@ export class CasesTooLarge extends Error {}
  */
 export const casesMemory = (events: number, textPerEvent: number): number => events * Math.min(1200, 400 + 3 * textPerEvent);
 
+/** Round NV: the characters an event has in JSON where it has so many bytes in numbers, by three logs of 0.9 to 3.1 million events (1.4 to 1.5 times as many). */
+const textOfNumbers = (bytesPerEvent: number): number => bytesPerEvent * 1.5;
+
 /**
  * Stops the cases of a log that would run the browser tab out of memory, which ends the whole page, analysis and all.
  * Browsers that do not say what a tab may take (Firefox, Safari) go on.
@@ -440,9 +444,36 @@ function firstCases(text: string, activities: number): readonly Trace[] {
   return cases.traces?.slice(0, FIRST_CASES) ?? [];
 }
 
-/** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. `copy` gets its bytes, too, and null after the last. */
-async function compactCases(body: ReadableStream<Uint8Array>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void, lean = false, tell?: (coming: CasesComing) => void): Promise<CompactCases | string> {
-  const { events } = many, cases = new CompactCases(activities, many, lean), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
+/** What is read of a compact answer. */
+interface ReadCases { head: Record<string, unknown> | null; traces: Trace[] | null; fits: boolean; events: number; keep(): void; }
+
+/** Round NV: the cases of an answer in numbers (sent-cases.ts), `first` its first bytes. */
+async function columnCases(first: Uint8Array, next: () => Promise<Uint8Array | null>, activities: number, events: number, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void): Promise<ReadCases> {
+  const body = new ColumnsBody();
+  let told = events < MANY_EVENTS;
+  for (let piece: Uint8Array | null = first; piece; piece = await next()) {
+    signal?.throwIfAborted();
+    if (!told && piece.length) { body.add(piece); if (body.size) { told = true; casesMustFit(events, textOfNumbers(body.size / events)); } } else body.add(piece);
+    copy?.(piece);
+  }
+  copy?.(null);
+  const head = columnsHead(body);
+  // The helpers are given the bytes before the page makes its cases of them, so that they do so beside it.
+  const traces = head && head.event_count === events ? await inSlices(columnsCases(body, head, activities), signal) : null;
+  return { head: head && { ...head, traces: [] }, traces, fits: true, events, keep() { /* kept as they were made */ } };
+}
+
+/** The cases of a compact answer, in whichever of its two layouts it comes; in another its whole text. `copy` gets its bytes, too, and null after the last. */
+async function casesOfBody(body: ReadableStream<Uint8Array>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void, lean = false, tell?: (coming: CasesComing) => void): Promise<ReadCases | string> {
+  const next = bytesOf(body);
+  let first = await next();
+  if (first && isColumns(first)) return columnCases(first, next, activities, many.events, signal, copy);
+  return compactCases(async () => { const own = first; first = null; return own ?? next(); }, activities, many, signal, copy, lean, tell);
+}
+
+/** The cases of a compact answer in JSON, read as it arrives with the page answering between its pieces; in another layout its whole text. */
+async function compactCases(next: () => Promise<Uint8Array | null>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void, lean = false, tell?: (coming: CasesComing) => void): Promise<CompactCases | string> {
+  const { events } = many, cases = new CompactCases(activities, many, lean), decoder = new TextDecoder(), turn = turnTaker(signal);
   let told = events < MANY_EVENTS, text = 0;
   let pieces: string[] = [], length = 0;
   let first: readonly Trace[] | null = null, last = 0;
@@ -485,10 +516,10 @@ export async function requestTraces(data: Pick<MineraExport, "source_id" | "trac
   const reading = new AbortController(), stop = () => reading.abort(signal?.reason);
   signal?.throwIfAborted();
   signal?.addEventListener("abort", stop, { once: true });
-  const response = given ? new Response(given) : await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal: reading.signal });
+  const response = given ? new Response(given) : await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? `&shape=compact${lean ? `&columns=${mostCodes(data.trace_count ?? 0)}` : ""}` : ""}`, { signal: reading.signal });
   const activities = data.activities.length;
   let value: unknown = null;
-  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, { events: data.event_count ?? 0, cases: data.trace_count ?? 0 }, signal, copy, lean, tell).catch((cause: unknown) => {
+  const read = response.ok && shape === "compact" && response.body ? await casesOfBody(response.body, activities, { events: data.event_count ?? 0, cases: data.trace_count ?? 0 }, signal, copy, lean, tell).catch((cause: unknown) => {
     if (!(cause instanceof CasesTooLarge)) return "";
     reading.abort();
     throw cause;

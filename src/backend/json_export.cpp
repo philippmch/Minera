@@ -11,6 +11,7 @@
 #include "root_cause_trace_key.hpp"
 #include "sized_output.hpp"
 #include "analysis_json_sections.hpp"
+#include "case_columns.hpp"
 #include "temporal_conformance_detail.hpp"
 
 #include <new>
@@ -2527,28 +2528,43 @@ void write_attribute_stats(std::ostream& out,
   out << "  ]";
 }
 
-// One key's entry in that list.
-std::string attribute_stats_entry(const std::string& key, std::string_view carrier_name,
-                                  const AttributeKeyStats& stats) {
+// What is written of one key: its carriers, how many values, and the most frequent of them.
+struct ListedAttribute {
+  std::uint64_t carriers = 0;
+  std::size_t distinct = 0;
+  std::vector<detail::CountedTexts::Entry> values;
+};
+
+// The most frequent of `counted`, ties by text, as many as are listed.
+std::vector<detail::CountedTexts::Entry> listed_values(const std::vector<detail::CountedTexts::Entry>& counted) {
   constexpr std::size_t kMaxListedValues = 25;
   using Value = detail::CountedTexts::Entry;
-  const auto& counted = stats.value_counts.entries();
   std::vector<Value> values(std::min(counted.size(), kMaxListedValues));
-  const auto listed = values.size();
   std::partial_sort_copy(counted.begin(), counted.end(), values.begin(), values.end(),
                          [](const Value& a, const Value& b) {
                            return a.count != b.count ? a.count > b.count : a.text < b.text;
                          });
+  return values;
+}
+
+ListedAttribute listed_attribute(const AttributeKeyStats& stats) {
+  const auto& counted = stats.value_counts.entries();
+  return {stats.carriers, counted.size(), listed_values(counted)};
+}
+
+// One key's entry in that list.
+std::string attribute_stats_entry(const std::string& key, std::string_view carrier_name,
+                                  const ListedAttribute& listed) {
   std::ostringstream out;
   out << "    {\"key\": ";
   write_json_string(out, key);
-  out << ", \"" << carrier_name << "\": " << stats.carriers
-      << ", \"distinct_values\": " << counted.size() << ", \"values\": [";
-  for (std::size_t i = 0; i < listed; ++i) {
+  out << ", \"" << carrier_name << "\": " << listed.carriers
+      << ", \"distinct_values\": " << listed.distinct << ", \"values\": [";
+  for (std::size_t i = 0; i < listed.values.size(); ++i) {
     out << "{\"value\": ";
-    write_json_string(out, values[i].text);
-    out << ", \"count\": " << values[i].count << '}'
-        << (i + 1 < listed ? ", " : "");
+    write_json_string(out, listed.values[i].text);
+    out << ", \"count\": " << listed.values[i].count << '}'
+        << (i + 1 < listed.values.size() ? ", " : "");
   }
   out << "]}";
   return std::move(out).str();
@@ -2565,14 +2581,25 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
     for (const auto& event : trace.events) cells += event.attributes.size();
   const std::size_t threads =
       std::min<std::size_t>({4, std::max(1U, std::thread::hardware_concurrency()), 1 + cells / 500000});
+  // Round NV: a column mostly of values of their own (an amount, a time) takes
+  // as long as all others, and three threads waited for the one that had it:
+  // each of them counts the values of its part of the hashes instead.
+  constexpr std::size_t kLookedAt = 1000;
+  std::unordered_map<std::string_view, std::unordered_set<std::string_view>> met;
   std::unordered_map<std::string_view, std::size_t> dealt;
   std::size_t looked = 0;
-  for (auto trace = log.traces.begin(); threads > 1 && trace != log.traces.end() && looked < 1000; ++trace)
+  for (auto trace = log.traces.begin(); threads > 1 && trace != log.traces.end() && looked < kLookedAt; ++trace)
     for (const auto& event : trace->events) {
-      for (const auto& attribute : event.attributes) dealt.emplace(attribute.key.str(), dealt.size() % threads);
-      if (++looked == 1000) break;
+      for (const auto& attribute : event.attributes) {
+        dealt.emplace(attribute.key.str(), dealt.size() % threads);
+        if (!attribute.is_null) met[attribute.key.str()].insert(attribute.value);
+      }
+      if (++looked == kLookedAt) break;
     }
-  std::vector<std::map<std::string, std::string>> written(threads);
+  std::unordered_set<std::string_view> shared;
+  for (const auto& [key, values] : met)
+    if (values.size() > kLookedAt / 2) shared.insert(key);
+  std::vector<std::map<std::string, ListedAttribute>> listed(threads);
   detail::in_parallel_parts(threads, 1, [&](std::size_t first, std::size_t last) {
     for (std::size_t mine = first; mine < last; ++mine) {
       std::map<std::string, AttributeKeyStats> keys;
@@ -2586,10 +2613,12 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
         // here: the events of a case mostly share the very same one.
         const SharedCell* cell = nullptr;
         bool counted = false;
+        // Whether every thread counts a part of the key's values.
+        bool in_parts = false;
       };
       detail::KeyPlaces<KeyEntry*> known;
       const auto entry_of = [&](const std::string& key) -> KeyEntry* {
-        if (threads > 1) {
+        if (threads > 1 && !shared.count(key)) {
           const auto found = dealt.find(key);
           if ((found != dealt.end() ? found->second : std::hash<std::string>{}(key) % threads) != mine) return nullptr;
         }
@@ -2619,8 +2648,18 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
             }
             auto* key = known.at(at++, attribute.key, entry_of);
             if (!key) continue;
-            if (key != place.key) place = {key, kNoCountedValue, &cell};
+            if (key != place.key) place = {key, kNoCountedValue, &cell, false, shared.count(key->first) != 0};
             auto& stats = key->second;
+            if (place.in_parts) {
+              // The bits that do not say where it stands among the values counted.
+              const auto hash = detail::CountedTexts::hash_of(attribute.value);
+              if ((static_cast<std::uint64_t>(hash) >> 40) % threads != mine) continue;
+              ++stats.carriers;
+              place.value = stats.value_counts.at(attribute.value, hash);
+              stats.value_counts.count(place.value);
+              place.counted = true;
+              continue;
+            }
             ++stats.carriers;
             if (place.value == kNoCountedValue || attribute.value != stats.value_counts.entries()[place.value].text)
               place.value = stats.value_counts.at(attribute.value);
@@ -2629,12 +2668,24 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
           }
         }
       }
-      for (const auto& [key, stats] : keys)
-        written[mine].emplace(key, attribute_stats_entry(key, "events", stats));
+      for (const auto& [key, stats] : keys) listed[mine].emplace(key, listed_attribute(stats));
     }
   });
-  for (std::size_t t = 1; t < threads; ++t) written.front().merge(written[t]);
-  write_attribute_stats(out, "event_attributes", written.front());
+  auto& all = listed.front();
+  for (std::size_t t = 1; t < threads; ++t)
+    for (auto& [key, part] : listed[t]) {
+      const auto [found, first] = all.try_emplace(key, std::move(part));
+      if (first) continue;
+      auto& whole = found->second;
+      whole.carriers += part.carriers;
+      whole.distinct += part.distinct;
+      whole.values.insert(whole.values.end(), part.values.begin(), part.values.end());
+      whole.values = listed_values(whole.values);
+    }
+  std::map<std::string, std::string> written;
+  for (const auto& [key, own] : all)
+    if (own.carriers) written.emplace(key, attribute_stats_entry(key, "events", own));
+  write_attribute_stats(out, "event_attributes", written);
 }
 
 // Aggregates the log's case attributes into a `"case_attributes"` field: per
@@ -2650,7 +2701,7 @@ void write_case_attribute_stats(std::ostream& out, const EventLog& log) {
     }
   }
   std::map<std::string, std::string> written;
-  for (const auto& [key, stats] : keys) written.emplace(key, attribute_stats_entry(key, "cases", stats));
+  for (const auto& [key, stats] : keys) written.emplace(key, attribute_stats_entry(key, "cases", listed_attribute(stats)));
   write_attribute_stats(out, "case_attributes", written);
 }
 
@@ -5240,6 +5291,11 @@ void append_attribute_object(std::string& out, AttributeView attributes) {
 }
 
 }  // namespace
+
+namespace detail {
+void append_json_text(std::string& out, std::string_view text) { append_json_string(out, text); }
+void append_case_attributes(std::string& out, AttributeView attributes) { append_attribute_object(out, attributes); }
+}  // namespace detail
 
 namespace {
 

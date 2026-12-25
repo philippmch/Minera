@@ -21,10 +21,13 @@ class CountedTexts {
     std::uint64_t count = 0;
   };
 
+  static std::size_t hash_of(std::string_view text) { return std::hash<std::string_view>{}(text); }
+
   // The position of `text` among the entries, met now or before.
-  std::size_t at(std::string_view text) {
+  std::size_t at(std::string_view text) { return at(text, hash_of(text)); }
+  // The same where its hash is known.
+  std::size_t at(std::string_view text, std::size_t hash) {
     if ((entries_.size() + 1) * 2 > slots_.size()) grow();
-    const auto hash = std::hash<std::string_view>{}(text);
     for (std::size_t i = hash & (slots_.size() - 1);; i = (i + 1) & (slots_.size() - 1)) {
       auto& slot = slots_[i];
       if (slot.entry == kFree) {

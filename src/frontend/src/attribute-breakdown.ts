@@ -480,21 +480,26 @@ const sameTallies = (a: ReadonlyMap<string, { cases: number }>, b: ReadonlyMap<s
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
   const { key, activity, measure = calendar, lists } = options;
   if (key !== undefined || activity !== undefined) return yield* countedSlices(traces, options);
+  if (lists) {
+    // Round NV: a filtered log mostly reads as lists what the whole log does. Told what to read so, the page counted its columns
+    // once more itself, and worked out all that goes by them (6 s after a Keep on 3 million events) beside the helper threads that did.
+    const own = yield* attributeBreakdownSlices(traces, { ...options, lists: undefined });
+    return own.every((entry) => (entry.list?.separator ?? null) === (lists.get(`${entry.level}:${entry.key}`) ?? null)) ? own
+      : yield* breakdownsOf(traces, [measure, options.amounts ?? null, lists], () => countedSlices(traces, options));
+  }
   let { amounts } = options;
-  const known = lists || amounts ? undefined : usualOf.get(traces)?.get(measure);
+  const known = amounts ? undefined : usualOf.get(traces)?.get(measure);
   if (known) return [...known];
   // Round NI: whoever asks first, with the amount picked: the page counts them once, for itself and for the helper threads.
-  const steps = amounts || lists ? null : columnsByPage(traces, measure);
+  const steps = amounts ? null : columnsByPage(traces, measure);
   if (steps) amounts = chosenAmount(yield* amountsOfLogSlices(traces, steps))?.values;
   // Round NH: by a helper thread where the log has any (finding-help.ts).
-  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, lists ?? null], () => lists ? countedSlices(traces, options) : helpedColumns<AttributeBreakdown[], SentColumns>(traces, measure, (sent) => columnsSent(traces, sent), () => countedSlices(traces, { ...options, amounts }), (columns) => columnsToSend(traces, columns)));
-  if (!lists) {
-    let usual = usualOf.get(traces);
-    if (!usual) usualOf.set(traces, usual = new Map());
-    if (!usual.has(measure)) usual.set(measure, counted);
-    // Round NH: two views that counted them at the same time go on with the same ones.
-    if (!options.amounts) return [...usual.get(measure)!];
-  }
+  const counted = yield* breakdownsOf(traces, [measure, amounts ?? null, null], () => helpedColumns<AttributeBreakdown[], SentColumns>(traces, measure, (sent) => columnsSent(traces, sent), () => countedSlices(traces, { ...options, amounts }), (columns) => columnsToSend(traces, columns)));
+  let usual = usualOf.get(traces);
+  if (!usual) usualOf.set(traces, usual = new Map());
+  if (!usual.has(measure)) usual.set(measure, counted);
+  // Round NH: two views that counted them at the same time go on with the same ones.
+  if (!options.amounts) return [...usual.get(measure)!];
   return [...counted];
 }
 

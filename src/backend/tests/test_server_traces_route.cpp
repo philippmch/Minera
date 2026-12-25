@@ -488,6 +488,16 @@ int main(int argc, char** argv) {
     r = traces("?source_id=" + lazy_id + run_query + "&shape=tiny");
     check(r && r->status == 400 && r->body.find("shape must be full or compact") != std::string::npos,
           "traces reject an unknown shape: " + describe(r));
+    // Round NV: columns=<most> tells them as numbers (test_review_nv reads what they say).
+    r = traces("?source_id=" + lazy_id + run_query + "&shape=compact&columns=9999");
+    check(r && r->status == 200 && r->get_header_value("Content-Type") == "application/octet-stream" && r->body.starts_with("MNRC") &&
+              r->body.find("{\"family\":\"ANALYSIS_TRACES\",\"source_id\":\"" + lazy_id + "\"") == 16 &&
+              r->body.find("\"trace_count\":2,\"event_count\":7") != std::string::npos,
+          "compact traces in numbers begin with their mark and say whose they are: " + (r ? std::to_string(r->status) : std::string("no answer")));
+    for (const std::string refused : {"&shape=compact&columns=0", "&shape=compact&columns=65536", "&shape=compact&columns=5x", "&columns=5"}) {
+      r = traces("?source_id=" + lazy_id + run_query + refused);
+      check(r && r->status == 400 && r->body.find("columns must be a number from 1 to 65535") != std::string::npos, "refused: " + refused);
+    }
     r = traces("?source_id=" + lazy_id + run_query + "&shape=full");
     check(r && r->status == 200 && served_traces(r->body) == full_traces, "shape=full is the default: " + describe(r));
 

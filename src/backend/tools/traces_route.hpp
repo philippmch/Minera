@@ -34,6 +34,41 @@ void deliver_large_json(const httplib::Request& request, httplib::Response& resp
       [shared](bool) mutable noexcept { shared.reset(); });
 }
 
+// Round NV: a big log's cases as numbers, their sections sent one after the other and let go once they are; put
+// together only for a client elsewhere that takes them gzipped.
+void deliver_case_columns(const httplib::Request& request, httplib::Response& response, minera::CaseColumns columns) {
+  const std::string type = "application/octet-stream";
+#if defined(CPPHTTPLIB_ZLIB_SUPPORT)
+  response.set_header("Content-Type", "application/json");  // what is worth compressing goes by the type
+  const bool gzip = gzip_body_for(request, response, columns.size());
+  response.headers.erase("Content-Type");
+  if (gzip) {
+    std::string body;
+    body.reserve(columns.size());
+    for (const auto& section : columns.sections()) body.append(section.data.get(), section.size);
+    if (auto compressed = gzip_mining_body(body)) {
+      response.set_header("Content-Encoding", "gzip");
+      columns = {};
+      auto held = std::make_shared<const std::string>(std::move(*compressed));
+      columns.add({std::shared_ptr<const char>(held, held->data()), held->size()});
+    }
+  }
+#else
+  (void)request;
+#endif
+  auto shared = std::make_shared<minera::CaseColumns>(std::move(columns));
+  const auto size = shared->size();
+  response.set_content_provider(size, type,
+      [shared](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
+        for (const auto& section : shared->sections()) {
+          if (offset < section.size) return sink.write(section.data.get() + offset, std::min(length, section.size - offset));
+          offset -= section.size;
+        }
+        return false;
+      },
+      [shared](bool) mutable noexcept { shared.reset(); });
+}
+
 // The run id every trace summary of this server process carries (see
 // set_analysis_trace_run_id): random, so a restarted server whose source ids
 // count from 1 again never matches a summary from an earlier run.
@@ -51,7 +86,7 @@ void handle_traces(const httplib::Request& request, httplib::Response& response)
   try {
     for (const auto& [key, value] : request.params) {
       (void)value;
-      if (key != "source_id" && key != "run_id" && key != "shape") throw std::invalid_argument("unknown traces parameter: " + key);
+      if (key != "source_id" && key != "run_id" && key != "shape" && key != "columns") throw std::invalid_argument("unknown traces parameter: " + key);
     }
     if (!request.has_param("source_id"))
       throw std::invalid_argument("source_id is required for /api/traces");
@@ -80,15 +115,30 @@ void handle_traces(const httplib::Request& request, httplib::Response& response)
     const std::string shape = request.has_param("shape") ? request.get_param_value("shape") : "full";
     if (shape != "full" && shape != "compact")
       throw std::invalid_argument("shape must be full or compact");
+    // columns=<most>: those as numbers, where they can be told so (round NV): the different values up to which a column's are numbered.
+    std::size_t most = 0;
+    if (request.has_param("columns")) {
+      const auto text = request.get_param_value("columns");
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), most);
+      if (shape != "compact" || error != std::errc() || end != text.data() + text.size() || most < 1 || most > 65'535)
+        throw std::invalid_argument("columns must be a number from 1 to 65535, with shape=compact");
+    }
     const auto& log = require_prepared_log(*session);
+    const std::string counts = "{\"family\":\"ANALYSIS_TRACES\",\"source_id\":" + active_source_quote(source_id) +
+        ",\"run_id\":" + active_source_quote(run_id) +
+        ",\"trace_count\":" + std::to_string(log.trace_count()) +
+        ",\"event_count\":" + std::to_string(log.event_count());
+    if (most) {
+      auto columns = minera::analysis_traces_columns(log, require_graph(*session), counts, most);
+      if (columns.size()) {
+        deliver_case_columns(request, response, std::move(columns));
+        return;
+      }
+    }
     std::string body = shape == "compact"
         ? minera::analysis_traces_compact_json(log, require_graph(*session))
         : minera::analysis_traces_json(log, require_graph(*session));
-    const std::string head = "{\"family\":\"ANALYSIS_TRACES\",\"source_id\":" + active_source_quote(source_id) +
-        ",\"run_id\":" + active_source_quote(run_id) +
-        ",\"trace_count\":" + std::to_string(log.trace_count()) +
-        ",\"event_count\":" + std::to_string(log.event_count()) +
-        (shape == "compact" ? ",\"shape\":\"compact\"" : "") + ",\"traces\":";
+    const std::string head = counts + (shape == "compact" ? ",\"shape\":\"compact\"" : "") + ",\"traces\":";
     body.reserve(head.size() + body.size() + 1);
     body.insert(0, head);
     body += '}';

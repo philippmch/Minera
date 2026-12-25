@@ -14,7 +14,7 @@ import type { Trace, TraceEvent } from "./types";
 const PIECE_BITS = 12, PIECE = 1 << PIECE_BITS;
 
 /** Texts by their number, counted from 1. */
-class LongTexts {
+export class LongTexts {
   private pieces: string[] = [];
   /** Those of the piece that is not full yet. */
   private held: string[] = [];
@@ -22,6 +22,13 @@ class LongTexts {
   private starts = new Uint32Array(PIECE);
   private length = 0;
   private size = 0;
+
+  /** Round NV: texts put together already, and where each begins in its piece. */
+  static of(pieces: string[], starts: Uint32Array<ArrayBuffer>): LongTexts {
+    const texts = new LongTexts();
+    texts.pieces = pieces; texts.starts = starts; texts.size = starts.length;
+    return texts;
+  }
 
   add(text: string): number {
     if (this.size === this.starts.length) { const more = new Uint32Array(2 * this.size); more.set(this.starts); this.starts = more; }
@@ -42,9 +49,9 @@ class LongTexts {
  * Round NT: times all written alike ("2025-01-06 08:00:00"), by the event that has them: a number in place of a text of 19
  * characters or more. Two columns of them were three quarters of what the cases of a big log took of a thread's own memory.
  */
-class TimeTexts {
+export class TimeTexts {
   readonly times: Float64Array;
-  constructor(readonly form: TimeForm, events: number) { this.times = new Float64Array(events).fill(NaN); }
+  constructor(readonly form: TimeForm, events: number | Float64Array) { this.times = typeof events === "number" ? new Float64Array(events).fill(NaN) : events; }
   /** Puts in the time of an event, if it is written like the others. */
   put(at: number, text: string): boolean {
     const time = isOfForm(text, this.form);
@@ -56,13 +63,11 @@ class TimeTexts {
 }
 
 /** A field few events have, or that has few different texts: who did it, its lifecycle. Undefined where an event has none. */
-class NamedField {
-  /** The place of each event's text in `texts`, counted from 1; null where no event has one. */
-  numbers: Uint32Array | null = null;
-  readonly texts: string[] = [];
+export class NamedField {
   private readonly known = new Map<string, number>();
 
-  constructor(private readonly events: number) {}
+  /** `numbers`: the place of each event's text in `texts`, counted from 1; null where no event has one. */
+  constructor(private readonly events: number, public numbers: Uint32Array | null = null, readonly texts: string[] = []) {}
 
   put(at: number, text: string): void {
     let number = this.known.get(text);
@@ -83,7 +88,12 @@ export class LeanColumn {
   private empty = false;
   private empties: Uint8Array | null = null;
 
-  constructor(private readonly log: ColumnReader, private readonly read: ReadColumn) {
+  /** `made` (round NV): what stands for the values, all of them read already; nothing where they are few and `read` has their numbers. */
+  constructor(private readonly log: ColumnReader, private readonly read: ReadColumn, made?: { numbers?: Uint32Array; texts?: LongTexts; times?: TimeTexts; empties?: Uint8Array | null }) {
+    if (made) {
+      this.numbers = made.numbers ?? null; this.texts = made.texts ?? null; this.times = made.times ?? null; this.empties = made.empties ?? null;
+      return;
+    }
     read.turned = (codes, texts) => this.turn(codes, texts);
     if (!read.codes) this.turn(null, []);
   }
@@ -156,6 +166,9 @@ let opened: LeanCases | null = null;
 /** The cases that `events` are the open one of: what is known of its events is kept there, not by the list, which is made again and again. */
 export const openCase = (events: readonly unknown[]): LeanCases | null => opened !== null && opened.events === events ? opened : null;
 
+/** Round NV: what is kept of a log's events, by the names LeanCases has for it. */
+export interface AllEvents { laidOut: Int32Array; instants: Float64Array; form: TimeForm | null; stamps: LongTexts | null; who: NamedField; lifecycles: NamedField; layouts: LeanLayout[]; columns: Map<string, LeanColumn>; }
+
 /** A log's cases, put in event by event as they are read. The cases can be read once all of them are. */
 export class LeanCases {
   cases = 0;
@@ -163,8 +176,8 @@ export class LeanCases {
   events: LeanEvent[] | null = null;
   private index = -1;
   private own: Float64Array | null = null;
-  private readonly columns = new Map<string, LeanColumn>();
-  private readonly layouts: LeanLayout[] = [];
+  private readonly columns: Map<string, LeanColumn>;
+  private readonly layouts: LeanLayout[];
   /** The layout of each event counted from 1, 0 without columns; below 0 where it has the values of the event before. */
   private readonly laidOut: Int32Array;
   /** How all timestamps are written, null before the first one; else each one's text. */
@@ -179,10 +192,13 @@ export class LeanCases {
   /** First and last time of each case (attribute-breakdown.ts), by where steps begin. */
   readonly spans = new Map<string, { firsts: Float64Array; lasts: Float64Array }>();
 
-  constructor(readonly reader: ColumnReader) {
+  /** `made`: all events, read already; the cases are still to be ended. */
+  constructor(readonly reader: ColumnReader, made?: AllEvents) {
     const { events } = reader;
-    this.laidOut = new Int32Array(events); this.instants = new Float64Array(events);
-    this.who = new NamedField(events); this.lifecycles = new NamedField(events);
+    this.laidOut = made?.laidOut ?? new Int32Array(events); this.instants = made?.instants ?? new Float64Array(events);
+    this.who = made?.who ?? new NamedField(events); this.lifecycles = made?.lifecycles ?? new NamedField(events);
+    this.columns = made?.columns ?? new Map(); this.layouts = made?.layouts ?? [];
+    this.form = made?.form ?? null; this.stamps = made?.stamps ?? null;
   }
 
   layout(keys: readonly string[], blank: Record<string, string | null>): LeanLayout {

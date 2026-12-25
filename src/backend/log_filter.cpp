@@ -88,6 +88,8 @@ struct AttributeMatcher {
   // carries a removed value, a keep-set requires some event to carry a kept
   // one, and a bare key requires some event to carry the key at all.
   [[nodiscard]] bool keeps_trace(const Trace& trace) const {
+    // Round NV: with nothing to remove, the first kept value says it.
+    const bool any_kept = remove.empty() && !keep.empty();
     bool kept_value_seen = false;
     bool key_seen = false;
     for (const auto& event : trace.events) {
@@ -96,7 +98,10 @@ struct AttributeMatcher {
       if (value == nullptr) continue;
       key_seen = true;
       if (!remove.empty() && remove.find(*value) != remove.end()) return false;
-      if (!keep.empty() && keep.find(*value) != keep.end()) kept_value_seen = true;
+      if (!keep.empty() && keep.find(*value) != keep.end()) {
+        if (any_kept) return true;
+        kept_value_seen = true;
+      }
     }
     if (!keep.empty()) return kept_value_seen;
     if (!remove.empty()) return true;
@@ -2480,6 +2485,17 @@ LogFilterOptions without_variant_pass(LogFilterOptions options) {
   options.variant_min_coverage.reset();
   options.variant_max_coverage.reset();
   options.variant_percentage.reset();
+  return options;
+}
+
+LogFilterOptions without_decided_values(LogFilterOptions options) {
+  if (options.attribute_mode == AttributeFilterMode::traces) {
+    options.attribute_key.clear();
+    options.keep_attribute_values.clear();
+    options.remove_attribute_values.clear();
+    options.attribute_activity.clear();
+  }
+  options.attribute_conditions.clear();
   return options;
 }
 

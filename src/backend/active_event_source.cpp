@@ -182,6 +182,8 @@ void collect_trace_keys(const Trace& trace, MarkerKeySet& keys) {
   if (trace.case_id_attribute) collect_keys(*trace.case_id_attribute, keys);
   collect_attributes(trace.attributes, keys);
   collect_attributes(trace.properties, keys);
+  // Round NV: the steps of a case mostly share their cells, whose keys are read once then.
+  const Event* before = nullptr;
   for (const auto& event : trace.events) {
     for (const auto* key : {&event.case_id_source_key,
                             &event.activity_source_key,
@@ -194,7 +196,11 @@ void collect_trace_keys(const Trace& trace, MarkerKeySet& keys) {
                                  &event.resource_attribute,
                                  &event.lifecycle_attribute})
       if (*selected) collect_keys(**selected, keys);
-    collect_attributes(event.attributes, keys);
+    const auto& cells = event.attributes.cells();
+    for (std::size_t at = 0; at < cells.size(); ++at)
+      if (!before || at >= before->attributes.size() || !cells[at].shares(before->attributes.cells()[at]))
+        collect_keys(*cells[at], keys);
+    before = &event;
   }
 }
 
@@ -249,9 +255,13 @@ void collect_source_keys_in_parts(const OriginalSource& source, MarkerKeySet& ke
     collect_metadata(table.metadata, keys);
     in_parallel_parts(table.rows.size(), [&](std::size_t begin, std::size_t end) {
       MarkerKeySet part;
-      for (std::size_t row = begin; row < end; ++row)
-        for (const auto& cell : table.rows[row])
-          if (cell) collect_keys(*cell, part);
+      for (std::size_t row = begin; row < end; ++row) {
+        const auto& cells = table.rows[row];
+        for (std::size_t at = 0; at < cells.size(); ++at) {
+          const bool read = row > begin && at < table.rows[row - 1].size() && cells[at].shares(table.rows[row - 1][at]);
+          if (cells[at] && !read) collect_keys(*cells[at], part);
+        }
+      }
       join(std::move(part));
     });
     if (table.index)

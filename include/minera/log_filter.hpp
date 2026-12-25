@@ -576,6 +576,11 @@ struct LogFilterOptions {
 [[nodiscard]] bool narrow_to_variant_pass(const EventLog& log, const LogFilterOptions& options, std::vector<char>& kept);
 [[nodiscard]] LogFilterOptions without_variant_pass(LogFilterOptions options);
 
+// Round NV: `options` without its tests of the values in whole cases, once
+// whole_case_filter or narrow_to_variant_pass has left only the cases that
+// meet them: each step of the cases kept was looked at a second time.
+[[nodiscard]] LogFilterOptions without_decided_values(LogFilterOptions options);
+
 // Standalone trace-pattern filter preserving log- and trace-level metadata.
 [[nodiscard]] EventLog filter_trace_patterns(
     const EventLog& event_log, const TracePatternFilterOptions& options);

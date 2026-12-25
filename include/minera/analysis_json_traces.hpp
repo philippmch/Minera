@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace minera {
@@ -141,6 +144,50 @@ class AnalysisDeclareCaseOrder {
 // array.
 [[nodiscard]] std::string analysis_traces_compact_json(const EventLog& log,
                                                        const DirectlyFollowsGraph& graph);
+
+// Round NV: bytes in several pieces of memory, sent one after the other.
+class CaseColumns {
+ public:
+  struct Section {
+    std::shared_ptr<const char> data;
+    std::size_t size = 0;
+  };
+  void add(Section section) {
+    if (!section.size) return;
+    size_ += section.size;
+    sections_.push_back(std::move(section));
+  }
+  // 0 where the cases cannot be told in this way.
+  [[nodiscard]] std::size_t size() const noexcept { return size_; }
+  [[nodiscard]] const std::vector<Section>& sections() const noexcept { return sections_; }
+
+ private:
+  std::vector<Section> sections_;
+  std::size_t size_ = 0;
+};
+
+// The compact cases as the page keeps those of a big log (GET /api/traces?shape=compact&columns=<most>, read by
+// sent-cases.ts): numbers for each event in place of a text for each case. "MNRC", three 32-bit sizes (header,
+// numbers, texts), then those three, all little-endian. The header is `head` (the beginning of the answer's JSON
+// object) with, as places in bytes among the numbers or the texts:
+//   starts     where each case's events begin, one more than there are cases (int32)
+//   steps      the activity id of each event (int32)
+//   ids        TEXTS of the case ids
+//   attributes [[place, bytes], ...] of JSON lists with each case's attributes, 0 for none; left out where no case has any
+//   instants   each event's time in ms (float64), NaN where the page has to read the text
+//   form       one time of the log, where all are written like it; else stamps: TEXTS of them all
+//   who, lifecycles  {numbers: uint32 an event, 0 for none, else the place in texts from 1 on; texts: [place, bytes] of a JSON list}
+//   layouts    lists of places in columns: which columns an event has, in order
+//   laid       the layout of each event from 1 on, 0 without columns, -1 where all values are those of the event before (int32)
+//   columns    {key, codes (uint16, as `who`'s numbers), texts, empties (uint8, 1: an empty text; left out without any)}, or with
+//              more than `most` different values {key, byCase, form, times (float64, NaN for none)} where all are times
+//              written alike, else {key, byCase, numbers (uint32), texts: TEXTS}; byCase: whether every case has one value on
+//              all of its events or none
+//   TEXTS      {count, starts (uint32: where each begins among the 4,096 it is put together with, as the page counts
+//              characters), at (place of the first), pieces: where every 4,096 begin from there, and the end of all}
+// Empty where they cannot be told so: a column named twice on an event, text that is no UTF-8, more than 2 GB.
+[[nodiscard]] CaseColumns analysis_traces_columns(const EventLog& log, const DirectlyFollowsGraph& graph,
+                                                  std::string_view head, std::size_t most);
 
 // A token naming this server run, set once at startup before any request.
 // When it is set, every "trace_summary" carries it as "run_id" and GET
