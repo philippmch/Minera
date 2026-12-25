@@ -2,6 +2,7 @@ import {hasExactFilters} from "./exact-filter-controls";
 import { type FilterOptions, type MinerOptions } from "./api";
 import { type MineraExport, type Trace } from "./types";
 import { findCases, parseCaseQuery } from "./case-search";
+import { LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
 import { traceFacts } from "./mine-traces";
 import { inChunks, type Slices } from "./slices";
 import {
@@ -665,23 +666,48 @@ export function* caseSearchIndexSlices<T extends IndexedCase>(traces: readonly T
 function caseSearchText(trace: IndexedCase, lowered: readonly string[]): string {
   const parts = [trace.case_id.toLowerCase()];
   const seen = new Set<number>();
-  for (const event of trace.events) if (!seen.has(event.activity)) { seen.add(event.activity); parts.push(lowered[event.activity] ?? ""); }
+  if (trace instanceof LeanTrace) for (const step of Array.from(stepsIn(trace))) { if (!seen.has(step)) { seen.add(step); parts.push(lowered[step] ?? ""); } }
+  else for (const event of trace.events) if (!seen.has(event.activity)) { seen.add(event.activity); parts.push(lowered[event.activity] ?? ""); }
   for (const value of Object.values(trace.attributes ?? {})) if (value) parts.push(value.toLowerCase());
   // Round LM-C53: and who worked on it and the values of its events' columns (a CSV ticket's "VPN", written on
   // each row, is an event value: searching for it found nothing). Long texts (comments) and times are left out,
   // so the index stays small on a big log; each value once a case.
   const values = new Set<string>();
-  for (const event of trace.events) {
+  if (trace instanceof LeanTrace) searchedValues(trace.log, trace.index, values);
+  else for (const event of trace.events) {
     if (event.resource) values.add(event.resource);
     const attributes = event.attributes;
     if (attributes) for (const name in attributes) {
       const value = attributes[name];
-      if (value && value.length <= SEARCH_VALUE_LENGTH && !SEARCH_TIME.test(value)) values.add(value);
+      if (value && isSearched(value)) values.add(value);
     }
   }
   for (const value of values) parts.push(value.toLowerCase());
   return parts.join("\u0000");
 }
+const isSearched = (value: string): boolean => value.length <= SEARCH_VALUE_LENGTH && !SEARCH_TIME.test(value);
+/** Round NT: the same of a big log's case, by the numbers of its values: which of a column's texts are looked through is asked once each (1: is, 2: is not). */
+function searchedValues(log: LeanCases, index: number, values: Set<string>): void {
+  let known = searched.get(log);
+  if (!known) searched.set(log, known = new Map());
+  const { starts } = log.reader;
+  let reached = starts[index];
+  const people = (until: number) => { for (; reached < until; reached++) { const who = log.whoAt(reached); if (who) values.add(who); } };
+  log.eachOwn(index, (at, columns) => {
+    people(at + 1);
+    for (const { key, column } of columns) {
+      const { coded } = column;
+      if (!coded) { const value = column.at(at); if (value && isSearched(value)) values.add(value); continue; }
+      const code = coded.codes[at];
+      if (!code) continue;
+      let are = known.get(key);
+      if (!are) known.set(key, are = new Uint8Array(coded.texts.length + 1));
+      if ((are[code] ||= isSearched(coded.texts[code - 1]) ? 1 : 2) === 1) values.add(coded.texts[code - 1]);
+    }
+  });
+  people(starts[index + 1]);
+}
+const searched = new WeakMap<LeanCases, Map<string, Uint8Array>>();
 /** Round LM-C53: event values longer than this (comments, descriptions) are not searched. */
 const SEARCH_VALUE_LENGTH = 60;
 /** Round LM-C53: an event value that is a date or a time ("2025-01-06 08:00", "03/21/2025 11:07 PM") is not searched. */

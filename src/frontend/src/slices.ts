@@ -160,7 +160,7 @@ const SHARED_ANSWERS = 2;
  * the log's cases; nobody may change it.
  */
 export function sharedSlices<T>(): (log: object, by: readonly unknown[], make: () => Slices<T>) => Slices<T> {
-  interface Shared { by: readonly unknown[]; work: Slices<T>; answer: { value: T } | null; }
+  interface Shared { by: readonly unknown[]; /** Null once done: Round NT: a generator that has ended still holds all it worked with, 300 MB of a log of 3 million events. */ work: Slices<T> | null; answer: { value: T } | null; }
   const logs = new WeakMap<object, Shared[]>();
   return function* (log, by, make) {
     const all = logs.get(log) ?? [];
@@ -168,8 +168,8 @@ export function sharedSlices<T>(): (log: object, by: readonly unknown[], make: (
     if (!shared) logs.set(log, [shared = { by, work: make(), answer: null }, ...all].slice(0, SHARED_ANSWERS));
     while (!shared.answer) {
       let step: IteratorResult<void | Promise<unknown>, T>;
-      try { step = shared.work.next(); } catch (error) { logs.set(log, logs.get(log)!.filter((other) => other !== shared)); throw error; }
-      if (step.done) shared.answer = { value: step.value }; else yield step.value;
+      try { step = shared.work!.next(); } catch (error) { logs.set(log, logs.get(log)!.filter((other) => other !== shared)); throw error; }
+      if (step.done) { shared.answer = { value: step.value }; shared.work = null; } else yield step.value;
     }
     return shared.answer.value;
   };

@@ -9,6 +9,7 @@ import { caseText, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } f
 import { columnLabel } from "./case-target";
 import { amountNamed } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
+import { doerIn, stepsIn } from "./lean-cases";
 import { measureNamed } from "./measures";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { outsideNamed, systemNamed } from "./system-work";
@@ -244,12 +245,14 @@ function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, pl
     }
     return known;
   };
+  const doer = doerIn(traces);
   yield* inChunks(traces.length, (from, to) => {
     const who: Set<number>[] = [];
     for (let index = from; index < to; index++) {
       who.length = 0;
-      for (const { activity, resource } of traces[index].events) {
-        const at = of.get(activity);
+      const own = stepsIn(traces[index]);
+      for (let event = 0; event < own.length; event++) {
+        const at = of.get(own[event]), resource = at === undefined ? undefined : doer(index, event);
         if (at === undefined || !resource) continue;
         const person = whoIs(resource);
         done.push(at); doers.push(person.of);

@@ -27,7 +27,9 @@
 // are short as well, and a filter by end activity is the usual first step of
 // an analysis that only these names.
 
+import { codedEvents } from "./event-codes";
 import { farDateSlices, isNear } from "./far-dates";
+import { eventsIn, stepsIn } from "./lean-cases";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import { fewLeave, leftAlong, LONGEST_WAY } from "./how-far";
@@ -187,13 +189,13 @@ const median = (values: readonly number[]) => {
 };
 
 /** The case's last (first) step with a readable time, as [activity, time]; [-1, NaN] when none has one. */
-function edgeStep(trace: Trace, at: Float64Array, last: boolean): [number, number] {
+function edgeStep(steps: ArrayLike<number>, at: Float64Array, last: boolean): [number, number] {
   let index = -1, time = last ? -Infinity : Infinity;
   for (let i = 0; i < at.length; i++) {
     if (Number.isNaN(at[i])) continue;
     if (last ? at[i] >= time : at[i] < time) { time = at[i]; index = i; }
   }
-  return index < 0 ? [-1, NaN] : [trace.events[index].activity, time];
+  return index < 0 ? [-1, NaN] : [steps[index], time];
 }
 
 /**
@@ -238,11 +240,21 @@ export function* begunCaseSlices(traces: readonly Trace[], activities: readonly 
 const YEAR = 365 * 86_400_000;
 
 /** Round LM-C33: `caseEndings` in slices (see slices.ts): the Event log no longer waits on it (0.7 s on a million events). */
-export function caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
+export function* caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
+  // Round NT: a whole log's span says no more than its cases do: with and without it they were gone through twice.
+  if (span && !(yield* farDateSlices(traces))) { const [first, last] = yield* timesSpan(traces); if (!(span[0] < first || span[1] > last)) span = null; }
   // Round MV: worked out once for the views that ask for it.
-  return endingsOf(traces, [activities.join("\u0000"), shownEndMarks(), span?.[0], span?.[1], measure ?? calendarSeconds], () => endingSlices(traces, activities, span, measure));
+  return yield* endingsOf(traces, [activities.join("\u0000"), shownEndMarks(), span?.[0], span?.[1], measure ?? calendarSeconds], () => endingSlices(traces, activities, span, measure));
 }
 const endingsOf = sharedSlices<CaseEndings>();
+
+/** The first and the last time of these cases. */
+const timesSpan = (traces: readonly Trace[]): Slices<readonly [number, number]> => spanOf(traces, [], function* () {
+  let first = Infinity, last = -Infinity;
+  yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) for (const time of eventTimes(traces[c])) { if (time < first) first = time; if (time > last) last = time; } });
+  return [first, last] as const;
+});
+const spanOf = sharedSlices<readonly [number, number]>();
 
 function* endingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
   const steps = activities.length;
@@ -254,18 +266,18 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   // Round LM-C65: a date far from all the others ("9999-12-31") is read as no date: the log does not end there.
   const far = yield* farDateSlices(traces), farCases = new Set(far?.cases);
   yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
-    const trace = traces[c], events = trace.events;
+    const trace = traces[c], own = stepsIn(trace);
     const at = farCases.has(trace.case_id) ? eventTimes(trace).map((time) => isNear(far!.within, time) ? time : NaN) : eventTimes(trace);
-    for (let i = 0; i < events.length; i++) {
-      const step = events[i].activity;
+    for (let i = 0; i < own.length; i++) {
+      const step = own[i];
       if (step < 0 || step >= steps) continue;
       if (seen[step] !== c) { seen[step] = c; withStep[step]++; }
       if (Number.isNaN(at[i])) continue;
       // The wait to the case's next step with a time (from its step before): how long cases take to go on from (come to) this one.
-      for (let j = i + 1; j < events.length; j++) if (!Number.isNaN(at[j])) { if (at[j] >= at[i]) after[step].push(at[j] - at[i]); break; }
+      for (let j = i + 1; j < own.length; j++) if (!Number.isNaN(at[j])) { if (at[j] >= at[i]) after[step].push(at[j] - at[i]); break; }
       for (let j = i - 1; j >= 0; j--) if (!Number.isNaN(at[j])) { if (at[i] >= at[j]) before[step].push(at[i] - at[j]); break; }
     }
-    const last = edgeStep(trace, at, true), first = edgeStep(trace, at, false);
+    const last = edgeStep(own, at, true), first = edgeStep(own, at, false);
     lasts[c] = last; firsts[c] = first;
     if (last[0] >= 0 && last[0] < steps) ending[last[0]]++;
     if (first[0] >= 0 && first[0] < steps) starting[first[0]]++;
@@ -293,8 +305,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     return found.sort((a, b) => b.cases - a.cases || a.name.localeCompare(b.name));
   };
   // Round LM-C107: a case with a late entry after its end ends at the end it reached.
-  const lastSteps = Int32Array.from(lasts, ([step]) => step);
-  yield* lateEntrySlices({ cases: traces.length, names: activities, length: (c) => traces[c].events.length, step: (c, at) => traces[c].events[at].activity }, lastSteps, ending, withStep);
+  const lastSteps = Int32Array.from(lasts, ([step]) => step), known = codedEvents(traces, []), stepAt = known ? (c: number, at: number) => known.steps[known.starts[c] + at] : (c: number, at: number) => traces[c].events[at].activity;
+  yield* lateEntrySlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep);
   for (let c = 0; c < lasts.length; c++) if (lastSteps[c] !== lasts[c][0]) lasts[c] = [lastSteps[c], lasts[c][1]];
   const lastOnes = endSteps(activities, ending, withStep);
   // The cases stopping early (at the end side only), gathered beside those cut short.
@@ -389,7 +401,7 @@ export function* caseEndWordSlices(traces: readonly Trace[], activities: readonl
   const words = new Map<string, { last: string; ends: string }>();
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
     const trace = traces[index];
-    const [step] = edgeStep(trace, eventTimes(trace), true);
+    const [step] = edgeStep(stepsIn(trace), eventTimes(trace), true);
     const last = step >= 0 ? activities[step] ?? "" : "";
     const end = step < 0 ? "" : kinds.get(trace.case_id) ?? "as usual";
     words.set(trace.case_id, { last, ends: starts.has(trace.case_id) ? (end && end !== "as usual" ? `${end}, already running at its start` : "probably already running at the log's start") : end });

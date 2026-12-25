@@ -5,6 +5,7 @@
 
 import { onlyOffsets } from "./zoned-times";
 import { restatesDuration, saysNothing } from "./attribute-breakdown";
+import { leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -44,6 +45,27 @@ export function kindColumns(columns: CaseColumns | undefined, people: readonly s
 
 const plain = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
+/** Round NT: goes through the columns of a big log's case at its first event and, where it is another one, at its last: `at` is the event to read the value of. */
+function endRows(log: LeanCases): (index: number, visit: (key: string, column: LeanColumn, at: number, last: boolean) => void) => void {
+  const { starts } = log.reader;
+  return (index, visit) => {
+    const first = starts[index], end = starts[index + 1];
+    for (let turn = 0; turn < Math.min(2, end - first); turn++) {
+      const at = log.headOf(turn ? end - 1 : first);
+      if (at >= 0) for (const { key, column } of namedColumns(log.layoutAt(at)!)) visit(key, column, at, turn === 1);
+    }
+  };
+}
+
+/** Round NT: whether an event's value says something, and whether two events have different ones, by the numbers of the values where there are few. */
+function saying(column: LeanColumn, says: (value: string | null) => boolean): { says: (at: number) => boolean; differ: (a: number, b: number) => boolean } {
+  const { coded } = column, times = column.times?.times;
+  if (coded) { const { codes, texts } = coded, known = Uint8Array.from([null, ...texts], (text) => Number(says(text))); return { says: (at) => known[codes[at]] === 1, differ: (a, b) => codes[a] !== codes[b] }; }
+  // A whole time says something.
+  if (times) return { says: (at) => !Number.isNaN(times[at]), differ: (a, b) => times[a] !== times[b] };
+  return { says: (at) => says(column.at(at)), differ: (a, b) => column.at(a) !== column.at(b) };
+}
+
 /**
  * The columns with up to 20 values. The value is that of the case's last row, as the case stands now, or of its first one
  * where only that is filled. A target set by a column holds on when a filter leaves one of its values only.
@@ -70,8 +92,15 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     if (column.of[index] !== NO_VALUE && column.of[index] !== place) column.changing++;
     if (over || column.of[index] === NO_VALUE) column.of[index] = place;
   };
+  const lean = leanLog(traces), rows = lean && endRows(lean);
   yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
+      if (rows) {
+        const own = traces[index].attributes;
+        if (own) for (const key in own) put("case", key, own[key], index, true);
+        rows(index, (key, column, at, last) => { if (byKey.event.get(key) !== null) put("event", key, column.at(at), index, last); });
+        continue;
+      }
       const { attributes, events } = traces[index];
       if (attributes) for (const key in attributes) put("case", key, attributes[key], index, true);
       const first = events[0]?.attributes, last = events.length > 1 ? events[events.length - 1].attributes : null;
@@ -117,7 +146,23 @@ export function* caseGapSlices(traces: readonly Trace[]): Slices<CaseGaps> {
     if (!column.given[index]) { column.given[index] = 1; column.cases++; if (first) column.first++; }
     return column;
   };
-  yield* inChunks(size, (from, to) => {
+  const lean = leanLog(traces), rows = lean && endRows(lean), read = new Map<LeanColumn, ReturnType<typeof saying> & { first: number }>();
+  if (rows) yield* inChunks(size, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const { attributes } = traces[index];
+      if (attributes) for (const key in attributes) if (key !== "concept:name" && says(attributes[key])) give("case", key, index, true);
+      const begin = lean.reader.starts[index];
+      rows(index, (key, column, at, last) => {
+        let own = read.get(column);
+        if (!own) read.set(column, own = { ...saying(column, says), first: -1 });
+        if (!own.says(at)) return;
+        const given = give("event", key, index, !last);
+        // `first`: where the first event has its value, as long as the case is this one's.
+        if (!last) own.first = at; else if (own.first >= begin && own.differ(own.first, at)) given.changing++;
+      });
+    }
+  });
+  else yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
       const { attributes, events } = traces[index], first = events[0]?.attributes, last = events.length > 1 ? events[events.length - 1].attributes : null;
       if (attributes) for (const key in attributes) if (key !== "concept:name" && says(attributes[key])) give("case", key, index, true);

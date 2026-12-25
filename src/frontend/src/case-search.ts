@@ -15,6 +15,7 @@ import type { StartSource } from "./step-durations";
 import type { LogColumnNames } from "./log-csv";
 import { caseSpan, eventTimes } from "./attribute-breakdown";
 import { stepToStep } from "./case-table";
+import { leanLog } from "./lean-cases";
 import { timeLike, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { wallClockMs } from "./sheet-export";
 import type { FilterOptions } from "./api";
@@ -69,8 +70,10 @@ export function queryColumnNames(traces: readonly Trace[], names?: LogColumnName
     out.push({ name, column });
   };
   for (const trace of traces) for (const key in trace.attributes ?? {}) add(key, { kind: "attribute", key });
-  const eventKeys = new Set<string>();
-  for (const trace of traces) for (const event of trace.events) {
+  const eventKeys = new Set<string>(), lean = leanLog(traces);
+  // Round NT: a big log's cases know which columns their events have: asking each of 3 million events held the page for 0.8 s.
+  if (lean) for (const key of lean.columnEvents().keys()) add(key, { kind: "attribute", key });
+  else for (const trace of traces) for (const event of trace.events) {
     const attributes = event.attributes;
     if (attributes) for (const key in attributes) if (!eventKeys.has(key)) { eventKeys.add(key); add(key, { kind: "attribute", key }); }
   }

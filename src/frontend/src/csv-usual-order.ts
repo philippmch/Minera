@@ -10,6 +10,7 @@ import { csvHeaderNames, csvRecords } from "./app-logic";
 import type { OrderColumns } from "./csv-newest-first";
 import { forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
+import { leanLog } from "./lean-cases";
 import { inChunks, inSlices, type Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 
@@ -80,16 +81,25 @@ export class UsualOrder<S> {
   }
 }
 
+const sharesTime = (events: readonly Placed<number>[]): boolean => { for (let i = 1; i < events.length; i++) if (events[i].when === events[i - 1].when) return true; return false; };
+
 export interface UnorderedSteps { cases: number; of: number }
 type Traces = readonly { events: readonly { activity: number; timestamp?: string | null }[] }[];
 /** The cases whose steps at one time stand against their usual order; null where there are too few to say. */
 export function* unorderedStepsSlices(traces: Traces): Slices<UnorderedSteps | null> {
-  const order = new UsualOrder<number>(), placed = (trace: Traces[number]) => trace.events.flatMap(({ activity, timestamp }) => timestamp ? [{ step: activity, when: timestamp }] : []);
-  let shared = false;
-  yield* inChunks(traces.length, (from, to) => { for (let at = from; at < to; at++) { const events = placed(traces[at]); order.learn(events); shared ||= events.some((event, i) => i > 0 && event.when === events[i - 1].when); } });
+  const order = new UsualOrder<number>(), lean = leanLog(traces), alike = lean?.alike;
+  // Round NT: a big log's times by their numbers, where they are written alike.
+  const placed: (index: number) => Placed<number>[] = alike ? (index) => {
+    const { starts, steps } = lean!.reader, events: Placed<number>[] = [];
+    for (let at = starts[index]; at < starts[index + 1]; at++) events.push({ step: steps[at], when: alike[at] });
+    return events;
+  } : (index) => traces[index].events.flatMap(({ activity, timestamp }) => timestamp ? [{ step: activity, when: timestamp }] : []);
+  // First whether steps share a time at all: how they usually come is of no use else.
+  let shared = false, cases = 0;
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to && !shared; index++) shared = sharesTime(placed(index)); });
   if (!shared) return null;
-  let cases = 0;
-  yield* inChunks(traces.length, (from, to) => { for (let at = from; at < to; at++) if (order.look(placed(traces[at]))) cases++; });
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) order.learn(placed(index)); });
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (order.look(placed(index))) cases++; });
   return order.mixed && cases >= traces.length * 0.02 ? { cases, of: traces.length } : null;
 }
 

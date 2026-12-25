@@ -76,7 +76,7 @@ interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | n
 
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
 /** What each helper does first; one without work takes the other's. Round NL: how long the steps take comes after what needs no columns: with their values numbered (event-codes.ts) it takes half as long. */
-const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "week", "people", "hands", "through", "late", "queues", "growing", "steps", "longer", "outcomes", "combined"], ["columns", "changes", "waits", "outcomes", "combined", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues", "growing"], ["changes", "week", "through", "late", "queues", "growing", "people", "hands", ...BY_CASES, "steps", "longer"]];
+const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "week", "people", "hands", "through", "late", "queues", "growing", "steps", "longer", "outcomes", "combined"], ["columns", "changes", "combined", "outcomes", "waits", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues", "growing"], ["changes", "week", "through", "late", "queues", "growing", "people", "hands", ...BY_CASES, "steps", "longer"]];
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
 const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "combined", "longer", "waits"];

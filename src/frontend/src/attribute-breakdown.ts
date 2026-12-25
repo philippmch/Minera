@@ -5,7 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
-import { cellAt } from "./lean-cases";
+import { cellAt, LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount } from "./case-amounts";
@@ -234,6 +234,7 @@ const spans = new WeakMap<Trace, { first: number; last: number } | null>();
  * against 26 on the same case).
  */
 export function caseSpan(trace: Trace, source?: StartSource | null): { first: number; last: number } | null {
+  if (trace instanceof LeanTrace) return leanSpan(trace, source);
   if (source?.kind === "column") return startSpan(trace, source);
   let span = spans.get(trace);
   if (span !== undefined) return span;
@@ -246,6 +247,26 @@ export function caseSpan(trace: Trace, source?: StartSource | null): { first: nu
   span = Number.isFinite(first) ? { first, last } : null;
   spans.set(trace, span);
   return span;
+}
+
+/** Round NT: a big log's spans are two arrays, not an object and an entry for each case; NaN where not read yet, Infinity without a time. */
+function leanSpan(trace: LeanTrace, source?: StartSource | null): { first: number; last: number } | null {
+  const { log, index } = trace, column = source?.kind === "column" ? source : null, { firsts, lasts } = spansOf(log, column);
+  if (Number.isNaN(firsts[index])) {
+    const at = log.times(index), starts = column && eventStarts(trace, column);
+    let first = Infinity, last = -Infinity;
+    for (const time of at) { if (time < first) first = time; if (time > last) last = time; }
+    // As in startSpan: only a start no later than its own end.
+    if (starts) for (let event = 0; event < at.length; event++) if (starts[event] < first && starts[event] <= at[event]) first = starts[event];
+    firsts[index] = first; lasts[index] = last;
+  }
+  return firsts[index] === Infinity ? null : { first: firsts[index], last: lasts[index] };
+}
+function spansOf(log: LeanCases, column: Extract<StartSource, { kind: "column" }> | null): { firsts: Float64Array; lasts: Float64Array } {
+  const by = column ? `${column.dayFirst}\u0000${column.key}` : "", { cases } = log;
+  let known = log.spans.get(by);
+  if (!known) log.spans.set(by, known = { firsts: new Float64Array(cases).fill(NaN), lasts: new Float64Array(cases) });
+  return known;
 }
 
 const startSpans = new WeakMap<Trace, { first: number; last: number } | null>();
@@ -275,7 +296,8 @@ function startSpan(trace: Trace, source: Extract<StartSource, { kind: "column" }
  */
 export function eventTimes(trace: Trace): Float64Array {
   // Round LM-C70: the same times the log's clock reads, parsed once for both.
-  return eventInstants(trace.events);
+  // Round NT: a big log's are at hand without the case's events.
+  return trace instanceof LeanTrace ? trace.log.times(trace.index) : eventInstants(trace.events);
 }
 
 /**
@@ -1934,6 +1956,15 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
   // Round LM-C19: each event column remembers the case it last counted, that case's first value and any
   // other values it had, so a value is counted once per case without a map of each case's values.
   type State = { target: { values: Map<string, number> }; caseIndex: number; first: string; others: Set<string> | null };
+  /** Counts a value once a case. */
+  const countIn = (state: State, index: number, value: string) => {
+    if (state.caseIndex !== index) { state.caseIndex = index; state.first = value; state.others = null; add(state.target, value); }
+    else if (value !== state.first) {
+      if (state.others === null) state.others = new Set();
+      else if (state.others.has(value)) return;
+      state.others.add(value); add(state.target, value);
+    }
+  };
   // Round NM: a column whose values are numbered (event-codes.ts) is counted by its numbers below, not by name and text.
   const numbered = keptCodes(traces);
   const states = new Map<string, State | null>(), placedKeys: string[] = [], placed: (State | null)[] = [];
@@ -1945,6 +1976,18 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
       if (value === null || value === undefined || value === "" || key === "concept:name") continue;
       add(column(`case:${key}`), value);
     }
+    // Round NT: of a big log only the columns that are not numbered, and those where the event has values of its own.
+    if (trace instanceof LeanTrace) { trace.log.eachOwn(trace.index, (at, own) => {
+      for (const { key, column: read } of own) {
+        if (numbered?.has(key)) continue;
+        let state = states.get(key);
+        if (state && state.target.values.size > WHOLE_VALUES) continue;
+        const value = read.at(at);
+        if (!value) continue;
+        if (!state) states.set(key, state = { target: column(`event:${key}`), caseIndex: -1, first: "", others: null });
+        countIn(state, index, value);
+      }
+    }); continue; }
     for (const event of trace.events) {
       const attributes = event.attributes;
       let place = -1;
@@ -1962,12 +2005,7 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
         if (state === null) continue;
         // Not kept: what else it holds need not be counted.
         if (state.target.values.size > WHOLE_VALUES) continue;
-        if (state.caseIndex !== index) { state.caseIndex = index; state.first = value; state.others = null; add(state.target, value); }
-        else if (value !== state.first) {
-          if (state.others === null) state.others = new Set();
-          else if (state.others.has(value)) continue;
-          state.others.add(value); add(state.target, value);
-        }
+        countIn(state, index, value);
       }
     }
   } });
@@ -3670,12 +3708,12 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     for (const index of members) having[index] = 1;
     yield* inChunks(timed.length, (from, to) => {
       for (let place = from; place < to; place++) {
-        const index = timed[place], { events } = traces[index], end = events[events.length - 1].activity;
+        const index = timed[place], own = stepsIn(traces[index]), end = own[own.length - 1];
         let first = -1;
         ends[having[index]][end]++;
         last[end]++;
-        for (let event = 0; event < events.length; event++) {
-          const { activity } = events[event];
+        for (let event = 0; event < own.length; event++) {
+          const activity = own[event];
           if (activity === step && first < 0) first = event;
           if (at[activity] === index) continue;
           at[activity] = index;

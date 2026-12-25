@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import { amountText } from "./amount-text";
 export { amountCell, amountShare, amountShort, amountText } from "./amount-text";
 import { restatesDuration } from "./attribute-breakdown";
-import { codedEvents } from "./event-codes";
+import { codedColumn, codedEvents, readColumns } from "./event-codes";
 import { cellAt } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
@@ -352,12 +352,17 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     found.push({ kind, column: { id, label, last, added: varies ? sums : null, ...(running ? { running } : {}), likely: opposed || names && !sums ? "in" : sides ? "added" : likely, ...(sides ? { sides } : {}), ...(atSteps ? { steps: atSteps } : {}) } });
   }
   const currencies = new Set<string>();
-  for (const { level, key } of money.values()) yield* inChunks(size, (from, to) => {
-    for (let index = from; index < to; index++) {
-      const { attributes, events } = traces[index];
-      if (level === "case") { const value = attributes?.[key]?.trim(); if (value) currencies.add(value); } else for (const event of events) { const value = cellAt(event, key)?.trim(); if (value) currencies.add(value); }
-    }
-  });
+  for (const { level, key } of money.values()) {
+    const coded = level === "event" ? codedColumn(traces, key) : null;
+    // Round NT: its values were numbered in the order they come.
+    if (coded) for (const text of coded.texts) { const value = text.trim(); if (value) currencies.add(value); }
+    else yield* inChunks(size, (from, to) => {
+      for (let index = from; index < to; index++) {
+        const { attributes, events } = traces[index];
+        if (level === "case") { const value = attributes?.[key]?.trim(); if (value) currencies.add(value); } else for (const event of events) { const value = cellAt(event, key)?.trim(); if (value) currencies.add(value); }
+      }
+    });
+  }
   // Of the amounts, the one that most cases carry: the invoice before the reminder fee.
   const carried = ({ last }: AmountColumn) => last.reduce((sum, value) => sum + (Number.isNaN(value) ? 0 : 1), 0);
   return { columns: [...found.map((item) => ({ ...item, cases: carried(item.column) })).sort((a, b) => b.kind - a.kind || b.cases - a.cases), ...differences(found)].map(({ column }) => column), currencies: [...currencies].sort() };
@@ -365,7 +370,9 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
 
 /** Tells the number each event of a case has, NaN without, with its step, and returns how many events there are. Round NS: in a column whose values were numbered while the cases were read (`key`) each text is read once, and no event is looked at. */
 function eventNumbers(traces: readonly Trace[], key: string | null, read: Source["read"]): (index: number, tell: (value: number, activity: number) => void) => number {
-  const known = key === null ? null : codedEvents(traces, [key]);
+  const known = key === null ? null : codedEvents(traces, [key]), columns = key === null || known ? null : readColumns(traces), byCase = columns?.byCase.get(key!);
+  // Round NT: a column with one value through each case, of too many to number them.
+  if (columns && byCase) { const { starts, steps } = columns; return (index, tell) => { const value = numberIn(byCase[index]); for (let at = starts[index]; at < starts[index + 1]; at++) tell(value, steps[at]); return starts[index + 1] - starts[index]; }; }
   if (!known) return (index, tell) => { const { events } = traces[index]; for (const event of events) tell(event.attributes ? read(event.attributes) : NaN, event.activity); return events.length; };
   const { starts, steps } = known, { codes, texts } = known.columns.get(key!)!, numbers = Float64Array.from([null, ...texts], numberIn);
   return (index, tell) => { for (let at = starts[index]; at < starts[index + 1]; at++) tell(numbers[codes[at]], steps[at]); return starts[index + 1] - starts[index]; };

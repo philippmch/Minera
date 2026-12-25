@@ -15,9 +15,9 @@ import { useEffect, useSyncExternalStore } from "react";
 import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
-import { parseInstant } from "./dotted-chart";
 import { ColumnReader, type ReadColumn } from "./coded-cases";
-import { LeanCases, type LeanLayout } from "./lean-cases";
+import { keepLean, LeanCases, type LeanLayout } from "./lean-cases";
+import { parseInstant } from "./log-clock";
 import { keepRead, tellColumnCounts, type ColumnCount } from "./event-codes";
 import { helpersAgain, helpersAhead, helpersFor, type HelpedLog } from "./finding-help";
 import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
@@ -212,7 +212,7 @@ function compactTrace(value: Record<string, unknown>, activities: number, layout
     if (lifecycle !== undefined && lifecycle !== null && typeof lifecycle !== "string") return null;
     reader?.nextEvent(activity);
     if (lean) {
-      lean.event(timestamp, parseInstant(timestamp) ?? NaN, resource, lifecycle);
+      lean.event(timestamp, resource, lifecycle);
       const own = item.length > 5 ? layouts[item[4] as number] : undefined;
       if (item.length > 5 && (!own || !eventColumns(item, own.lean!, own === layout))) return null;
       if (own) lean.laid(own.lean!, own === layout && item.length === 6 && item[5] === own.keys.length);
@@ -299,7 +299,9 @@ export class CompactCases {
   /** Keeps what the values were numbered by, with the cases. */
   keep(): void {
     const read = this.traces && this.reader?.finish();
-    if (read) keepRead(this.traces!, read);
+    if (!read) return;
+    keepRead(this.traces!, read);
+    if (this.lean) keepLean(this.traces!, this.lean);
   }
 
   /** The next piece of the body. */

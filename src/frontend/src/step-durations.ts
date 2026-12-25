@@ -4,7 +4,7 @@
 // Time"), or start and complete lifecycle events (XES logs such as BPIC
 // 2012). Without start times a log only tells the time between two ends,
 // which mixes the work of the next step into the wait before it.
-import { cellAt, openCase } from "./lean-cases";
+import { cellAt, eventsIn, LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
 import { roomForTimes } from "./log-clock";
 import { looseTimeText } from "./loose-times";
 import type { MineraExport, Trace } from "./types";
@@ -250,14 +250,25 @@ const startsRead = new WeakMap<readonly unknown[], { key: string; dayFirst: bool
  * million times for a report on 860,000 events, and the page stood still for 1.5 s as the log opened.
  */
 export function eventStarts(trace: Trace, { key, dayFirst }: Extract<StartSource, { kind: "column" }>): Float64Array {
-  const { events } = trace, lean = openCase(events), read = (into: Float64Array) => { for (let index = 0; index < events.length; index++) { const raw = cellAt(events[index], key); into[index] = raw ? parseStartTime(raw, dayFirst) : NaN; } };
-  if (lean) return lean.beginnings(`${key}\u0000${dayFirst}`, read);
+  const begun = (text: string) => parseStartTime(text, dayFirst);
+  if (trace instanceof LeanTrace) return trace.log.beginnings({ key, dayFirst }, begun, trace.index);
+  const { events } = trace;
   const known = startsRead.get(events);
   if (known && known.key === key && known.dayFirst === dayFirst && known.starts.length === events.length) return known.starts;
   const starts = roomForTimes(events.length);
-  read(starts);
+  for (let index = 0; index < events.length; index++) { const raw = cellAt(events[index], key); starts[index] = raw ? begun(raw) : NaN; }
   startsRead.set(events, { key, dayFirst, starts });
   return starts;
+}
+
+/** Round NT: of all events of a big log. */
+export const logStarts = (log: LeanCases, { key, dayFirst }: Extract<StartSource, { kind: "column" }>): Float64Array => log.allBeginnings({ key, dayFirst }, (text) => parseStartTime(text, dayFirst));
+
+/** How each event's time on hold is read, null where no event says (round NT: a big log's events need not be made for that). */
+function heldIn(trace: Trace): ((index: number) => string | null | undefined) | null {
+  if (trace instanceof LeanTrace && !trace.log.hasColumn(HOLD_COLUMN)) return null;
+  const { events } = trace;
+  return (at) => cellAt(events[at], HOLD_COLUMN);
 }
 
 /**
@@ -272,15 +283,15 @@ export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
   // Round LM-C34: the case's times as the Event log read them (parsed once a case).
   const times = eventTimes(trace);
   if (source.kind === "column") {
-    const starts = eventStarts(trace, source);
-    trace.events.forEach((event, index) => {
-      const end = times[index];
-      if (!Number.isFinite(end)) return;
+    const starts = eventStarts(trace, source), activities = stepsIn(trace), heldAt = heldIn(trace);
+    for (let index = 0; index < activities.length; index++) {
+      const end = times[index], activity = activities[index];
+      if (!Number.isFinite(end)) continue;
       const start = starts[index];
-      const started = Number.isFinite(start) && start <= end;
-      const held = started ? Number(cellAt(event, HOLD_COLUMN) || NaN) * 3_600_000 : NaN;
-      steps.push({ activity: event.activity, start: started ? start : end, end, event: index, ...(started ? { startEvent: index } : {}), ...(held >= 0 ? { held } : {}) });
-    });
+      if (!(Number.isFinite(start) && start <= end)) { steps.push({ activity, start: end, end, event: index }); continue; }
+      const held = heldAt ? Number(heldAt(index) || NaN) * 3_600_000 : NaN;
+      steps.push(held >= 0 ? { activity, start, end, event: index, startEvent: index, held } : { activity, start, end, event: index, startEvent: index });
+    }
   } else {
     const open = new Map<number, Array<[number, number]>>();
     trace.events.forEach((event, index) => {
@@ -297,7 +308,9 @@ export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
       }
     });
   }
-  return steps.sort((a, b) => a.end - b.end || a.start - b.start);
+  // Round NT: nearly every case has them in this order as it is.
+  for (let at = 1; at < steps.length; at++) if (steps[at].end < steps[at - 1].end || steps[at].end === steps[at - 1].end && steps[at].start < steps[at - 1].start) return steps.sort((a, b) => a.end - b.end || a.start - b.start);
+  return steps;
 }
 
 export interface StepDuration { activity: string; count: number; median: number; mean: number; total: number; share: number; /** Round LM-C92: seconds of the total these steps were on hold; absent where the log does not say, and in working hours. */ held?: number; }
@@ -362,9 +375,10 @@ function* timeSteps(data: Pick<MineraExport, "activities">, traces: readonly Tra
       }
       open += measure(first, last);
       // Busy time: the union of the steps' intervals (parallel work counts once).
-      const ordered = [...instances].sort((a, b) => a.start - b.start);
+      const ordered = instances.some((step, at) => at > 0 && step.start < instances[at - 1].start) ? [...instances].sort((a, b) => a.start - b.start) : instances;
       let from = ordered[0].start, to = ordered[0].end;
-      for (const step of ordered.slice(1)) {
+      for (let at = 1; at < ordered.length; at++) {
+        const step = ordered[at];
         if (step.start > to) { busy += measure(from, to); from = step.start; to = step.end; } else to = Math.max(to, step.end);
       }
       busy += measure(from, to);
@@ -417,7 +431,7 @@ function* timeFromStarts(traces: readonly Trace[], source: StartSource, measure:
         if (span) ({ first, last } = span);
       } else for (const step of caseSteps(trace, source)) { first = Math.min(first, step.start); last = Math.max(last, step.end); }
       if (first > last) continue;
-      out.push({ caseId: trace.case_id, seconds: measure(first, last), events: trace.events.length });
+      out.push({ caseId: trace.case_id, seconds: measure(first, last), events: eventsIn(trace) });
     }
   });
   return out;

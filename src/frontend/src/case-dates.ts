@@ -6,6 +6,8 @@
 
 import { dateWall, dayFirstDates, deadlineName, readsAsDate, startDateName, stepsNamedLike } from "./attribute-breakdown";
 import { clockWall, parseInstant, wallToInstant, type LogClock } from "./log-clock";
+import { readColumns } from "./event-codes";
+import { cellAt, eventsIn, leanLog } from "./lean-cases";
 import { SEEN_UNTIL } from "./step-durations";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -61,13 +63,16 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
     yield;
     const texts: (string | null)[] = new Array(size).fill(null);
     let dated = 0, moved = 0;
+    // Round NT: a column with one value through each case as it was read, and a big log's events without making them.
+    const byCase = level === "event" ? readColumns(traces)?.byCase.get(key) : undefined, lean = leanLog(traces);
+    const cell = (index: number, at: number) => lean ? lean.cellAt(lean.reader.starts[index] + at, key) : cellAt(traces[index].events[at], key);
     yield* inChunks(size, (from, to) => {
       for (let index = from; index < to; index++) {
-        const { attributes, events } = traces[index];
         let text: string | null = null;
-        if (level === "case") text = attributes?.[key] ?? null;
-        else for (let at = events.length - 1; at >= 0; at--) {
-          const value = events[at].attributes?.[key];
+        if (level === "case") text = traces[index].attributes?.[key] ?? null;
+        else if (byCase) text = byCase[index];
+        else for (let at = eventsIn(traces[index]) - 1; at >= 0; at--) {
+          const value = cell(index, at);
           if (!filled(value)) continue;
           if (text === null) text = value; else if (text !== value) { moved++; break; }
         }

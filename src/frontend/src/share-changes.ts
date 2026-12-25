@@ -106,15 +106,18 @@ const sum = (values: ArrayLike<number>, places: readonly number[]) => { let tota
 
 export function* tallySlices({ deeds, counts, open, visit, lists }: Deeds, { periods, of }: CasePeriods, told: Uint8Array, members: Int32Array | null): Slices<Tally> {
   const count = periods.length, { until, does } = lists ?? {}, found: Tally = { all: new Float64Array(count), open: new Float64Array(count), held: new Float64Array(count * deeds.length), heldOpen: new Float64Array(count * deeds.length) };
+  let at = 0, still = false;
+  const take = (deed: number) => { found.held[deed * count + at]++; if (still) found.heldOpen[deed * count + at]++; };
   yield* inChunks(members?.length ?? of.length, (from, to) => {
     for (let place = from; place < to; place++) {
-      const index = members ? members[place] : place, at = of[index];
+      const index = members ? members[place] : place;
+      at = of[index];
       if (at < 0 || told[index] || !counts(index)) continue;
-      const still = open(index);
+      still = open(index);
       found.all[at]++;
       if (still) found.open[at]++;
       if (until && does) for (let next = until[index]; next < until[index + 1]; next++) { const cell = does[next] * count + at; found.held[cell]++; if (still) found.heldOpen[cell]++; }
-      else visit(index, (deed) => { found.held[deed * count + at]++; if (still) found.heldOpen[deed * count + at]++; });
+      else visit(index, take);
     }
   });
   return found;

@@ -12,7 +12,7 @@
 // before it, and the map shows that already). Who did the first step, the
 // columns it carried and the case's own columns are compared the same way.
 
-import { cellAt } from "./lean-cases";
+import { cellAt, columnsOf, leanLog } from "./lean-cases";
 import type { WeekFinding } from "./week-times";
 import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseStarts, codedColumn } from "./event-codes";
@@ -107,6 +107,9 @@ const uneven = new WeakMap<readonly Trace[], { all: readonly string[]; some: rea
 function* unevenColumnSlices(traces: readonly Trace[]): Slices<{ all: readonly string[]; some: readonly string[] }> {
   const known = uneven.get(traces);
   if (known) return known;
+  const lean = leanLog(traces);
+  // Round NT: a big log's cases know it by the few sets of columns their events have.
+  if (lean) { const events = lean.columnEvents(), found = { all: [...events.keys()], some: [...events].flatMap(([key, count]) => count < lean.instants.length ? [key] : []) }; uneven.set(traces, found); return found; }
   const events = new Map<string, number>();
   let all = 0, before: Trace["events"][number]["attributes"], alike = 0;
   // Events that share their attributes (mine-traces.ts) have the same columns.
@@ -179,7 +182,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
    */
   const time = (seconds: number, caseIndex: number, trace: Trace, earlier: Iterable<[number, TraceEvent | undefined]>, at: number, fallback?: TraceEvent) => {
     if (!Number.isFinite(seconds)) return;
-    const position = times.length, event = trace.events[at];
+    const position = times.length, event = trace.events[at], own = columnsOf(event);
     times.push(seconds);
     cases.push(caseIndex);
     eventAt.push(at);
@@ -188,9 +191,10 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       let taken = steps.get(step);
       if (!taken) { steps.set(step, taken = { kind: "step", step, name: stepName(step), value: "", label: `after “${stepName(step)}”`, short: `after “${stepName(step)}”`, members: placeList() }); candidates.push(taken); }
       taken.members.push(position);
-      if (!before?.attributes || !some.length) continue;
-      if (few && !some.some((key) => key in before.attributes! && !(event.attributes && key in event.attributes))) continue;
-      for (const key in before.attributes) if (!(event.attributes && key in event.attributes)) addEarlierValue(step, key, before.attributes[key], position);
+      const carried = before && some.length ? columnsOf(before) : undefined;
+      if (!carried) continue;
+      if (few && !some.some((key) => key in carried && !(own && key in own))) continue;
+      for (const key in carried) if (!(own && key in own)) addEarlierValue(step, key, cellAt(before!, key), position);
     }
     const resource = event.resource ?? fallback?.resource;
     let person = 0;

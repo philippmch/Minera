@@ -7,6 +7,7 @@
 // once; within one file a repeated row may be real (two scans in one minute),
 // so how many there are is said, and leaving them out is one click.
 import { csvRecords } from "./app-logic";
+import { leanLog } from "./lean-cases";
 import { rowHash } from "./row-hash";
 import { inChunks, wholly, type Slices } from "./slices";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
@@ -19,11 +20,25 @@ const ENOUGH = 0.02;
 export const repeatsEvents = (traces: TimedCases): boolean => wholly(repeatsEventSlices(traces));
 type TimedCases = readonly { events: readonly { activity: number; timestamp?: string | null }[] }[];
 
+/** Round NT: the events of a case that repeat an earlier one's step and time, by their numbers. */
+function againIn(times: Float64Array, steps: Int32Array, from: number, to: number): number {
+  let again = 0, run = from;
+  for (let at = from + 1; at < to; at++) {
+    // The case's times go back: each is held against all before it.
+    if (times[at] < times[at - 1]) { const seen = new Set<string>(); for (let own = from; own < to; own++) seen.add(`${steps[own]} ${times[own]}`); return to - from - seen.size; }
+    if (times[at] !== times[at - 1]) run = at;
+    for (let other = run; other < at; other++) if (steps[other] === steps[at]) { again++; break; }
+  }
+  return again;
+}
+
 /** Round MV: in slices, as every log opened is asked. */
 export function* repeatsEventSlices(traces: TimedCases): Slices<boolean> {
   let events = 0, again = 0;
+  const lean = leanLog(traces), alike = lean?.alike;
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
+      if (alike) { const { starts, steps } = lean!.reader; events += starts[index + 1] - starts[index]; again += againIn(alike, steps, starts[index], starts[index + 1]); continue; }
       const seen = new Map<string, Set<number>>();
       for (const { activity, timestamp } of traces[index].events) {
         events++;

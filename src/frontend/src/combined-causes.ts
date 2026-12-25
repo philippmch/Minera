@@ -34,6 +34,7 @@ import { onlyOtherMonths, startPeriods } from "./same-months";
 import { shareOfCases, shareText } from "./share-words";
 import { hours as hoursCell, type SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
+import { inOrder } from "./sorted";
 import { firstTwin, twinWords } from "./step-twins";
 import type { Trace } from "./types";
 import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
@@ -265,7 +266,13 @@ function besideOthers(side: (index: number) => number, periods: Int32Array): boo
 
 const far = (a: number, b: number, longer: number) => Math.max(a, b) >= longer * Math.max(60, Math.min(a, b));
 function sorted(values: Float64Array, which: (index: number) => boolean): Float64Array {
-  return values.filter((value, index) => !Number.isNaN(value) && which(index)).sort();
+  return inOrder(values.filter((value, index) => !Number.isNaN(value) && which(index)));
+}
+/** Two lists of numbers in order as one. */
+function merged(a: Float64Array, b: Float64Array): Float64Array {
+  const out = new Float64Array(a.length + b.length);
+  for (let at = 0, i = 0, j = 0; at < out.length; at++) out[at] = j === b.length || i < a.length && a[i] <= b[j] ? a[i++] : b[j++];
+  return out;
 }
 
 /** What two things can be looked for among: the values of the columns, who did a step, the weekday a case starts on. */
@@ -491,17 +498,23 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   // Round LM-C171: many times of the day are asked for, which must not hide what lies in the columns alone.
   const afters = new Map<Facet, Uint8Array>();
   let looked = 0, timed = 0;
+  // Round NT: the cases searched one after the other, with all that is asked of them: every pair goes through them again, and of a big log they are few and lie far apart.
+  const many = Math.ceil(size / every), ended = new Uint8Array(many), begin = new Int32Array(many + 1), waited = new Float64Array(many * ways.length), known = facets.map(({ of }) => Int32Array.from({ length: many }, (_, row) => of[row * every]));
+  for (let row = 0, index = 0; row < many; row++, index += every) { ended[row] = over[index]; begin[row + 1] = begin[row] + start[index + 1] - start[index]; for (let way = 0; way < ways.length; way++) waited[row * ways.length + way] = logs[way][index]; }
+  const done = new Int32Array(begin[many]), latest = new Int32Array(begin[many]);
+  for (let row = 0, index = 0; row < many; row++, index += every) for (let at = start[index], to = begin[row]; at < start[index + 1]; at++, to++) { done[to] = did[at]; latest[to] = last[at]; }
   // First what might be: figures of every two bins, added up for ranges of numbers. How sure it must be is known only once all are read.
   for (let first = 0; first < facets.length; first++) for (let second = first + 1; second < facets.length; second++) {
     const a = facets[first], b = facets[second];
     if ((a.at || a.people) && (b.at || b.people) && !(a.moment && b.moment && a.moment !== b.moment && a.step === b.step)) continue;
     yield;
     const cells = a.bins * b.bins, cases = new Float64Array(cells), held = new Float64Array(cells * steps.length), times = new Float64Array(cells * ways.length), sums = new Float64Array(times.length), squares = new Float64Array(times.length), doer = b.at ? b : a.at ? a : null, after = doer && (afters.get(doer) ?? afters.set(doer, comeAfter(read, doer)).get(doer)!);
-    for (let index = 0; index < size; index += every) {
-      if (a.of[index] < 0 || b.of[index] < 0) continue;
-      const cell = a.of[index] * b.bins + b.of[index];
-      if (over[index]) { cases[cell]++; for (let at = start[index]; at < start[index + 1]; at++) if (!doer || last[at] > doer.at![index]) held[cell * steps.length + did[at]]++; }
-      for (let way = 0; way < ways.length; way++) { const wait = logs[way][index]; if (!Number.isNaN(wait)) { const at = cell * ways.length + way; times[at]++; sums[at] += wait; squares[at] += wait * wait; } }
+    const ofA = known[first], ofB = known[second];
+    for (let row = 0; row < many; row++) {
+      if (ofA[row] < 0 || ofB[row] < 0) continue;
+      const cell = ofA[row] * b.bins + ofB[row];
+      if (ended[row]) { cases[cell]++; const reached = doer ? doer.at![row * every] : -Infinity; for (let at = begin[row]; at < begin[row + 1]; at++) if (!doer || latest[at] > reached) held[cell * steps.length + done[at]]++; }
+      for (let way = 0, from = row * ways.length, at = cell * ways.length; way < ways.length; way++, at++) { const wait = waited[from + way]; if (wait === wait) { times[at]++; sums[at] += wait; squares[at] += wait * wait; } }
     }
     // Added up from the first bins on, so that any range of them is four figures: two columns of 200 values each are 40,000 pairs.
     const across = b.bins + 1, addedUp = (from: Float64Array, width: number) => {
@@ -568,8 +581,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (onlyOtherMonths(does, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), periods)) continue;
       told.push({ causes, ids: idsOf((index) => side[index] === 0, size), comes: { step: steps[step], ...((a.at ? a : b).step === steps[step] ? { again: true as const } : { twin: firstTwin(table, steps[step]) }), cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } });
     } else {
-      const { from, to, waits } = ways[way!], longer = longerOf(ways[way!]), part = (which: (index: number) => boolean) => sorted(waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place)), others = part((index) => side[index] > 0);
-      const apart = alone.map((rest, place) => compareMedians(part((index) => side[index] === 0 || side[index] === place + 1), both, true, looked) && { cases: rest.length, median: middle(rest) });
+      const { from, to, waits } = ways[way!], longer = longerOf(ways[way!]), part = (which: (index: number) => boolean) => sorted(waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place));
+      const apart = alone.map((rest) => compareMedians(merged(both, rest), both, true, looked) && { cases: rest.length, median: middle(rest) });
       if (!apart[0] || !apart[1] || apart.some((rest) => !far(middle(both), rest!.median, longer) || middle(both) < rest!.median)) continue;
       const level = Math.max(...apart.map((rest) => rest!.median)), worst = worstWeeks(read, side, (index) => waits[index] > longer * level, (index) => !Number.isNaN(waits[index]), 0.25), rest = part((index) => side[index] === 0 && !worst.has(read.weeks[index]));
       if (rest.length < FEWEST / 2 || !far(middle(rest), level, longer) || middle(rest) < level) continue;
@@ -577,7 +590,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (to === null && restRuns(side, over)) continue;
       if (onlyOtherMonths(waits.map((wait) => Number.isNaN(wait) ? 0 : wait), side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), periods)) continue;
       // Who operates also closes: of how long the operation takes that is told, not who closes.
-      const doing = from === null && to !== null ? causes.map((cause) => cause.kind === "who" ? { ...cause, step: to } : cause) as [Cause, Cause] : causes;
+      const others = part((index) => side[index] > 0), doing = from === null && to !== null ? causes.map((cause) => cause.kind === "who" ? { ...cause, step: to } : cause) as [Cause, Cause] : causes;
       told.push({ causes: doing, ids: idsOf((index) => side[index] === 0, size), waits: { from, to, cases: both.length, median: middle(both), others: others.length, othersMedian: middle(others), alone: [apart[0], apart[1]] } });
     }
     for (const index of told.at(-1)!.ids) out[index] = 1;

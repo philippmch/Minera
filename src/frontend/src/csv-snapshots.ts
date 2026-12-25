@@ -11,9 +11,12 @@ import { csvHeaderNames, csvRecords } from "./app-logic";
 import type { OrderColumns } from "./csv-newest-first";
 import { forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
+import { codedEvents } from "./event-codes";
+import { leanLog } from "./lean-cases";
 import { SEEN_UNTIL } from "./step-durations";
 import { inChunks, inSlices, type Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
+import type { Trace } from "./types";
 
 /** The pairs of rows of a case that must follow each other at the table's next time, those that must repeat the step, and the pairs there must be. */
 const NEXT_TIME = 0.85, REPEATED = 0.4, ENOUGH = 20;
@@ -23,7 +26,28 @@ type Traces = readonly { events: readonly { activity: number; timestamp?: string
 
 /** Whether a log holds each case's state at regular times: a case has one row at a time, its next one at the log's next time, mostly saying the same. */
 export function* snapshotSlices(traces: Traces): Slices<Snapshots | null> {
-  return (yield* photographed(traces)) ?? (yield* readings(traces));
+  // Round NT: nearly every log is neither, as its steps seldom repeat: that is counted before the times are looked at.
+  const counted = yield* repeatsOf(traces);
+  return (yield* photographed(traces, counted)) ?? (yield* readings(traces, counted));
+}
+
+/** The events, those that follow another one in their case, and those of them that are the same step again. */
+interface Repeats { events: number; next: number; repeated: number }
+function* repeatsOf(traces: Traces): Slices<Repeats> {
+  const known = codedEvents(traces as readonly Trace[], []);
+  let events = 0, next = 0, repeated = 0;
+  yield* inChunks(traces.length, (from, to) => {
+    if (known) for (let index = from, { starts, steps } = known; index < to; index++) {
+      const end = starts[index + 1];
+      events += end - starts[index];
+      for (let at = starts[index] + 1; at < end; at++) { next++; if (steps[at] === steps[at - 1]) repeated++; }
+    } else for (let index = from; index < to; index++) {
+      const { events: own } = traces[index];
+      events += own.length;
+      for (let at = 1; at < own.length; at++) { next++; if (own[at].activity === own[at - 1].activity) repeated++; }
+    }
+  });
+  return { events, next, repeated };
 }
 
 /** The share of a case's rows that must follow the one before after the usual time, how far that may be off, and how many readings each has. */
@@ -32,40 +56,39 @@ const REGULAR = 0.9, OFF = 0.1, MANY = 20;
  * Round LM-C101: or the state of a few machines or rooms read off every minute, each at times of its own: 3,000 rows were
  * as many steps, though each oven changed its state 75 times.
  */
-function* readings(traces: Traces): Slices<Snapshots | null> {
+function* readings(traces: Traces, { events, next, repeated }: Repeats): Slices<Snapshots | null> {
+  if (next < Math.max(2 * ENOUGH, traces.length * MANY) || repeated < next * 0.6) return null;
   const gaps: number[] = [];
-  let events = 0, repeated = 0, untimed = false;
+  let untimed = false;
   yield* inChunks(traces.length, (from, to) => {
     for (const { events: own } of traces.slice(from, to)) {
       let last = NaN;
-      own.forEach(({ activity, timestamp }, at) => {
+      own.forEach(({ timestamp }, at) => {
         const time = timestamp ? Date.parse(timestamp) : NaN;
-        events++;
         if (Number.isNaN(time)) untimed = true;
-        if (at) { gaps.push(time - last); if (own[at - 1].activity === activity) repeated++; }
+        if (at) gaps.push(time - last);
         last = time;
       });
     }
   });
-  if (untimed || gaps.length < Math.max(2 * ENOUGH, traces.length * MANY) || repeated < gaps.length * 0.6) return null;
+  if (untimed) return null;
   const usual = Float64Array.from(gaps).sort()[gaps.length >> 1];
   if (usual <= 0 || gaps.filter((gap) => Math.abs(gap - usual) <= usual * OFF).length < gaps.length * REGULAR) return null;
   return { repeated, of: events, hours: usual / 3_600_000 };
 }
 
-function* photographed(traces: Traces): Slices<Snapshots | null> {
-  const times = new Set<string>();
-  let events = 0, repeated = 0, untimed = false;
-  yield* inChunks(traces.length, (from, to) => {
-    for (const { events: own } of traces.slice(from, to)) own.forEach(({ activity, timestamp }, at) => {
-      events++;
-      if (!timestamp) untimed = true; else times.add(timestamp);
-      if (at && own[at - 1].activity === activity) repeated++;
-    });
-  });
+function* photographed(traces: Traces, { events, repeated }: Repeats): Slices<Snapshots | null> {
   const pairs = events - traces.length;
+  if (pairs < ENOUGH || repeated < pairs * REPEATED) return null;
+  const alike = leanLog(traces)?.alike;
   // Many cases share each time, or it is a log of events that happen when they do.
-  if (untimed || pairs < ENOUGH || repeated < pairs * REPEATED || times.size < 3 || times.size > events / 3) return null;
+  if (alike) { const times = new Set<number>(); for (let at = 0; at < events && times.size <= events / 3; at++) times.add(alike[at]); if (times.size < 3 || times.size > events / 3) return null; }
+  const times = new Set<string>();
+  let untimed = false;
+  yield* inChunks(traces.length, (from, to) => {
+    for (const { events: own } of traces.slice(from, to)) for (const { timestamp } of own) if (!timestamp) untimed = true; else times.add(timestamp);
+  });
+  if (untimed || times.size < 3 || times.size > events / 3) return null;
   const sorted = [...times].map((text) => ({ text, at: Date.parse(text) })).sort((a, b) => a.at - b.at), place = new Map(sorted.map(({ text }, index) => [text, index] as const));
   let next = 0;
   yield* inChunks(traces.length, (from, to) => {

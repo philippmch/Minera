@@ -6,6 +6,8 @@
 // those 4 GB: numbers in typed arrays, and texts there are too many of put together in long ones. A case's events are
 // made when they are asked for, and are gone with the next case's.
 import type { ColumnReader, ReadColumn } from "./coded-cases";
+import { parseInstant, plainInstant } from "./log-clock";
+import { formOfTime, isOfForm, textOfTime, type TimeForm } from "./time-forms";
 import type { Trace, TraceEvent } from "./types";
 
 /** Texts put together in one: 4,096 of them. */
@@ -36,10 +38,28 @@ class LongTexts {
   }
 }
 
+/**
+ * Round NT: times all written alike ("2025-01-06 08:00:00"), by the event that has them: a number in place of a text of 19
+ * characters or more. Two columns of them were three quarters of what the cases of a big log took of a thread's own memory.
+ */
+class TimeTexts {
+  readonly times: Float64Array;
+  constructor(readonly form: TimeForm, events: number) { this.times = new Float64Array(events).fill(NaN); }
+  /** Puts in the time of an event, if it is written like the others. */
+  put(at: number, text: string): boolean {
+    const time = isOfForm(text, this.form);
+    if (Number.isNaN(time)) return false;
+    this.times[at] = time;
+    return true;
+  }
+  at(at: number): string | null { const time = this.times[at]; return Number.isNaN(time) ? null : textOfTime(time, this.form); }
+}
+
 /** A field few events have, or that has few different texts: who did it, its lifecycle. Undefined where an event has none. */
 class NamedField {
-  private numbers: Uint32Array | null = null;
-  private readonly texts: string[] = [];
+  /** The place of each event's text in `texts`, counted from 1; null where no event has one. */
+  numbers: Uint32Array | null = null;
+  readonly texts: string[] = [];
   private readonly known = new Map<string, number>();
 
   constructor(private readonly events: number) {}
@@ -53,10 +73,11 @@ class NamedField {
   at(at: number): string | undefined { const number = this.numbers === null ? 0 : this.numbers[at]; return number ? this.texts[number - 1] : undefined; }
 }
 
-/** One event column: by the numbers its values are counted by, or where it has too many of them by a text for each. */
-class LeanColumn {
+/** One event column: by the numbers its values are counted by, or where it has too many of them by a text for each (`times`: by a time for each). */
+export class LeanColumn {
   private numbers: Uint32Array | null = null;
   private texts: LongTexts | null = null;
+  times: TimeTexts | null = null;
   /** The number of the last event's text; whether that is an empty one, which the columns count as none; and the events that have such a one. */
   private last = 0;
   private empty = false;
@@ -69,25 +90,49 @@ class LeanColumn {
 
   take(text: string | null): void {
     this.read.take(text);
+    if (this.times && text !== null && !this.times.put(this.log.at, text)) this.tellTimes();
     if (this.texts) this.numbers![this.log.at] = this.last = text === null ? 0 : this.texts.add(text);
-    else if ((this.empty = text === "")) this.markEmpty();
+    else if (!this.times && (this.empty = text === "")) this.markEmpty();
   }
 
   again(): void {
     this.read.again();
-    if (this.texts) this.numbers![this.log.at] = this.last; else if (this.empty) this.markEmpty();
+    const { at } = this.log;
+    if (this.times) this.times.times[at] = this.times.times[at - 1];
+    else if (this.texts) this.numbers![at] = this.last;
+    else if (this.empty) this.markEmpty();
   }
 
   private markEmpty(): void { (this.empties ??= new Uint8Array(this.log.events))[this.log.at] = 1; }
 
-  /** From here on each value is a text of its own. */
+  /** From here on each value is a time or a text of its own. */
   private turn(codes: Uint16Array | null, known: readonly string[]): void {
-    const { log, empties } = this, texts = this.texts = new LongTexts(), numbers = this.numbers = new Uint32Array(log.events), numberOf = known.map((text) => texts.add(text)), empty = empties ? texts.add("") : 0;
+    const { log, empties } = this;
+    if (codes && known.length && !empties) {
+      const form = formOfTime(known[0]), own = form && Float64Array.from(known, (text) => isOfForm(text, form));
+      if (own && !own.some(Number.isNaN)) {
+        const { times } = this.times = new TimeTexts(form!, log.events);
+        for (let at = 0; at < log.at; at++) if (codes[at]) times[at] = own[codes[at] - 1];
+        return;
+      }
+    }
+    const texts = this.texts = new LongTexts(), numbers = this.numbers = new Uint32Array(log.events), numberOf = known.map((text) => texts.add(text)), empty = empties ? texts.add("") : 0;
     if (codes) for (let at = 0; at < log.at; at++) numbers[at] = codes[at] ? numberOf[codes[at] - 1] : empties?.[at] ? empty : 0;
     this.empties = null;
   }
 
+  /** One of the times is written in another way: all of them are kept as texts. */
+  private tellTimes(): void {
+    const { log } = this, before = this.times!, texts = this.texts = new LongTexts(), numbers = this.numbers = new Uint32Array(log.events);
+    this.times = null;
+    for (let at = 0; at < log.at; at++) if (!Number.isNaN(before.times[at])) numbers[at] = texts.add(textOfTime(before.times[at], before.form));
+  }
+
+  /** What stands for each event's value where those are few, counted from 1 and 0 for none, and the texts; null where they are not. */
+  get coded(): { codes: Uint16Array; texts: readonly string[] } | null { return this.times || this.texts ? null : { codes: this.read.codes!, texts: this.read.texts }; }
+
   at(at: number): string | null {
+    if (this.times) return this.times.at(at);
     if (this.texts) { const number = this.numbers![at]; return number ? this.texts.at(number) : null; }
     const code = this.read.codes![at];
     return code ? this.read.texts[code - 1] : this.empties?.[at] ? "" : null;
@@ -97,6 +142,15 @@ class LeanColumn {
 /** Columns that events have: `blank` has them all. */
 export interface LeanLayout { /** Its place among the layouts, from 1 on. */ number: number; keys: readonly string[]; blank: Record<string, string | null>; columns: readonly LeanColumn[]; }
 
+export interface NamedColumn { key: string; column: LeanColumn; }
+const named = new WeakMap<LeanLayout, readonly NamedColumn[]>();
+/** A layout's columns in the order of an event's attributes. */
+export function namedColumns(layout: LeanLayout): readonly NamedColumn[] {
+  let own = named.get(layout);
+  if (!own) named.set(layout, own = Object.keys(layout.blank).map((key) => ({ key, column: layout.columns[layout.keys.indexOf(key)] })));
+  return own;
+}
+
 /** The case whose events were made last, of whichever log. */
 let opened: LeanCases | null = null;
 /** The cases that `events` are the open one of: what is known of its events is kept there, not by the list, which is made again and again. */
@@ -104,7 +158,7 @@ export const openCase = (events: readonly unknown[]): LeanCases | null => opened
 
 /** A log's cases, put in event by event as they are read. The cases can be read once all of them are. */
 export class LeanCases {
-  private cases = 0;
+  cases = 0;
   /** The events of the open case, and its number. */
   events: LeanEvent[] | null = null;
   private index = -1;
@@ -113,12 +167,17 @@ export class LeanCases {
   private readonly layouts: LeanLayout[] = [];
   /** The layout of each event counted from 1, 0 without columns; below 0 where it has the values of the event before. */
   private readonly laidOut: Int32Array;
-  private readonly stamps = new LongTexts();
-  private readonly instants: Float64Array;
-  private readonly who: NamedField;
+  /** How all timestamps are written, null before the first one; else each one's text. */
+  form: TimeForm | null = null;
+  private stamps: LongTexts | null = null;
+  /** When each event was (ms), NaN where that cannot be read. */
+  readonly instants: Float64Array;
+  readonly who: NamedField;
   private readonly lifecycles: NamedField;
-  /** The times each event began by a column (step-durations.ts), of the cases they were read of. */
-  private begun: { by: string; starts: Float64Array; read: Uint8Array } | null = null;
+  /** The times each event began by a column (step-durations.ts), and the cases they were read of, null for all. */
+  private begun: { by: string; all: Float64Array; known: Uint8Array | null } | null = null;
+  /** First and last time of each case (attribute-breakdown.ts), by where steps begin. */
+  readonly spans = new Map<string, { firsts: Float64Array; lasts: Float64Array }>();
 
   constructor(readonly reader: ColumnReader) {
     const { events } = reader;
@@ -132,13 +191,25 @@ export class LeanCases {
     return layout;
   }
 
-  /** The next event of the case being read, after the reader has come to it: `instant` is its time in ms, NaN where it cannot be read. */
-  event(timestamp: string, instant: number, resource: string | null | undefined, lifecycle: string | null | undefined): void {
+  /** The next event of the case being read, after the reader has come to it. */
+  event(timestamp: string, resource: string | null | undefined, lifecycle: string | null | undefined): void {
     const { at } = this.reader;
-    this.stamps.add(timestamp);
-    this.instants[at] = instant;
+    const plain = plainInstant(timestamp);
+    this.instants[at] = Number.isNaN(plain) ? parseInstant(timestamp) ?? NaN : plain;
+    if (this.stamps) this.stamps.add(timestamp);
+    else {
+      if (at === 0) this.form = formOfTime(timestamp);
+      if (!this.form || Number.isNaN(isOfForm(timestamp, this.form, plain))) this.tellStamps(at, timestamp);
+    }
     if (typeof resource === "string") this.who.put(at, resource);
     if (typeof lifecycle === "string") this.lifecycles.put(at, lifecycle);
+  }
+  /** A timestamp written unlike those before it: from here on each is a text of its own. */
+  private tellStamps(at: number, timestamp: string): void {
+    const { form, instants } = this, stamps = this.stamps = new LongTexts();
+    for (let before = 0; before < at; before++) stamps.add(textOfTime(instants[before], form!));
+    this.form = null;
+    stamps.add(timestamp);
   }
   /** The columns that event has, once their values are read; `alike`: all as in the event before. */
   laid(layout: LeanLayout, alike: boolean): void { const { at } = this.reader; this.laidOut[at] = alike ? -1 : layout.number; }
@@ -157,20 +228,76 @@ export class LeanCases {
     return this.events;
   }
 
-  /** The times of the open case's events (ms). */
-  times(): Float64Array { const { starts } = this.reader; return this.own ??= this.instants.subarray(starts[this.index], starts[this.index + 1]); }
+  /** The times of a case's events (ms). */
+  times(index = this.index): Float64Array {
+    if (index === this.index && this.own) return this.own;
+    const { starts } = this.reader, times = this.instants.subarray(starts[index], starts[index + 1]);
+    return index === this.index ? this.own = times : times;
+  }
 
-  /** When the open case's events began, by the column `by` names; `read` tells it the first time. */
-  beginnings(by: string, read: (into: Float64Array) => void): Float64Array {
-    const { starts, events } = this.reader;
-    if (this.begun?.by !== by) this.begun = { by, starts: new Float64Array(events), read: new Uint8Array(this.cases) };
-    const own = this.begun.starts.subarray(starts[this.index], starts[this.index + 1]);
-    if (!this.begun.read[this.index]) { read(own); this.begun.read[this.index] = 1; }
+  /** When a case's events began, by the column `key`, each text of it as `read` reads it the first time. */
+  beginnings({ key, dayFirst }: { key: string; dayFirst: boolean }, read: (text: string) => number, index = this.index): Float64Array {
+    const { starts } = this.reader, { all, known } = this.beginningsBy(key, dayFirst), own = all.subarray(starts[index], starts[index + 1]);
+    if (known && !known[index]) { this.readBeginnings(key, all, index, read); known[index] = 1; }
     return own;
+  }
+  /** Of all cases, one after the other. */
+  allBeginnings({ key, dayFirst }: { key: string; dayFirst: boolean }, read: (text: string) => number): Float64Array {
+    const begun = this.beginningsBy(key, dayFirst);
+    if (begun.known) for (let index = 0; index < this.cases; index++) if (!begun.known[index]) this.readBeginnings(key, begun.all, index, read);
+    begun.known = null;
+    return begun.all;
+  }
+  private readBeginnings(key: string, all: Float64Array, index: number, read: (text: string) => number): void {
+    const { starts } = this.reader;
+    for (let at = starts[index]; at < starts[index + 1]; at++) { const text = this.cellAt(at, key); all[at] = text ? read(text) : NaN; }
+  }
+  private beginningsBy(key: string, dayFirst: boolean): NonNullable<LeanCases["begun"]> {
+    const by = `${key}\u0000${dayFirst}`;
+    if (this.begun?.by !== by) {
+      // Kept as times already: those are what `read` would make of them, as the year stands first.
+      const times = this.columns.get(key)?.times?.times;
+      this.begun = { by, all: times ?? new Float64Array(this.reader.events), known: times ? null : new Uint8Array(this.cases) };
+    }
+    return this.begun!;
+  }
+
+  /** When each event was (ms) where all timestamps are written alike: the same number is the same text then, and a later one the later text. */
+  get alike(): Float64Array | null { return this.form && !this.stamps ? this.instants : null; }
+
+  /** The columns events have, in the order they come up, and how many events have each. */
+  columnEvents(): Map<string, number> {
+    const { laidOut } = this, events = new Array<number>(this.layouts.length + 1).fill(0), order: number[] = [], columns = new Map<string, number>();
+    let number = 0;
+    for (let at = 0; at < laidOut.length; at++) { if (laidOut[at] >= 0) number = laidOut[at]; if (number && !events[number]++) order.push(number); }
+    for (const own of order) for (const key in this.layouts[own - 1].blank) columns.set(key, (columns.get(key) ?? 0) + events[own]);
+    return columns;
+  }
+  /** Tells the events of a case that have values of their own, not those of the event before, and of which columns: in the order of an event's attributes. */
+  eachOwn(index: number, tell: (at: number, columns: readonly NamedColumn[]) => void): void {
+    const { laidOut, reader: { starts } } = this;
+    for (let at = starts[index]; at < starts[index + 1]; at++) if (laidOut[at] > 0) tell(at, namedColumns(this.layouts[laidOut[at] - 1]));
+  }
+  /** All columns with a value somewhere, by where the first one stands: `at` the event, in the order of its attributes. */
+  firstValues(): { key: string; column: LeanColumn; at: number }[] {
+    const { events } = this.reader, found = [...this.columns].flatMap(([key, column]) => { let at = 0; while (at < events && !column.at(at)) at++; return at < events ? [{ key, column, at }] : []; });
+    const place = ({ key, at }: { key: string; at: number }) => namedColumns(this.layoutAt(at)!).findIndex((own) => own.key === key);
+    return found.sort((a, b) => a.at - b.at || place(a) - place(b));
+  }
+  /** Whether any event has the column. */
+  hasColumn(key: string): boolean { return this.columns.has(key); }
+  /** The columns of an event, null without any. */
+  layoutAt(at: number): LeanLayout | null { const own = this.headOf(at); return own < 0 ? null : this.layouts[this.laidOut[own] - 1]; }
+  /** The event that has its values (itself, or one before it with the same), below 0 without any. */
+  headOf(at: number): number {
+    const { laidOut } = this;
+    if (!laidOut[at]) return -1;
+    while (laidOut[at] < 0) at--;
+    return at;
   }
 
   stepAt(at: number): number { return this.reader.steps[at]; }
-  stampAt(at: number): string { return this.stamps.at(at + 1); }
+  stampAt(at: number): string { return this.stamps ? this.stamps.at(at + 1) : textOfTime(this.instants[at], this.form!); }
   whoAt(at: number): string | undefined { return this.who.at(at); }
   lifecycleAt(at: number): string | undefined { return this.lifecycles.at(at); }
 
@@ -204,13 +331,36 @@ class LeanEvent implements TraceEvent {
   get resource(): string | undefined { return this.log.whoAt(this.at); }
   get lifecycle(): string | undefined { return this.log.lifecycleAt(this.at); }
   get attributes(): Record<string, string | null> | undefined { return this.made ??= this.log.attributesAt(this.at); }
+  get columns(): Record<string, unknown> | undefined { return this.log.layoutAt(this.at)?.blank; }
   cell(key: string): string | null | undefined { return this.made ? this.made[key] : this.log.cellAt(this.at, key); }
 }
 
 /** One value of an event: where only that is asked for, its other columns need not be read. */
 export const cellAt = (event: TraceEvent, key: string): string | null | undefined => event instanceof LeanEvent ? event.cell(key) : event.attributes?.[key];
 
-class LeanTrace implements Trace {
-  constructor(private readonly log: LeanCases, private readonly index: number, readonly case_id: string, readonly attributes: Record<string, string | null> | undefined) {}
+/** The columns an event has, by their names: to ask whether it has one, not for its values. */
+export const columnsOf = (event: TraceEvent): Record<string, unknown> | undefined => event instanceof LeanEvent ? event.columns : event.attributes;
+
+export class LeanTrace implements Trace {
+  constructor(readonly log: LeanCases, readonly index: number, readonly case_id: string, readonly attributes: Record<string, string | null> | undefined) {}
   get events(): TraceEvent[] { return this.log.open(this.index); }
+  /** Round NT: how many events the case has: none of them need be made for that. */
+  get size(): number { const { starts } = this.log.reader; return starts[this.index + 1] - starts[this.index]; }
 }
+/** The step of each event of a case. */
+export function stepsIn(trace: Trace): ArrayLike<number> {
+  if (!(trace instanceof LeanTrace)) return trace.events.map(({ activity }) => activity);
+  const { starts, steps } = trace.log.reader;
+  return steps.subarray(starts[trace.index], starts[trace.index + 1]);
+}
+/** Who did an event of a case: by the places of the case and of the event in it. */
+export function doerIn(traces: readonly Trace[]): (index: number, event: number) => string | undefined {
+  const log = leanLog(traces);
+  return log ? (index, event) => log.whoAt(log.reader.starts[index] + event) : (index, event) => traces[index].events[event].resource;
+}
+export const eventsIn = (trace: Trace): number => trace instanceof LeanTrace ? trace.size : trace.events.length;
+
+const logs = new WeakMap<object, LeanCases>();
+/** Round NT: all cases of a log are read: what goes through every event of it can do so by the numbers. */
+export function keepLean(traces: readonly Trace[], log: LeanCases): void { logs.set(traces, log); }
+export const leanLog = (traces: object): LeanCases | null => logs.get(traces) ?? null;

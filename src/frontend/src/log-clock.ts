@@ -9,7 +9,7 @@
 // Logs written in UTC or without offsets keep UTC. XES logs opened in the app
 // keep their offsets too since round LM-C4 (xes_keep_offsets; the reference
 // reads their wall clock and labels it UTC).
-import { openCase } from "./lean-cases";
+import { leanLog, openCase } from "./lean-cases";
 import { inChunks, wholly, type Slices } from "./slices";
 import type { MineraExport, Trace } from "./types";
 
@@ -51,7 +51,7 @@ const twoDigits = (text: string, at: number): number => {
  * by digit, as Date.parse reads them; NaN for any other text, which is read as before. Two million times of a large log
  * took the page and each helper thread a second in patterns and Date.parse.
  */
-function plainInstant(text: string): number {
+export function plainInstant(text: string): number {
   const size = text.length;
   if (size < 19 || text.charCodeAt(4) !== 45 || text.charCodeAt(7) !== 45 || text.charCodeAt(13) !== 58 || text.charCodeAt(16) !== 58) return NaN;
   const between = text.charCodeAt(10);
@@ -284,8 +284,10 @@ export function logClock(traces: readonly Trace[] | null | undefined): LogClock 
 
 /** Round LM-C70: a big log's clock in slices: its times and offsets read a few cases at a time, then the clock from them. */
 export function* logClockSlices(traces: readonly Trace[]): Slices<LogClock> {
-  const collected = clockCollector();
-  yield* inChunks(traces.length, (from, to) => {
+  const collected = clockCollector(), lean = leanLog(traces);
+  // Round NT: times all written alike have one offset.
+  if (lean?.alike) collected.add(0, lean.form!.offset / 60_000);
+  else yield* inChunks(traces.length, (from, to) => {
     for (let at = from; at < to; at++) {
       const { events } = traces[at], instants = eventInstants(events);
       for (let index = 0; index < events.length; index++) {

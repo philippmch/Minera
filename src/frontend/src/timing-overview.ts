@@ -1,6 +1,7 @@
 // How long cases take and where the waiting happens, read from the opened
 // log, so the Timing view answers before any setting is touched (round KP).
 import type { MineraExport, Trace } from "./types";
+import { eventsIn } from "./lean-cases";
 import { parseInstant } from "./log-clock";
 import { eventTimes } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
@@ -40,7 +41,7 @@ function* timeCases(traces: readonly Trace[], measure: Measure = calendarSeconds
         if (t < first) first = t;
         if (t > last) last = t;
       }
-      if (Number.isFinite(first)) out.push({ caseId: trace.case_id, seconds: measure(first, last), events: trace.events.length });
+      if (Number.isFinite(first)) out.push({ caseId: trace.case_id, seconds: measure(first, last), events: eventsIn(trace) });
     }
   });
   return out;

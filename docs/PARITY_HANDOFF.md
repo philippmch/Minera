@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NS (2026-11-05 to 2026-12-25, cloud container)
+## Review-fix loop, rounds T–NT (2026-11-05 to 2026-12-25, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,56 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NT, the ninety-second usability round: 3 million events have all of "In short" sooner, in a third less of the browser's
+memory (big logs/speed/memory line, on LM-C172). Frontend only.
+
+In a Chrome nobody watches, main with LM-C172 and the new page, four cores, seconds from picking the file; big is 3,142,882
+events of 14 columns (two runs before, three now), claims 943,141 and wide 826,559 of 24 columns (one run each):
+
+| | before | now |
+|---|---|---|
+| big: all of "In short" | 52.3 and 52.2 s | 40.7, 42.4 and 45.5 s |
+| big: "Cases by attribute" | 25.6 and 24.8 s | 21.8, 22.5 and 24.3 s |
+| big: highest memory of the page's threads together | 5.2 GB | 3.6 GB |
+| claims: all of "In short" | 18.9 s | 16.1 s |
+| claims: highest memory of the page's threads | 2.4 GB | 1.9 GB |
+| wide: all of "In short" | 20.7 s | 18.4 s |
+| wide: highest memory of the page's threads | 2.5 GB | 2.4 GB |
+| big: all findings by one thread in Node | 71.5 s | 47.2 s |
+
+"Cases by attribute" of claims and wide comes about as before (9.4 and 9.0 s; 12.5 and 13.2 s).
+
+**On a computer of 16 GB** (this container: 15 GB, nothing else open): with big, Chrome and the server took 9.0 GB
+together at the most before and take 7.4 GB now; 6.4 GB of the machine's memory were left at the worst moment, now 8.1.
+The server has most of it (about 5 GB). Other programs in use at the same time were not tried.
+
+- **Times as numbers** (`TimeTexts` in `lean-cases.ts`, `time-forms.ts`): a time is kept as its instant and the form it was
+  written in, and is only kept so where that gives back the very text. Findings that need instants read them without making or
+  parsing a text (`instants`, `spans`, `beginnings`). A column whose times have several forms, or none that is known,
+  stays text.
+- **Ways past the events**: `leanLog(traces)` gives the numbers behind the cases where all are of one log, else null, and then
+  the finding goes the old way. `stepsIn`, `eventsIn`, `doerIn` and `columnsOf` answer for both kinds of case. Take them where a
+  finding only counts steps or asks for one thing: `trace.events` makes an object for each event every time.
+- **Finished work is let go**: `sharedSlices` held each generator after its end, and with it all it had gathered (0.7 GB on
+  big). Cases sampled for combined causes are kept small as well.
+- **Quick noes**: whether a file repeats its rows, has them out of order or in bursts is first asked in a way that mostly ends
+  at once (5.8 s of big's 71 are 0.15 now). `caseEndingSlices` no longer works out the ends twice for a time span that
+  leaves no case out.
+- The second helper takes its jobs in another order (`finding-help.ts`), as the short ones are much shorter.
+
+Same answers: all findings worked out in Node equal LM-C172's byte for byte on big, claims (in working hours too) and wide;
+Event log, report and Timing of the same logs say the same on both pages. vitest 13,948 of 13,948 on exactly this
+code, `tsc` clean. Not looked at again: views after a filter and Undo, and the downloads.
+
+Tests: `usability-nt.test.ts` (forms of times, cases as numbers against objects in a dozen ways to write a time, with mixed,
+empty and missing ones, generators let go). Harness: `round-nt.tgz` (README.nt; `both.sh` gives page and server together).
+
+Leads for NU, biggest first: `changes` is the longest chain of a helper (11 to 12 s on big in the browser, `findLogChanges`
+half of it), then `week` (4.6 s in Node), the columns (3), combined causes, the board (2.4, only the page does it). The page
+counts columns and makes the search index while it waits for its helpers. The server's overview takes 9 to 12 s before big
+shows anything, and has most of the memory. The case table is still worked out in every thread, but takes about 1.2 s now.
+NS's leads on kept views, big's models and Clustering are still open.
 
 Round NS, the ninety-first usability round: a big log's cases are kept as numbers, so that a log of any size has its helper
 threads and takes less of the browser tab's memory (big logs/speed/memory line, on LM-C170). Frontend only.

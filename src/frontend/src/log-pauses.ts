@@ -3,8 +3,10 @@
 // A log read with one case for all that a person, machine or visitor ever did opened without a word: a few cases of
 // hundreds of steps, no two alike. A table could be split at its longer pauses in the column picker since LM-C93, an
 // XES log not at all, and another pause meant the picker again. The open log's cases tell how many each pause makes.
-import { casesByPause, EACH_DAY, likelyPause, newCaseText, PAUSES, pauseStarts, startText, type Comings } from "./csv-visits";
+import { eventTimes } from "./attribute-breakdown";
+import { casesByPause, EACH_DAY, likelyPause, newCaseText, PAUSES, pauseStarts, SELDOM, startText, type Comings } from "./csv-visits";
 import { keepStepsTogether } from "./csv-step-marks";
+import { codedEvents } from "./event-codes";
 import { cellAt } from "./lean-cases";
 import { eventInstants, parseInstant, timestampOffset } from "./log-clock";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -87,7 +89,28 @@ export const burstSlices = (traces: readonly Trace[], start: StartSource | null)
   burstsOf(traces, start ? sourceKey(start) : [], () => findBursts(traces, start));
 const burstsOf = sharedSlices<Bursts | null>();
 
+/** Round NT: whether the cases' steps repeat too seldom for bursts, as likelyPause would find once all is put together; false also where that is not known. */
+function* seldomRepeats(traces: readonly Trace[]): Slices<boolean> {
+  const known = codedEvents(traces, []);
+  if (!known || new Set(traces.map(({ case_id }) => case_id)).size < traces.length) return false;
+  const { starts, steps, width } = known, last = new Int32Array(width).fill(-1);
+  let events = 0, kinds = 0;
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const times = eventTimes(traces[index]);
+      for (let at = 0; at < times.length; at++) {
+        if (Number.isNaN(times[at])) continue;
+        const step = steps[starts[index] + at];
+        events++;
+        if (last[step] !== index) { last[step] = index; kinds++; }
+      }
+    }
+  });
+  return events > 0 && events < kinds * SELDOM;
+}
+
 function* findBursts(traces: readonly Trace[], start: StartSource | null): Slices<Bursts | null> {
+  if (yield* seldomRepeats(traces)) return null;
   const comings = yield* tracesComings(traces, start, false), pause = likelyPause(comings);
   if (pause === null) return null;
   const count = (counts: Map<string, number>, step: string) => counts.set(step, (counts.get(step) ?? 0) + 1);

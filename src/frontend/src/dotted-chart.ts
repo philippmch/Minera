@@ -1,4 +1,5 @@
 import { isNear } from "./far-dates";
+import { leanLog, type LeanColumn } from "./lean-cases";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -154,6 +155,15 @@ const colorColumns = sharedSlices<DottedColorColumn[]>();
 /** Round LM-C70: dottedColorColumns in slices; the answer is kept with the cases, and (round NG) whoever asks meanwhile goes on with it. */
 export const dottedColorColumnSlices = (traces: readonly Trace[]): Slices<DottedColorColumn[]> => colorColumns(traces, [], () => readColorColumns(traces));
 
+/** Tells the values of a column and how many events have each, or of a column that is not numbered each event's, until told that it is enough. */
+function noteColumn(column: LeanColumn, events: number, tell: (value: string, events: number) => boolean): void {
+  const { coded } = column;
+  if (!coded) { for (let at = 0; at < events; at++) { const value = column.at(at); if (value && !tell(value, 1)) return; } return; }
+  const { codes, texts } = coded, counts = new Uint32Array(texts.length + 1);
+  if (texts.length <= DOTTED_MAX_VALUES) for (const code of codes) counts[code]++;
+  for (let code = 1; code <= texts.length; code++) if (!tell(texts[code - 1], counts[code])) return;
+}
+
 function* readColorColumns(traces: readonly Trace[]): Slices<DottedColorColumn[]> {
   const columns: DottedColorColumn[] = [{ by: { kind: "step" }, label: "Step", values: 0 }];
   const resources = new Set<string>(), order: Seen[] = [];
@@ -168,7 +178,18 @@ function* readColorColumns(traces: readonly Trace[]): Slices<DottedColorColumn[]
     entry.texts++;
     if (DATE_LIKE.test(value)) entry.dates++;
   };
-  yield* inChunks(traces.length, (from, to) => {
+  // Round NT: a big log's event columns by the numbers of their values: gone through event by event they took the page 4 s beside its findings.
+  const lean = leanLog(traces);
+  if (lean) {
+    for (const who of lean.who.texts) if (who && resources.size <= DOTTED_MAX_VALUES) resources.add(who);
+    for (const { attributes } of traces) for (const key in attributes) note("case", key, attributes[key]);
+    for (const { key, column } of lean.firstValues()) {
+      yield;
+      const entry: Seen = { level: "event", key, values: new Set(), dates: 0, texts: 0 };
+      noteColumn(column, lean.reader.events, (value, events) => { entry.values.add(value); entry.texts += events; if (DATE_LIKE.test(value)) entry.dates += events; return entry.values.size <= DOTTED_MAX_VALUES; });
+      seen.event.set(key, entry); order.push(entry);
+    }
+  } else yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
       const trace = traces[index];
       for (const key in trace.attributes) note("case", key, trace.attributes[key]);

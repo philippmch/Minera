@@ -17,6 +17,8 @@ import { dayFirstColumn, parseStartTime } from "./step-durations";
 export const WHOLE_TABLE = "\u0000whole";
 /** As the pause: a new case with each day. */
 export const EACH_DAY = 0;
+/** With fewer events than this for each kind of step someone goes through, nobody comes back to do the same again. */
+export const SELDOM = 1.5;
 /** The pauses offered, in minutes. */
 export const PAUSES = [5, 10, 15, 30, 60, 120, 240, 480, 720, 1440, 2 * 1440, 3 * 1440, 7 * 1440, 14 * 1440, 30 * 1440, 90 * 1440] as const;
 /** What a pause is taken to be where the table does not tell: web statistics count visits by it. */
@@ -180,7 +182,7 @@ export function likelyPause({ groups, clock }: Comings): number | null {
     if (group.steps.length) { events += group.steps.length; kinds += new Set(group.steps).size; }
   }
   // Each step once for everyone (what a new employee is given): one case each, however long the waits.
-  if (gaps.length < 10 || events && events < kinds * 1.5) return null;
+  if (gaps.length < 10 || events && events < kinds * SELDOM) return null;
   const found = PAUSES.filter((pause) => clock || pause >= 1440).flatMap((pause) => {
     const near = gaps.filter((gap) => gap > pause / 2 && gap <= pause * 2).length / gaps.length, longer = gaps.filter((gap) => gap > pause).length;
     return near <= 0.05 && longer >= Math.max(2, gaps.length * 0.01) && longer <= gaps.length * 0.5 && longer >= groups.length * 0.5 ? [{ pause, near }] : [];

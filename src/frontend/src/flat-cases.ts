@@ -10,9 +10,10 @@ import { amountsOfLogSlices, joinAmounts, type CaseAmounts } from "./case-amount
 import { caseColumnSlices, caseGapSlices, joinColumns, joinGaps, type CaseColumns, type CaseGaps } from "./case-columns";
 import { caseDateSlices, joinDates, type CaseDates } from "./case-dates";
 import { farDateSlices } from "./far-dates";
+import { eventsIn, leanLog, type LeanCases } from "./lean-cases";
 import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
 import { inChunks, sharedSlices, type Slices } from "./slices";
-import { caseSteps, findStartSource } from "./step-durations";
+import { caseSteps, findStartSource, logStarts, type StartSource } from "./step-durations";
 import type { Trace } from "./types";
 
 export interface FlatCases {
@@ -44,7 +45,7 @@ export interface FlatCases {
 export function* flatCaseSlices(traces: readonly Trace[], names: readonly string[], within?: readonly [number, number] | null): Slices<FlatCases> {
   const source = findStartSource(traces);
   let events = 0;
-  for (const trace of traces) events += trace.events.length;
+  for (const trace of traces) events += eventsIn(trace);
   const offsets = new Int32Array(traces.length + 1), steps = new Int32Array(events), ends = new Float64Array(events);
   const starts = source ? new Float64Array(events) : null;
   const near = (time: number) => within && (time < within[0] || time > within[1]) ? NaN : time;
@@ -57,10 +58,12 @@ export function* flatCaseSlices(traces: readonly Trace[], names: readonly string
     return place;
   };
   let at = 0;
+  const lean = leanLog(traces), copied = lean && source?.kind !== "lifecycle" ? copyOf(lean, source, person, near, { steps, ends, starts, who }) : null;
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
       const trace = traces[index];
-      if (source) for (const step of caseSteps(trace, source)) {
+      if (copied?.(index, at)) at += eventsIn(trace);
+      else if (source) for (const step of caseSteps(trace, source)) {
         steps[at] = step.activity;
         who[at] = person(trace.events[step.event].resource);
         ends[at] = near(step.end);
@@ -77,6 +80,31 @@ export function* flatCaseSlices(traces: readonly Trace[], names: readonly string
     steps: at < events ? steps.slice(0, at) : steps, ends: at < events ? ends.slice(0, at) : ends,
     starts: starts && at < events ? starts.slice(0, at) : starts,
     ...(known.size ? { people: { names: [...known.keys()], of: at < events ? who.slice(0, at) : who, spelled } } : {}),
+  };
+}
+
+/**
+ * Round NT: puts a case of a big log in at place `at` by its numbers; false where its steps are not in the order they
+ * ended in, or one has no time: such a case is read as any other.
+ */
+function copyOf(log: LeanCases, source: Extract<StartSource, { kind: "column" }> | null, person: (name: string | undefined) => number, near: (time: number) => number, to: { steps: Int32Array; ends: Float64Array; starts: Float64Array | null; who: Int32Array }): (index: number, at: number) => boolean {
+  const { instants, who: { numbers, texts }, reader } = log, begun = source && logStarts(log, source);
+  /** Each name's place counted from 1, -1 for a blank one, once it was asked for. */
+  const places = new Int32Array(texts.length + 1);
+  return (index, at) => {
+    const from = reader.starts[index], end = reader.starts[index + 1];
+    if (begun) for (let event = from; event < end; event++) {
+      const time = instants[event];
+      if (!(event === from ? time === time : time > instants[event - 1])) return false;
+    }
+    for (let event = from; event < end; event++, at++) {
+      to.steps[at] = reader.steps[event];
+      to.ends[at] = near(instants[event]);
+      if (begun) to.starts![at] = begun[event] <= instants[event] ? near(begun[event]) : NaN;
+      const number = numbers === null ? 0 : numbers[event];
+      if (number) to.who[at] = (places[number] ||= person(texts[number - 1]) + 1 || -1) > 0 ? places[number] - 1 : -1;
+    }
+    return true;
   };
 }
 
