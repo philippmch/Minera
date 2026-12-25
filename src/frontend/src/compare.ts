@@ -595,7 +595,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   /** Round LM-C122: the first group is the cases of one end: how far they come, and what they never get to, is no news. */ byEnd?: boolean;
   /** Round LM-C157: the filters the first group is kept by, in words. Where they name a step, one that all or none of these cases go through is what they were kept by ("0% of them go through “Question”" of approvals that came right after the entry); and so is an amount they name. */ keptBy?: readonly string[];
 }): ComparisonText[][] {
-  const { duration, share, keptBy = [] } = options, [a, b] = compared.groups, { names } = compared, out: ComparisonText[][] = [];
+  const { duration, keptBy = [] } = options, [a, b] = compared.groups, { names } = compared, out: ComparisonText[][] = [];
+  // Round LM-C188: "25% of them go through “Intensive care”, none of the other cases", as the Event log says it, not "0% of".
+  const share = (part: number, whole: number) => part > 0 || !(whole > 0) ? options.share(part, whole) : "none";
   const byStep = keptBy.some((text) => names.some((name) => text.includes(`“${name}”`)));
   const first = upper(group[0].words), others = group[1].words;
   // Round LM-C158: "the cases shown typically take 16 hours, the others 23.8 days" was told of the 219 that wait longest of all, as none of them is through.

@@ -129,7 +129,7 @@ describe("round LM-C69: targets between steps and by a column", () => {
     const { a } = pickGroups(groupings, { by: "event:Priority", a: "P1", b: "others", since: null })!, sides = Uint8Array.from(traces, (_, index) => a.holds(index) ? 1 : 2);
     const compared = compareCases(cases.table, sides, calendarSeconds, results)!, names = [a.name, { short: "The others", words: "the other cases" }] as const;
     const lines = comparisonSentences(compared, names, { duration: longDuration, share: shareText }).map(words);
-    expect(lines).toContain("100% of them finish within the target of 2 days, 0% of the other cases.");
+    expect(lines).toContain("100% of them finish within the target of 2 days, none of the other cases.");
     expect(lines).toContain("80% of them get from “Open” to “Reply” within the target for their Priority (2 hours to 1 day), 100% of the other cases.");
     expect(JSON.stringify(comparisonTables(compared, names)[0])).toContain("“Open” to “Reply” late by Priority");
   });

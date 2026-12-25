@@ -34,10 +34,11 @@ describe("LM-C85: durations", () => {
 });
 
 describe("LM-C85: findings", () => {
-  // 0 Ask, 1 Order, 2 Pay; the last ones cases have only just been asked for.
-  const activities = ["Ask", "Order", "Pay"];
-  const done = Array.from({ length: 80 }, (_, index) => trace(`d${index}`, [[0, index], [1, index + 2 + index % 3], [2, index + 9 + index % 5]]));
-  const fresh = Array.from({ length: 24 }, (_, index) => trace(`f${index}`, [[0, 92, index]]));
+  // 0 Ask, 1 Order, 2 Pay, 3 Look, 4 Call; the last ones cases have only just been asked for and looked at or called about. (Round LM-C188: with the asking
+  // alone they would last 0 seconds, which is not told as a length whether the case is over or not.)
+  const activities = ["Ask", "Order", "Pay", "Look", "Call"];
+  const done = Array.from({ length: 80 }, (_, index) => trace(`d${index}`, [[0, index], [3 + index % 2, index + 1], [1, index + 2 + index % 3], [2, index + 9 + index % 5]]));
+  const fresh = Array.from({ length: 24 }, (_, index) => trace(`f${index}`, [[0, 92, index], [3 + index % 2, 92, index + 30]]));
   it("does not say that cases which have not come to a step yet are short", () => {
     const traces = [...done, ...fresh], ended = function* () { return unfinishedIds(caseEndings(traces, activities)); };
     expect(stepStandOuts(traces, activities).map((item) => item.label)).toContain("through “Order”");

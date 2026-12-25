@@ -141,7 +141,7 @@ describe("Compare", () => {
     const traces = rows(1000, (index) => { const back = index % 2 === 0 && index % 10 < 4, twice = back && index % 20 < 10, ends = twice && index % 200 === 0;
       return trace(`Q${index}`, index * HOUR, [[0, 0], ...(back ? [[4, DAY], [1, 2 * DAY]] as const : []), ...(twice ? [[4, 3 * DAY] as const, ...(ends ? [] : [[1, 4 * DAY] as const])] : []), [3, 5 * DAY]]); });
     const lines = said(traces).filter((line) => line.includes("Repaired"));
-    expect(lines).toEqual(["40% of them go through “Repaired” and “Checked”, 0% of the others.", "20% of them do “Repaired” and “Checked” more than once, 0% of the others."]);
+    expect(lines).toEqual(["40% of them go through “Repaired” and “Checked”, none of the others.", "20% of them do “Repaired” and “Checked” more than once, none of the others."]);
   });
 });
 

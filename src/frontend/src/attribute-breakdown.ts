@@ -847,7 +847,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
 }
 
 /** Whether a column holds the step before on (nearly) every event, a value of its own for each, read on some 2,000 cases. */
-function saysStepBefore(traces: readonly Trace[], key: string): boolean {
+export function saysStepBefore(traces: readonly Trace[], key: string): boolean {
   const every = Math.max(1, Math.floor(traces.length / RESTATE_SAMPLE)), before = new Map<string, Map<number, number>>();
   let read = 0;
   for (let index = 0; index < traces.length; index += every) {
@@ -2312,7 +2312,9 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
     for (const [value, cases] of values) if (!here(value)) gone += cases;
     if (gone > 0 && gone === whole.cases - total) emptied.add(id);
   };
-  for (const entry of breakdowns) {
+  // Round LM-C188: the stage a move left tells which steps they take, no more (“from “Imaging failed” on “Imaging”: 38% of these cases, 0% of the others”).
+  const saysMore = breakdowns.filter(({ restates }) => restates !== "step");
+  for (const entry of saysMore) {
     yield;
     const column = whole.columns.get(`${entry.level}:${entry.key}`);
     if (column && column.perCase && entry.distinct < column.values.size && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list && !entry.more) {
@@ -2329,7 +2331,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
     for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, row.cases, wholeCases(whole, entry, row), row);
   }
   // Each step of a column that changes within cases (which team did Approve).
-  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && whole.steps.has(entry.key)).map((entry) => entry.key));
+  const varying = new Set(saysMore.filter((entry) => entry.level === "event" && !entry.perCase && whole.steps.has(entry.key)).map((entry) => entry.key));
   for (const [key, bySteps] of yield* stepCounts(traces, varying)) for (const [step, values] of bySteps) {
     const name = activities[step] ?? `step ${step + 1}`;
     // Too many values on a step to be read (an id per event) are not compared.
@@ -3904,12 +3906,14 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   type Found = StepStandOut & { members: readonly number[]; base: readonly number[] | null };
   const found: Found[] = [];
   const name = (step: number) => `“${activities[step] ?? `step ${step + 1}`}”`;
-  let looked = 0;
+  let looked = 0, atOnce: boolean | undefined;
   for (const [step, members] of through) looked += Number(comparable(timed.length, members.length)) + Number(comparable(members.length, again.get(step)?.length ?? 0));
   for (const [step, members] of through) {
     if (members.length < DURATION_CASES || timed.length - members.length < DURATION_CASES) continue;
     const part = sortedOf(members);
     const compared = apart(all, part, looked) ? compareMedians(all, part, false) : null;
+    // Round LM-C188: "through “Phone screen”: typically 9.1 days, the other cases 0 seconds" is that the others were rejected in their only move.
+    if (compared && (compared.median === 0 || compared.othersMedian === 0) && (atOnce ??= hasTimesOfDay(traces))) continue;
     if (compared) found.push({ step, kind: "through", label: `through ${name(step)}`, ...compared, ids: [], members, base: null });
   }
   for (const [step, members] of again) {

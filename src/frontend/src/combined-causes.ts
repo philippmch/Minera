@@ -68,7 +68,7 @@ export interface CombinedCause {
   /** Of the cases that are over: so many go through the step. */
   comes?: { step: number; twin?: number; /** Round LM-C185: counted are the cases that come to this step, which it comes only after. */ after?: number; /** Round LM-C182: every case that comes to it ends with it. */ last?: true; /** Round LM-C170: not that they come to it, but that they do it more than once (done-again.ts). */ again?: true; cases: number; held: number; others: number; othersHeld: number; /** Those with the first thing alone, and with the second. */ alone?: readonly [Share, Share] };
   /** Or they wait longer from one step to the next (seconds). Round LM-C162: or a step itself takes longer (`from` null), or the whole case (`to` null too). */
-  waits?: Way & { cases: number; median: number; others: number; othersMedian: number; alone?: readonly [Wait, Wait] };
+  waits?: Way & { cases: number; median: number; others: number; othersMedian: number; alone?: readonly [Wait, Wait]; /** Round LM-C188: of a whole case that takes longer, the one wait or step that makes up most of it. */ mostly?: Way & { median: number; othersMedian: number } };
 }
 interface Way { from: number | null; to: number | null; }
 interface Share { cases: number; held: number; }
@@ -80,6 +80,8 @@ const SAME_CASES = 0.08;
 const FEWEST = 30, MOST_COLUMNS = 14, MOST_HANDS = 5, MOST_WAYS = 12, MOST_STEPS = 40, TOLD = 3;
 /** Cases read to look for pairs; what is found is counted among all. */
 const SEARCHED = 40_000;
+/** Round LM-C188: the part of how much longer cases take that one wait or step makes up for it to be said with it, and the part of these cases that have it (as in report.ts). */
+const MOST_OF_IT = 0.6, MOST_HAVE = 0.8;
 /** A step (nearly) all of them go through and (nearly) none of the others is how the process is laid out, or what filled the column in. */
 const ALWAYS = 0.98, NEVER = 0.02, FILLED_IN = 0.5;
 /** How much more of a value's cases may still run than of the others. */
@@ -863,7 +865,18 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), logsOf(way!))) continue;
       // Who operates also closes: of how long the operation takes that is told, not who closes.
       const others = part((index) => side[index] > 0), doing = from === null && to !== null ? causes.map((cause) => cause.kind === "who" ? { ...cause, step: to } : cause) as [Cause, Cause] : causes;
-      told.push({ causes: doing, ids: idsOf((index) => side[index] === 0, size), waits: { from, to, cases: both.length, median: middle(both), others: others.length, othersMedian: middle(others), alone: [apart[0], apart[1]] } });
+      // Round LM-C188: "Cases with Material “Steel” and Product “Pro” typically take 6.2 days" left open where they lose them, as of one value it is told.
+      const lost = middle(both) - middle(others);
+      let mostly: NonNullable<CombinedCause["waits"]>["mostly"];
+      if (to === null) for (let at = 0; at < ways.length; at++) {
+        const { from: before, to: after, waits: own } = ways[at];
+        if (after === null) continue;
+        const theirs = sortedBy(placesOf(at), own, (index) => side[index] === 0), usual = sortedBy(placesOf(at), own, (index) => side[index] > 0);
+        if (theirs.length < MOST_HAVE * both.length || usual.length < FEWEST) continue;
+        const more = middle(theirs) - middle(usual);
+        if (more >= MOST_OF_IT * lost && more > (mostly ? mostly.median - mostly.othersMedian : 0)) mostly = { from: before, to: after, median: middle(theirs), othersMedian: middle(usual) };
+      }
+      told.push({ causes: doing, ids: idsOf((index) => side[index] === 0, size), waits: { from, to, cases: both.length, median: middle(both), others: others.length, othersMedian: middle(others), alone: [apart[0], apart[1]], ...(mostly ? { mostly } : {}) } });
     }
     for (const index of told.at(-1)!.ids) out[index] = 1;
     sides.push(side);
@@ -990,12 +1003,12 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
     // Round LM-C183: "where Hold B does “Reparation” do it more than once", not its name twice in a row.
     return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also}${amongWords(item, names)} ${comes.after !== undefined ? `go on to ${twinWords(names, step, comes.twin)}` : again ? `do ${plain(runs).includes(`“${names[step]}”`) ? "it" : `“${names[step]}”`} more than once` : comesTo(names, comes)}${alone && comes.othersHeld ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
   }
-  const { from, to, median, othersMedian, alone } = waits!;
+  const { from, to, median, othersMedian, alone, mostly } = waits!;
   if (to !== null && from === null) {
     const rest = (at: 0 | 1) => `${duration(alone![at].median)} in the others ${plain(causeRuns(causes[at]!, names, false, to))}`;
     return [`“${names[to]}” typically takes `, { b: duration(median) }, " in cases ", ...runsOf(item, names, to), `${also}; ${alone ? `${rest(0)}, ${rest(1)}` : `${duration(othersMedian)} in the others`}.`];
   }
-  return ["Cases ", ...runs, `${also} typically ${to === null ? "take" : "wait"} `, { b: duration(median) }, `${to === null ? "" : ` from “${names[from!]}” to “${names[to]}”`}; ${alone ? `${others(0)} ${duration(alone[0].median)}, ${others(1)} ${duration(alone[1].median)}` : `the others ${duration(othersMedian)}`}.`];
+  return ["Cases ", ...runs, `${also} typically ${to === null ? "take" : "wait"} `, { b: duration(median) }, `${to === null ? "" : ` from “${names[from!]}” to “${names[to]}”`}; ${alone ? `${others(0)} ${duration(alone[0].median)}, ${others(1)} ${duration(alone[1].median)}` : `the others ${duration(othersMedian)}`}.${mostly ? ` Most of that is ${mostly.from === null ? `“${names[mostly.to!]}” itself` : `the wait from “${names[mostly.from]}” to “${names[mostly.to!]}”`}: ${duration(mostly.median)}, the others ${duration(mostly.othersMedian)}.` : ""}`];
 }
 
 /** Whether a cause is the value of this label, or (round LM-C184) one of the values it joins. */

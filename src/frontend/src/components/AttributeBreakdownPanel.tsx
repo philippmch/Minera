@@ -729,7 +729,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
 function restText(cases: number, wholeCases: number, total: number, wholeTotal: number): string {
   const others = otherCases(cases, wholeCases, total, wholeTotal);
   if (!others) return `${share(wholeCases, wholeTotal)} of all (${count(wholeCases)})`;
-  return `${share(others.cases, others.of)} of the other ${count(others.of)} (${count(others.cases)}), ${share(wholeCases, wholeTotal)} of all`;
+  return `${others.cases > 0 ? share(others.cases, others.of) : "none"} of the other ${count(others.of)}${others.cases > 0 ? ` (${count(others.cases)})` : ""}, ${share(wholeCases, wholeTotal)} of all`;
 }
 
 /** A value's share of the cases shown; round LM-C18: marked when it is 5 points or more above or below its share of all cases. */

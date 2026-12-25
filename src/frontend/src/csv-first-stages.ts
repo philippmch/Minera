@@ -19,7 +19,9 @@ const BEFORE = 0.95;
 const CREATED = /creat|appl(?:ied|ication)|submi|regist|report|raised|logged|angelegt|erstellt|erfasst|gemeldet|beworben|bewerbung|eingereicht|cr[eé]{2}|d[eé]pos|soumis|creado|creada|criad|creat[oa]|aangemaakt|ingediend|skapad|oprettet|opprettet|utworz|zg[lł]osz/i;
 const NOT_CREATED = /birth|gebur|naiss|nacim|nascim|nascita|updat|modif|chang|clos|end/i;
 
-interface FirstStages { cases: number; from: string; stage: string; created: string | null; }
+interface FirstStages { cases: number; from: string; stage: string; created: string | null; /** Round LM-C188: the cases of one move, which last no time where nothing says when they were created. */ single: number; }
+/** The part of the cases from which on that is said. */
+const MANY_SINGLE = 0.1;
 const noted = new WeakMap<File, FirstStages>();
 export function keepFirstStages(from: File, to: File): void { const note = noted.get(from); if (note) noted.set(to, note); }
 
@@ -27,8 +29,8 @@ export function keepFirstStages(from: File, to: File): void { const note = noted
 export function firstStagesText(file: File | null | undefined): string | null {
   const note = file ? noted.get(file) : undefined;
   if (!note) return null;
-  const { cases, from, stage, created } = note, one = cases === 1;
-  return `${cases.toLocaleString("en-US")} case${one ? " begins" : "s begin"} with the stage ${one ? "its" : "their"} first move left (“${from}”), such as “${stage}”. ${created ? `${one ? "It came" : "They came"} to it at “${created}”.` : `The file does not say since when ${one ? "it was" : "they were"} there, so that step stands at the time of the first move.`}`;
+  const { cases, from, stage, created, single } = note, one = cases === 1;
+  return `${cases.toLocaleString("en-US")} case${one ? " begins" : "s begin"} with the stage ${one ? "its" : "their"} first move left (“${from}”), such as “${stage}”. ${created ? `${one ? "It came" : "They came"} to it at “${created}”.` : `The file does not say since when ${one ? "it was" : "they were"} there, so that step stands at the time of the first move.${single >= MANY_SINGLE * cases ? ` The ${single.toLocaleString("en-US")} with a single move therefore last 0 seconds: how long they really took is not known.` : ""}`}`;
 }
 
 /** The columns that may hold the stage a move left: most of their values are steps as well. */
@@ -120,7 +122,7 @@ export async function fileWithFirstStages(file: File, delimiter: string, columns
       }
       return `${out.join("\n")}\n`;
     });
-    noted.set(written, { cases: firsts.size, from: name, stage: [...stages].sort((a, b) => b[1] - a[1])[0][0], created: created && dates >= firsts.size / 2 ? created.name : null });
+    noted.set(written, { cases: firsts.size, from: name, stage: [...stages].sort((a, b) => b[1] - a[1])[0][0], created: created && dates >= firsts.size / 2 ? created.name : null, single: [...cases.values()].reduce((sum, moves) => sum + Number(moves.length === 1), 0) });
     return written;
   }
   return null;

@@ -111,7 +111,7 @@ describe("round LM-C180: nothing said over again", () => {
     const traces = Array.from({ length: 600 }, (_, index) => trace(index, START + index * HOUR, {}, [[0, 0], [next() < 0.2 ? 1 : next() < 0.8 ? 2 : 3, 60 + next() * 600]]));
     const compared = compareCases(wholly(casesOfLogSlices(traces, names)), Uint8Array.from(traces, ({ events }) => events.at(-1)!.activity === 1 ? 1 : 2), calendarSeconds)!;
     const said = (keptBy: readonly string[]) => comparisonSentences(compared, [{ short: "Shown", words: "the cases shown" }, { short: "Others", words: "the cases the filters leave out" }], { duration: longDuration, share: shareText, keptBy }).map((line) => plainText(line));
-    expect(said([]).some((line) => /^0% of .* end with “Paid out”/.test(line))).toBe(true);
+    expect(said([]).some((line) => /^None of .* end with “Paid out”/.test(line))).toBe(true);
     expect(said(["Ending with “Offer expired”"]).some((line) => line.includes("“Paid out”"))).toBe(false);
   });
 });

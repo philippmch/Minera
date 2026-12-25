@@ -56,7 +56,7 @@ describe("round LM-C66: two groups of cases", () => {
     expect(say(partner)).toEqual([
       "Cases with Channel “Partner” typically take 3.9 days, the other cases 5 hours.",
       "On average they take 3.7 days longer: 3.7 days more between “Check” and “Ship”.",
-      "100% of them do “Check” more than once, 0% of the other cases.",
+      "100% of them do “Check” more than once, none of the other cases.",
     ]);
     // What an average case spends between its steps adds up to its duration.
     for (const side of [0, 1] as const) expect(partner.compared.times.reduce((sum, time) => sum + time.perCase[side], 0)).toBeCloseTo(partner.compared.groups[side].mean, 6);

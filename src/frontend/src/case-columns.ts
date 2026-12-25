@@ -4,7 +4,7 @@
 // filter leaves out and for a log opened earlier, whose own rows are gone.
 
 import { onlyOffsets } from "./zoned-times";
-import { restatesDuration, saysNothing } from "./attribute-breakdown";
+import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
 import { leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -114,6 +114,8 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const names = [...column.values.keys()];
     // Round LM-C160: "+02:00" in place of "+01:00" is summer in Berlin, not another kind of case.
     if (onlyOffsets(names)) continue;
+    // Round LM-C188: nor is the stage a move left ("97% of them are cases with from “Shipped”"), which says again what they went through.
+    if (id.startsWith("event:") && names.length > 1 && !numbers(names) && saysStepBefore(traces, column.label)) continue;
     const order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });

@@ -115,8 +115,8 @@ describe("what a filter keeps", () => {
   };
   it("is not told as what they do", () => {
     const told = lines(["cases with “Entered” in the last 6 days of a month, then “Approved”"]);
-    expect(told.join(" ")).not.toMatch(/0% of them|100% of|same steps/);
+    expect(told.join(" ")).not.toMatch(/none of them|100% of|same steps/i);
     expect(told[0]).toMatch(/^The cases shown typically take/);
   });
-  it("is told where the filters say nothing of steps", () => expect(lines(["cases with Site “Hull”"]).join(" ")).toContain("0% of them go through “Question”"));
+  it("is told where the filters say nothing of steps", () => expect(lines(["cases with Site “Hull”"]).join(" ")).toContain("None of them go through “Question”"));
 });

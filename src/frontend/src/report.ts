@@ -308,6 +308,8 @@ const FAR_LONGER = 1.5;
 const NOTABLY_LONGER = 1.25;
 /** Round LM-C185: the part of how much longer cases take that a wait makes up for it to be said with it, and the part of these cases that have it. */
 const MOST_OF_IT = 0.6, MOST_OF_THEM = 0.8;
+/** Round LM-C188: the part of the cases with a value that come to a step of theirs alone for it to be something that happens to them, and not how the process is laid out (up to MOST_OF_THEM). */
+const SOME_OF_THEM = 0.1;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
 /** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
@@ -363,13 +365,16 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const partlyLonger = (from: number | null, to: number | null, part: Parameters<typeof saysLongerPartOf>[2]) => combined.some((item) => saysLongerPartOf(item, { from, to }, part));
   // Round LM-C181: but what 14% of some cases and 1% of the others come to is laid out for nobody: it happens to them.
   const happensToSome = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return othersHeld > 0 && held <= 0.5 * cases && held * others > othersHeld * cases; };
+  // Round LM-C188: nor is what a third of them and none of the others come to: "38% of the laptops of one model go through “Imaging failed”, none of the others" and
+  // "18% of the refunds by bank transfer go through “payout_failed”" stood in the report alone. It comes after what the others do as well.
+  const onlyTheirs = (item: OutcomeStandOut) => { const { held, cases } = outcomeCounts(item); return forSomeOnly(item) && !happensToSome(item) && held >= SOME_OF_THEM * cases && held <= MOST_OF_THEM * cases && !endsThere(data, item.step); };
   // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
   // Round LM-C183: that texts into Spanish come back more often is one translator's, who is told by name.
   const byOne = ({ within }: OutcomeStandOut) => within?.by !== undefined && Boolean(f.resourceWaits?.next.some(({ people }) => people.some(({ name }) => name === within.by)));
-  const comeOf = withoutPairs(f.outcomes ?? [], combined).filter((item) => { const { limit, before, label, step } = item; return (!limit && !(forSomeOnly(item) && !happensToSome(item)) && !alwaysThere(item) || endsThere(data, step)) && before === undefined && !byOne(item) && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); });
+  const comeOf = withoutPairs(f.outcomes ?? [], combined).filter((item) => { const { limit, before, label, step } = item; return (!limit && !(forSomeOnly(item) && !happensToSome(item) && !onlyTheirs(item)) && !alwaysThere(item) || endsThere(data, step)) && before === undefined && !byOne(item) && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); });
   // Round LM-C179: that only repairs out of warranty have a quote to refuse is how the process is laid out, and hid that half of the quotes from 200 on are refused, 11% of the others.
   const allThatCome = (item: OutcomeStandOut) => !item.after && forSomeOnly(item) && comeOf.some(({ step, after }) => after && step === item.step && Math.abs(after.cases + after.others - item.cases) <= 0.05 * item.cases);
-  const telling = comeOf.filter((item) => !allThatCome(item)), [outcome] = telling;
+  const comes = comeOf.filter((item) => !allThatCome(item)), telling = [...comes.filter((item) => !onlyTheirs(item)), ...comes.filter(onlyTheirs)], [outcome] = telling;
   // Round LM-C145: how much more often the cases that come to a step end so says more than how much more often all of them do.
   // Round LM-C146: referrals are hired four times as often, and night shifts lose six in ten to a withdrawal: only the first was told.
   const gap = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return Math.abs(held / cases - othersHeld / others); };
@@ -491,7 +496,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   ]);
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
   // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
-  const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "here") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}.${item.within ? ` ${whereWords(item)}` : ""}`]); };
+  const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}.${item.within ? ` ${whereWords(item)}` : ""}`]); };
   // Round LM-C166: that fewer phones with the long form come to the price is that more of them leave off at the step before.
   const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
   // Round LM-C175: that inspections of cars below 150,000 km need no parts is how the process is laid out, and stood first of all.
@@ -518,8 +523,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // What comes of them before what they go through, where both are of one column.
   const ending = third && third.key === outcome.key ? third : undefined;
   if (ending) tellOutcome(ending, "plain");
-  if (first) tellOutcome(first, gap(first) >= FAR_APART && !ending ? "plain" : "here");
-  if (second) tellOutcome(second, "plain");
+  const placed = (item: OutcomeStandOut) => onlyTheirs(item) ? gap(item) >= FAR_APART ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : "here";
+  if (first) tellOutcome(first, ending ? "here" : placed(first));
+  if (second) tellOutcome(second, onlyTheirs(second) ? placed(second) : "plain");
   if (third && !ending) tellOutcome(third, "here");
   tellPairs(pairs.filter(laidOut));
   // Round LM-C138: and whose cases take two steps the other way round.
