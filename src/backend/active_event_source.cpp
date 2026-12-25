@@ -2,6 +2,7 @@
 #include "event_table_stream_check.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/dataframe_columns.hpp"
+#include "parallel_parts.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <exception>
 #include <cmath>
+#include <future>
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -22,6 +24,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -1564,35 +1567,39 @@ namespace {
 // Round JD (observed black-box): read_xes types a column of texts beside
 // explicit float NaN values (and gaps) as str, where each NaN is a missing
 // value: the frame's table holds those cells as null.
+// Each column is marked for itself, a large table's several at a time.
 void mark_xes_text_column_nans(EventTable& table) {
-  for (std::size_t column = 0; column < table.columns.size(); ++column) {
-    bool text = false, other = false;
-    std::vector<std::size_t> nans;
-    for (std::size_t r = 0; r < table.rows.size() && !other; ++r) {
-      const auto& row = table.rows[r];
-      if (column >= row.size() || !row[column] || row[column]->is_null) continue;
-      const auto& cell = *row[column];
-      if (cell.container != AttributeContainerKind::kScalar || cell.scalar_wrapper || cell.scalar_children_list ||
-          !cell.children.empty()) {
-        other = true;
-      } else if (cell.kind == AttributeKind::kString || cell.kind == AttributeKind::kId) {
-        text = true;
-      } else if (const auto* number = std::get_if<double>(&cell.typed_value);
-                 cell.kind == AttributeKind::kFloat && number && std::isnan(*number)) {
-        nans.push_back(r);
-      } else {
-        other = true;
+  const auto columns = table.columns.size();
+  detail::in_parallel_parts(columns, table.rows.size() < 50'000 ? columns + 1 : 1, [&](std::size_t first, std::size_t last) {
+    for (std::size_t column = first; column < last; ++column) {
+      bool text = false, other = false;
+      std::vector<std::size_t> nans;
+      for (std::size_t r = 0; r < table.rows.size() && !other; ++r) {
+        const auto& row = table.rows[r];
+        if (column >= row.size() || !row[column] || row[column]->is_null) continue;
+        const auto& cell = *row[column];
+        if (cell.container != AttributeContainerKind::kScalar || cell.scalar_wrapper || cell.scalar_children_list ||
+            !cell.children.empty()) {
+          other = true;
+        } else if (cell.kind == AttributeKind::kString || cell.kind == AttributeKind::kId) {
+          text = true;
+        } else if (const auto* number = std::get_if<double>(&cell.typed_value);
+                   cell.kind == AttributeKind::kFloat && number && std::isnan(*number)) {
+          nans.push_back(r);
+        } else {
+          other = true;
+        }
+      }
+      if (!text || other) continue;
+      // A null cell carries no typed value (the frame's JSON form refuses one).
+      for (const auto r : nans) {
+        auto& cell = *table.rows[r][column];
+        cell.is_null = true;
+        cell.value = "NaN";
+        cell.typed_value = {};
       }
     }
-    if (!text || other) continue;
-    // A null cell carries no typed value (the frame's JSON form refuses one).
-    for (const auto r : nans) {
-      auto& cell = *table.rows[r][column];
-      cell.is_null = true;
-      cell.value = "NaN";
-      cell.typed_value = {};
-    }
-  }
+  });
 }
 }  // namespace
 
@@ -1623,12 +1630,23 @@ ActiveEventSource ActiveEventSource::from_xes_frame(EventLog frame, ActiveSource
   throw_if_cancelled(cancelled, kSourceBuildCancelled);
   std::vector<std::vector<std::size_t>> frame_rows;
   merge_dataframe_cases(frame, &frame_rows);
+  if (rows_table && rows_table->rows.size() != frame.event_count()) rows_table.reset();
+  // The rows' missing texts are marked beside the reading of the columns
+  // (round NZ); without a thread to be had, where they are waited for.
+  std::future<void> marked;
+  if (rows_table) {
+    const auto mark = [&rows_table] { mark_xes_text_column_nans(*rows_table); };
+    try {
+      marked = std::async(rows_table->rows.size() < 50'000 ? std::launch::deferred : std::launch::async, mark);
+    } catch (const std::system_error&) {
+      marked = std::async(std::launch::deferred, mark);
+    }
+  }
   // The frame's event columns and dtypes, for consumers that read the log as
   // convert_to_event_log gives it (root cause).
   frame.dataframe_columns = std::make_shared<DataFrameColumns>(xes_dataframe_columns(frame));
   throw_if_cancelled(cancelled, kSourceBuildCancelled);
   original->log = std::move(frame);
-  if (rows_table && rows_table->rows.size() != original->log->event_count()) rows_table.reset();
   if (rows_table) {
     for (auto& rows : frame_rows)
       original->representatives.emplace_back(rows.begin(), rows.end());
@@ -1642,7 +1660,7 @@ ActiveEventSource ActiveEventSource::from_xes_frame(EventLog frame, ActiveSource
   }
   try {
     if (rows_table) {
-      mark_xes_text_column_nans(*rows_table);
+      marked.get();
       original->table = std::move(*rows_table);
     } else {
       if (!rows_error.empty()) throw std::invalid_argument(rows_error);

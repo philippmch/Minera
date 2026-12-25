@@ -354,6 +354,46 @@ std::string python_wall_date_text(const detail::PythonIsoDateTime& value) {
   return result + zone;
 }
 
+// Round NZ: a date already written as python_wall_date_text writes it
+// ("2024-03-01T08:15:00.000+01:00", or without its fraction or with six
+// digits), told by its digits alone; nothing for any other text, which
+// parse_python_isoformat then reads.
+std::optional<std::string> usual_date_text(std::string_view text) {
+  if (text.size() < 20 || text.size() > 32) return std::nullopt;
+  const auto digits = [&](std::size_t at, std::size_t count) {
+    int value = 0;
+    for (std::size_t index = at; index < at + count; ++index) {
+      if (text[index] < '0' || text[index] > '9') return -1;
+      value = value * 10 + (text[index] - '0');
+    }
+    return value;
+  };
+  if (text[4] != '-' || text[7] != '-' || text[10] != 'T' || text[13] != ':' || text[16] != ':') return std::nullopt;
+  const int year = digits(0, 4), month = digits(5, 2), day = digits(8, 2);
+  const int hour = digits(11, 2), minute = digits(14, 2), second = digits(17, 2);
+  static constexpr int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (year < 1000 || month < 1 || month > 12 || day < 1 || day > kDays[month - 1] || hour < 0 || hour > 23 ||
+      minute < 0 || minute > 59 || second < 0 || second > 59)
+    return std::nullopt;  // a leap day is left to the calendar
+  const std::size_t zone_size = text.back() == 'Z' ? 1 : 6;
+  if (text.size() < 19 + zone_size) return std::nullopt;
+  const std::size_t at = text.size() - zone_size;
+  const std::size_t fraction = at == 19 ? 0 : at - 20;
+  if (at != 19 && (text[19] != '.' || (fraction != 3 && fraction != 6) || digits(20, fraction) < 0)) return std::nullopt;
+  int zone_hour = 0, zone_minute = 0;
+  if (zone_size == 6) {
+    if ((text[at] != '+' && text[at] != '-') || text[at + 3] != ':') return std::nullopt;
+    zone_hour = digits(at + 1, 2);
+    zone_minute = digits(at + 4, 2);
+    if (zone_hour < 0 || zone_hour > 23 || zone_minute < 0 || zone_minute > 59) return std::nullopt;
+  }
+  std::string out(text.substr(0, at));
+  if (fraction == 0) out += ".000";
+  if (g_keep_date_offsets && (zone_hour != 0 || zone_minute != 0)) out += text.substr(at);
+  else out += 'Z';
+  return out;
+}
+
 NativeAttributeValue parse_native_value(AttributeKind kind,
                                        std::string_view value,
                                        XesImportVariant variant,
@@ -437,6 +477,7 @@ NativeAttributeValue parse_native_value(AttributeKind kind,
       if (variant != XesImportVariant::kRustXes) {
         // The reference reads dates with fromisoformat, keeps the clock
         // fields and attaches UTC.
+        if (auto usual = usual_date_text(value)) return NativeDate{std::move(*usual)};
         const auto iso = detail::parse_python_isoformat(value);
         if (!iso)
           throw std::invalid_argument("XES date attribute has an invalid value: " +
@@ -759,6 +800,73 @@ std::string rust_debug_nodes(const std::vector<RustXesNode>& nodes) {
   return result + ']';
 }
 
+// The typed value of `result`, read from its text (kept in the spelling of
+// the value it denotes); false where an iterparse reader drops the attribute
+// for a value it cannot convert. `top` says it is no other one's child.
+bool read_scalar_value(EventAttribute& result, XesImportVariant variant, bool top) {
+  std::string canonical;
+  try {
+    result.typed_value = parse_native_value(result.kind, result.value, variant, &canonical);
+  } catch (const std::invalid_argument&) {
+    // The iterparse readers drop a value they cannot convert, with its
+    // nested children, and keep the rest of the event.
+    if (variant != XesImportVariant::kIterparse && variant != XesImportVariant::kIterparseMemoryCompressed &&
+        variant != XesImportVariant::kIterparse20)
+      throw;
+    if (g_unreadable_dates && top && result.kind == AttributeKind::kDate)
+      g_unreadable_dates->emplace_back(result.key, result.value);
+    return false;
+  }
+  if (const auto* date = std::get_if<NativeDate>(&result.typed_value)) result.value = date->value;
+  else if (!canonical.empty()) result.value = std::move(canonical);
+  return true;
+}
+
+// Round NZ: `leaf` ("<string key="Team" value="Team 4"/>") read at once where
+// it is written as nearly every XES element is: one of the six scalar
+// elements with its key and its value, in this order, both in double quotes
+// and of ASCII characters that stand for themselves. What it holds is what
+// parse_attribute_node makes of it, but for `value`, which is still the text.
+// Nothing for any other element, which is then read by the parser.
+std::optional<EventAttribute> usual_leaf(std::string_view leaf) {
+  // The strict parser's own bound, far from reached by any one of these.
+  if (leaf.size() > detail::XmlPullParser::kMaxStrictValueBytes) return std::nullopt;
+  std::size_t at = 1;
+  const auto blanks = [&] {
+    const auto from = at;
+    while (leaf[at] == ' ' || leaf[at] == '\t' || leaf[at] == '\n' || leaf[at] == '\r') ++at;
+    return at != from;
+  };
+  // `name`="…": the text between the quotes.
+  const auto quoted = [&](std::string_view name) -> std::optional<std::string_view> {
+    if (leaf.substr(at, name.size()) != name || leaf.substr(at + name.size(), 2) != "=\"") return std::nullopt;
+    const auto from = at + name.size() + 2;
+    for (at = from; at < leaf.size(); ++at) {
+      const auto c = static_cast<unsigned char>(leaf[at]);
+      if (c == '"') return leaf.substr(from, at++ - from);
+      if (c < 0x20 || c >= 0x7f || c == '&' || c == '<') return std::nullopt;
+    }
+    return std::nullopt;
+  };
+  const auto name_end = leaf.find_first_of(" \t\r\n/", 1);
+  if (name_end == std::string_view::npos || leaf[name_end] == '/') return std::nullopt;
+  const auto kind = attribute_kind_of(leaf.substr(1, name_end - 1));
+  if (!kind) return std::nullopt;
+  at = name_end;
+  blanks();
+  const auto key = quoted("key");
+  if (!key || !blanks()) return std::nullopt;
+  const auto value = quoted("value");
+  if (!value) return std::nullopt;
+  blanks();
+  if (leaf.substr(at) != "/>") return std::nullopt;
+  EventAttribute result;
+  result.key = *key;
+  result.kind = *kind;
+  result.value = std::string(*value);
+  return result;
+}
+
 std::optional<EventAttribute> parse_attribute_node(
     detail::XmlPullParser& parser,
     const detail::XmlPullParser::Token& start,
@@ -844,9 +952,6 @@ std::optional<EventAttribute> parse_attribute_node(
     return result;
   }
   // The lxml-based readers drop a <container> wherever it appears.
-  const bool iterparse_family = variant == XesImportVariant::kIterparse ||
-                                variant == XesImportVariant::kIterparseMemoryCompressed ||
-                                variant == XesImportVariant::kIterparse20;
   if (container && (variant == XesImportVariant::kIterparse ||
                     variant == XesImportVariant::kIterparseMemoryCompressed)) {
     skip_element(parser, start);
@@ -876,23 +981,9 @@ std::optional<EventAttribute> parse_attribute_node(
       return std::nullopt;
     }
   }
-  if (parse_value) {
-    std::string canonical;
-    try {
-      result.typed_value = parse_native_value(*kind, result.value, variant, &canonical);
-    } catch (const std::invalid_argument&) {
-      // The iterparse readers drop a value they cannot convert, with its
-      // nested children, and keep the rest of the event.
-      if (!iterparse_family) throw;
-      if (g_unreadable_dates && depth == 0 && *kind == AttributeKind::kDate)
-        g_unreadable_dates->emplace_back(*key, result.value);
-      skip_element(parser, start);
-      return std::nullopt;
-    }
-    if (const auto* date = std::get_if<NativeDate>(&result.typed_value))
-      result.value = date->value;
-    else if (!canonical.empty())
-      result.value = std::move(canonical);
+  if (parse_value && !read_scalar_value(result, variant, depth == 0)) {
+    skip_element(parser, start);
+    return std::nullopt;
   }
   // The public iterparse importers never store a <container>, store a <list>
   // without child elements as None, and wrap any other <list> like a scalar
@@ -1058,6 +1149,28 @@ class RepeatedAttributes {
  private:
   static constexpr std::size_t kSlots = 16384;
   std::vector<SharedCell> cells_;
+};
+
+// Round NZ: the event attributes read last, by the text of their elements. Most
+// of a log's elements are letter by letter one read before ("<string
+// key="Team" value="Team 4"/>"): its cell is taken as it is, with how well its
+// key fits each role. Times are kept apart, as they would push the others out.
+class RepeatedLeaves {
+ public:
+  struct Leaf {
+    std::string_view text;  // within the document being read
+    SharedCell cell;
+    std::array<int, 4> ranks{};  // activity, timestamp, resource, lifecycle
+  };
+  Leaf& of(std::string_view text) {
+    if (leaves_.empty()) leaves_.resize(kSlots + kDateSlots);
+    const auto hash = std::hash<std::string_view>{}(text);
+    return leaves_[text.starts_with("<date") ? kSlots + hash % kDateSlots : hash % kSlots];
+  }
+
+ private:
+  static constexpr std::size_t kSlots = 16384, kDateSlots = 1024;
+  std::vector<Leaf> leaves_;
 };
 
 // Key lookup for the attributes of the element being read.  A small element
@@ -1490,8 +1603,14 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
     return index;
   };
 
-  const auto apply_event_attribute = [&](EventAttribute read) {
-    SharedCell cell = options.share_cells ? repeated.get(std::move(read)) : SharedCell(std::move(read));
+  // How well a key fits each role of an event.
+  const auto ranks_of = [&](std::string_view key) {
+    return std::array<int, 4>{selector_match_rank(key, options.activity_attribute),
+                              selector_match_rank(key, options.timestamp_attribute),
+                              selector_match_rank(key, options.resource_attribute),
+                              selector_match_rank(key, options.lifecycle_attribute)};
+  };
+  const auto apply_event_cell = [&](SharedCell cell, const std::array<int, 4>& ranks) {
     const auto& attribute = cell.read();
     const auto key = std::string_view(attribute.key);
     const auto set_first_class = [&](int rank, int& current_rank,
@@ -1508,14 +1627,7 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
       source_key = attribute.key;
       metadata = cell;
     };
-    const auto activity_rank = selector_match_rank(
-        key, options.activity_attribute);
-    const auto timestamp_rank = selector_match_rank(
-        key, options.timestamp_attribute);
-    const auto resource_rank = selector_match_rank(
-        key, options.resource_attribute);
-    const auto lifecycle_rank = selector_match_rank(
-        key, options.lifecycle_attribute);
+    const auto [activity_rank, timestamp_rank, resource_rank, lifecycle_rank] = ranks;
     const bool scalar = attribute.container == AttributeContainerKind::kScalar;
     if (scalar) {
       set_first_class(activity_rank, activity_match_rank,
@@ -1568,6 +1680,34 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
       event_slots.replace(current_event.attributes, std::move(cell),
                           options.variant != XesImportVariant::kRustXes);
     }
+  };
+  const auto apply_event_attribute = [&](EventAttribute read) {
+    const auto ranks = ranks_of(read.key);
+    apply_event_cell(options.share_cells ? repeated.get(std::move(read)) : SharedCell(std::move(read)), ranks);
+  };
+  // Whether the events that repeat an attribute may hold one cell of it: not
+  // for a NaN (two of them are two Python objects), nor for what is no plain value.
+  const auto one_cell = [](const EventAttribute& attribute) {
+    const auto* number = std::get_if<double>(&attribute.typed_value);
+    return attribute.container == AttributeContainerKind::kScalar && attribute.children.empty() &&
+           !attribute.is_null && !attribute.scalar_wrapper && !(number && std::isnan(*number));
+  };
+  const auto apply_trace_attribute = [&](EventAttribute emitted) {
+    const auto rank = emitted.container == AttributeContainerKind::kScalar
+        ? case_selector_match_rank(emitted.key, options.case_attribute) : 0;
+    if (rank != 0 && (rank > static_cast<int>(case_match_rank) ||
+        (rank == static_cast<int>(case_match_rank) &&
+         options.variant != XesImportVariant::kRustXes))) {
+      case_match_rank = static_cast<std::size_t>(rank);
+      current_trace.case_id = emitted.value;
+      current_trace.case_id_state = emitted.is_null ? FirstClassAttributeState::kNull
+                                                    : FirstClassAttributeState::kPresent;
+      current_trace.case_id_source_key = emitted.key;
+      current_trace.case_id_attribute = emitted;
+    }
+    if (attributes_to_read.empty() || attributes_to_read.contains(emitted.key) || rank != 0)
+      trace_slots.replace(current_trace.attributes, std::move(emitted),
+                          options.variant != XesImportVariant::kRustXes);
   };
 
   const auto finish_event = [&]() {
@@ -1641,8 +1781,38 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
 
   // The parse polls the cancel hook every few thousand XML tokens.
   CancellationCheck poll(options.cancelled, kXesImportCancelled, 4096);
+  // Round NZ: the elements that say one thing of an event or a case are read
+  // at once, and those of an event read before are taken as they were; only
+  // where cells are shared, for the readers that keep to well-formed XML.
+  const bool by_leaves = strict_xml && options.share_cells;
+  RepeatedLeaves leaves;
   while (true) {
     poll();
+    std::string_view leaf;
+    if (by_leaves && in_trace && !stack.empty() && stack.back() == (in_event ? "event" : "trace"))
+      leaf = parser.next_leaf();
+    if (!leaf.empty()) {
+      auto* known = in_event ? &leaves.of(leaf) : nullptr;
+      if (known && known->text == leaf) {
+        parser.pass(leaf);
+        apply_event_cell(known->cell, known->ranks);
+        continue;
+      }
+      if (auto attribute = usual_leaf(leaf)) {
+        parser.pass(leaf);
+        if (!read_scalar_value(*attribute, options.variant, true)) continue;
+        if (!known) {
+          apply_trace_attribute(std::move(*attribute));
+          continue;
+        }
+        const auto ranks = ranks_of(attribute->key);
+        const bool shared = one_cell(*attribute);
+        SharedCell cell(std::move(*attribute));
+        if (shared) *known = {leaf, cell, ranks};
+        apply_event_cell(std::move(cell), ranks);
+        continue;
+      }
+    }
     auto token = parser.next();
     if (token.kind == detail::XmlPullParser::Kind::EndOfInput) {
       break;
@@ -1761,29 +1931,20 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
         }
       } else if (in_event && parent == "event") {
         consumed_by_parser = true;
-        if (const auto attribute = parse_attribute_node(parser, token, options.variant))
-          emit_imported_attribute(*attribute, options.variant, apply_event_attribute);
+        if (auto attribute = parse_attribute_node(parser, token, options.variant)) {
+          if (!leaf.empty() && parser.read_just(leaf) && one_cell(*attribute)) {
+            const auto ranks = ranks_of(attribute->key);
+            auto& known = leaves.of(leaf);
+            known = {leaf, repeated.get(std::move(*attribute)), ranks};
+            apply_event_cell(known.cell, ranks);
+          } else {
+            emit_imported_attribute(std::move(*attribute), options.variant, apply_event_attribute);
+          }
+        }
       } else if (in_trace && !in_event && parent == "trace") {
         consumed_by_parser = true;
-        if (const auto attribute = parse_attribute_node(parser, token, options.variant)) {
-          emit_imported_attribute(*attribute, options.variant, [&](EventAttribute emitted) {
-            const auto rank = emitted.container == AttributeContainerKind::kScalar
-                ? case_selector_match_rank(emitted.key, options.case_attribute) : 0;
-            if (rank != 0 && (rank > static_cast<int>(case_match_rank) ||
-                (rank == static_cast<int>(case_match_rank) &&
-                 options.variant != XesImportVariant::kRustXes))) {
-              case_match_rank = static_cast<std::size_t>(rank);
-              current_trace.case_id = emitted.value;
-              current_trace.case_id_state = emitted.is_null ? FirstClassAttributeState::kNull
-                                                            : FirstClassAttributeState::kPresent;
-              current_trace.case_id_source_key = emitted.key;
-              current_trace.case_id_attribute = emitted;
-            }
-            if (attributes_to_read.empty() || attributes_to_read.contains(emitted.key) || rank != 0)
-              trace_slots.replace(current_trace.attributes, std::move(emitted),
-                                  options.variant != XesImportVariant::kRustXes);
-          });
-        }
+        if (auto attribute = parse_attribute_node(parser, token, options.variant))
+          emit_imported_attribute(std::move(*attribute), options.variant, apply_trace_attribute);
       } else if (!in_trace && parent == "log") {
         consumed_by_parser = true;
         if (const auto attribute = parse_attribute_node(parser, token, options.variant))
@@ -2120,7 +2281,9 @@ static EventLog import_xes_impl(
       options.lifecycle_attribute.empty())) {
     throw std::invalid_argument("XES import selectors must not be empty");
   }
-  std::string xml = stream_bytes(input);
+  std::string owned_text;
+  if (!options.input_text) owned_text = stream_bytes(input);
+  std::string_view xml = options.input_text ? std::string_view(*options.input_text) : std::string_view(owned_text);
   // The bound is xes_max_decompressed_bytes (minera_export
   // --xes-max-decompressed-bytes); a minera_server request may raise it up to
   // the server's --max-xes-decompressed-bytes ceiling.
@@ -2133,7 +2296,8 @@ static EventLog import_xes_impl(
   };
   if (detail::is_gzip_data(xml)) {
     try {
-      xml = detail::gzip_decompress(xml, options.max_decompressed_bytes);
+      owned_text = detail::gzip_decompress(xml, options.max_decompressed_bytes);
+      xml = owned_text;
     } catch (const detail::GzipOutputLimitError&) {
       throw std::runtime_error(limit_hint("gzip XES input expands past"));
     }
@@ -2145,11 +2309,13 @@ static EventLog import_xes_impl(
   if (xml.size() >= 3 && static_cast<unsigned char>(xml[0]) == 0xEF &&
       static_cast<unsigned char>(xml[1]) == 0xBB &&
       static_cast<unsigned char>(xml[2]) == 0xBF) {
-    xml.erase(0, 3);
+    xml.remove_prefix(3);
   }
 
-  if (options.variant == XesImportVariant::kLineByLine)
-    xml = line_by_line_xml(xml, options.max_traces);
+  if (options.variant == XesImportVariant::kLineByLine) {
+    owned_text = line_by_line_xml(xml, options.max_traces);
+    xml = owned_text;
+  }
   // The lxml-based reference readers reject a document that is not
   // well-formed XML; the line and regex readers scan text and do not.
   const bool strict_xml = options.variant == XesImportVariant::kIterparse ||

@@ -150,7 +150,7 @@ class XesMineScanner {
         // The trace's own attributes are columns of each of its events.
         if (in_trace_) {
           keys_ += trace_keys_ * trace_events_;
-          if (seen_.insert(sequence_).second) distinct_events_ += trace_events_;
+          if (seen_.emplace(sequence_, trace_events_).second) distinct_events_ += trace_events_;
         }
         in_trace_ = false;
       } else if ((in_trace_ || in_event_) && tag[1] != '/' && tag[1] != '!' && tag[1] != '?') {
@@ -187,6 +187,21 @@ class XesMineScanner {
     // A malformed tag with no end in sight is dropped, not carried forever.
     if (pending != std::string::npos && text.size() - pending <= 65536) carry_ = text.substr(pending);
   }
+  // Counts the traces another scanner read after this one's.
+  void add(const XesMineScanner& later) {
+    events_ += later.events_;
+    keys_ += later.keys_;
+    stored_ += later.stored_;
+    stored_text_bytes_ += later.stored_text_bytes_;
+    text_bytes_ += later.text_bytes_;
+    activities_ = activities_ || later.activities_;
+    for (const auto& [sequence, events] : later.seen_)
+      if (seen_.emplace(sequence, events).second) distinct_events_ += events;
+    // The trace the file ends in, if it is cut short.
+    in_trace_ = later.in_trace_;
+    trace_keys_ = later.trace_keys_;
+    trace_events_ = later.trace_events_;
+  }
   MineSizeEstimate result() const {
     MineSizeEstimate estimate;
     estimate.known = true;
@@ -211,7 +226,7 @@ class XesMineScanner {
   bool in_event_ = false, in_trace_ = false;
   // The running trace's activities, the ones seen before it and their events.
   std::uint64_t sequence_ = 0, distinct_events_ = 0;
-  std::unordered_set<std::uint64_t> seen_;
+  std::unordered_map<std::uint64_t, std::uint64_t> seen_;
   bool activities_ = false;
   std::size_t traces_ = 0, max_traces_;
   std::vector<std::string> selected_;
@@ -249,9 +264,33 @@ MineSizeEstimate scan_xes_mine_size(std::string_view bytes, std::size_t max_deco
     return {};  // Without zlib a gzip XES is not pre-scanned.
 #endif
   } else {
-    constexpr std::size_t kSlice = 1 << 20;
-    for (std::size_t offset = 0; offset < bytes.size() && !scanner.full(); offset += kSlice)
-      scanner.feed(bytes.substr(offset, std::min(kSlice, bytes.size() - offset)));
+    const auto read = [](XesMineScanner& into, std::string_view text) {
+      constexpr std::size_t kSlice = 1 << 20;
+      for (std::size_t offset = 0; offset < text.size() && !into.full(); offset += kSlice)
+        into.feed(text.substr(offset, std::min(kSlice, text.size() - offset)));
+    };
+    // Round NZ: a large text's parts are read side by side, each from a trace
+    // on (480 MB: 0.7 s on one thread). A part does not know the texts seen
+    // before it, so the plan of such a log is up to a few megabytes larger.
+    constexpr std::size_t kPart = std::size_t{16} << 20;
+    if (max_traces == std::numeric_limits<std::size_t>::max() && bytes.size() >= 2 * kPart) {
+      std::vector<std::size_t> starts{0};
+      const auto parts = std::min<std::size_t>(4, bytes.size() / kPart);
+      for (std::size_t part = 1; part < parts; ++part) {
+        const auto at = bytes.find("<trace", std::max(bytes.size() / parts * part, starts.back() + 1));
+        if (at == std::string_view::npos) break;
+        starts.push_back(at);
+      }
+      std::vector<XesMineScanner> scanners;
+      for (std::size_t part = 0; part < starts.size(); ++part) scanners.emplace_back(max_traces, selected);
+      minera::detail::in_parallel_parts(starts.size(), 1, [&](std::size_t begin, std::size_t end) {
+        for (auto part = begin; part < end; ++part)
+          read(scanners[part], bytes.substr(starts[part], (part + 1 < starts.size() ? starts[part + 1] : bytes.size()) - starts[part]));
+      });
+      for (std::size_t part = 1; part < scanners.size(); ++part) scanners.front().add(scanners[part]);
+      return scanners.front().result();
+    }
+    read(scanner, bytes);
   }
   return scanner.result();
 }

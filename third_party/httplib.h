@@ -4059,6 +4059,9 @@ inline EncodingType encoding_type(const Request &req, const Response &res) {
   // MINERA PATCH: a body the handler already encoded is not encoded again,
   // and a large body for a client on this machine goes as it is.
   if (res.has_header("Content-Encoding")) { return EncodingType::None; }
+  // A body sent as it is written goes as it is too (asked twice, before and
+  // after its header is set, the answers would differ).
+  if (res.is_chunked_content_provider_) { return EncodingType::None; }
   if (res.body.size() >= kLoopbackIdentityBytes &&
       is_local_client(req)) {
     return EncodingType::None;

@@ -99,6 +99,11 @@ struct XesImportOptions {
   // thousand XML tokens); once it answers true the import throws
   // OperationCancelled. Unset: never cancels, and the result is unchanged.
   std::function<bool()> cancelled;
+  // The whole text the input stream reads from, where the caller holds it: it
+  // is then read in place instead of from a copy, as with
+  // CsvImportOptions::input_text (round NZ). It must stay as it is until the
+  // import returns.
+  const std::string* input_text = nullptr;
 };
 
 struct XesImportResult {

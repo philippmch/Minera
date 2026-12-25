@@ -221,6 +221,29 @@ class XmlPullParser {
     bool self_closing = false;
   };
 
+  // Round NZ: the next element's text where it is a tag without children
+  // ("<string key=… value=…/>") behind nothing but blanks, up to its first
+  // '>', else nothing. An XES log repeats most of its elements letter by
+  // letter, so its reader looks up the ones it has read. Nothing is read yet:
+  // the caller goes on with next(), or passes over a text next() has once
+  // read as one whole element.
+  [[nodiscard]] std::string_view next_leaf() const {
+    auto at = pos_;
+    while (at < xml_.size() && (xml_[at] == ' ' || xml_[at] == '\n' || xml_[at] == '\t' || xml_[at] == '\r')) ++at;
+    if (at + 1 >= xml_.size() || xml_[at] != '<' || xml_[at + 1] < 'a' || xml_[at + 1] > 'z') return {};
+    const auto close = xml_.find('>', at);
+    if (close == std::string_view::npos || xml_[close - 1] != '/') return {};
+    return xml_.substr(at, close + 1 - at);
+  }
+  void pass(std::string_view leaf) {
+    pos_ = static_cast<std::size_t>(leaf.data() - xml_.data()) + leaf.size();
+    validated_ = std::max(validated_, pos_);
+  }
+  // Whether everything up to the end of `leaf` has been read, and no more.
+  [[nodiscard]] bool read_just(std::string_view leaf) const {
+    return pos_ == static_cast<std::size_t>(leaf.data() - xml_.data()) + leaf.size();
+  }
+
   Token next() {
     if (!strict_) return next_impl();
     auto token = next_impl();

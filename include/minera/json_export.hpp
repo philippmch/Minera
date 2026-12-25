@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -415,6 +416,9 @@ void write_analysis_json(std::ostream& out,
 
 // Standalone deterministic JSON for PRIPEL-style contextual anonymization.
 [[nodiscard]] std::string pripel_json(const PripelResult& result);
+// The same text in parts, for one too large to be held whole (round NZ); false
+// once `write` takes no more.
+bool write_pripel_json(const PripelResult& result, const std::function<bool(std::string_view)>& write);
 // The released cases by the place of their path among the different paths, in
 // place of the log with every event (see trace_variant_query_json with cases).
 [[nodiscard]] std::string pripel_cases_json(const PripelResult& result);

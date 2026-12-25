@@ -16,6 +16,7 @@
 
 #include <new>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -6697,7 +6698,8 @@ void write_projected_trace(std::ostream& out, const Trace& t) {
   out << "]}";
 }
 
-void write_projected_log(std::ostream& out, const EventLog& log) {
+// What stands before the log's traces.
+void write_projected_log_head(std::ostream& out, const EventLog& log) {
   out << "{";
   if (!log.attributes.empty()) {
     out << "\"attributes\":";
@@ -6712,6 +6714,10 @@ void write_projected_log(std::ostream& out, const EventLog& log) {
   write_projected_metadata(out, log.metadata);
   out << ',';
   out << "\"traces\":[";
+}
+
+void write_projected_log(std::ostream& out, const EventLog& log) {
+  write_projected_log_head(out, log);
   for (std::size_t i=0;i<log.traces.size();++i) {
     if (i) out << ',';
     write_projected_trace(out, log.traces[i]);
@@ -8680,14 +8686,44 @@ std::string projected_trace_json(const Trace& trace) {
   return out.str();
 }
 
-std::string pripel_json(const PripelResult& result) {
+bool write_pripel_json(const PripelResult& result, const std::function<bool(std::string_view)>& write) {
   check_pripel(result);
-  std::ostringstream out;
-  out << "{\"family\":\"PRIPEL\",\"diagnostics\":"
-      << result.diagnostics.to_json() << ",\"log\":";
-  write_projected_log(out, result.log);
-  out << '}';
-  return out.str();
+  {
+    std::ostringstream out;
+    out << "{\"family\":\"PRIPEL\",\"diagnostics\":"
+        << result.diagnostics.to_json() << ",\"log\":";
+    write_projected_log_head(out, result.log);
+    if (!write(out.str())) return false;
+  }
+  // A few thousand traces at a time, written side by side and in their order.
+  constexpr std::size_t kSide = 4, kTraces = 512;
+  const auto& traces = result.log.traces;
+  for (std::size_t first = 0; first < traces.size(); first += kSide * kTraces) {
+    std::array<std::string, kSide> parts;
+    detail::in_parallel_parts(kSide, 1, [&](std::size_t begin, std::size_t end) {
+      for (auto part = begin; part < end; ++part) {
+        std::ostringstream out;
+        const auto last = std::min(traces.size(), first + (part + 1) * kTraces);
+        for (auto i = first + part * kTraces; i < last; ++i) {
+          if (i) out << ',';
+          write_projected_trace(out, traces[i]);
+        }
+        parts[part] = std::move(out).str();
+      }
+    });
+    for (const auto& part : parts)
+      if (!part.empty() && !write(part)) return false;
+  }
+  return write("]}}");
+}
+
+std::string pripel_json(const PripelResult& result) {
+  std::string out;
+  write_pripel_json(result, [&](std::string_view part) {
+    out += part;
+    return true;
+  });
+  return out;
 }
 
 std::string chaotic_activities_json(const ChaoticActivitiesResult& result) {

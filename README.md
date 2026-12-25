@@ -152,9 +152,9 @@ raise it up to the server's ceiling (2 GiB unless `minera_server` was started
 with `--max-xes-decompressed-bytes`); above that it gets a 400 that names the
 flag.
 
-The app does this itself: a CSV, TSV or text log over 1 GiB (or a plain XES
-over 128 MiB) is gzip-compressed in the browser before the upload, and the server
-inflates a `.csv.gz` (`.tsv.gz`, `.txt.gz`) log up to the same ceiling, so
+The app does this itself: a CSV, TSV, text or plain XES log over 1 GiB is
+gzip-compressed in the browser before the upload (a smaller XES log is sent as
+it is, with the raised field where it needs it), and the server inflates a `.csv.gz` (`.tsv.gz`, `.txt.gz`) log up to the same ceiling, so
 such a log opens when the mining memory estimate fits.
 
 `/api/mine` counts the upload's CSV rows or XES `<event>` tags before parsing

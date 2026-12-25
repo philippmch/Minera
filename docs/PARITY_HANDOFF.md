@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NY (2026-11-05 to 2026-12-25, cloud container)
+## Review-fix loop, rounds T–NZ (2026-11-05 to 2026-12-25, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,47 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NZ, the ninety-eighth usability round: a large XES log opens in two thirds of the time or less, and Anonymize's whole report no longer needs gigabytes
+(big logs/speed/memory line, on LM-C189). C++ and frontend.
+
+Round NY's page and server and the new ones in Chrome, four cores, nothing else running, seconds from picking the file; claims.xes has 943,141 events with their cases' attributes (323 MB),
+pripel.xes is PRIPEL's release of it (483 MB, 708,076 events of 13 texts):
+
+| | before | now |
+|---|---|---|
+| claims.xes: the log is on the screen / its cases / the attribute table / all of "In short" | 9.9 / 10.7 / 12.7 / 17.7 | 6.7 / 7.5 / 9.5 / 14.5 |
+| pripel.xes: the same | 11.8 / 12.9 / 19.7 / 27.3 | 7.0 / 8.2 / 16.2 / 24.1 |
+| claims.xes, the server alone | 6.7 to 7.0 | 5.0 |
+| claims.xes.gz, picked packed (beside a build): on the screen | 12.4 | 9.8 |
+| claims: "Open these cases as a new log" with a query's 806,583 events (two runs now) | 16.4 | 14.5 and 12.5 |
+| PRIPEL's whole report of claims (1.76 GB), the server alone: seconds / its highest memory (3.1 GB before the report) | 19.1 / 6.8 GB | 9.7 / 3.6 GB |
+
+**Sent as it is**: a plain XES log over 128 MiB was packed in the browser first, 1.7 to 3.6 s in which nothing happened. It goes as it is up to 1 GiB, as tables do since round ND, and asks for the
+server's ceiling as a `.xes.gz` does (`asksForCeiling`, `api.ts`), when it is mined while its columns are being checked too: a large log mined ahead was refused there for its size and read again on
+"Open". The server keeps the file as it was sent, so it holds the plain text now: 1.84 instead of 1.49 GB on claims.xes after the open, 2.26 instead of 1.61 at most; the page's highest memory is as it was.
+
+**Elements read at once**: nearly every element of an XES event is `<string key="…" value="…"/>`, most of them letter by letter one read before. `usual_leaf` (`xes_event_log_importer.cpp`) reads such an
+element without the XML parser, `RepeatedLeaves` takes one read before as it is, with how well its key fits each role, and a time written as Minera writes it is told by its digits (`usual_date_text`).
+Any other element (entities, letters past ASCII, single quotes, another order, children) is read by the parser as before. Only for the readers that keep to well-formed XML and with `share_cells`.
+
+**On four threads instead of one**: the count of a log's size before it is read, the types of its columns (`check_xes_frame_columns`), and the marking of its missing texts, which goes beside the reading of
+its columns. The text is read in place (`XesImportOptions::input_text`), not from a copy.
+
+**PRIPEL's report** was put together three times over before the first byte left. From 50,000 events on it is sent as it is written (`write_pripel_json`, `send_release_report`), the same text byte for byte. The
+bundled httplib named such an answer gzip and sent it plain; a body sent in parts goes as it is now.
+
+Same answers: `/api/mine` and `/api/mine-models` whole on 122 XES logs written in every odd way (610 of 610, two large ones among them); models and cases of claims.xes and pripel.xes byte for byte; 2,673
+recorded answers unchanged. ctest 908 of 908 on exactly this C++, `tsc` clean on
+exactly this code; vitest 14,203 of 14,203 with LM-C188, 1,462 tests near the change with LM-C189.
+
+Tests: `minera_review_nz_tests` (random elements read at once and one by one, broken ones, times by their digits, the report's parts), `usability-nz.test.ts`. Harness: `round-nz.tgz` (README.nz; `xs.py` opens an XES
+on a server alone, `nastyx.py` and `xcmp.py` compare two servers on odd XES logs, `report.py` times a release's report with the server's memory).
+
+Leads for OA, biggest first: "… is an end too" (a button beside an unfinished case's last step, `markEnd` in `end-marks.ts`) takes 20 s on 3.1 million events, as "In short" is worked out anew; "In short" on a PRIPEL
+release is mostly noise and takes 16 s of the 24: the page could say so and leave it out; "Open these cases" fetches the written XES (552 MB, 4 to 5 s of 13) that only a download needs; the process map's timings
+of an XES log (`frame_dfg_pairs`, `compute_performance_metrics`) read each time as text on one thread, 0.5 s; Clustering 6 to 7 s the first time on 3.1 million events: one pass in place of two
+saves about 1.5 s but must hold the framed log; the first question on the Query page 2.5 to 4 s there.
 
 Round NY, the ninety-seventh usability round: the Event log and Report pages of 3 million events answer without stopping, and both steps of Anonymize work on a big log
 (big logs/speed/memory line, on LM-C187). C++ and frontend.

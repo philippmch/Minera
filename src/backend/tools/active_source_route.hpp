@@ -360,7 +360,7 @@ std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legac
   // Every read control is part of the key: a field added to either options
   // struct changes its size here, and belongs in the key below (`input_text`
   // and `cancelled` change nothing that is read).
-  static_assert(sizeof(minera::XesImportOptions) == 376, "add the new XES read control to import_reuse_key");
+  static_assert(sizeof(minera::XesImportOptions) == 384, "add the new XES read control to import_reuse_key");
   static_assert(sizeof(minera::CsvImportOptions) == 208, "add the new CSV read control to import_reuse_key");
 #endif
   std::string key;
@@ -493,6 +493,7 @@ minera::ActiveEventSource prepare_active_event_source(
       auto xes_options = params.xes;
       xes_options.cancelled = cancelled;
       xes_options.share_cells = true;
+      xes_options.input_text = &bytes;
       auto imported = minera::import_xes_event_log(input, xes_options);
       // A workbench's EventLog of an XES upload is read_xes' legacy log
       // (round JR, observed black-box): the file's traces as they stand,

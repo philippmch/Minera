@@ -5014,8 +5014,15 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
     memo->in_model = in_model;
     memo->dtypes = in_model ? dtypes : std::vector<std::string>{};
   };
-  for (std::size_t column = remembered ? present.columns.size() : 0; column < present.columns.size(); ++column) {
-    const auto scanned = minera::detail::xes_frame_dtype(present, column, true);
+  // Each column's type is read for itself, a large table's several at a time
+  // (round NZ: 0.5 s of 708,076 events of 13 text columns on one thread).
+  std::vector<std::optional<minera::detail::XesFrameDtype>> scans(remembered ? 0 : present.columns.size());
+  minera::detail::in_parallel_parts(scans.size(), present.rows.size() < 50'000 ? scans.size() + 1 : 1,
+                                    [&](std::size_t begin, std::size_t end) {
+    for (auto column = begin; column < end; ++column)
+      scans[column] = minera::detail::xes_frame_dtype(present, column, true);
+  });
+  for (const auto& scanned : scans) {
     if (!scanned) {
       remember(false);
       return false;  // outside the model
@@ -14146,6 +14153,47 @@ std::string refused_by_xes(const minera::TraceVariantQueryResult& result, const 
   }
 }
 
+// The report of a large release with attributes, sent as it is written: put
+// together first, 708,000 events took 7.8 GB for its 1.7 GB (round NZ).
+void send_release_report(std::shared_ptr<const KeptRelease> kept, httplib::Response& response) {
+  response.set_chunked_content_provider("application/json", [kept](std::size_t, httplib::DataSink& sink) {
+    try {
+      const auto quote = minera::embedding_runtime::detail::escape_json;
+      // A log's own bytes leave as valid UTF-8 (repair_api_text_body); each
+      // part starts and ends with a character of its own.
+      const auto send = [&](std::string_view text) {
+        if (minera::detail::is_clean_utf8(text)) return sink.write(text.data(), text.size());
+        const auto repaired = active_source_safe_json(text);
+        return sink.write(repaired.data(), repaired.size());
+      };
+      if (!send("{\"family\":\"ANONYMIZATION_RELEASE\",\"source_id\":" + quote(std::to_string(kept->source_id)) + ",\"result\":") ||
+          !minera::write_pripel_json(*kept->attributes, send))
+        return false;
+      std::string xes;
+      try {
+        xes = kept_release_xes(*kept);
+      } catch (const std::exception& error) {
+        if (!send(",\"released_xes\":null,\"released_xes_error\":" + quote(error.what()) + '}')) return false;
+        sink.done();
+        return true;
+      }
+      if (!send(",\"released_xes\":\"")) return false;
+      // Cut before a '<', so that no character of several bytes is.
+      for (std::size_t at = 0; at < xes.size();) {
+        const auto end = std::min(xes.find('<', std::min(xes.size(), at + (std::size_t{1} << 20))), xes.size());
+        const auto text = quote(xes.substr(at, end - at));
+        if (!send(std::string_view(text).substr(1, text.size() - 2))) return false;
+        at = end;
+      }
+      if (!send("\",\"released_xes_error\":null}")) return false;
+      sink.done();
+      return true;
+    } catch (const std::exception&) {
+      return false;  // the client sees the download break off
+    }
+  });
+}
+
 // A file of a kept release: its XES (`keep=true`: opened next), or the report
 // the request answers with when asked for the whole release; or one case (the
 // `place`th) of a release with attributes.
@@ -14169,6 +14217,9 @@ void handle_anonymization_release(const httplib::Request& request, httplib::Resp
       if (text.empty() || error != std::errc() || end != text.data() + text.size() || place >= traces.size())
         throw std::invalid_argument("the release has no such case");
       response.set_content(minera::projected_trace_json(traces[place]), "application/json");
+    } else if (constexpr std::size_t kSentAsWritten = 50'000;
+               file == "report" && kept->attributes && kept->attributes->log.event_count() >= kSentAsWritten) {
+      send_release_report(kept, response);
     } else if (file == "report" && kept->attributes) {
       response.set_content(anonymization_release_json(minera::pripel_json(*kept->attributes), kept->attributes->log,
                                                       kept->source_id, kept->options), "application/json");

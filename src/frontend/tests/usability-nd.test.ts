@@ -134,9 +134,10 @@ describe("a table over 128 MiB", () => {
     await expect(mineActiveDataset(file)).rejects.toThrow("1 GiB limit");
     return ((fetch.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => init?.body).find((body) => body instanceof FormData)!.get("log") as File).name;
   };
-  it("goes to the server as it is; an XES log and a table over 1 GiB are compressed", async () => {
+  it("goes to the server as it is, as an XES log does since round NZ; one over 1 GiB is compressed", async () => {
     expect(await posted("claims.csv", 200 * 2 ** 20)).toBe("claims.csv");
-    expect(await posted("claims.xes", 200 * 2 ** 20)).toBe("claims.xes.gz");
+    expect(await posted("claims.xes", 200 * 2 ** 20)).toBe("claims.xes");
+    expect(await posted("claims.xes", 2 ** 30 + 1)).toBe("claims.xes.gz");
     expect(await posted("claims.csv", 2 ** 30 + 1)).toBe("claims.csv.gz");
     vi.unstubAllGlobals();
   });

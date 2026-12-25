@@ -1913,9 +1913,6 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
 export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
 /** Its limit for a log to open (kMaxLogUploadBytes, round ND). */
 export const MAX_LOG_BYTES = 1024 * 1024 * 1024;
-/** The size from which on a log is compressed for the upload. An XES log is kept by the backend as it was sent, so a large one still is; a table is kept inflated anyway. */
-const packedFrom = (name: string) => /\.xes$/i.test(name) ? MAX_UPLOAD_BYTES : MAX_LOG_BYTES;
-
 /** The message for a log over MAX_LOG_BYTES, naming the limit. */
 export function uploadTooLargeMessage(size?: number, compressed = false): string {
   const limit = `${MAX_LOG_BYTES / (1024 * 1024 * 1024)} GiB`;
@@ -2039,9 +2036,9 @@ export async function mineActiveDataset(
     }
   }
   // Round MW: and a file sent before is named, not sent again.
-  const again = !hasExactFilters(options) && options.miningInputFormat !== "table" ? sentUpload(original) : undefined;
+  const again = !hasExactFilters(options) && options.miningInputFormat !== "table" ? sentUpload(original) : undefined, large = original.size > XES_REQUEST_DEFAULT_BYTES;
   if (again) {
-    try {return (await mineActiveDatasetRaised(new File([], again.name, {type: original.type}), options, signal, again.id)).value;}
+    try {return (await mineActiveDatasetRaised(new File([], again.name, {type: original.type}), options, signal, again.id, large)).value;}
     catch (cause) {
       if (!(cause instanceof KeptUploadGoneError)) throw cause;
       forgetSentUpload(original);
@@ -2049,8 +2046,8 @@ export async function mineActiveDataset(
   }
   // Round LM-C6: a CSV or XES log over the upload limit goes compressed ("orders.csv.gz"); the backend inflates it.
   // An exact native-control mine keeps the file as the user gave it.
-  const file = hasExactFilters(options) ? original : await uploadableFile(original, packedFrom(original.name), signal);
-  const {value, keptId: sentId} = await mineActiveDatasetRaised(file, options, signal);
+  const file = hasExactFilters(options) ? original : await uploadableFile(original, MAX_LOG_BYTES, signal);
+  const {value, keptId: sentId} = await mineActiveDatasetRaised(file, options, signal, undefined, large);
   if (sentId) rememberSentUpload(original, readName(file.name), sentId);
   return value;
 }
@@ -2058,12 +2055,16 @@ export async function mineActiveDataset(
 /** The name the backend reads an upload under: a compressed table is inflated and read under its own (round LM-C6). */
 const readName = (name: string) => /\.xes\.gz$/i.test(name) ? name : name.replace(/\.gz$/i, "");
 
+/** Whether an XES log is read past the request default: a packed one, and a plain one `large` enough to need it (round NZ: sent as it is). */
+const asksForCeiling = (name: string, large: boolean, options: MineOptions) => (large ? /\.xes(\.gz)?$/i : /\.xes\.gz$/i).test(name)
+  && options.xesMaxDecompressedBytes === undefined && !hasExactFilters(options) && options.miningInputFormat !== "table";
+
 /** A log mined, with the name the backend keeps its upload under. */
 interface MinedUpload {value: ActiveDatasetResult; keptId?: string}
 
 async function mineActiveDatasetRaised(file: File, options: MineOptions & MineResponseOptions, signal?: AbortSignal, keptId?: string, large = false): Promise<MinedUpload> {
   const kept = keptId === undefined ? undefined : {keptId};
-  const raise = (large || /\.xes\.gz$/i.test(file.name)) && options.xesMaxDecompressedBytes === undefined && !hasExactFilters(options) && options.miningInputFormat !== "table";
+  const raise = asksForCeiling(file.name, large, options);
   if (!raise) return mineActiveDatasetOnce(file, options, signal, kept);
   try {
     return await mineActiveDatasetOnce(file, {...options, xesMaxDecompressedBytes: GZIP_XES_CEILING_BYTES}, signal, kept);
@@ -2098,12 +2099,14 @@ export async function startMineAhead(original: File, options: MineOptions): Prom
   mineAhead = entry;
   const {signal} = entry.controller;
   try {
-    const file = await uploadableFile(original, packedFrom(original.name), signal);
+    const file = await uploadableFile(original, MAX_LOG_BYTES, signal);
     entry.key.catch(() => undefined);
     await waitForCanceledMine(signal, MINE_BUSY_WAIT_MS);
     const form = new FormData();
     form.append("log", file, file.name);
-    for (const [name, value] of mineFields(file.name, {...options, miningRequestId: entry.id})) form.append(name, value);
+    // Without it a large XES log mined ahead was refused, and read a second time once it was opened (round NZ).
+    const ceiling = asksForCeiling(file.name, original.size > XES_REQUEST_DEFAULT_BYTES, options) ? {xesMaxDecompressedBytes: GZIP_XES_CEILING_BYTES} : {};
+    for (const [name, value] of mineFields(file.name, {...options, ...ceiling, miningRequestId: entry.id})) form.append(name, value);
     form.append("mine_ahead", "true");
     signal.throwIfAborted();
     entry.posted = true;

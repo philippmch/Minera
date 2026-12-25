@@ -406,8 +406,9 @@ The frontend uploads it to `POST /api/mine`, where the native core picks the
 importer by extension/content, then imports and mines it in memory — the log
 never leaves your machine.
 
-**Size limits.** The server accepts uploads of up to 128 MiB on every route.
-The app compresses a CSV, TSV, text or plain XES log over that limit before
+**Size limits.** The server accepts a log to open of up to 1 GiB and uploads of
+up to 128 MiB on every other route.
+The app compresses a CSV, TSV, text or plain XES log over 1 GiB before
 the upload (the server inflates a `.csv.gz` log up to the XES ceiling below,
 and the mining memory budget still decides); the browser refuses any other
 larger file, or a log still over the limit compressed, naming the limit. An

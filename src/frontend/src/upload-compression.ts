@@ -6,8 +6,8 @@
 // backend inflates "<name>.csv.gz" (and reads ".xes.gz" as it always has), up
 // to its --max-xes-decompressed-bytes ceiling, and its mining memory budget
 // still decides whether the log fits. Round ND: the backend takes a log of up
-// to 1 GiB as it is, as packing 150 MB took 3 s; only a larger table and an
-// XES log over 128 MiB (kept as it is sent) are compressed.
+// to 1 GiB as it is, as packing 150 MB took 3 s; only a larger one is
+// compressed (an XES log too since round NZ: 483 MB took 3.6 s to pack).
 
 /** File names whose content the backend reads again from a gzip upload. */
 const COMPRESSIBLE_NAME = /\.(?:csv|tsv|txt|xes)$/i;
