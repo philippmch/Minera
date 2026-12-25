@@ -853,9 +853,7 @@ bool case_size_matches(const Trace& trace, const CaseSizeFilterOptions& options)
   return true;
 }
 
-std::optional<double> numeric_attribute_value(const Event& event,
-                                              std::string_view key) {
-  const auto* text = event.attribute(key);
+std::optional<double> number_of(const std::string* text) {
   if (!text || text->empty()) return std::nullopt;
   char* end = nullptr;
   errno = 0;
@@ -864,6 +862,11 @@ std::optional<double> numeric_attribute_value(const Event& event,
     return std::nullopt;
   }
   return value;
+}
+
+std::optional<double> numeric_attribute_value(const Event& event,
+                                              std::string_view key) {
+  return number_of(event.attribute(key));
 }
 
 const std::string* frequency_attribute_value(const Event& event,
@@ -1024,13 +1027,18 @@ void validate_numeric_attribute_options(
   }
 }
 
-bool numeric_attribute_in_range(const Event& event,
-                                const NumericAttributeFilterOptions& options) {
-  const auto value = numeric_attribute_value(event, options.attribute_key);
+bool number_in_range(const std::optional<double>& value,
+                     const NumericAttributeFilterOptions& options) {
   if (!value) return false;
   if (options.min_value && *value < *options.min_value) return false;
   if (options.max_value && *value > *options.max_value) return false;
   return true;
+}
+
+bool numeric_attribute_in_range(const Event& event,
+                                const NumericAttributeFilterOptions& options) {
+  return number_in_range(numeric_attribute_value(event, options.attribute_key),
+                         options);
 }
 
 bool numeric_attribute_event_survives(
@@ -1046,6 +1054,22 @@ bool numeric_trace_matches(const Trace& trace,
         return numeric_attribute_in_range(event, options);
       });
   return found == options.positive;
+}
+
+// Round LM-C181: an XES file keeps a case's numbers (the amount asked for) on
+// the case and not on its events. A filter of the log's cases by such a number
+// reads it there, where none of the case's events has one of that name;
+// filter_numeric_attribute itself reads events only, as the reference does.
+bool numeric_case_matches(const Trace& trace,
+                          const NumericAttributeFilterOptions& options) {
+  const bool on_events = std::any_of(
+      trace.events.begin(), trace.events.end(), [&](const Event& event) {
+        return event.attribute(options.attribute_key) != nullptr;
+      });
+  if (on_events) return numeric_trace_matches(trace, options);
+  return number_in_range(number_of(dataframe_cell::trace_value(
+                             trace, options.attribute_key)),
+                         options) == options.positive;
 }
 
 void validate_prefix_suffix_options(const PrefixSuffixFilterOptions& options) {
@@ -2088,7 +2112,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
     if (options.numeric_attribute) {
       const auto& numeric = *options.numeric_attribute;
       if (numeric.mode == AttributeFilterMode::traces) {
-        if (!numeric_trace_matches(*source, numeric)) continue;
+        if (!numeric_case_matches(*source, numeric)) continue;
       } else {
         copy_trace_context(*source, numeric_projected);
         for (const auto& event : source->events) {

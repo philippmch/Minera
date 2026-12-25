@@ -88,20 +88,23 @@ export function bandLabel({ min, max, from, below }: NumberBand, whole: boolean,
   if (first && below !== undefined && min !== max) return belowWords(below);
   if (last && from !== undefined && min !== max) return fromWords(from);
   if (min === max) return numberText(min);
+  // Round LM-C181: brochures of 200, 240 and 320 pages are those "of 200 or more", not "in 200 – 320".
+  if (last && !first) return fromWords(from ?? min);
   return `${numberText(from ?? min)} – ${numberText(below === undefined ? max : whole ? below - 1 : below)}`;
 }
 
 /** What a filter on a range asks for: nothing beyond the first and the last. */
 export const bandLimits = ({ min, max, from, below }: NumberBand, label: string): { min?: number; max?: number } =>
-  /^(under|up to) /.test(label) ? { max } : label.endsWith(MORE) || label.startsWith(OVER) ? { min: from } : { min: from ?? min, max: below !== undefined && label.endsWith(` ${numberText(below - 1)}`) ? below - 1 : max };
+  /^(under|up to) /.test(label) ? { max } : label.endsWith(MORE) || label.startsWith(OVER) ? { min: from ?? min } : { min: from ?? min, max: below !== undefined && label.endsWith(` ${numberText(below - 1)}`) ? below - 1 : max };
 
 /** A range in a sentence, after its column's name: "in 1,000 – 2,500", "under 1,000", "of 4,000 or more", "of 0". */
 export const bandWords = (label: string): string => OPEN.test(label) ? label : label.endsWith(MORE) || !label.includes(" – ") ? `of ${label}` : `in ${label}`;
 
 /** Two ranges beside each other as one; `below`: where the higher one ends. */
-export function joinedBandLabel(low: string, high: string, below?: number): string {
+export function joinedBandLabel(low: string, high: string, below?: number, last = false): string {
   const top = high.split(" – ").at(-1)!, from = low.split(" – ")[0];
-  if (high.endsWith(MORE) || high.startsWith(OVER)) return `${from}${MORE}`;
+  // Round LM-C181: also where the highest number is a range of its own: "200 – 240" and "320" are those "of 200 or more".
+  if (high.endsWith(MORE) || high.startsWith(OVER) || last && !OPEN.test(low)) return `${from}${MORE}`;
   return OPEN.test(low) ? below === undefined ? `up to ${top}` : belowWords(below) : `${from} – ${top}`;
 }
 

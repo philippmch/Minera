@@ -13,6 +13,7 @@ import { farDateSlices } from "./far-dates";
 import { eventsIn, leanLog, type LeanCases } from "./lean-cases";
 import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
 import { inChunks, sharedOnce, sharedSlices, type Slices } from "./slices";
+import { rememberRows } from "./step-columns";
 import { caseSteps, findStartSource, logStarts, type StartSource } from "./step-durations";
 import type { Trace } from "./types";
 
@@ -116,6 +117,7 @@ export const casesOfLogSlices = (traces: readonly Trace[], names: readonly strin
 function* readCases(traces: readonly Trace[], names: readonly string[]): Slices<FlatCases> {
   const far = yield* farDateSlices(traces);
   const flat = yield* flatCaseSlices(traces, names, far?.within);
+  rememberRows(flat, traces);
   return { ...flat, columns: yield* caseColumnSlices(traces), gaps: yield* caseGapSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
 }
 

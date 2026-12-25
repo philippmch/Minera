@@ -24,9 +24,9 @@ export type CaseColumns = ReadonlyMap<string, CaseColumn>;
 
 export const NO_VALUE = 255;
 /** A column of more values is no class of cases a time is promised to. */
-const MOST_VALUES = 20;
+export const MOST_VALUES = 20;
 /** A column that changes within more of the cases than this describes their steps. */
-const CHANGING = 0.1;
+export const CHANGING = 0.1;
 
 const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wynik|status|state|stato|statut|estado|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)/i;
 /** Round LM-C162: "Accepted: true" by itself is one, "Approved by" and "Approved amount" are not. */

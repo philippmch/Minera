@@ -354,8 +354,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const combined = f.combined ?? [], partly = (step: number, part: Parameters<typeof saysPartOf>[2]) => combined.some((item) => saysPartOf(item, step, part));
   // Round LM-C162: nor that cases of one hall take longer, or one surgeon's operations, where it is those of low priority, or the hernias.
   const partlyLonger = (from: number | null, to: number | null, part: Parameters<typeof saysLongerPartOf>[2]) => combined.some((item) => saysLongerPartOf(item, { from, to }, part));
+  // Round LM-C181: but what 14% of some cases and 1% of the others come to is laid out for nobody: it happens to them.
+  const happensToSome = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return othersHeld > 0 && held <= 0.5 * cases && held * others > othersHeld * cases; };
   // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
-  const comeOf = withoutPairs(f.outcomes ?? [], combined).filter((item) => { const { limit, before, label, step } = item; return (!limit && !forSomeOnly(item) && !alwaysThere(item) || endsThere(data, step)) && before === undefined && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); });
+  const comeOf = withoutPairs(f.outcomes ?? [], combined).filter((item) => { const { limit, before, label, step } = item; return (!limit && !(forSomeOnly(item) && !happensToSome(item)) && !alwaysThere(item) || endsThere(data, step)) && before === undefined && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); });
   // Round LM-C179: that only repairs out of warranty have a quote to refuse is how the process is laid out, and hid that half of the quotes from 200 on are refused, 11% of the others.
   const allThatCome = (item: OutcomeStandOut) => !item.after && forSomeOnly(item) && comeOf.some(({ step, after }) => after && step === item.step && Math.abs(after.cases + after.others - item.cases) <= 0.05 * item.cases);
   const telling = comeOf.filter((item) => !allThatCome(item)), [outcome] = telling;
@@ -363,6 +365,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C146: referrals are hired four times as often, and night shifts lose six in ten to a withdrawal: only the first was told.
   const gap = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return Math.abs(held / cases - othersHeld / others); };
   const also = outcome && telling.filter((item) => item.key !== outcome.key && item.step !== outcome.step && item.step !== outcome.twin && item.twin !== outcome.step && gap(item) >= FAR_APART), further = also?.[0]?.after ? also[0] : undefined;
+  // Round LM-C181: 12% of the ENT patients are brought back to the theatre, 2% of the others, and 17% of those under a general anaesthetic: less than ten points, and a log with room for five lines more did not say it.
+  const tellsMuch = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item), share = held / cases, beside = othersHeld / others; return gap(item) >= 0.1 || share - beside >= 0.05 && share >= TIMES_APART * beside || Boolean(item.within && item.within.there.held / item.within.there.cases - item.within.there.othersHeld / item.within.there.others >= 0.1 && share >= 2 * beside); };
   // Round LM-C164: that Cork's deviations end with “Effectiveness checked” is said by their doing it after “Closed”.
   const turned = f.outcomes?.find(({ before }) => before !== undefined), saysEnd = (label: string, end: number | null) => turned !== undefined && label === `cases with ${turned.label}` && [turned.step, turned.before].some((step) => step === end);
   const every = f.overview?.value.board, all = every && turned ? { ...every, told: every.told.filter(([value, end]) => !saysEnd(every.values[value].words, every.ends[end].step)) } : every,
@@ -470,15 +474,15 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C176: a library's log had room for four lines more, and that students renew twice as often stood in the report alone.
   // Round LM-C178: that visas for students need an interview hid that a third of those for business are withdrawn, 8% of the others: a value of the same column, and an end.
   const otherEnd = (item: OutcomeStandOut) => item.label !== outcome.label && endsThere(data, item.step) && !endsThere(data, outcome.step);
-  const third = second || !outcome ? undefined : telling.find((item) => (item.key !== outcome.key || otherEnd(item)) && ![outcome.step, outcome.twin].includes(item.step) && item.twin !== outcome.step && gap(item) >= 0.1 && !known(item));
-  const outcomesTold = [outcome && !known(outcome) && gap(outcome) >= 0.1 ? outcome : undefined, second, third].filter((item) => item !== undefined);
+  const third = second || !outcome ? undefined : telling.find((item) => (item.key !== outcome.key || otherEnd(item)) && ![outcome.step, outcome.twin].includes(item.step) && item.twin !== outcome.step && tellsMuch(item) && !known(item));
+  const outcomesTold = [outcome && !known(outcome) && tellsMuch(outcome) ? outcome : undefined, second, third].filter((item) => item !== undefined);
   // Round LM-C176: that 29% of the payments' tickets are reopened, 9% of the others, and that 13% of them are more than once, is one thing.
   const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => item.step === comes.step && item.label === `${cause.key} ${cause.words}`));
   for (const item of combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair))) tell({ view: "log", kind: !item.comes || endPairs.includes(item) || farApart(item.comes) && !goesWithout(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration));
   // What comes of them before what they go through, where both are of one column.
   const ending = third && third.key === outcome.key ? third : undefined;
   if (ending) tellOutcome(ending, "plain");
-  if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART && !ending ? "plain" : "here");
+  if (outcome && !known(outcome) && tellsMuch(outcome)) tellOutcome(outcome, gap(outcome) >= FAR_APART && !ending ? "plain" : "here");
   if (second) tellOutcome(second, "plain");
   if (third && !ending) tellOutcome(third, "here");
   // Round LM-C138: and whose cases take two steps the other way round.

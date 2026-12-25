@@ -2610,6 +2610,7 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
   for (const entry of breakdowns) {
     if (!entry.datePeriod && !entry.values[0]?.band || !(entry.perCase || entry.level === "case")) continue;
     let run: T[] = [];
+    const highest = entry.values.filter((row) => row.band).at(-1);
     const close = () => {
       if (run.length > 1) {
         const rows = run.map(({ row }) => row), part = ascending(run.flatMap((item) => Array.from(timesOf(item))));
@@ -2617,7 +2618,7 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
         if (compared) {
           const counted = { cases: sum((row) => row.cases), events: sum((row) => row.events), median: compared.median, mean: part.reduce((total, took) => total + took, 0) / part.length };
           const row: AttributeValueRow = first.band && last.band
-            ? { label: joinedBandLabel(first.label, last.label, last.band.below), value: `${first.band.min}..${last.band.max}`, band: { min: first.band.min, max: last.band.max, ...(first.band.from === undefined ? {} : { from: first.band.from }), ...(last.band.below === undefined ? {} : { below: last.band.below }) }, ...counted }
+            ? { label: joinedBandLabel(first.label, last.label, last.band.below, last === highest && first !== entry.values[0]), value: `${first.band.min}..${last.band.max}`, band: { min: first.band.min, max: last.band.max, ...(first.band.from === undefined ? {} : { from: first.band.from }), ...(last.band.below === undefined ? {} : { below: last.band.below }) }, ...counted }
             : { label: `${first.label} to ${last.label}`, value: `${first.value}..${last.value}`, period: { members: rows.flatMap((own) => own.period!.members) }, ...counted };
           rowDurations.set(row, part);
           out[out.indexOf(run[0])] = { ...run[0], ...compared, row, value: row.label, label: `${entry.key} ${row.band ? bandWords(row.label) : `in ${row.label}`}`, also: undefined };
@@ -3508,7 +3509,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const picked = oneLineAValue(numbersInOrder(toldOnce(sameCasesOnce((yield* alongTheSameWay(traces, own, perCase, timesOf, waits)).sort((a, b) => Number(a.onStep) - Number(b.onStep)), between)
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join())), limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
-  return yield* placed(traces, picked, breakdowns, (item) => {
+  return yield* placed(traces, picked.map((item) => toldByGap(traces, item, perCase)), breakdowns, (item) => {
+    if (item.row.picked) return null;
     const times = new Float64Array(traces.length).fill(NaN), own = new Int8Array(traces.length).fill(-1), holds = item.onStep ? null : rowTest(item.row), valueOf = item.onStep ? null : caseValues(traces, item);
     traces.forEach((trace, index) => {
       const position = trace.events.findIndex((event) => event.activity === item.step);
@@ -3521,6 +3523,19 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     });
     return { times, own };
   });
+}
+
+/**
+ * Round LM-C181: where a column has one value and most cases have it, the few without it are the finding: "phone_given “yes”:
+ * typically 1.4 hours (1,540 cases), the others 16 hours (215)" reads "no phone_given: typically 16 hours (215), the others 1.4 hours".
+ */
+function toldByGap(traces: readonly Trace[], item: WaitStandOut, breakdowns: readonly AttributeBreakdown[]): WaitStandOut {
+  const entry = item.onStep || item.cases <= item.others ? undefined : breakdowns.find((other) => other.key === item.key && other.level === item.level);
+  if (!entry || entry.more || entry.values.filter(({ value }) => !saysNothing(value)).length !== 1 || item.row.band) return item;
+  const valueOf = caseValues(traces, entry), ids = traces.flatMap(({ case_id }, index) => { const value = valueOf(index); return !value || saysNothing(value) ? [case_id] : []; });
+  const { cases, median, others, othersMedian, further, ...rest } = item;
+  return { ...rest, label: `no ${item.key}`, value: "", cases: others, median: othersMedian, others: cases, othersMedian: median, row: { ...item.row, value: "", label: `no ${item.key}`, cases: ids.length, picked: { ids, text: `cases with no ${item.key}` } },
+    ...(further ? { further: further.map((one) => toldByGap(traces, one, breakdowns)) } : {}) };
 }
 
 /** Round LM-C172: the waits of the cases that come to a step from another one, as they are and in order. */

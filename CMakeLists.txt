@@ -1071,6 +1071,14 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_na_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_na_tests COMMAND minera_review_na_tests)
 
+  add_executable(minera_review_lmc181_tests
+    src/backend/tests/test_review_lmc181.cpp
+  )
+  target_link_libraries(minera_review_lmc181_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc181_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc181_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc181_tests COMMAND minera_review_lmc181_tests)
+
   add_executable(minera_review_nv_tests
     src/backend/tests/test_review_nv.cpp
   )

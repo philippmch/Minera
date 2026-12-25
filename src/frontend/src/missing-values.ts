@@ -16,7 +16,16 @@ export interface MissingValues {
   lacking: number;
   /** Other columns the same cases lack. */
   also: string[];
+  /** Round LM-C181: the one value the others have ("Yes"), where there is only one. */
+  only?: string;
 }
+
+/**
+ * Round LM-C181: "Receipt missing" says "Yes" for one report in five and nothing for the others: "5% of the cases with no
+ * Receipt Missing go through “Sent back”, 57% of the others" had to be read twice. Where fewer cases have a value than lack
+ * one, it is those that have it that are told of.
+ */
+export const fewerGiven = ({ lacks, lacking }: Pick<MissingValues, "lacks" | "lacking">): boolean => lacks.length - lacking < lacking;
 
 /** Cases with and without a value a column must have to be told of. */
 const FEWEST = 30;
@@ -38,7 +47,8 @@ export function* missingValueSlices(traces: readonly Trace[], columns: readonly 
     } });
     // One that is filled in on the way says how far a case got.
     if (lacking < FEWEST || given < FEWEST || first < 0.95 * given) continue;
-    tellOnce(found, { id: `${entry.level}:${entry.key}`, key: entry.key, lacks, lacking, also: [] });
+    const values = entry.values.filter(({ value }) => !saysNothing(value));
+    tellOnce(found, { id: `${entry.level}:${entry.key}`, key: entry.key, lacks, lacking, also: [], ...(values.length === 1 && !entry.more && !values[0].band && !values[0].period ? { only: values[0].label } : {}) });
   }
   return found;
 }
