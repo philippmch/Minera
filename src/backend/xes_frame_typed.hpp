@@ -33,6 +33,7 @@
 #include "xes_frame_columns.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -161,10 +162,26 @@ inline std::optional<XesFrameDtype> xes_frame_scan(const EventTable& table, std:
   // observed black-box: [2**63, None, -1] is float64, [2**63, nan, -1] and
   // [-1, 2**63, None] object).
   bool range_conflict = false, range_negative = false, range_above = false;
+  // A large log's equal cells are one cell held by many rows: the kind of the
+  // ones met lately is not read again (round OA). Ints are left out, as the
+  // rules on their range ask in what order they come.
+  struct Met {
+    const EventAttribute* cell = nullptr;
+    Cell kind = Cell::kGap;
+  };
+  std::array<Met, 256> met{};
   for (const auto& row : table.rows) {
     Cell kind = Cell::kGap;
-    if (column < row.size() && row[column] && row[column]->xes_public_shape != XesPublicShape::kAbsent) {
-      const auto& cell = *row[column];
+    Met* slot = nullptr;
+    const EventAttribute* held = nullptr;
+    if (column < row.size() && row[column]) {
+      held = &*row[column];
+      slot = &met[(reinterpret_cast<std::uintptr_t>(held) >> 5U) * 0x9E3779B97F4A7C15ULL >> 56U];
+    }
+    if (slot && slot->cell == held) {
+      kind = slot->kind;
+    } else if (held && held->xes_public_shape != XesPublicShape::kAbsent) {
+      const auto& cell = *held;
       const auto* number = std::get_if<double>(&cell.typed_value);
       if (column < table.columns.size() && !xes_frame_cell_present(table.columns[column], row[column])) {
         // Round IG (observed black-box): an unnamed trace's case:concept:name
@@ -218,6 +235,7 @@ inline std::optional<XesFrameDtype> xes_frame_scan(const EventTable& table, std:
           default: return std::nullopt;
         }
       }
+      if (kind != Cell::kInt) *slot = {held, kind};
     }
     switch (kind) {
       case Cell::kGap: gap = true; break;

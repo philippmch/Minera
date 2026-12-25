@@ -107,6 +107,9 @@ describe("the opening answer's long lists named by reference", () => {
       row_ordinals: "omitted", projection_changes: [],
     };
     expect(isActiveMiningSourceSnapshot(summary)).toBe(true);
+    // Round OA: how many cells a rename changed, in place of their list.
+    expect(isActiveMiningSourceSnapshot({ ...summary, projection_change_count: 943141 })).toBe(true);
+    expect(isActiveMiningSourceSnapshot({ ...summary, projection_change_count: "many" })).toBe(false);
     // Only a summary may leave them out, and only saying so.
     expect(isActiveMiningSourceSnapshot({ ...summary, detail: "preview" })).toBe(false);
     expect(isActiveMiningSourceSnapshot({ ...summary, row_ordinals: undefined })).toBe(false);

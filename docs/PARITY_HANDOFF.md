@@ -17502,6 +17502,50 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OA, the ninety-ninth usability round: renaming or merging a step on a big log takes a third of the time or less and no longer doubles the server's memory, and every action on a large XES log is quicker
+(big logs/speed/memory line, on LM-C192). C++, one optional field in the page.
+
+Round NZ's server and page and the new ones, four cores, nothing else running, seconds; big is 3,142,882 events (431 MB), claims has 943,141, claims.xes is the same log as XES (323 MB):
+
+| | before | now |
+|---|---|---|
+| big: a step renamed, the server alone: seconds / its highest memory (5.5 GB before the rename) | 22.6 / 10.5 GB | 5.9 / 6.1 GB |
+| big: then a value of "Region" renamed | 22.5 / 10.7 GB | 8.6 / 6.3 GB |
+| claims: a step, a value, a person renamed, the server alone | 5.5, 4.5, 4.0 | 1.4, 2.0 to 2.3, 1.2 |
+| claims: what the server sends back for it | 8 to 19 MB | 0.17 MB |
+| claims: a step renamed on Timing, in Chrome, two runs | 9.9 and 9.9 | 2.8 and 2.7 |
+| claims.xes: mined again (any filter, Undo), the server alone | 2.1 to 2.3 | 1.1 to 1.2 |
+| claims.xes: on the screen / its cases / the attribute table, in Chrome, two runs | 7.4 / 8.3 / 10.6 | 6.2 / 7.1 / 9.5 |
+| claims.xes: a Keep, then Undo, in Chrome | 1.6 and 3.6 | 1.0 and 1.7 |
+| big: a step renamed in Chrome | not timed, the server alone needs 10.5 GB | 9.2 |
+
+**A rename**: a filter that only selects cases is told by comparing each event with its source's, and the source's rows are used as they are (rounds KY, LS). One renamed step ended that: both logs were
+converted whole, the source kept a record of each of its rows from then on, and a second table was built. `compared_occurrences` (`active_event_source.cpp`) converts only the events that differ; the
+table is the source's rows with the changed cells listed (`changed_cells`), built when something asks for it, and its head and lazy view are read through that list. A case without an id, or a row
+that is not the source's, still takes the old way.
+
+**The answer** listed every changed cell, which no view reads. Where the app asks for its short answer it has `projection_change_count` and an empty list; `GET /api/active-source` lists them as before.
+
+**XES logs** had their process map ordered, checked and timed on one thread, reading each time as text several times. The order needs no sort of the whole frame, as a case's events are ranked by the instants
+themselves (`order_by_own_timestamps`, `frame_dfg.cpp`); cases, edges, timings and the variants' durations are worked out in parts, put together in the order of one pass, as a sum's last bits hang
+on it. The types of the columns were read twice, once for the map and once beside it for what eventually follows: whoever comes second waits for the first (`XesFrameDtypeMemo::checking`),
+and a cell many rows share is read once.
+
+**Memory of a large XES log**, NZ's price, was weighed and left: the server's file is a plain string that a dozen routes read by reference; packing it when the log is open would take 0.3 of
+1.8 GB off what is held and nothing off the highest.
+
+Same answers: 1,671 mines with and without renames on 81 odd XES logs and 24 random tables in four shapes, each with its source's head and all but the largest with the whole source, and, on claims, claims.xes and big, the answer, the
+cases and the source's head to the byte; the models on claims and claims.xes too; 2,673 recorded answers unchanged; sixteen views say the same after a rename, a Keep and two Undos. ctest 909 of 909 on exactly this
+C++, vitest 14,230 of 14,230 with LM-C191, `tsc` clean and the tests near the change passed with LM-C192.
+
+Tests: `minera_review_oa_tests` (random edits against the way that converts everything, the map of random XES logs against one pass, columns of shared and unshared cells, a gap anywhere), more in
+`minera_server_review_ky_tests` and `usability-lk.test.ts`. Harness: `round-oa.tgz` (README.oa; `oa_ren.py` and `oa_renx.py` time renames on a server alone, `oa_cmp.py` compares two servers after renames, `chg.js` presses
+what changes a log, `ren_views.js` reads the views after it).
+
+Leads for OB, biggest first: after a rename "In short" and the Event log are worked out anew, 9 s on claims and 22 s on big, though times, cases and people are as they were; "… is an end too" takes 20 s on big for the
+same reason, so one way of keeping what an edit does not touch would help both; a second rename on big takes 8.6 s, not looked into; "activity and lifecycle" on claims.xes 6.3 s, 3.9 of it reading
+the file again; NZ's leads on PRIPEL's release, "Open these cases" and Clustering stand.
+
 Round NZ, the ninety-eighth usability round: a large XES log opens in two thirds of the time or less, and Anonymize's whole report no longer needs gigabytes
 (big logs/speed/memory line, on LM-C189). C++ and frontend.
 

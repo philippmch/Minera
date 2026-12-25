@@ -1,11 +1,14 @@
 #include "minera/dataframe_validation.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+
+#include "parallel_parts.hpp"
 
 namespace minera {
 namespace {
@@ -14,6 +17,21 @@ bool missing(const std::optional<EventAttribute>& cell) {
     return true;
   const auto* number = std::get_if<double>(&cell->typed_value);
   return number && std::isnan(*number);
+}
+
+// Whether `holds` is true of a row; a large table's rows are asked on several
+// threads (round OA).
+template <typename Holds>
+bool any_row(const EventTable& table, const Holds& holds) {
+  std::atomic<bool> found{false};
+  detail::in_parallel_parts(table.rows.size(), 50'000, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t row = begin; row < end; ++row) {
+      if (!holds(table.rows[row])) continue;
+      found = true;
+      return;
+    }
+  });
+  return found;
 }
 
 std::string inferred_dtype(const EventTable& table, std::size_t column,
@@ -81,9 +99,8 @@ void check_columns(const EventTable& table, const std::vector<std::string>* decl
     // checked here (the source table was validated when it was built).
     if (declared->size() != table.columns.size())
       throw std::invalid_argument("declared dtypes must match the table's columns");
-    for (const auto& row : table.rows)
-      if (row.size() != table.columns.size())
-        throw std::invalid_argument("event table: row width does not match column count");
+    if (any_row(table, [&](const auto& row) { return row.size() != table.columns.size(); }))
+      throw std::invalid_argument("event table: row width does not match column count");
   }
   if (table.columns.size() < 3)
     throw std::invalid_argument("the dataframe should (at least) contain a column for the case identifier, a column for the activity and a column for the timestamp.");
@@ -117,9 +134,8 @@ void check_columns(const EventTable& table, const std::vector<std::string>* decl
           (date ? (options.polars ? "type datetime. Use the function pandas.to_datetime"
                                   : "time datetime. Use the function pandas.to_datetime")
                 : "type string."));
-    for (const auto& row : table.rows)
-      if (missing(row[column]))
-        throw std::invalid_argument("the " + std::string(role) + " column should not contain any empty value.");
+    if (any_row(table, [&](const auto& row) { return missing(row[column]); }))
+      throw std::invalid_argument("the " + std::string(role) + " column should not contain any empty value.");
   };
   check(options.case_id_key, "case ID", false);
   check(options.activity_key, "activity", false);

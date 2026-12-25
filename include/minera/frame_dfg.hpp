@@ -44,13 +44,16 @@ struct FrameDfgStartOrder {
   // Per trace and event index, the event's start (nullopt: NaT, or no date).
   std::vector<std::vector<std::optional<ParsedExactTimestamp>>> start;
   // Per trace and event index, the start cell's rank in pandas' sort of the
-  // whole column (the gaps last).
+  // whole column (the gaps last). Empty with `starts_at_timestamp`.
   std::vector<std::vector<std::size_t>> rank;
   // The error the performance DFG raises subtracting a start column that
   // holds no dates; empty for a date column. With business hours it fails
   // at the .dt accessor instead (business_hours_error).
   std::string subtraction_error;
   std::string business_hours_error;
+  // Every event starts at its own timestamp (read_xes' pandas frame without a
+  // start column): `start` holds the timestamps.
+  bool starts_at_timestamp = false;
   // The Polars copy's order and durations.
   bool polars = false;
 };

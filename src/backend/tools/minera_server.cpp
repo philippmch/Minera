@@ -4838,16 +4838,16 @@ std::optional<minera::FrameDfgStartOrder> session_frame_dfg_order(const minera::
   // stay untimed with that error, as a start column of no dates leaves them.
   // The column checks read the session's own keys: a custom activity or
   // timestamp key (an XES upload mined on `clock`) checks the case column only.
-  bool default_keys = true;
-  for (const auto& trace : log.traces) {
-    for (const auto& event : trace.events)
-      if ((!event.timestamp_source_key.empty() && event.timestamp_source_key != "time:timestamp") ||
-          (!event.activity_source_key.empty() && event.activity_source_key != "concept:name")) {
-        default_keys = false;
-        break;
-      }
-    if (!default_keys) break;
-  }
+  std::atomic<bool> default_keys{true};
+  minera::detail::in_parallel_parts(log.traces.size(), 4096, [&](std::size_t begin, std::size_t end) {
+    for (auto t = begin; t < end; ++t)
+      for (const auto& event : log.traces[t].events)
+        if ((!event.timestamp_source_key.empty() && event.timestamp_source_key != "time:timestamp") ||
+            (!event.activity_source_key.empty() && event.activity_source_key != "concept:name")) {
+          default_keys = false;
+          return;
+        }
+  });
   if (order)
     if (auto error = xes_frame_dfg_case_error(source, default_keys); !error.empty()) {
       order->subtraction_error = error;
@@ -4892,6 +4892,10 @@ struct XesFrameDtypeMemo {
   bool in_model = false;
   std::vector<std::string> dtypes;
   std::vector<XesFrameDfgCheck> dfg_checks;
+  // Round OA: held while a check runs, so that the parts of a mine that run
+  // side by side (work_out_overview) share one: whoever comes second waits
+  // for the verdict instead of reading every column again.
+  std::recursive_mutex checking;
 };
 thread_local XesFrameDtypeMemo* xes_frame_dtype_memo = nullptr;
 
@@ -4899,6 +4903,8 @@ struct XesFrameDtypeMemoScope {
   XesFrameDtypeMemo memo;
   XesFrameDtypeMemo* previous = xes_frame_dtype_memo;
   XesFrameDtypeMemoScope() { xes_frame_dtype_memo = &memo; }
+  // Another thread's part of the mine that holds `shared` (or none).
+  explicit XesFrameDtypeMemoScope(XesFrameDtypeMemo* shared) { xes_frame_dtype_memo = shared; }
   ~XesFrameDtypeMemoScope() { xes_frame_dtype_memo = previous; }
   XesFrameDtypeMemoScope(const XesFrameDtypeMemoScope&) = delete;
   XesFrameDtypeMemoScope& operator=(const XesFrameDtypeMemoScope&) = delete;
@@ -4919,6 +4925,7 @@ void check_xes_frame_dfg_source(const minera::ActiveEventSource* source, const s
   auto* memo = xes_frame_dtype_memo;
   const auto* table = source && memo ? source->checked_table_if_available() : nullptr;
   if (!table) return check_xes_frame_dfg_source_once(source, activity_key, timestamp_key);
+  const std::lock_guard<std::recursive_mutex> checking(memo->checking);
   for (const auto& verdict : memo->dfg_checks)
     if (verdict.table == table && verdict.rows == table->rows.size() && verdict.activity_key == activity_key &&
         verdict.timestamp_key == timestamp_key) {
@@ -4949,11 +4956,19 @@ void check_xes_frame_dfg_source_once(const minera::ActiveEventSource* source,
   const auto at = static_cast<std::size_t>(found - present.columns.begin());
   // A case column of plain texts alone is str, which sorts (round ME: its
   // Python values took 0.25 s of BPIC 2017's open to tell so).
-  const bool texts = std::all_of(present.rows.begin(), present.rows.end(), [at](const auto& row) {
-    if (at >= row.size() || !row[at]) return false;
-    const auto& cell = *row[at];
-    return !cell.is_null && cell.kind == minera::AttributeKind::kString &&
-           std::holds_alternative<std::monostate>(cell.typed_value);
+  std::atomic<bool> texts{true};
+  minera::detail::in_parallel_parts(present.rows.size(), 50'000, [&](std::size_t begin, std::size_t end) {
+    const auto text = [at](const auto& row) {
+      if (at >= row.size() || !row[at]) return false;
+      const auto& cell = *row[at];
+      return !cell.is_null && cell.kind == minera::AttributeKind::kString &&
+             std::holds_alternative<std::monostate>(cell.typed_value);
+    };
+    for (auto row = begin; row < end; ++row)
+      if (!text(present.rows[row])) {
+        texts = false;
+        return;
+      }
   });
   if (texts) return;
   std::vector<minera::python::Scalar> cells;
@@ -5002,6 +5017,8 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
   // A materialized Polars copy is the call's own, so only the table the
   // source keeps is remembered.
   auto* memo = materialized ? nullptr : xes_frame_dtype_memo;
+  std::unique_lock<std::recursive_mutex> checking;
+  if (memo) checking = std::unique_lock(memo->checking);
   const bool remembered = memo && memo->table == table && memo->rows == table->rows.size() && memo->polars == polars;
   if (remembered && !memo->in_model) return false;
   std::vector<std::string> dtypes;
@@ -6304,8 +6321,10 @@ LogOverview work_out_overview(const minera::ActiveEventSource* source, const min
   LogOverview overview;
   const auto beside = [&](auto work) {
     return std::async(side_by_side ? std::launch::async : std::launch::deferred,
-                      [literal = minera::literal_activity_key_flag(), work = std::move(work)] {
+                      [literal = minera::literal_activity_key_flag(), memo = xes_frame_dtype_memo,
+                       work = std::move(work)] {
       const minera::LiteralActivityKeyScope scope(literal);
+      const XesFrameDtypeMemoScope shared(memo);
       return work();
     });
   };

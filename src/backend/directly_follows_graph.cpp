@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
@@ -122,13 +123,28 @@ DirectlyFollowsGraph DirectlyFollowsGraph::with_edges_from(
   DirectlyFollowsGraph result = *this;
   result.edges_.clear();
   result.edge_ids_.clear();
-  for (const auto& activities : cases) {
-    for (std::size_t i = 1; i < activities.size(); ++i) {
-      const auto source = activity_id(activities[i - 1]);
-      const auto target = activity_id(activities[i]);
-      if (source && target) result.add_edge(*source, *target);
+  // Counted in parts on several threads (round OA), each part's edges in the
+  // order of their first appearance: added up one part after the other they are
+  // in the order of one pass.
+  const std::size_t parts = std::clamp<std::size_t>(cases.size() / 8192, 1, 4);
+  std::vector<DirectlyFollowsGraph> counted(parts);
+  detail::in_parallel_parts(parts, 1, [&](std::size_t first, std::size_t last) {
+    for (std::size_t part = first; part < last; ++part)
+      for (std::size_t t = cases.size() * part / parts; t < cases.size() * (part + 1) / parts; ++t) {
+        std::optional<std::size_t> source;
+        for (const auto& activity : cases[t]) {
+          const auto target = activity_id(activity);
+          if (source && target) counted[part].add_edge(*source, *target);
+          source = target;
+        }
+      }
+  });
+  for (const auto& part : counted)
+    for (const auto& edge : part.edges_) {
+      const auto [found, inserted] = result.edge_ids_.emplace(edge_key(edge.source, edge.target), result.edges_.size());
+      if (inserted) result.edges_.push_back(DirectlyFollowsEdge{edge.source, edge.target, 0});
+      result.edges_[found->second].count += edge.count;
     }
-  }
   return result;
 }
 

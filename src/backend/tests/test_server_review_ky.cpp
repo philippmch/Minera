@@ -192,6 +192,31 @@ int main(int argc, char** argv) {
            describe(source));
   }
   {
+    // Round OA: the app's answer says how many cells a rename changed; the
+    // source itself lists them.
+    const auto brief = mine(kXes, "log.xes", {{"rename_activities_json", R"([["Pay","Paid"]])", "", ""}});
+    std::string source_id;
+    if (brief) {
+      const std::string key = "\"source_id\":\"";
+      if (const auto at = brief->body.find(key); at != std::string::npos)
+        source_id = brief->body.substr(at + key.size(), brief->body.find('"', at + key.size()) - at - key.size());
+    }
+    const auto source = client.Get("/api/active-source?source_id=" + source_id);
+    std::size_t listed = 0;
+    if (source)
+      for (std::size_t at = 0; (at = source->body.find("\"removed\":", at)) != std::string::npos; ++at) ++listed;
+    expect("a rename's changed cells are counted, and listed on request",
+           brief && brief->status == 200 && source && source->status == 200 && listed > 0 &&
+               brief->body.find("\"projection_change_count\":" + std::to_string(listed) + ",\"projection_changes\":[]") != std::string::npos &&
+               source->body.find("\"projection_change_count\"") == std::string::npos,
+           describe(brief) + " / " + describe(source));
+    const auto whole = client.Post("/api/mine", Items{{"log", kXes, "log.xes", "application/octet-stream"},
+                                                      {"rename_activities_json", R"([["Pay","Paid"]])", "", ""}});
+    expect("an answer with its cases lists them as before",
+           whole && whole->status == 200 && whole->body.find("\"projection_changes\":[{\"checked_row\":") != std::string::npos,
+           describe(whole));
+  }
+  {
     std::string gzip;
     {
       // A stored-block gzip member written by hand is still a valid member.

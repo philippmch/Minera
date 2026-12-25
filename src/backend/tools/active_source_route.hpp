@@ -812,8 +812,12 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
   }
   body += ']';
   }
+  // Round OA: nor the cells a rename changed (9 MB for one step of a million
+  // events), only how many they are.
+  const bool changes_left_out = !row_ordinals && !complete && !source.projection_changes().empty();
+  if (changes_left_out) body += ",\"projection_change_count\":" + std::to_string(source.projection_changes().size());
   body += ",\"projection_changes\":[";
-  for (std::size_t i = 0; i < source.projection_changes().size(); ++i) {
+  for (std::size_t i = 0; i < source.projection_changes().size() && !changes_left_out; ++i) {
     if (i) body += ','; const auto& change = source.projection_changes()[i];
     body += "{\"checked_row\":" + std::to_string(change.checked_row) + ",\"source_row\":" + std::to_string(change.source_row) +
         ",\"column\":" + active_source_quote(change.column) + ",\"removed\":" + (change.removed ? "true" : "false") + '}';
