@@ -177,6 +177,13 @@ export function amountKind(label: string): Kind | null {
   return words.some((word) => NAMES.test(word)) ? null : 0;
 }
 
+/**
+ * Round LM-C185: a share or a score: nobody adds them up, but they go from little to much. Of discounts of 0, 5, 10, 15, 20 and 25 percent each was a
+ * kind of its own, so that quotes to new customers "with Discount % “20”" were refused more often, and nothing was said of 25.
+ */
+const SHARE = /^(?:percent|percentage|pct|%|prozent|pourcent\p{L}*|procent|porcentaje|percentuale|discount|rabatt|rabat|korting|remise|descuento|desconto|sconto|scores?|ratings?|punktzahl|punkte)$/u;
+export const shareNamed = (label: string): boolean => { const words = wordsOf(label), own = wordsOf(label.replace(/[([].*$/u, "")); return words.some((word) => SHARE.test(word)) && !NAMES.test(own[own.length - 1] ?? "") && !SAP_KEY.test(own[own.length - 1] ?? ""); };
+
 /** Round LM-C97: the column csv-amounts.ts keeps an amount's side in, where the file wrote it behind the number: "Amount Dr/Cr". */
 export const SIDE_COLUMN = /^(.+) (?:dr|db|debit|d|s|soll)\/(?:cr|credit|c|h|haben)$/iu;
 

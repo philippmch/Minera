@@ -23,7 +23,7 @@ import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { growingSentence, type GrowingWait } from "./growing-waits";
 import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
-import { causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, type CombinedCause } from "./combined-causes";
+import { causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, type Cause, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
@@ -303,6 +303,8 @@ const WORK_LOST = 0.03;
 const FAR_LONGER = 1.5;
 /** Round LM-C172: and for it to be told there where there is room. */
 const NOTABLY_LONGER = 1.25;
+/** Round LM-C185: the part of how much longer cases take that a wait makes up for it to be said with it, and the part of these cases that have it. */
+const MOST_OF_IT = 0.6, MOST_OF_THEM = 0.8;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
 /** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
@@ -383,9 +385,12 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along));
   if (f.reached && f.reached.summary.max > 0) tell({ view: "timing" }, [`Half of those that get to “${f.reached.name}” are there within `, { b: duration(f.reached.summary.median) }, `, nine in ten within ${duration(f.reached.summary.p90)}; the longest took ${duration(f.reached.summary.max)}.`]);
+  // Round LM-C185: nor that 68% of the claims for a delay under 200 end with "paid", where it is told that half of those under 150 are rejected: the same two columns, and the other way the cases end.
+  // And that 11% of the existing customers with 20% off or more are refused, "57% of the others of them", is the same as of the new ones.
+  const sameWay = ({ key, sought }: Cause & { kind: "value" }, side: string) => side.includes(`with ${key} `) && (!sought || "value" in sought || ("below" in sought) === ["under", "up to", "before"].some((below) => side.includes(`with ${key} ${below} `)));
   // Round LM-C176: that 40% of the flexible bookings from Booking.com end with "Cancelled" is told below, beside those with either alone.
-  const samePair = ({ causes, comes }: CombinedCause, { words, among, end }: EndBoard["together"][number]) => comes !== undefined && !comes.again && causes.length === 2 && [comes.step, comes.twin].includes(board!.ends[end].step ?? -1)
-    && causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(`with ${cause.key} ${cause.words}`)));
+  const samePair = ({ causes, comes }: CombinedCause, { words, among, end }: EndBoard["together"][number]) => comes !== undefined && !comes.again && causes.length === 2 && ([comes.step, comes.twin].includes(board!.ends[end].step ?? -1) || board!.ends.some(({ step }) => step === comes.step))
+    && causes.every((cause) => cause.kind === "value" && [words, among].some((side) => sameWay(cause, side)));
   const endPairs = board ? combined.filter((pair) => board.together.some((item) => samePair(pair, item))) : [], shownBoard = board && endPairs.length ? { ...board, together: board.together.filter((item) => !endPairs.some((pair) => samePair(pair, item))) } : board;
   if (shownBoard) tell({ view: "compare", kind: "end" }, ...endsInShort(shownBoard, activityNames, along && activityNames.indexOf(along[along.length - 1].name)).slice(along ? 1 : 0));
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
@@ -455,14 +460,17 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
   // Round LM-C172: nor is that "cases that start on a Friday take 8.1 days, the others 6.3" told, and not that those with one category take 8.8.
   const whole = f.weekTimes?.[0]?.kind === "case" ? f.weekTimes[0] : undefined, opensWith = (item: DurationStandOut) => apart(item) >= FAR_LONGER || Boolean(whole && Math.abs(item.median - item.othersMedian) >= Math.abs(whole.median[0] - whole.median[1]));
-  if (value) tell((opensWith(value) || apart(value) >= NOTABLY_LONGER) && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opensWith(value) ? "longer" : "here" } : null, [
-    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
+  // Round LM-C185: that rush orders take 9 days, the others 5, leaves open where: the wait that makes up most of it is said with it.
+  const lostAt = value && !value.within ? f.waitingLonger.find((item) => item.label === value.label && !item.within && item.cases >= MOST_OF_THEM * value.cases && (item.median - item.othersMedian) * Math.sign(value.median - value.othersMedian) >= MOST_OF_IT * Math.abs(value.median - value.othersMedian)) : undefined;
+  const opens = value !== undefined && (opensWith(value) || lostAt !== undefined && longestHeld({ ...f, waitingLonger: [lostAt] }) !== undefined);
+  if (value) tell((opens || apart(value) >= NOTABLY_LONGER) && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
+    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${lostAt ? ` Most of that is the wait ${lostAt.neighbour === null && lostAt.direction === "before" ? `for “${activityNames[lostAt.step]}”` : waitWords(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}`,
   ]);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
   // Round LM-C168: nor that the loans of one advisor wait longer for an offer, right after that the offers wait longer for that advisor.
   const waitsUntold = slow && holding[0].people.length === 1 ? f.waitingLonger.filter(({ step, direction, neighbour, value: whose }) => !((direction === "before" ? step : neighbour) === holding[0].step && sameName(whose, holding[0].people[0].name))) : f.waitingLonger;
   const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
-  const held = longestHeld({ ...f, waitingLonger: waitsApart }), told = (item: WaitStandOut | undefined) => item && value && opensWith(value) && (value.label === item.label || Boolean(value.within));
+  const held = longestHeld({ ...f, waitingLonger: waitsApart }), told = (item: WaitStandOut | undefined) => item && value && opens && (value.label === item.label || Boolean(value.within));
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
   const besideWait = (first: WaitStandOut) => ({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== first.key && (item.step !== first.step || item.direction !== first.direction) && item.step !== (first.neighbour ?? -1)) });
   const alsoHeld = held ? longestHeld(besideWait(held)) : longestHeld({ ...f, waitingLonger: waitsApart }, ROOM_LOST, ROOM_WAIT);

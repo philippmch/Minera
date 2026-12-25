@@ -96,7 +96,7 @@ describe("in short", () => {
   };
   const loans = (large: number) => said(cases("Amount", amount, (value, chance) => [[0, 0], [1, 1 + chance()], [2, (value >= 250_000 ? large : 3) * (0.8 + 0.4 * chance())]], 1));
   it("says whose cases take far longer, not whose take a little longer", () => {
-    expect(loans(14).filter((text) => text.includes("Amount"))).toEqual([expect.stringMatching(/^Cases with Amount of 250,000 or more take longer: typically 1\d(\.\d)? days, the others 4(\.\d)? days\.$/)]);
+    expect(loans(14).filter((text) => text.includes("Amount"))).toEqual([expect.stringMatching(/^Cases with Amount of 250,000 or more take longer: typically 1\d(\.\d)? days, the others 4(\.\d)? days\. Most of that is the wait from “Checked” to “Decided”: 14(\.\d)? days, the others 3(\.\d)? days\.$/)]);
     expect(loans(4).filter((text) => text.includes("Amount"))).toEqual([]);
   });
   it("words the wait from a step to the same step again", () => {

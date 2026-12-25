@@ -13,7 +13,7 @@ import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, t
 import { looksLikeDate } from "./csv-column-guess";
 import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
-import { A_FEW, FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { BY_ITSELF, A_FEW, FEWEST, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
@@ -163,7 +163,7 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
         const beside = shares[1] - shares[0];
         weight = Math.abs(gap - beside) / Math.sqrt(spread + shares.reduce((total, share, side) => total + share * (1 - share) / cases[side], 0));
         // As for durations: the others changed less than half as much, and by less beyond chance.
-        if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < errors) continue;
+        if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < BY_ITSELF) continue;
       }
       candidates.push({ deed, part, before, after, gap, weight, usable, own, rest });
     }

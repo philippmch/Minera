@@ -8,7 +8,7 @@
 import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
-import { amountKind, amountsOfLogSlices, chosenAmount } from "./case-amounts";
+import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, readsAsMeasure } from "./measures";
 import { saysOutcome } from "./case-columns";
 import { calendarSeconds } from "./calendar-seconds";
@@ -959,7 +959,7 @@ const SPAN_NAMED = /(?:^|[^\p{L}])(?:minutes?|mins|hours|days|nights|weeks|month
  * "Copies “5000”: 29%, 11% of the others". Not the numbers of shops or priorities.
  */
 export function severalAmounts(key: string, numbers: readonly number[]): boolean {
-  const kind = SPAN_NAMED.test(key) || measureNamed(key) ? 1 : amountKind(key), sorted = [...numbers].sort((a, b) => a - b);
+  const kind = SPAN_NAMED.test(key) || measureNamed(key) || shareNamed(key) ? 1 : amountKind(key), sorted = [...numbers].sort((a, b) => a - b);
   if (sorted.length < 4 || kind === null) return false;
   return kind > 0 || sorted[0] > 0 && sorted[sorted.length - 1] >= 10 * sorted[0] && sorted.some((value, at) => at > 1 && value - sorted[at - 1] !== sorted[1] - sorted[0]) && sorted.every((value) => String(value).replace(/0+$/, "").length <= 2);
 }

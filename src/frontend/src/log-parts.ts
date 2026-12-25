@@ -27,6 +27,12 @@ export const enoughFor = (cases: readonly number[], [before, since]: readonly [n
 };
 /** The standard errors an average of fewer than FEWEST cases must differ by to be as far beyond chance as `errors` are of many (Student's t: 4.5 are 7.6 of 12 cases, 6 of 20). */
 export const errorsOfFew = (errors: number, cases: number): number => cases >= FEWEST ? errors : Math.sqrt((cases - 1) * Math.expm1(errors * errors / (cases - 1)));
+/**
+ * Round LM-C185: the standard errors by which a part's change must differ from the others' (chance.ts: what one question needs). That it changed
+ * at all is asked of every part at every step, and must be as sure as so many questions ask; whether it did so by itself is asked only then.
+ * In Dublin background checks take nine days since September instead of three, elsewhere three as before: seen by 5 errors, but by 4 beside the others.
+ */
+export const BY_ITSELF = 3;
 const PARTS = 12;
 /** A period is left out while this share of its cases still runs. */
 export const UNFINISHED = 0.1;

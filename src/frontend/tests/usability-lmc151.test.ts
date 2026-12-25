@@ -88,10 +88,10 @@ describe("round LM-C151: whose cases wait longest, in the log's first lines", ()
   const request = (data: MineraExport): ReportRequest => ({ data, traces: data.traces!, working: { on: false, text: "" }, map: null, mapNote: null });
   const lines = (days: number) => inShort(wholly(reportFindingSlices(request(log(days))))).shown.map(({ text }) => plainText(text));
   it("say where a district's cases wait far longer", () => {
-    expect(lines(67).filter((line) => /^Cases with District “Nord” typically wait \d\d(\.\d)? days from “Order signed” to “Grid approval”, the others 2\d(\.\d)? days\.$/.test(line))).toHaveLength(1);
+    expect(lines(67).filter((line) => /^Cases with District “Nord” take longer: .* Most of that is the wait from “Order signed” to “Grid approval”: \d\d(\.\d)? days, the others 2\d(\.\d)? days\.$/.test(line))).toHaveLength(1);
   });
   it("are silent about a few days more", () => {
-    expect(lines(24).filter((line) => line.includes("typically wait"))).toEqual([]);
+    expect(lines(24).filter((line) => /typically wait|is the wait/.test(line))).toEqual([]);
   });
   it("take the wait that holds most of the time, if it is a twentieth of it and half as long again", () => {
     const wait = (label: string, cases: number, median: number, othersMedian: number) => ({ label, cases, median, othersMedian }) as never, summary = { mean: 100, count: 100 } as never;

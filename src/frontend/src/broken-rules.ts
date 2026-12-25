@@ -8,7 +8,7 @@ import { NO_VALUE } from "./case-columns";
 import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
 import { LATER, personOfBoth, ruleWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
 import { MET, MISSED, type TargetCount } from "./case-target";
-import { errorsAmong } from "./chance";
+import { errorsAmong, logFactorial } from "./chance";
 import type { FlatCases } from "./flat-cases";
 import { clockWall, type LogClock } from "./log-clock";
 import type { SheetCell, SheetTable } from "./sheet-export";
@@ -80,13 +80,6 @@ export function orderSentence({ rule, how, broken }: RuleResult): ComparisonText
   if (!later) return [{ b: broken.length === 1 ? "It" : "They" }, ` never ${broken.length === 1 ? "has" : "have"} ${step} at all.`];
   if (!without) return [{ b: broken.length === 1 ? "It" : "They" }, ` ${broken.length === 1 ? "has" : "have"} ${step} only afterwards.`];
   return [{ b: count(without) }, ` never ${without === 1 ? "has" : "have"} ${step}, `, { b: count(later) }, ` ${later === 1 ? "has" : "have"} it only afterwards.`];
-}
-
-/** The natural logarithm of n! for the chances below. */
-const factorials: number[] = [0];
-function logFactorial(n: number): number {
-  for (let at = factorials.length; at <= n && at < 20_000; at++) factorials.push(factorials[at - 1] + Math.log(at));
-  return n < factorials.length ? factorials[n] : n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n) + 1 / (12 * n);
 }
 
 /** How likely at least `hits` of `drawn` fall on a part that is `share` of everything. */

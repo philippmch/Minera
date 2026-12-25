@@ -5,6 +5,10 @@
 // findings. The bar now rises with the number of values looked at, so that a list with nothing in it names something
 // once in twenty logs, however many columns the log has.
 
+/** Cases on either side of a difference in a log of many; Round LM-C185: and of a small log: of 90 loans those of the 24 from one branch. */
+const MANY = 30, A_FEW = 12, PART = 1 / 6;
+export const fewestOf = (cases: number): number => Math.max(A_FEW, Math.min(MANY, Math.ceil(cases * PART)));
+
 /** The chance that a list names anything at all where nothing differs. */
 const NAMED_BY_CHANCE = 0.05;
 /** What one difference has always had to pass. */
@@ -28,4 +32,23 @@ export function errorsAmong(looked: number): number {
   while (high - low > 0.001) { const middle = (low + high) / 2; if (looked * beyond(middle) > NAMED_BY_CHANCE) low = middle; else high = middle; }
   known.set(looked, errors = high);
   return errors;
+}
+
+/** The natural logarithm of n!. */
+const factorials: number[] = [0];
+export function logFactorial(n: number): number {
+  for (let at = factorials.length; at <= n && at < 20_000; at++) factorials.push(factorials[at - 1] + Math.log(at));
+  return n < factorials.length ? factorials[n] : n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n) + 1 / (12 * n);
+}
+
+/**
+ * Round LM-C185: whether two shares of few cases lie further apart than luck has it, as surely as `errors` standard errors
+ * are of many (Fisher's exact test). Of twelve cases the errors themselves are too rough a measure.
+ */
+export function beyondLuck(held: number, cases: number, rest: number, others: number, errors = LEAST): boolean {
+  const all = held + rest, ways = (does: number) => logFactorial(cases) - logFactorial(does) - logFactorial(cases - does) + logFactorial(others) - logFactorial(all - does) - logFactorial(others - all + does), every = logFactorial(cases + others) - logFactorial(all) - logFactorial(cases + others - all);
+  const more = held * others > rest * cases, end = more ? Math.min(cases, all) : Math.max(0, all - others);
+  let luck = 0;
+  for (let does = held; more ? does <= end : does >= end; does += more ? 1 : -1) luck += Math.exp(ways(does) - every);
+  return 2 * luck <= beyond(errors);
 }

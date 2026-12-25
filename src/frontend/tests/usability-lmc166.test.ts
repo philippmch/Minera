@@ -144,7 +144,7 @@ describe("round LM-C166: a second long wait", () => {
     return wholly(reportFindingSlices(request));
   };
   it("is told beside the first, where it is another column's and another step's", () => {
-    const lines = inShort(findings(orders(5))).shown.map(({ text }) => plainText(text)).filter((line) => line.includes("typically wait"));
+    const lines = inShort(findings(orders(5))).shown.map(({ text }) => plainText(text)).filter((line) => /typically wait|is the wait/.test(line));
     expect(lines.some((line) => /Priority “Routine” .* from “Requested” to “Approved”/.test(line))).toBe(true);
     expect(lines.some((line) => /Vendor “MSC” .* from “Parts ordered” to “Parts received”/.test(line))).toBe(true);
   });

@@ -26,8 +26,9 @@ import { requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
-import { errorsAmong } from "./chance";
-import { sharesApart } from "./compare";
+import { beyondLuck, errorsAmong, fewestOf } from "./chance";
+import { sharesApart as apartByShare } from "./compare";
+import { SMALLEST } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { shareOfCases, shareText } from "./share-words";
 import { onlyOtherMonths, startPeriods } from "./same-months";
@@ -128,9 +129,12 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     last[steps[offsets[index + 1] - 1]]++;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index + 1) { seen[steps[at]] = index + 1; through[steps[at]]++; }
   } });
-  if (finished < 2 * FEWEST) return [];
+  // Round LM-C185: of a log of 90 loans those of the 24 that failed are worth telling, if it is no luck.
+  const fewest = fewestOf(finished), holders = Math.ceil(fewest * HOLDERS / FEWEST);
+  const sharesApart = (held: number, cases: number, rest: number, others: number, errors?: number) => apartByShare(held, cases, rest, others, errors) && (Math.min(cases, others) >= FEWEST || beyondLuck(held, cases, rest, others, errors));
+  if (finished < SMALLEST) return [];
   const endings = names.map((_, step) => step).filter((step) => last[step] >= ENDS * finished), ends = new Set(endings.length > 1 ? endings : []);
-  const asked = names.map((_, step) => step).filter((step) => through[step] >= HOLDERS && finished - through[step] >= HOLDERS).sort((a, b) => Number(ends.has(b)) - Number(ends.has(a)) || through[b] - through[a]).slice(0, MOST_STEPS);
+  const asked = names.map((_, step) => step).filter((step) => through[step] >= holders && finished - through[step] >= holders).sort((a, b) => Number(ends.has(b)) - Number(ends.has(a)) || through[b] - through[a]).slice(0, MOST_STEPS);
   const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !saysOutcome(entry.key)).slice(0, MOST_COLUMNS);
   if (!asked.length || !columns.length) return [];
 
@@ -179,8 +183,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     // More of a value's cases still run than of the others: the quick endings came first.
     const unsure = rows.map((_, row) => { const own = open[row] / Math.max(1, open[row] + cases[row]), rest = (allOpen - open[row]) / Math.max(1, allOpen - open[row] + all - cases[row]); return Math.abs(own - rest) > RUNNING; });
     unsure.forEach((skip, row) => { if (skip) cases[row] = 0; });
-    looked += [...cases].filter((count) => count >= FEWEST && all - count >= FEWEST).length * asked.length;
-    asked.forEach((_, step) => { const [gate = -1] = gates[step]; if (gate >= 0) for (let row = 0; row < rows.length; row++) if (cases[row] && held[row * asked.length + gate] >= FEWEST && allHeld[gate] - held[row * asked.length + gate] >= FEWEST) looked++; });
+    looked += [...cases].filter((count) => count >= fewest && all - count >= fewest).length * asked.length;
+    asked.forEach((_, step) => { const [gate = -1] = gates[step]; if (gate >= 0) for (let row = 0; row < rows.length; row++) if (cases[row] && held[row * asked.length + gate] >= fewest && allHeld[gate] - held[row * asked.length + gate] >= fewest) looked++; });
     read.push({ entry: { ...entry, values: rows }, of, cases, held, all, allHeld, then, allThen });
   }
 
@@ -198,7 +202,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (!band) return false;
     let beside = 0, through = 0;
     entry.values.forEach((other, at) => { if (at !== row && other.band && other.band.min >= from === band.min >= from) { beside += cases[at]; through += held[at * asked.length + step]; } });
-    return beside >= FEWEST && !wide(share, through / beside);
+    return beside >= fewest && !wide(share, through / beside);
   });
   const found: Found[] = [], errors = errorsAmong(Math.max(1, looked)), decides = new Map<Column, Set<number>>();
   for (const column of read) {
@@ -206,7 +210,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const own: Found[] = [], decided = new Set<number>();
     for (let row = 0; row < column.cases.length; row++) for (let step = 0; step < asked.length; step++) {
       const cases = column.cases[row], others = column.all - cases, held = column.held[row * asked.length + step], rest = column.allHeld[step] - held;
-      if (cases < FEWEST || others < FEWEST || byNumber.has(asked[step])) continue;
+      if (cases < fewest || others < fewest || byNumber.has(asked[step])) continue;
       const share = held / cases, beside = rest / others;
       if (Math.max(share, beside) >= ALWAYS && Math.min(share, beside) <= NEVER) decided.add(step);
       if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errors) || goesWithLimit(column, row, step, share)) continue;
@@ -274,7 +278,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     // the log, as many as ever where the log's first cases had just not come to it yet ("since January 2022 …; before that no case did" of a log that begins in January 2022).
     const all = item.column.all - cases[0] - cases[1], earlier = item.column.allHeld[item.step] - held[0] - held[1], always = earlier * 2 > all * (held[0] + held[1]) / (cases[0] + cases[1]);
     // So many would have gone through it before, had it been there, that none did is no luck.
-    if (!always && Math.min(before, ...cases) >= FEWEST && share * Math.min(before, all) >= CAME && wide(held[1] / cases[1], held[0] / cases[0])) came.set(item, { cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], moved: { was: null, since: movedWords(first) } });
+    if (!always && Math.min(before, ...cases) >= fewest && share * Math.min(before, all) >= CAME && wide(held[1] / cases[1], held[0] / cases[0])) came.set(item, { cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], moved: { was: null, since: movedWords(first) } });
   }
   const twins = new Map<number, number | undefined>();
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }
@@ -289,7 +293,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   /** Round LM-C145: the cases with another value of the column than those on its line: "91% with “DSL 100” ask for a router, 31% of the others; also with “DSL 50” (91%)" had these among the others, of whom none does. */
   function othersOf(item: Found): { others: number; othersHeld: number } {
     const { column, step } = item, own = [item, ...more.get(item) ?? []], left = (of: readonly Found[]) => ({ others: column.all - of.reduce((sum, { cases }) => sum + cases, 0), othersHeld: column.allHeld[step] - of.reduce((sum, { held }) => sum + held, 0) }), without = left(own);
-    return without.others >= FEWEST ? without : left([item]);
+    return without.others >= fewest ? without : left([item]);
   }
 
   /** Round LM-C145: whether a finding follows from another of its column: of those who are sent no router none sends one back. */
@@ -299,7 +303,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
 
   /** Whether of the cases that come to a step so many more, or fewer, go on to another that it is no chance, and as many come to it. */
   function partsThere(column: Column, rows: readonly number[], gate: number, { cases, held, others, othersHeld }: OutcomeShares): boolean {
-    if (Math.min(cases, others) < FEWEST) return false;
+    if (Math.min(cases, others) < fewest) return false;
     const share = held / cases, beside = othersHeld / others, own = rows.reduce((sum, row) => sum + column.cases[row], 0), came = rows.reduce((sum, row) => sum + column.held[row * asked.length + gate], 0);
     return wide(share, beside) && sharesApart(held, cases, othersHeld, others, errors) && !(Math.max(share, beside) >= ALWAYS && Math.min(share, beside) <= NEVER)
       && !wide(came / own, (column.allHeld[gate] - came) / (column.all - own));
@@ -335,7 +339,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const ranged = (column: Column, row: number) => { const range = rangeOf({ column, row, step: 0, held: 0, cases: 0, weight: 0 }); return range?.rows[0] === row ? range : null; };
     for (const column of read) for (let row = 0; row < column.cases.length; row++) for (const range of [null, ranged(column, row)].filter((one, at) => at === 0 || one)) for (let step = 0; step < asked.length; step++) {
       const [gate = -1] = gates[step], rows = range?.rows ?? [row], summed = (list: ArrayLike<number>, at?: number) => rows.reduce((sum, own) => sum + list[at === undefined ? own : own * asked.length + at], 0);
-      if (gate < 0 || summed(column.cases) < FEWEST || byNumber.has(asked[step]) || saidOf({ column, row, step }, gate)) continue;
+      if (gate < 0 || summed(column.cases) < fewest || byNumber.has(asked[step]) || saidOf({ column, row, step }, gate)) continue;
       const at = row * asked.length, cases = summed(column.held, gate), held = summed(column.then, step), shares = { cases, held, others: column.allHeld[gate] - cases, othersHeld: column.allThen[step] - held };
       if (!partsThere(column, rows, gate, shares) || !sharesApart(held, cases, shares.othersHeld, shares.others, errors + SURER)) continue;
       const beyond = Math.abs(Math.asin(Math.sqrt(held / cases)) - Math.asin(Math.sqrt(shares.othersHeld / shares.others))) * 2 * Math.sqrt(cases * shares.others / (cases + shares.others));
@@ -352,8 +356,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       // Round LM-C179: what (nearly) all that come there have parts none of them: only repairs out of warranty are quoted at all.
       const partly = told.filter((other) => { let own = 0, all = 0; for (let index = 0; index < size; index++) if (there[index]) { all++; if (other.column.of[index] === other.row) own++; } return own < NEARLY_ALL * all; });
       const rest = among(item, gate, whole?.rows, (index) => !partly.some((other) => other.column.of[index] === other.row)), gap = shares.held / shares.cases - shares.othersHeld / shares.others;
-      if (Math.min(rest.cases, rest.others) < FEWEST || (rest.held / rest.cases - rest.othersHeld / rest.others) * Math.sign(gap) < LEFT * Math.abs(gap)) continue;
-      const range = whole ?? rangeOf(item), all = range && among(item, gate, range.rows), wider = all && Math.min(all.cases, all.others) >= FEWEST && Math.abs(all.held / all.cases - all.othersHeld / all.others) >= Math.abs(gap);
+      if (Math.min(rest.cases, rest.others) < fewest || (rest.held / rest.cases - rest.othersHeld / rest.others) * Math.sign(gap) < LEFT * Math.abs(gap)) continue;
+      const range = whole ?? rangeOf(item), all = range && among(item, gate, range.rows), wider = all && Math.min(all.cases, all.others) >= fewest && Math.abs(all.held / all.cases - all.othersHeld / all.others) >= Math.abs(gap);
       told.push(item); out.set(item, { step: asked[gate], ...(wider ? { ...all, from: range! } : shares) }); added++;
     }
     return out;
@@ -414,7 +418,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (rows.length < 2 || !row) return null;
     const of = (asking: number): OutcomeShares => { const held = rows.reduce((sum, at) => sum + column.held[at * asked.length + asking], 0), cases = rows.reduce((sum, at) => sum + column.cases[at], 0); return { cases, held, others: column.all - cases, othersHeld: column.allHeld[asking] - held }; };
     const gap = ({ cases, held, others, othersHeld }: OutcomeShares) => held / cases - othersHeld / others, all = of(step), twin = twins.get(asked[step]);
-    if (all.others < FEWEST || gap(all) * Math.sign(item.held / item.cases - (column.allHeld[step] - item.held) / (column.all - item.cases)) < apart(item)) return null;
+    if (all.others < fewest || gap(all) * Math.sign(item.held / item.cases - (column.allHeld[step] - item.held) / (column.all - item.cases)) < apart(item)) return null;
     const next = further.get(item), also = next && of(next.step), nextTwin = next && twins.get(asked[next.step]);
     return { key: entry.key, level: entry.level, row, label: `${entry.key} ${bandWords(row.label)}`, step: asked[step], ...all, ...(twin === undefined ? {} : { twin }), ...lastThere(table, asked[step]),
       ...(next && also && !more.has(item) && Math.abs(gap(also)) >= FURTHER ? { further: { step: asked[next.step], ...(nextTwin === undefined ? {} : { twin: nextTwin }), ...lastThere(table, asked[next.step]), held: also.held, othersHeld: also.othersHeld } } : {}) };
@@ -432,7 +436,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       kept[side]++;
       if (does) through[side]++;
     }
-    if (Math.min(...kept) < FEWEST) return false;
+    if (Math.min(...kept) < fewest) return false;
     const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases), left = through[0] / kept[0] - through[1] / kept[1];
     return left * Math.sign(gap) < LEFT * Math.abs(gap) || !sharesApart(through[0], kept[0], through[1], kept[1]);
   }
@@ -452,11 +456,11 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   function alike(item: Found): Found[] {
     const { column, step } = item, own = [item], added: Found[] = [];
     if (column.entry.values[item.row].band) return added;
-    const free = Array.from(column.cases, (cases, row): Found => ({ column, row, step, cases, held: column.held[row * asked.length + step], weight: 0 })).filter(({ row, cases }) => cases >= FEWEST && !told.some((other) => other.column === column && other.row === row) && !own.some((other) => other.row === row));
+    const free = Array.from(column.cases, (cases, row): Found => ({ column, row, step, cases, held: column.held[row * asked.length + step], weight: 0 })).filter(({ row, cases }) => cases >= fewest && !told.some((other) => other.column === column && other.row === row) && !own.some((other) => other.row === row));
     free.sort((a, b) => side(item) * (b.held / b.cases - a.held / a.cases));
     for (const other of free) {
       const line = [...own, ...added, other], rest = column.all - line.reduce((sum, { cases }) => sum + cases, 0), restHeld = column.allHeld[step] - line.reduce((sum, { held }) => sum + held, 0), share = other.held / other.cases, beside = restHeld / rest, gap = item.held / item.cases - beside;
-      if (line.length > MORE + 1 || rest < FEWEST || (share - beside) * Math.sign(gap) < LEFT * Math.abs(gap) || !wide(share, beside) || !sharesApart(other.held, other.cases, restHeld, rest, errors)) break;
+      if (line.length > MORE + 1 || rest < fewest || (share - beside) * Math.sign(gap) < LEFT * Math.abs(gap) || !wide(share, beside) || !sharesApart(other.held, other.cases, restHeld, rest, errors)) break;
       added.push(other);
     }
     return added;
@@ -465,14 +469,14 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   /** Round LM-C182: whether a value's cases go through a step more often than those with the other values whose cases end as its do, by the steps the column decides. */
   function amongSameEnds({ column, row, step, held, cases }: Found, decided: readonly number[]): boolean {
     const wholly = (at: number) => decided.map((end) => { const share = column.held[at * asked.length + end] / column.cases[at]; return share >= ALWAYS ? "all" : share <= NEVER ? "none" : "some"; }).join();
-    const own = wholly(row), alike = Array.from(column.cases, (_, at) => at).filter((at) => at !== row && column.cases[at] >= FEWEST && wholly(at) === own);
+    const own = wholly(row), alike = Array.from(column.cases, (_, at) => at).filter((at) => at !== row && column.cases[at] >= fewest && wholly(at) === own);
     const others = alike.reduce((sum, at) => sum + column.cases[at], 0), othersHeld = alike.reduce((sum, at) => sum + column.held[at * asked.length + step], 0);
-    return others >= FEWEST && held * others > othersHeld * cases && wide(held / cases, othersHeld / others) && sharesApart(held, cases, othersHeld, others, errors);
+    return others >= fewest && held * others > othersHeld * cases && wide(held / cases, othersHeld / others) && sharesApart(held, cases, othersHeld, others, errors);
   }
 
   /** The one value of three or more that goes through a step more, or less, often than all the others, which are alike. */
   function oddOne(column: Column, step: number, own: readonly Found[]): number | null {
-    const shares = Array.from(column.cases, (cases, row) => ({ row, share: column.held[row * asked.length + step] / cases, cases })).filter(({ cases }) => cases >= FEWEST).sort((a, b) => a.share - b.share), last = shares.length - 1;
+    const shares = Array.from(column.cases, (cases, row) => ({ row, share: column.held[row * asked.length + step] / cases, cases })).filter(({ cases }) => cases >= fewest).sort((a, b) => a.share - b.share), last = shares.length - 1;
     if (last < 2) return null;
     const least = shares[1].share - shares[0].share, most = shares[last].share - shares[last - 1].share;
     const odd = shares[last].share - shares[1].share <= ALIKE * least ? shares[0].row : shares[last - 1].share - shares[0].share <= ALIKE * most ? shares[last].row : null;
@@ -521,7 +525,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
         const every = [0, 0, 0, 0].map((_, at) => { let sum = 0; for (let row = 0; row <= rows + 1; row++) sum += counts[4 * row + at]; return sum; });
         for (let row = 0; row < rows; row++) {
           const there = shares(4 * (row + 1)), elsewhere: OutcomeShares = { cases: every[0] + every[1] - there.cases, held: every[1] - there.held, others: every[2] + every[3] - there.others, othersHeld: every[3] - there.othersHeld };
-          if (saysNothing(column.entry.values[row].value) || Math.min(there.cases, there.others, elsewhere.cases, elsewhere.others) < FEWEST) continue;
+          if (saysNothing(column.entry.values[row].value) || Math.min(there.cases, there.others, elsewhere.cases, elsewhere.others) < fewest) continue;
           tried++;
           const wideThere = there.held / there.cases - there.othersHeld / there.others, left = elsewhere.held / elsewhere.cases - elsewhere.othersHeld / elsewhere.others;
           if (wideThere / gap < THERE || Math.abs(left) > ELSEWHERE * Math.abs(wideThere)) continue;
@@ -546,7 +550,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const ones: One[] = [], first = new Int32Array(size).fill(-1);
     let tried = 0;
     for (let step = 0; step < width; step++) {
-      if (through[step] < 2 * FEWEST) continue;
+      if (through[step] < 2 * fewest) continue;
       yield;
       first.fill(-1);
       for (const index of over) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) { first[index] = at; break; }
@@ -572,7 +576,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
         // Whoever it is had the case before that came of it.
         if (late > 0.05 * all || by.size < 2) continue;
         for (const [who, [own, does]] of by) {
-          if (own < HOLDERS || cases - own < FEWEST) continue;
+          if (own < holders || cases - own < fewest) continue;
           tried++;
           const there = does / own, rest = (held - does) / (cases - own), usual = othersHeld / others;
           if (there - usual < THERE * (held / cases - usual) || Math.abs(rest - usual) > ELSEWHERE * (there - usual)) continue;
@@ -618,7 +622,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       weight += each; apart += each * (does / own - theirs / rest); spread += each * share * (1 - share);
     }
     const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases), left = apart / weight;
-    return weight >= FEWEST / 2 && left * Math.sign(gap) >= LEFT * Math.abs(gap) && Math.abs(apart) >= errors * Math.sqrt(spread);
+    return weight >= fewest / 2 && left * Math.sign(gap) >= LEFT * Math.abs(gap) && Math.abs(apart) >= errors * Math.sqrt(spread);
   }
   /**
    * Round LM-C175: whether a range of a number comes to a step more or less often only for the kind of cases it holds: that 73%
@@ -650,7 +654,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   function byItsKindAlone({ key, step, cases, held, others, othersHeld }: OutcomeStandOut): boolean {
     const place = asked.indexOf(step), wholly = (does: number, of: number) => does <= NEVER * of || does >= ALWAYS * of;
     if (place < 0 || wholly(held, cases) && wholly(othersHeld, others)) return false;
-    return read.some((kind) => kind.entry.key !== key && isKind(kind) && [true, false].every((all) => kind.cases.some((own, row) => own >= FEWEST && kind.held[row * asked.length + place] >= ALWAYS * own === all)) && kind.cases.every((own, row) => own < SAME_KIND || wholly(kind.held[row * asked.length + place], own)) && kind.cases.reduce((sum, own) => sum + own, 0) >= 0.95 * kind.all);
+    return read.some((kind) => kind.entry.key !== key && isKind(kind) && [true, false].every((all) => kind.cases.some((own, row) => own >= fewest && kind.held[row * asked.length + place] >= ALWAYS * own === all)) && kind.cases.every((own, row) => own < SAME_KIND || wholly(kind.held[row * asked.length + place], own)) && kind.cases.reduce((sum, own) => sum + own, 0) >= 0.95 * kind.all);
   }
   /** Whether a column's values are kinds of cases: few, no numbers, and more than "yes" and "no". */
   function isKind({ entry }: Column): boolean { return !entry.values.some(({ band }) => band) && entry.values.length <= KINDS && !entry.values.every(({ value }) => YES_NO.test(value)); }
@@ -665,7 +669,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       kept[side]++;
       for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) { through[side]++; break; }
     }
-    if (kept[0] < FEWEST || kept[1] < FEWEST) return null;
+    if (kept[0] < fewest || kept[1] < fewest) return null;
     const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases), left = through[0] / kept[0] - through[1] / kept[1];
     return left * Math.sign(gap) >= LEFT * Math.abs(gap) && sharesApart(through[0], kept[0], through[1], kept[1]);
   }

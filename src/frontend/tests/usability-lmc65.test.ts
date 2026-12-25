@@ -74,7 +74,7 @@ describe("round LM-C65: what the report says", () => {
       "75% of the cases take the most common path (Receive <order> → Check & pack → Ship); the others all take the same other path.",
       "25% of the cases do a step more than once, most often “Check & pack” (10 cases).",
       "Cases spend most time between “Check & pack” and “Ship”: typically 2 hours, 98% of all the time between steps.",
-      "Cases with channel “Partner” take longer: typically 7.1 days, the others 3 hours.",
+      "Cases with channel “Partner” take longer: typically 7.1 days, the others 3 hours. Most of that is the wait from “Check & pack” to “Ship”: 7 days, the others 2 hours.",
     ]);
   });
 
