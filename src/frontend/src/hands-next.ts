@@ -25,6 +25,9 @@
 // done by whoever looks at a requisition, and nothing follows on the one of three who sent back a third of them, 8% for the
 // others: it was their own step that differed, not the next one. So of those who take cases on after a step, and do both of
 // two steps there, each is asked how often it is the one.
+//
+// Round LM-C180: "After “Application received” by Broker, “Papers requested” comes later more often": who did the first step
+// is the channel an application came in by, and a column says so as well. What comes of its cases is told of the column.
 import { kindColumns, NO_VALUE } from "./case-columns";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
@@ -54,6 +57,8 @@ const COMES_BACK = 0.5;
 const LATER_TOLD = 2;
 /** Round LM-C179: findings of who takes which way on at most; the times someone must have done the one and the other to be one who decides; and how many of those who took another way may come to the step later all the same. */
 const OWN_TOLD = 2, DECIDES = 3, STILL_COMES = 0.5;
+/** Round LM-C180: how much of what someone does must be beginning cases, and of these named after them in a column, for them to be the channel it came by. */
+const ONLY = 0.95;
 /** Values of a column that are kinds of cases. */
 const MOST_KINDS = 60;
 
@@ -81,6 +86,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     of.set(doer, (of.get(doer) ?? 0) + 1);
     if (then >= 0) next.set(then * size + doer, (next.get(then * size + doer) ?? 0) + 1);
   });
+  const channels = yield* channelsOf();
   // What the staff do: whoever is looked at is held against them.
   const all = new Float64Array(width), ways = new Float64Array(width * width), byStaff = (doer: number) => staff[Math.floor(doer / width)];
   for (const [doer, count] of of) if (byStaff(doer)) all[doer % width] += count;
@@ -95,7 +101,9 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   interface Found { doer: number; then: number; times: number; of: number; }
   const found: Found[] = [];
   for (const [key, times] of next) {
-    const doer = key % size, then = Math.floor(key / size), step = doer % width, count = of.get(doer)!, mine = byStaff(doer) ? 1 : 0, rest = all[step] - mine * count, others = ways[step * width + then] - mine * times;
+    const doer = key % size, then = Math.floor(key / size), step = doer % width, count = of.get(doer)!;
+    if (channels.has(doer)) continue;
+    const mine = byStaff(doer) ? 1 : 0, rest = all[step] - mine * count, others = ways[step * width + then] - mine * times;
     if (count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) || !sharesApart(times, count, others, rest, looked) || beside(step, then) || !mine && !doneAgain(step, then)) continue;
     found.push({ doer, then, times, of: count });
   }
@@ -125,6 +133,23 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   for (const item of told) if (item.weight >= 0.5 * most.get(item.step)! && (!widest.has(item.step) || apartBy(item) > apartBy(widest.get(item.step)!))) widest.set(item.step, item);
   const nextTold = [...widest.values()].sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ weight: _, ...item }): HandsNext => item);
   return yield* ownSlices(yield* laterSlices(nextTold));
+
+  /** Round LM-C180: those (with the step) who only ever begin cases, and whose cases a column names after them: the channel or the shop these come from. */
+  function* channelsOf(): Slices<Set<number>> {
+    const named = [...columns?.values() ?? []].map(({ values, of: valueOf }) => ({ people: values.map((value) => people!.names.indexOf(value.trim().toLowerCase())), valueOf })).filter(({ people: known }) => known.some((who) => who >= 0));
+    if (!named.length) return new Set();
+    const did = new Float64Array(people!.names.length), began = new Map<number, number>(), agree = named.map(() => new Map<number, number>());
+    yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      const who = people!.of[at];
+      if (who < 0) continue;
+      did[who]++;
+      if (at > offsets[index]) continue;
+      const doer = who * width + steps[at];
+      began.set(doer, (began.get(doer) ?? 0) + 1);
+      named.forEach(({ people: known, valueOf }, place) => { if (known[valueOf[index]] === who) agree[place].set(doer, (agree[place].get(doer) ?? 0) + 1); });
+    } });
+    return new Set([...began].filter(([doer, count]) => count >= ONLY * did[Math.floor(doer / width)] && agree.some((column) => (column.get(doer) ?? 0) >= ONLY * count)).map(([doer]) => doer));
+  }
 
   /**
    * Round LM-C179: who does `then` on taking a case on after `step` more often than the others who do either there. Whoever
@@ -224,7 +249,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     const none = [...done].filter(([, count]) => count >= FEWEST).flatMap(([doer]) => names.map((_, then) => then * size + doer)).filter((key) => !came.has(key) && reach[key % size % width * width + Math.floor(key / size)] > 0);
     for (const [key, times] of [...came, ...none.map((key) => [key, 0] as const)]) {
       const doer = key % size, then = Math.floor(key / size), step = doer % width, count = done.get(doer)!, rest = every[step] - count, others = reach[step * width + then] - times;
-      if (count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) && !wide(others / rest, times / count) || !sharesApart(times, count, others, rest, errors) || eitherWay(step, then)) continue;
+      if (channels.has(doer) || count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) && !wide(others / rest, times / count) || !sharesApart(times, count, others, rest, errors) || eitherWay(step, then)) continue;
       likely.push({ doer, then, times, of: count });
     }
     if (!likely.length) return [...before];

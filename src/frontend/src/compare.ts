@@ -21,6 +21,7 @@ import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHea
 import type { FlatCases } from "./flat-cases";
 import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
+import { keepsRange } from "./number-bands";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
@@ -654,7 +655,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const parts = (id: string) => !shared.has(id) && one.has(id) && two.has(id);
   // Round LM-C159: nor "100% of them are cases with CompanyCode “2000”" of the cases with “Paid” and CompanyCode “2000”.
   // Round LM-C171: nor "41% are cases with Hub “York”, 0% of the cases the filters leave out" once some of Hub “Hull” are left out.
-  const picked = ({ label, cases, of, none }: KindShare) => ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(none ? `no ${label}` : `${label} “`));
+  const picked = ({ label, cases, of, none }: KindShare) => keptBy.some((text) => keepsRange(text, label)) || ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(none ? `no ${label}` : `${label} “`));
   for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
     const { cases, of } = kind;
     if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id) || picked(kind)) continue;
@@ -677,14 +678,15 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);
   const told: StepShare[][] = [];
   // Round LM-C121: what comes of them, before what they do on the way there.
-  const onTheWay = new Set(far?.steps), ended = beyond.length || far ? [] : toldEnds(compared.ends, options.given).filter(({ step }) => !behind || step !== behind.step && !compared.steps.some((share) => share.step === step && share.byEnds)), { over, running } = compared.ends, endsTold = ended.length > 0 || behind !== undefined;
+  // Round LM-C180: nor "0% of those that are over end with “Paid out”" of the cases kept for ending with “Offer expired”.
+  const echoes = (cases: Pair<number>, of: Pair<number>) => byStep && (cases[0] === 0 || cases[0] === of[0]);
+  const onTheWay = new Set(far?.steps), ended = beyond.length || far ? [] : toldEnds(compared.ends, options.given).filter(({ step, cases }) => !echoes(cases, compared.ends.over) && (!behind || step !== behind.step && !compared.steps.some((share) => share.step === step && share.byEnds))), { over, running } = compared.ends, endsTold = ended.length > 0 || behind !== undefined;
   for (const { step, cases } of ended) out.push([
     { b: share(cases[0], over[0]) }, ` of ${running[0] + running[1] ? "those that are over" : "them"} end with `, { b: `“${names[step]}”` }, `, ${share(cases[1], over[1])} of ${others}.`,
   ]);
   const throughAll = (from: number) => compared.steps.some(({ step, cases }) => step === from && cases[0] >= NEARLY_ALL * a.cases && cases[1] >= NEARLY_ALL * b.cases);
   // Every case that goes through the step ends with it, or with the one right after: said already.
   const endSaid = (step: StepShare) => ended.some((end) => { const own = compared.steps.find((item) => item.step === end.step); return own && (own === step || alike(own.cases, step.cases)) && alike(own.cases, end.cases); });
-  const echoes = (cases: Pair<number>, of: Pair<number>) => byStep && (cases[0] === 0 || cases[0] === of[0]);
   const never = (cases: Pair<number>, of: Pair<number>) => echoes(cases, of) || byEnd === true && (cases[0] <= 0.01 * of[0] || cases[1] <= 0.01 * of[1] || cases[0] >= 0.99 * of[0]);
   // Round LM-C150: whoever does not go through "Transfer in" goes through "Check-in": the other side of what was said.
   const instead = compared.steps.filter(({ step }) => theirs.has(step)).map(({ cases }): Pair<number> => [a.cases - cases[0], b.cases - cases[1]]);

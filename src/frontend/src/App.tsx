@@ -239,7 +239,9 @@ import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileWithStepLinesTogether } from "./csv-step-lines";
 import { xesWithCaseNames } from "./xes-text";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
+import { IdsAgainNotice } from "./components/IdsAgainNotice";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
+import { fileWithIdsApart, xesWithIdsApart } from "./ids-again";
 import { xesWithPauses } from "./log-pauses";
 import { WHOLE_TABLE } from "./csv-visits";
 import { fileWithRounds, roundsBy, xesWithRounds } from "./log-rounds";
@@ -2512,6 +2514,12 @@ export default function App() {
       )}
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
         <IdSpellingsNotice key={`ids${cacheGeneration.current}`} data={data} onApply={(spellings) => { void readRewritten((file, delimiter, column, apart) => fileWithIdsAlike(file, delimiter, column, spellings, apart)); }} />
+      )}
+      {source && !mining && !columnChoice && !filtersActive && (canReadTogether && !joinedFileChoice(source.picked)?.steps && !joinedFileChoice(source.picked)?.statuses && !joinedFileChoice(source.picked)?.visits && !hasNoTimes(source.file, source.options?.timestampColumn) || canReadXesTogether) && ["log", "dfg", "timing"].includes(shownTab) && (
+        <IdsAgainNotice key={`again${cacheGeneration.current}`} data={data} log={shownLogName(source.file.name)} onApply={({ rule }) => {
+          if (canReadXesTogether) void readXesRewritten((file, apart) => xesWithIdsApart(file, rule, loadedTraces(traceLoad(data)).map(({case_id}) => case_id), apart));
+          else void readRewritten((file, delimiter, id, apart, {activityColumn: step, timestampColumn: time}) => step && time ? fileWithIdsApart(file, delimiter, {id, step, time}, rule, apart) : Promise.resolve(file));
+        }} />
       )}
       {source && !mining && !columnChoice && !filtersActive && canReadTogether && !joinedFileChoice(source.picked) && ["log", "dfg"].includes(shownTab) && (
         <WrongColumnsNotice key={`columns${cacheGeneration.current}`} data={data} columns={sourceHeader ?? []} onRead={readColumnAs} onChoose={() => chooseColumnsAgain(logColumnRoles(sourceHeader ?? [], source.options))} />

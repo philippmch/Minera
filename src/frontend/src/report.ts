@@ -25,7 +25,7 @@ import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits"
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
-import { slowHandsLines, slowOnlyThen, weekSentence, type WeekFinding, windowWords } from "./week-times";
+import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
 import { slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
@@ -38,7 +38,7 @@ import type { FarCounts } from "./how-far";
 import { leaversNote, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import { longestWaitedSentence, slowHandsSentences, workedSentence, type ResourceWaits } from "./resource-waits";
-import { handsNextSentence } from "./hands-next";
+import { handsNextSentence, type HandsNext } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
 import type { FlatCases } from "./flat-cases";
@@ -417,7 +417,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
   else if (work) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
   // Round LM-C157: what holds the cases up there is the others in front of them. Where more come at some hours, those are named with it.
-  const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && !when.where && when.to === queue.step;
+  const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && !when.where && !when.sent && when.to === queue.step;
   if (queue) tell({ view: "timing", part: QUEUE_PART }, [...queueSentence(queue, activityNames, duration), ...(sameWait ? [` That is mostly ${windowWords(when.window)}.`] : [])]);
   // Round LM-C136: who keeps a step waiting longer than the others who do it.
   const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0, step, people, work }) => lost >= HOLDS_UP && !(work && people.length === 1 && partlyLonger(null, step, people[0])) && !(queue?.by && queue.step === step && people.some(({ name }) => name === queue.by!.trim().toLowerCase()))), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
@@ -435,7 +435,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C137: and after whose work something else follows, where that is ten points or more.
   // Round LM-C178: nor, where a carrier answers, that fewer go on to the refund there: more of its cases go on to “Claim denied”, which is told.
   const rightAfter = (one: number, other: number) => data.variants.some(({ activities }) => activities.some((step, at) => step === one && activities[at + 1] === other));
-  const next = f.resourceWaits?.next.find(({ step, people: [first], others, then }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
+  const next = f.resourceWaits?.next.filter((item) => !toldOfThen(f.combined, item)).find(({ step, people: [first], others, then }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
     // Round LM-C168: of whoever has their cases from start to end it is said what comes of these.
     && !(f.outcomes ?? []).some(({ row, step: comes, twin }) => ([comes, twin].includes(then) || rightAfter(step, comes)) && sameName(row.value, first.name)));
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
@@ -489,11 +489,12 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C171: what comes of a step done at a weekend is said already where it is that of one kind of cases, or of the Friday's afternoons.
   // Round LM-C179: nor that 17% of the visits that start between 17:00 and 23:00 are left without being seen, after "42% of those with Triage “Green” and “Triage” between 17:00 and 23:00".
   const sameWindow = (one: WeekFinding["window"], other: WeekFinding["window"]) => one.from === other.from && one.length === other.length;
-  const saidOfWhen = (item: WeekFinding) => item.kind === "step" && combined.some(({ causes, comes }) => comes && [comes.step, comes.twin].includes(item.step) && causes.some((cause) => cause.kind === "when" && cause.window.unit === item.window.unit && (cause.step === (item.at ?? null) || sameWindow(cause.window, item.window))));
+  // Round LM-C180: nor, after that Dev's samples prepared at night are prepared again, that those analysed at night are analysed again.
+  const saidOfWhen = (item: WeekFinding) => item.kind === "step" && combined.some(({ causes, comes }) => comes && comes.again && item.at === item.step && causes.some((cause) => cause.kind === "when" && cause.window.unit === item.window.unit && overlap(cause.window, item.window) >= 0.5) || comes && [comes.step, comes.twin].includes(item.step) && causes.some((cause) => cause.kind === "when" && cause.window.unit === item.window.unit && (cause.step === (item.at ?? null) || sameWindow(cause.window, item.window))));
   const moment = f.weekTimes?.find((item) => item !== when && item.kind === "step" && item.at !== undefined && Math.abs(item.held[0] / item.cases[0] - item.held[1] / item.cases[1]) >= 0.1 && !saidOfWhen(item));
   if (moment) tell({ view: "timing", part: WEEK_PART }, weekSentence(moment, activityNames, duration));
   // Round LM-C176: that a laboratory's longest wait is that for the validation after 18:00, 2.8 hours instead of 37 minutes, was only in the report.
-  const longestThen = when?.kind === "wait" && !when.where && wait !== undefined && activityNames[when.from] === wait.from && activityNames[when.to] === wait.to && when.median[0] >= FAR_LONGER * when.median[1];
+  const longestThen = when?.kind === "wait" && !when.where && !when.sent && wait !== undefined && activityNames[when.from] === wait.from && activityNames[when.to] === wait.to && when.median[0] >= FAR_LONGER * when.median[1];
   if (when && when !== then && !sameWait && !saidOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART, ...(longestThen ? { kind: "longer" } as const : {}) }, weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) tell(null, [
@@ -704,7 +705,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
     const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
-    const oneOwner = oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration), ...waits.next.map((next) => handsNextSentence(next, all, names))] : [];
+    const oneOwner = oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
       // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.
       ...(said.length ? [{ kind: "list" as const, items: said }] : []),
@@ -721,6 +722,10 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   }
   return sections.sort((a, b) => order(a.id) - order(b.id));
 }
+
+/** Round LM-C180: whether it is told of one, and only of some hours or days: Dev's samples have to be prepared again where they were prepared at night, not "more often after Dev". */
+const toldOfThen = (combined: ReportFindings["combined"], { step, then, people }: HandsNext): boolean => people.length === 1 && Boolean(combined?.some(({ causes, comes }) =>
+  comes && (comes.again ? comes.step === step && then === step : comes.step === then || comes.twin === then) && causes.some((cause) => cause.kind === "when") && causes.some((cause) => cause.kind === "who" && cause.step === step && cause.name.trim().toLowerCase() === people[0].name.trim().toLowerCase())));
 
 /** Round LM-C112: what systems do of each step, those most left to people first. */
 function systemBlocks(f: ReportFindings): ReportBlock[] {

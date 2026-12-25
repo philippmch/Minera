@@ -3172,6 +3172,12 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
   tr:hover .attribute-breakdown-tools, .attribute-breakdown-tools:focus-within { background: var(--paper); pointer-events: auto; }
 }
 @media (hover: hover) and (min-width: 1200px) { .attribute-breakdown-tools { right: 0; } }
+/* Round LM-C180: a narrower table has no room beside the names, so the buttons get a line of their own in every row, take no width from the columns, and cover no number. */
+@media (hover: hover) and (max-width: 1199.98px) {
+  .attribute-breakdown-tools { position: relative; display: block; width: 0; margin-top: 2px; }
+  .attribute-breakdown-tools:empty { display: none; }
+  .attribute-breakdown-tools .timing-rename-toggle:first-child { margin-left: 0; }
+}
 .timing-rename-row td { padding-top: 4px; padding-bottom: 8px; }
 
 /* Round LM-C49: a case id that opens its case in the Event log; the case opened that way, shown alone. */

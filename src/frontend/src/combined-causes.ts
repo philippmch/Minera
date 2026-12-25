@@ -19,7 +19,7 @@
 // Round LM-C171: and when a step was done (step-moments.ts), with a value or the weekday together with the hour: databases changed at a
 // weekend are rolled back in 45%, and what goes out on a Friday afternoon leads to an incident in 38%. Of what a step was done with, by
 // whom and when also that it has to be done again, where no other step says so.
-import { caseValues, compareMedians, OWNER_KEY, saysNothing, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, compareMedians, OWNER_KEY, restatesSpan, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
@@ -107,7 +107,7 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
 /** What the cases are told apart by: each one's place among the bins, -1 for one that says nothing. */
-interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; /** Round LM-C176: it is a number, looked at in ranges. */ number?: true; /** Round LM-C171: when the step was done, by the hour or the day. */ moment?: "hour" | "day"; }
+interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; /** Round LM-C176: it is a number, looked at in ranges. */ number?: true; /** Round LM-C180: the number of each case. */ numbers?: Float64Array; /** Of a few values, each a bin of its own. */ few?: true; /** Round LM-C171: when the step was done, by the hour or the day. */ moment?: "hour" | "day"; }
 
 /** Every step's and every way's figures of the cases looked at. */
 interface Read { size: number; steps: number[]; /** Round LM-C171: those some cases do more than once, by their places in `steps`: 1 where nearly all cases go through it, so that only doing it again is asked of it, 2 for the others. */ again: Uint8Array; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; /** And the first time. */ first: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
@@ -295,11 +295,15 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     if (entry.dates || entry.values.length < 2) continue;
     yield;
     const of = new Int16Array(size).fill(-1);
-    if (entry.values.some(({ band }) => band)) {
-      const valueOf = caseValues(traces, entry), numbers = Float64Array.from({ length: size }, (_, index) => { const value = valueOf(index); return value ? Number(value) : NaN; }), cuts = tenths(numbers);
+    // Round LM-C180: "Minutes to connect “55”" of connections of 35, 45, 55, 70 or 90 minutes: a few numbers are less than one of them as well.
+    const few = entry.numeric && !entry.values.some(({ band }) => band) && entry.values.length < 13 && !entry.more && severalAmounts(entry.key, entry.values.map(({ value }) => Number(value)));
+    if (few || entry.values.some(({ band }) => band)) {
+      const valueOf = caseValues(traces, entry), numbers = Float64Array.from({ length: size }, (_, index) => { const value = valueOf(index); return value ? Number(value) : NaN; }), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...(entry.jump == null ? [] : [entry.jump])]);
       if (!cuts.length) continue;
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(numbers[index])) { let bin = 0; while (bin < cuts.length && numbers[index] >= cuts[bin]) bin++; of[index] = bin; } });
-      facets.push({ of, bins: cuts.length + 1, number: true, picks: cuts.flatMap((cut, at) => [{ from: at + 1, to: cuts.length, cause: { kind: "value", key: entry.key, words: bandWords(fromWords(cut)) } as Cause }, { from: 0, to: at, cause: { kind: "value", key: entry.key, words: bandWords(belowWords(cut)) } as Cause }]) });
+      facets.push({ of, bins: cuts.length + 1, number: true, numbers, ...(few ? { few: true as const } : {}), picks: [...cuts.flatMap((cut, at) => [{ from: at + 1, to: cuts.length, cause: { kind: "value", key: entry.key, words: bandWords(fromWords(cut)) } as Cause }, { from: 0, to: at, cause: { kind: "value", key: entry.key, words: bandWords(belowWords(cut)) } as Cause }]),
+        // One of a few by itself: "Nights “2”" where the offer is for two nights, no more and no fewer.
+        ...(few ? cuts.slice(0, -1).map((cut, at) => ({ from: at + 1, to: at + 1, cause: { kind: "value", key: entry.key, words: `“${entry.values.find(({ value }) => Number(value) === cut)!.label}”` } as Cause })) : [])] });
       continue;
     }
     const grouping = columnGrouping(traces, entry), rows = entry.values.filter((row) => row.cases < size);
@@ -313,7 +317,8 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     const named = rows.filter(({ value }) => known.has(value.trim().toLowerCase())).length;
     facets.push({ of, bins: rows.length + 1, ...(2 * named >= rows.length ? { people: true } : {}), picks: rows.flatMap((row, at) => row.cases < FEWEST || saysNothing(row.value) ? [] : [{ from: at, to: at, cause: { kind: "value", key: entry.key, words: `“${row.label}”` } as Cause }]) });
   }
-  if (!facets.length) return [];
+  // Round LM-C180: a log without other columns still names who does what and when.
+  if (!facets.length && !people) return [];
   const days = new Int16Array(size).fill(-1), onDay = new Int32Array(7);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     const at = offsets[index], time = at < offsets[index + 1] ? starts && starts[at] <= ends[at] ? starts[at] : ends[at] : NaN;
@@ -538,6 +543,14 @@ function tenths(numbers: Float64Array): number[] {
   return cuts;
 }
 
+/** Round LM-C180: with the numbers from which on a step is taken instead of those beside them: "Refund approved" is for 30 or more, and with another thing it read "29 or more". */
+function withLimits(cuts: readonly number[], numbers: Float64Array, limits: readonly number[]): number[] {
+  if (!cuts.length || !limits.length) return [...cuts];
+  const values = numbers.filter((value) => Number.isFinite(value)).sort(), below = (cut: number) => { let low = 0, high = values.length; while (low < high) { const mid = (low + high) >> 1; if (values[mid] < cut) low = mid + 1; else high = mid; } return low; };
+  const own = [...new Set(limits)].filter((limit) => below(limit) >= FEWEST && values.length - below(limit) >= FEWEST);
+  return [...cuts.filter((cut) => !own.some((limit) => Math.abs(below(limit) - below(cut)) < 0.05 * values.length)), ...own].sort((a, b) => a - b);
+}
+
 /** The two things that together, and neither of them alone, go with a step or a long wait. */
 function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["table"]): Slices<CombinedCause[]> {
   const { size, steps, again, start, did, last, over, ways, periods } = read, every = Math.max(1, Math.ceil(size / SEARCHED));
@@ -554,7 +567,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   // First what might be: figures of every two bins, added up for ranges of numbers. How sure it must be is known only once all are read.
   for (let first = 0; first < facets.length; first++) for (let second = first + 1; second < facets.length; second++) {
     const a = facets[first], b = facets[second];
-    if ((a.at || a.people) && (b.at || b.people) && !(a.moment && b.moment && a.moment !== b.moment && a.step === b.step)) continue;
+    // Round LM-C180: and one who does a step with the time it is done at: only Dev's samples prepared at night have to be done again, in 42%.
+    if ((a.at || a.people) && (b.at || b.people) && !(a.at && b.at && a.step === b.step && (a.moment ? a.moment !== b.moment : b.moment))) continue;
     yield;
     const cells = a.bins * b.bins, cases = new Float64Array(cells), held = new Float64Array(cells * steps.length), times = new Float64Array(cells * ways.length), sums = new Float64Array(times.length), squares = new Float64Array(times.length), doer = b.at ? b : a.at ? a : null, after = doer && (afters.get(doer) ?? afters.set(doer, comeAfter(read, doer)).get(doer)!);
     const ofA = known[first], ofB = known[second];
@@ -621,6 +635,12 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       const does = goThrough(read, step, at), count = (which: (index: number) => boolean) => { const cases = [0, 0, 0, 0], held = [0, 0, 0, 0]; for (let index = 0; index < size; index++) if (side[index] >= 0 && over[index] && which(index)) { cases[side[index]]++; held[side[index]] += does[index]; } return { cases, held }; };
       const { cases, held } = count(() => true), shares = held.map((value, place) => value / cases[place]);
       if (!together(shares[0], shares[1], shares[2], shares[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors))) continue;
+      // Round LM-C180: "Nights under 3" where it is those of two nights alone, and one night is like the others.
+      if (([[a, own], [b, other]] as const).some(([facet, range]) => facet.few && range.from !== range.to && Array.from({ length: facet.bins }, (_, bin) => bin).some((bin) => {
+        if (!within(range, bin)) return false;
+        const only = count((index) => side[index] === 0 && facet.of[index] === bin);
+        return only.cases[0] >= FEWEST && Math.abs(only.held[0] / only.cases[0] - shares[0]) > Math.abs(only.held[0] / only.cases[0] - (shares[0] > shares[3] ? Math.max(shares[1], shares[2]) : Math.min(shares[1], shares[2])));
+      }))) continue;
       // Two that each add their share make up for the most of it by themselves.
       if (Math.abs(shares[0] - shares[1] - shares[2] + shares[3]) < ADDED * Math.sqrt(shares.reduce((sum, share, place) => sum + Math.max(0.02, share * (1 - share)) / cases[place], 0))) continue;
       const more = Math.sign(shares[0] - shares[3]), worst = worstWeeks(read, side, (index) => (does[index] === 1) === more > 0, (index) => over[index] === 1, more > 0 ? Math.max(shares[1], shares[2]) : 1 - Math.min(shares[1], shares[2]));
@@ -639,6 +659,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       }
       told.push({ causes, ids: idsOf((index) => side[index] === 0, size), comes: { step: steps[step], ...((a.at ? a : b).step === steps[step] ? { again: true as const } : { twin: firstTwin(table, steps[step]) }), cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } });
     } else {
+      // Round LM-C180: "Cases with nights of 2 or more and total_price of 220 or more wait 2.8 days from “Check-in” to “Check-out”": they booked them.
+      if ([a, b].some(({ numbers }) => numbers && restatesSpan(size, (index) => Number.isNaN(numbers[index]) ? null : String(numbers[index]), (index) => ways[way!].waits[index], 1))) continue;
       const { from, to, waits } = ways[way!], longer = longerOf(ways[way!]), part = (which: (index: number) => boolean) => sorted(waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place));
       const apart = alone.map((rest) => compareMedians(merged(both, rest), both, true, looked) && { cases: rest.length, median: middle(rest) });
       if (!apart[0] || !apart[1] || apart.some((rest) => !far(middle(both), rest!.median, longer) || middle(both) < rest!.median)) continue;
@@ -707,6 +729,8 @@ function runsOf({ causes }: Pick<CombinedCause, "causes">, names: readonly strin
   const own = [...causes].sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
   // "with “Deployed” on a Friday between 15:00 and 19:00".
   if (own[0].kind === "when" && own[1]?.kind === "when") { const [day, hour] = own[0].window.unit === "day" ? [own[0], own[1]] : [own[1], own[0]]; return [...whenRuns(day, names, false), " ", { b: windowWords(hour.window) }]; }
+  // Round LM-C180: "where Dev does “Prepare” between 22:00 and 6:00".
+  if (own[0].kind === "when" && own[1]?.kind === "who" && own[0].step === own[1].step) return ["where ", { b: own[1].name }, ` does “${names[own[1].step]}” `, { b: windowWords(own[0].window) }];
   return own.flatMap((cause, at) => [...(at ? [" "] : []), ...causeRuns(cause, names, at > 0 && (own[at - 1].kind === "value" || own[at - 1].kind === "gap"), itself)]);
 }
 const plain = (runs: readonly ComparisonText[]): string => runs.map((run) => typeof run === "string" ? run : run.b).join("");

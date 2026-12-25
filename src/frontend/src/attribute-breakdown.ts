@@ -9,7 +9,7 @@ import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases } from "./lean-cas
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount } from "./case-amounts";
-import { readsAsMeasure } from "./measures";
+import { measureNamed, readsAsMeasure } from "./measures";
 import { saysOutcome } from "./case-columns";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -24,7 +24,7 @@ import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
 import { fromTheNumber } from "./limit-sides";
-import { bandLabel, bandLimits, bandWords, joinedBandLabel, numberBandsOf, type NumberBand } from "./number-bands";
+import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBandsOf, type NumberBand } from "./number-bands";
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
@@ -147,7 +147,7 @@ export function restatesDuration(traces: readonly Trace[], valueOf: (trace: Trac
   return restatesSpan(traces.length, (index) => valueOf(traces[index]), (index) => { const span = caseSpan(traces[index], source); return span ? span.last - span.first : NaN; }, 1000);
 }
 /** `second`: how much a second is in what `spanOf` gives. */
-function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number, second: number): boolean {
+export function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number, second: number): boolean {
   const step = Math.max(1, Math.floor(cases / RESTATE_SAMPLE)), values: number[] = [], spans: number[] = [];
   for (let index = 0; index < cases; index += step) {
     const text = valueOf(index)?.trim();
@@ -503,6 +503,20 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   return [...counted];
 }
 
+/** Round LM-C180: a column that changes within this share of its cases at most, or in this many, is one that tells the cases apart. */
+const HARDLY_CHANGES = 0.01, FEW_CHANGE = 2;
+/** Of the cases that have a value anywhere, the share that must begin with it: "escalated" is what becomes of a case. */
+const BEGINS_WITH = 0.8;
+/**
+ * Round LM-C180: whether a column changes within so few cases that it is one value a case. Three bags of 2,400 had a tag number
+ * that was given out twice, and so every column "changed": that 30% of the bags with little time in Frankfurt miss their flight
+ * was not looked for, and "11% of the cases with Hub “FRA” on “Checked in”" stood there instead. `begins`: how many cases begin with each value.
+ */
+function hardlyChanges(changing: number, cases: number, holds: ArrayLike<number>, begins: ArrayLike<number>): boolean {
+  if (changing > Math.max(HARDLY_CHANGES * cases, Math.min(FEW_CHANGE, 0.05 * cases))) return false;
+  for (let value = 0; value < holds.length; value++) if (holds[value] > FEW_CHANGE && begins[value] < BEGINS_WITH * holds[value]) return false;
+  return true;
+}
 /** Values different in this part of a column's events say which row it is. */
 const EVERY_ROW = 0.9;
 const WHOLE_NUMBER = /^[+-]?\d+$/u;
@@ -622,21 +636,23 @@ function countTexts(column: ColumnNumbers["columns"][number], starts: Int32Array
 
 /** A column whose events are numbered by its values. */
 function countCodes(column: ColumnNumbers["columns"][number], { starts, steps, width }: EventNumbers): Column {
-  const { codes, texts } = column.codes!, size = texts.length + 1, cases = new Int32Array(size), events = new Int32Array(size), last = new Int32Array(size);
-  let held = 0, all = 0, varies = false;
+  const { codes, texts } = column.codes!, size = texts.length + 1, cases = new Int32Array(size), events = new Int32Array(size), last = new Int32Array(size), begins = new Int32Array(size);
+  let held = 0, all = 0, changing = 0;
   for (let c = 1; c < starts.length; c++) {
-    let first = 0;
+    let first = 0, changes = 0;
     for (let at = starts[c - 1]; at < starts[c]; at++) {
       const code = codes[at];
       if (code === 0) continue;
       events[code]++; all++;
-      if (first === 0) { first = code; held++; } else if (code !== first) varies = true;
+      if (first === 0) { first = code; held++; begins[code]++; } else if (code !== first) changes = 1;
       if (last[code] !== c) { last[code] = c; cases[code]++; }
     }
+    changing += changes;
   }
   const values = new Map<string, Tally>();
   texts.forEach((text, place) => values.set(text, { cases: cases[place + 1], events: events[place + 1] }));
-  return { ...column, values, cases: held, events: all, varies, apart: null, ofStep: varies && (saysStep(codes, steps, width, texts.length, all) || rises(codes, starts, texts)) };
+  const ofStep = changing > 0 && (saysStep(codes, steps, width, texts.length, all) || rises(codes, starts, texts));
+  return { ...column, values, cases: held, events: all, varies: changing > 0 && (ofStep || !hardlyChanges(changing, held, cases, begins)), apart: null, ofStep };
 }
 /** Round LM-C69: each step always has the same value, and no two steps share one. */
 function saysStep(codes: Uint16Array, steps: Int32Array, width: number, distinct: number, events: number): boolean {
@@ -666,7 +682,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
   // values listed need.
   type Column = {
     level: "case" | "event"; key: string; values: Map<string, Tally & { lastCase: number; /** Its place among the column's values, counted from 1. */ code: number }>; cases: number; events: number; varies: boolean;
-    caseIndex: number; caseFirst: string; lastValue: string; lastTally: Tally & { lastCase: number; code: number } | null;
+    caseIndex: number; caseFirst: string; /** Round LM-C180: the cases it changes in, and the last of them. */ changing: number; changed: number; lastValue: string; lastTally: Tally & { lastCase: number; code: number } | null;
     /** Round LM-C36: so far every value is its event's own date or time of day (see echoesTime). */
     echo: boolean;
     /** Round LM-C69: so far each step always has the same value (its code), and a case's numbers only rise (a row's number). */
@@ -682,7 +698,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
   const coded = activity === undefined && !keys ? eventsOf(traces) : 0;
   let room = MOST_CODED;
   const caseColumns = new Map<string, Column>(), eventColumns = new Map<string, Column>();
-  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", lastValue: "", lastTally: null, echo: level === "event", byStep: level === "event" ? new Map() : null, rises: level === "event", lastNumber: NaN, apart: null, codes: level === "event" && coded > 0 && (room -= coded) >= 0 ? new Uint16Array(coded) : null, lookAt: level === "event" && only === undefined && activity === undefined && !lists ? Math.max(FEWEST_APART, Math.floor(traces.length / 2) + 1) : Infinity });
+  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", changing: 0, changed: -1, lastValue: "", lastTally: null, echo: level === "event", byStep: level === "event" ? new Map() : null, rises: level === "event", lastNumber: NaN, apart: null, codes: level === "event" && coded > 0 && (room -= coded) >= 0 ? new Uint16Array(coded) : null, lookAt: level === "event" && only === undefined && activity === undefined && !lists ? Math.max(FEWEST_APART, Math.floor(traces.length / 2) + 1) : Infinity });
   const count = (target: Column, value: string, index: number, events: number) => {
     let tally = target.lastTally !== null && target.lastValue === value ? target.lastTally : target.values.get(value);
     if (!tally) target.values.set(value, tally = { cases: 0, events: 0, lastCase: -1, code: target.values.size + 1 });
@@ -773,7 +789,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
           target.lastNumber = number;
         }
         if (target.caseIndex !== index) { target.caseIndex = index; target.caseFirst = value; target.cases += 1; }
-        else if (target.caseFirst !== value) target.varies = true;
+        else if (target.caseFirst !== value) { target.varies = true; if (target.changed !== index) { target.changed = index; target.changing += 1; } }
         if (target.apart) { addApart(target, value); continue; }
         count(target, value, index, 1);
         if (target.codes) { const { code } = target.lastTally!; if (code > MOST_CODES) target.codes = null; else target.codes[at] = code; }
@@ -803,9 +819,18 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
   const codes = new Map<string, CodedColumn>();
   for (const { key, codes: own, values } of eventColumns.values()) if (own) codes.set(key, { codes: own, texts: [...values.keys()] });
   if (only === undefined) keepCodes(traces, codes);
+  /** Round LM-C180: whether it changes in a few cases only, by the values these begin with. */
+  const onlySeldom = ({ changing, cases, values, codes: own }: Column) => {
+    if (!own || changing > Math.max(HARDLY_CHANGES * cases, FEW_CHANGE)) return false;
+    const begins = new Int32Array(values.size);
+    let at = 0;
+    for (const { events } of traces) { const until = at + events.length; while (at < until && !own[at]) at++; if (at < until) begins[own[at] - 1]++; at = until; }
+    return hardlyChanges(changing, cases, Array.from(values.values(), (tally) => tally.cases), begins);
+  };
   return [...caseColumns.values(), ...eventColumns.values()].map((column) => {
     const { level, key, values, cases, events, varies, echo, byStep, rises, apart } = column, distinct = differentOf(column);
-    return { level, key, values, cases, events, varies, echo, ofStep: varies && (byStep !== null && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct || rises), apart: apart && { distinct, whole: apart.whole }, codes: level === "event" ? codes.get(key) ?? null : null, byCase: null };
+    const ofStep = varies && (byStep !== null && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct || rises);
+    return { level, key, values, cases, events, varies: varies && (ofStep || apart !== null || !onlySeldom(column)), echo, ofStep, apart: apart && { distinct, whole: apart.whole }, codes: level === "event" ? codes.get(key) ?? null : null, byCase: null };
   });
 }
 
@@ -918,13 +943,15 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 
+/** Round LM-C180: "Minutes to connect", "Days booked", "Age": 35, 45 or 55 minutes are less than 70, and not each a kind of its own. */
+const SPAN_NAMED = /(?:^|[^\p{L}])(?:minutes?|mins|hours|days|nights|weeks|months|years|age|alter|minuten|stunden|tage|nächte|wochen|monate|jahre|jours|nuits|heures|semaines|mois|âge|días|noches|horas|edad)(?:$|[^\p{L}])/iu;
 /**
  * Round LM-C143: whether a few different numbers say how much and not which one: runs of 100, 250, 1,000, 5,000 or 20,000
  * copies. Each was a value by itself, so that every second run of 5,000 or more came back from inspection was told as
  * "Copies “5000”: 29%, 11% of the others". Not the numbers of shops or priorities.
  */
 export function severalAmounts(key: string, numbers: readonly number[]): boolean {
-  const kind = amountKind(key), sorted = [...numbers].sort((a, b) => a - b);
+  const kind = SPAN_NAMED.test(key) || measureNamed(key) ? 1 : amountKind(key), sorted = [...numbers].sort((a, b) => a - b);
   if (sorted.length < 4 || kind === null) return false;
   return kind > 0 || sorted[0] > 0 && sorted[sorted.length - 1] >= 10 * sorted[0] && sorted.some((value, at) => at > 1 && value - sorted[at - 1] !== sorted[1] - sorted[0]) && sorted.every((value) => String(value).replace(/0+$/, "").length <= 2);
 }
@@ -2272,7 +2299,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
   const complement = (item: StandOut) => item.share < item.wholeShare && found.some((other) => other !== item && other.key === item.key && other.level === item.level
     && other.step === item.step && other.share > other.wholeShare && other.cases + item.cases === total && other.wholeCases + item.wholeCases === whole.cases);
   const leftOver = (item: StandOut) => item.cases === item.wholeCases && emptied.has(`${item.level}:${item.key}:${item.step ?? ""}`);
-  const named = (item: StandOut) => (item.wholeCases === item.cases || item.wholeCases - item.cases === whole.cases - total) && filters.some((text) => text.includes(`${item.key} “`));
+  const named = (item: StandOut) => (item.wholeCases === item.cases || item.wholeCases - item.cases === whole.cases - total) && filters.some((text) => text.includes(`${item.key} “`)) || filters.some((text) => keepsRange(text, item.key));
   return found
     .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`)) && !complement(item) && !leftOver(item) && !named(item))
     .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1))

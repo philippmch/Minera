@@ -104,3 +104,7 @@ export function joinedBandLabel(low: string, high: string, below?: number): stri
   if (high.endsWith(MORE) || high.startsWith(OVER)) return `${from}${MORE}`;
   return OPEN.test(low) ? below === undefined ? `up to ${top}` : belowWords(below) : `${from} – ${top}`;
 }
+
+const RANGE = /^ (?:not )?(?:of|in|over|under|up to|at least|at most|from|between) [-−]?\d/;
+/** Round LM-C180: whether a filter's words keep a range of this column ("Vehicle age of 10 or more"): that 14% of the cases kept have “13” and 3% of the others is that filter over again. */
+export const keepsRange = (words: string, label: string): boolean => { for (let at = words.indexOf(label); at >= 0; at = words.indexOf(label, at + 1)) if (RANGE.test(words.slice(at + label.length))) return true; return false; };

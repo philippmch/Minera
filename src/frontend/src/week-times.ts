@@ -24,6 +24,10 @@
 //
 // Round LM-C159: and with which cases. The customs of one depot rest at weekends, those of the others do not: of a log that names
 // nobody who clears the parcels nothing was said, or that all of them take longer on a Saturday.
+//
+// Round LM-C180: and by whom the step before was done. Bags that one of three belts sorted at night came to the second flight
+// after an hour and a half: the wait was told of all bags sorted at night (51 minutes instead of 40), as whoever does the next
+// step, the ramp, loads them all.
 import { helped, type HelpWanted } from "./finding-help";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { parseBusinessHours, workingSeconds } from "./business-hours";
@@ -62,7 +66,7 @@ export interface WeekWindow { unit: "hour" | "day" | "month"; from: number; leng
  * Whom it takes longer with then, or (round LM-C159) with which value of a column, and what it typically takes the others at that
  * time and else; without: everybody.
  */
-interface WithWhom { by?: { name: string; others: readonly [number, number] }; where?: { label: string; value: string; others: readonly [number, number] }; }
+interface WithWhom { by?: { name: string; others: readonly [number, number] }; where?: { label: string; value: string; others: readonly [number, number] }; /** Round LM-C180: or whoever did the step it is waited from. */ sent?: { name: string; others: readonly [number, number] }; }
 
 /** A wait (`from`, `to`), how long a step (`work`) or cases take (`case`), or a step cases go through: inside the window and outside of it. */
 export type WeekFinding = { window: WeekWindow; /** Cases, or times waited, inside and outside. */ cases: readonly [number, number]; /** The cases inside, by their places in the log. */ ids: Int32Array; /** Counted in the log's own working hours, this many a day: over a night or a weekend everything takes longer. */ dayHours?: number } & (
@@ -269,7 +273,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   const noted = { at: placeList(), done: placeList(), cases: placeList(), seconds: numberList() };
   // Waits and how long each step took (`from`: -1), with each who did it (`who`; -1: with everybody), and from the last of the people on those of each value of a column.
   const staff = people?.names.length ?? 0, kindsOf = kindColumns(columns, people?.names ?? []).filter(({ values, tells }) => tells && values.length <= MOST_KINDS), valued = kindsOf.flatMap((column) => column.values.map((_, value) => ({ column, value })));
-  const spent = new Map<number, Spent>(), everybody = staff + valued.length + 1, keyOf = (from: number, step: number, who: number) => ((from + 1) * width + step) * everybody + who + 1;
+  const spent = new Map<number, Spent>(), before = staff + valued.length, everybody = before + staff + 1, keyOf = (from: number, step: number, who: number) => ((from + 1) * width + step) * everybody + who + 1;
   const add = (from: number, step: number, who: number, seconds: number) => {
     const key = keyOf(from, step, who), times = spent.get(key);
     if (times) { times.count++; times.all += seconds; } else spent.set(key, { from, step, who, count: 1, all: seconds });
@@ -300,7 +304,9 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   const often = [...spent.values()].filter(({ count }) => count >= 4 * FEWEST).sort((a, b) => b.all - a.all);
   // The longest of each: waits and work, with everybody, with one and with one value of a column.
   const longest = [false, true].flatMap((work) => [false, true].flatMap((one) => often.filter(({ from, who }) => from < 0 === work && who >= 0 === one).slice(0, MOST_WAITS)));
-  if (valued.length) longest.push(...yield* ofEachValue(longest.filter(({ who }) => who < 0)));
+  const ofAll = longest.filter(({ who }) => who < 0);
+  if (valued.length) longest.push(...yield* ofEachValue(ofAll));
+  if (staff > 1) longest.push(...yield* ofEachSender(ofAll.filter(({ from }) => from >= 0)));
   const timesOf = yield* gathered(longest);
   const through = new Float64Array(width), last = new Float64Array(width), seen = new Int32Array(width);
   for (const index of over) { for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index + 1) { seen[steps[at]] = index + 1; through[steps[at]]++; } last[steps[offsets[index + 1] - 1]]++; }
@@ -372,7 +378,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     const [from, step] = what.kind === "work" ? [-1, what.step] : [what.from, what.to], all = timesOf.get(keyOf(from, step, -1))!, places = (from < 0 ? since! : placeOf)[window.unit];
     // The others' times: everybody's, without the ones that are this one's.
     const sides = [numberList(), numberList()], ours = [numberList(), numberList()], lasted = item.office ? officeTimes(all)! : all.seconds;
-    for (let place = 0; place < lasted.length; place++) (belongs(what.who, all.done[place], all.cases[place]) ? ours : sides)[inside(window, places[all.at[place]]) ? 0 : 1].push(lasted[place]);
+    for (let place = 0; place < lasted.length; place++) (belongs(what.who, all.done[place], all.cases[place], all.at[place]) ? ours : sides)[inside(window, places[all.at[place]]) ? 0 : 1].push(lasted[place]);
     const [longer, rest] = [ours, sides].map((both) => both.map((side) => side.length ? median(side.all()) : NaN) as [number, number]);
     // Round LM-C159: there are many more values than people, and one of them is by luck a little worse at the end of the month than all are.
     if (!(rest[0] - rest[1] <= (item.night || what.who >= staff ? ALONE : LESS) * (longer[0] - longer[1])) || item.night && sides.some((side) => side.length < FEWEST)) continue;
@@ -405,6 +411,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (what.kind === "step") { const twin = what.at === what.step ? undefined : firstTwin(table, what.step); return { ...base, ...what, held, ...(twin === undefined ? {} : { twin }) }; }
     const sides = [seconds!.filter(own), seconds!.filter((_, place) => !inside(window, places[place]))];
     const told = what.kind === "work" ? { kind: what.kind, step: what.step } : what.kind === "wait" ? { kind: what.kind, from: what.from, to: what.to } : what;
+    if (rest && what.kind === "wait" && what.who >= before) return { ...base, ...told, sent: { name: spelled(what.who - before), others: rest }, median: [median(sides[0]), median(sides[1])], mean: [mean(sides[0]), mean(sides[1])] } as WeekFinding;
     const { by, where } = rest && what.kind !== "case" ? whoOrWhere(what.who) : {}, apart = by ? { by: { ...by, others: rest! } } : where ? { where: { ...where, others: rest! } } : {};
     return { ...base, ...told, ...apart, median: [median(sides[0]), median(sides[1])], mean: [mean(sides[0]), mean(sides[1])] };
   })];
@@ -539,17 +546,20 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     return null;
   }
 
+  function spelled(who: number): string { return people!.spelled?.[who] ?? people!.names[who]; }
+
   /** One of those who do the steps, or a value of a column, as a finding names it; and what the two are told apart by. */
   function whoOrWhere(who: number): { by?: { name: string }; where?: { label: string; value: string } } {
-    if (who < staff) return { by: { name: people!.spelled?.[who] ?? people!.names[who] } };
+    if (who < staff) return { by: { name: spelled(who) } };
     const { column, value } = valued[who - staff];
     return { where: { label: column.label, value: column.values[value] } };
   }
-  function sortOf(who: number): CaseColumn | "people" { return who < staff ? "people" : valued[who - staff].column; }
+  function sortOf(who: number): CaseColumn | "people" | "before" { return who >= before ? "before" : who < staff ? "people" : valued[who - staff].column; }
 
-  /** Whether a time is one's: of the one who did the step, or of the cases with the value. */
-  function belongs(who: number, done: number, index: number): boolean {
+  /** Whether a time is one's: of the one who did the step (or the one before, `since`), or of the cases with the value. */
+  function belongs(who: number, done: number, index: number, since = -1): boolean {
     if (who < staff) return doer(done) === who;
+    if (who >= before) return since >= 0 && doer(since) === who - before;
     const { column, value } = valued[who - staff];
     return column.of[index] === value;
   }
@@ -572,6 +582,24 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     return told;
   }
 
+  /** Round LM-C180: and by each who did the step before, where another one does the next. */
+  function* ofEachSender(those: readonly Spent[]): Slices<Spent[]> {
+    const rows = new Map(those.map(({ from, step }, row) => [from * width + step, row])), counts = new Float64Array(those.length * staff), all = new Float64Array(counts.length), own = new Float64Array(counts.length);
+    const at = noted.at.all(), done = noted.done.all(), seconds = noted.seconds.all();
+    yield* inChunks(at.length, (lower, upper) => { for (let place = lower; place < upper; place++) {
+      const who = doer(at[place]), row = who < 0 || at[place] === done[place] ? undefined : rows.get(steps[at[place]] * width + steps[done[place]]);
+      if (row === undefined) continue;
+      counts[row * staff + who]++; all[row * staff + who] += seconds[place];
+      if (doer(done[place]) === who) own[row * staff + who]++;
+    } });
+    const found = those.flatMap(({ from, step, count, all: total }, row) => Array.from({ length: staff }, (_, who) => who).flatMap((who): Spent[] => {
+      const times = counts[row * staff + who], took = all[row * staff + who];
+      return times >= 4 * FEWEST && count - times >= FEWEST && own[row * staff + who] < 0.5 * times && took / times >= TAKE_MORE * (total - took) / (count - times) ? [{ from, step, who: before + who, count: times, all: took }] : [];
+    })).sort((a, b) => b.all - a.all).slice(0, MOST_WAITS);
+    for (const item of found) spent.set(keyOf(item.from, item.step, item.who), item);
+    return found;
+  }
+
   /** The times of these, and of everybody where they are one's. */
   function* gathered(wanted: readonly Spent[]): Slices<Map<number, Times>> {
     const found = new Map<number, Times & { filled: number }>(), at = noted.at.all(), done = noted.done.all(), cases = noted.cases.all(), seconds = noted.seconds.all();
@@ -591,7 +619,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       const until = done[place], from = at[place] === until ? -1 : steps[at[place]], who = doer(until);
       into(keyOf(from, steps[until], -1), place);
       if (who >= 0) into(keyOf(from, steps[until], who), place);
-      for (const value of valuesOf.get((from + 1) * width + steps[until]) ?? []) if (belongs(value, until, cases[place])) into(keyOf(from, steps[until], value), place);
+      for (const value of valuesOf.get((from + 1) * width + steps[until]) ?? []) if (belongs(value, until, cases[place], at[place])) into(keyOf(from, steps[until], value), place);
     } });
     return found;
   }
@@ -685,7 +713,7 @@ function ofTheSameCases<T extends { best: Best; asked: Asked }>(a: T, b: T): [T,
 }
 
 /** The hours (days) two windows share, as a part of those in either. */
-function overlap(a: WeekWindow, b: WeekWindow): number {
+export function overlap(a: WeekWindow, b: WeekWindow): number {
   if (a.unit !== b.unit) return 0;
   let both = 0, either = 0;
   for (let at = 0; at < PLACES[a.unit]; at++) { const [x, y] = [inside(a, at), inside(b, at)]; both += Number(x && y); either += Number(x || y); }
@@ -714,15 +742,16 @@ const ownDaysWords = ({ days, dates, window }: WeekFinding & { kind: "days" }): 
 const restWords = ({ unit }: WeekWindow) => unit === "hour" ? "at other times" : unit === "day" ? "on other days" : "in the rest of the month";
 
 /** "Dr Blanc", "Destination “Memphis”": with whom a wait or a step takes longer then, "" with everybody. */
-export const whoseWords = ({ by, where }: { by?: { name: string }; where?: { label: string; value: string } }): string => by ? by.name : where ? `${where.label} “${where.value}”` : "";
+export const whoseWords = ({ by, where, sent }: { by?: { name: string }; where?: { label: string; value: string }; sent?: { name: string } }): string => by ? by.name : sent ? sent.name : where ? `${where.label} “${where.value}”` : "";
 
 /** The finding as a sentence. */
 export function weekSentence(item: WeekFinding, names: readonly string[], shown: (seconds: number) => string): ComparisonText[] {
   const { dayHours } = item, duration = dayHours === undefined ? shown : (seconds: number) => workingDuration(seconds, dayHours);
   const when = windowWords(item.window), rest = restWords(item.window);
   if (item.kind === "wait" || item.kind === "work") {
-    const { median: [long, short] } = item, apart = item.by ?? item.where, [others, usual] = apart?.others.map(duration) ?? [], whose = whoseWords(item), by = whose && [" with ", { b: whose }];
+    const { median: [long, short] } = item, apart = item.by ?? item.where ?? item.sent, [others, usual] = apart?.others.map(duration) ?? [], whose = whoseWords(item), by = whose && [" with ", { b: whose }];
     const beside = !apart || Number.isNaN(apart.others[0]) ? "" : `; with the others ${others === usual ? `${others} either way` : Math.abs(apart.others[0] - apart.others[1]) < 0.1 * apart.others[1] ? `about ${usual} either way` : `${others} then and ${usual} otherwise`}`;
+    if (item.kind === "wait" && item.sent) return [`From “${names[item.from]}” to “${names[item.to]}” it typically takes `, { b: duration(long) }, " where ", { b: item.sent.name }, ` does “${names[item.from]}” `, { b: when }, `, ${duration(short)} ${rest}${beside}.`];
     if (item.kind === "wait") return [`From “${names[item.from]}” to “${names[item.to]}” it typically takes `, { b: duration(long) }, ...(by || []), ` where “${names[item.from]}” is `, { b: when }, `, ${duration(short)} ${rest}${beside}.`];
     return [`“${names[item.step]}” typically takes `, { b: duration(long) }, ...(by || []), " ", { b: when }, `, ${duration(short)} ${rest}${beside}.`];
   }
@@ -748,7 +777,7 @@ export function slowHandsLines(slow: readonly SlowHands[], week: readonly WeekFi
 
 /** The cases inside, as a filter names them. */
 export const weekCasesWords = (item: WeekFinding, names: readonly string[]): string =>
-  item.kind === "wait" ? `cases with “${names[item.from]}” ${windowWords(item.window)}, then “${names[item.to]}”${item.by ? ` by ${item.by.name}` : item.where ? ` with ${whoseWords(item)}` : ""}` : item.kind === "days" ? `cases with “${names[item.step]}”${item.by ? ` by ${item.by.name}` : item.where ? ` and ${whoseWords(item)}` : ""}` : item.kind === "work" ? `cases with “${names[item.step]}” ${item.by ? `by ${item.by.name} ` : item.where ? `with ${whoseWords(item)} ` : ""}${windowWords(item.window)}` : item.kind === "step" && item.at !== undefined ? `cases with “${names[item.at]}” ${windowWords(item.window)}` : `cases that start ${windowWords(item.window)}`;
+  item.kind === "wait" ? `cases with “${names[item.from]}”${item.sent ? ` by ${item.sent.name}` : ""} ${windowWords(item.window)}, then “${names[item.to]}”${item.by ? ` by ${item.by.name}` : item.where ? ` with ${whoseWords(item)}` : ""}` : item.kind === "days" ? `cases with “${names[item.step]}”${item.by ? ` by ${item.by.name}` : item.where ? ` and ${whoseWords(item)}` : ""}` : item.kind === "work" ? `cases with “${names[item.step]}” ${item.by ? `by ${item.by.name} ` : item.where ? `with ${whoseWords(item)} ` : ""}${windowWords(item.window)}` : item.kind === "step" && item.at !== undefined ? `cases with “${names[item.at]}” ${windowWords(item.window)}` : `cases that start ${windowWords(item.window)}`;
 
 /** How often cases start (`step` null), or a step is done, in each hour of each day of the week: 7 rows of 24. */
 export function* weekCountSlices({ offsets, steps, ends, starts }: Pick<FlatCases, "offsets" | "steps" | "ends" | "starts">, clock: LogClock, step: number | null): Slices<number[][]> {
