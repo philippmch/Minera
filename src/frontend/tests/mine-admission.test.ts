@@ -7,11 +7,12 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
   new Response(JSON.stringify(body), {status, headers: {"Content-Type": "application/json", ...headers}});
 
 describe("mining admission (one mine at a time, size cap)", () => {
-  it("shows the busy message when another log is being mined", async () => {
+  it("shows the busy message when another log is being mined and the backend cannot say how far it is", async () => {
     const fetch = vi.fn(async () => json(503, {family: "MINE_BUSY", error: "Another log is being mined — wait or cancel it.", canceling: false, retry_after_seconds: 5}, {"Retry-After": "5"}));
     vi.stubGlobal("fetch", fetch);
     await expect(mineActiveDataset(new File(["case_id,activity,timestamp\n"], "log.csv"))).rejects.toThrow(MINE_BUSY_MESSAGE);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    // Sent once; then only asked about (round LM-C167).
+    expect(fetch.mock.calls.map(([path]: unknown[]) => path)).toEqual(["/api/mine", "/api/mine-progress"]);
   });
 
   it("offers no cancel this tab cannot give for a mine started elsewhere", () => {

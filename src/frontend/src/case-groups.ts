@@ -579,10 +579,12 @@ export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, 
 const SECOND_END = 0.05;
 /**
  * Round LM-C123: what Compare shows before anything is picked: the slowest quarter beside the rest, which says little of
- * applications that are approved, refused or withdrawn. Those begin with how they end; a target that is set goes before.
+ * applications that are approved, refused or withdrawn. Those begin with how they end; a target that is set goes before,
+ * but not in the report (`endsFirst`, round LM-C167): it has the target under "How long cases take" anyway, and with one
+ * set it no longer said which cases end how.
  */
-export function startingChoice(groupings: readonly Grouping[], choice: CompareChoice): CompareChoice {
-  const ends = choice.by === null && !groupings.some(({ id, groups }) => id === "duration" && /^(?:over|within)/.test(groups[0].id)) ? groupings.find(({ id }) => id === "end") : undefined;
+export function startingChoice(groupings: readonly Grouping[], choice: CompareChoice, endsFirst = false): CompareChoice {
+  const ends = choice.by === null && (endsFirst || !groupings.some(({ id, groups }) => id === "duration" && /^(?:over|within)/.test(groups[0].id))) ? groupings.find(({ id }) => id === "end") : undefined;
   if (!ends) return choice;
   const over = ends.groups.filter(({ id }) => id !== "\u0000running"), named = over.filter(({ given }) => given !== undefined).sort((a, b) => b.cases! - a.cases!), all = over.reduce((sum, { cases }) => sum + cases!, 0);
   return named.length > 1 && named[1].cases! >= SECOND_END * all ? { ...choice, by: ends.id, a: manyGroups(ends) ? EVERY : named[1].id, b: OTHERS } : choice;

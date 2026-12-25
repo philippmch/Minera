@@ -83,14 +83,19 @@ export function mineProgressText(progress: MineProgress | null): string | null {
   return parts.join(" · ");
 }
 
+/** How many opens of this tab wait for a log that another tab opens. */
+let behindAnother = 0;
+
 /**
  * The line for a mine this tab is waiting on: a canceled mine (this tab's
  * earlier one) that still holds the backend's single mining slot while it
- * stops. null otherwise.
+ * stops, or another tab's (round LM-C167). null otherwise.
  */
 export function mineWaitText(progress: MineProgress | null): string | null {
-  if (!progress?.running || progress.requestMatches === true || !progress.canceling) return null;
-  return "Waiting for the canceled mine to stop…";
+  if (!progress?.running || progress.requestMatches === true) return null;
+  if (progress.canceling) return "Waiting for the canceled mine to stop…";
+  if (!behindAnother) return null;
+  return `Waiting for a log that is being opened in another tab or window${progress.elapsedSeconds === undefined ? "" : ` (${formatElapsed(progress.elapsedSeconds)} so far)`}. This one opens right after it.`;
 }
 
 /** How often a load waiting on a canceled mine asks whether it stopped. */
@@ -103,12 +108,28 @@ export const CANCELED_MINE_POLL_MS = 250;
  * into a 503 MINE_BUSY, keeps the console free of refused requests.
  */
 export async function waitForCanceledMine(signal?: AbortSignal, timeoutMs = 120_000, pollMs = CANCELED_MINE_POLL_MS): Promise<void> {
+  await waitWhile((progress) => progress.canceling === true, signal, timeoutMs, pollMs);
+}
+
+/**
+ * Round LM-C167: resolves once the log that another tab, window or client opens is through, true, or false after
+ * `timeoutMs` or where the backend cannot say. Three logs dropped into three tabs told two of them "Try again when it finishes".
+ */
+export async function waitForOtherMine(signal?: AbortSignal, timeoutMs = 1_800_000, pollMs = MINE_PROGRESS_INTERVAL_MS / 2): Promise<boolean> {
+  behindAnother++;
+  try { return await waitWhile(() => true, signal, timeoutMs, pollMs, false); } finally { behindAnother--; }
+}
+
+/** Polls until no mine runs that `holds` is true of: true; false once `timeoutMs` have gone by, `unknown` when the backend cannot say. */
+async function waitWhile(holds: (progress: MineProgress) => boolean, signal: AbortSignal | undefined, timeoutMs: number, pollMs: number, unknown = true): Promise<boolean> {
   const started = Date.now();
   for (;;) {
     signal?.throwIfAborted();
     const progress = await fetchMineProgress(null, signal);
     signal?.throwIfAborted();
-    if (!progress?.running || !progress.canceling || Date.now() - started >= timeoutMs) return;
+    if (!progress) return unknown;
+    if (!progress.running || !holds(progress)) return true;
+    if (Date.now() - started >= timeoutMs) return false;
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {signal?.removeEventListener("abort", stop); resolve();}, pollMs);
       const stop = () => {clearTimeout(timer); reject(signal?.reason);};

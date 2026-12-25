@@ -535,3 +535,6 @@ export function outcomeStandOutTable(items: readonly OutcomeStandOut[], activiti
 
 /** Round LM-C145: whether a step is one that only some cases ever take ("Router sent" of the lines, not the mobiles): how the process is laid out, no news. */
 export const forSomeOnly = (item: OutcomeStandOut): boolean => { const { held, cases, othersHeld, others } = outcomeCounts(item); return held <= NEVER * cases || othersHeld <= NEVER * others; };
+
+/** Round LM-C167: and so is one that all cases with a value take: every VPN ticket waits for the network team, 12% of the others do; that stood first of what a help desk's log had to say. */
+export const alwaysThere = (item: OutcomeStandOut): boolean => { const { held, cases } = outcomeCounts(item); return moreOften(item) && held >= ALWAYS * cases; };

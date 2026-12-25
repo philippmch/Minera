@@ -906,6 +906,32 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
   }) ?? null;
 }
 
+/** What a step is worked on: "Maschine", "Work center", "Arbeitsplatz", "Machine ID". Not a server or a browser. */
+const WORKS_ON = /^(?:(?:used|cnc|production)[ _-]?)?(?:machine|maschine|macchina|maquina|workstation|work[ _-]?(?:station|cent(?:er|re))|arbeitsplatz|arbeitsstation|anlage|equipment|station|bench)(?:[ _-]?(?:id|no|nr|name|code|number|nummer))?\.?$/;
+
+/**
+ * Round LM-C167: a workshop's list names the machine of each step and nobody who works at it. Read as any other column it
+ * left Resources empty, and that the rework comes from one machine with one material was not found, as only a resource is
+ * asked for that. Null where the machine only says the step or the case again.
+ */
+export function machineBeside(names: readonly string[], rows: readonly string[][], roles: CsvRoleColumns): string | null {
+  const {caseColumn, activityColumn, resourceColumn} = roles, caseIndex = names.indexOf(caseColumn ?? ""), stepIndex = names.indexOf(activityColumn ?? ""), used = new Set(Object.values(roles));
+  if (resourceColumn || caseIndex < 0 || stepIndex < 0) return null;
+  return names.find((name, index) => {
+    if (used.has(name) || !WORKS_ON.test(folded(name).trim())) return false;
+    const at = new Map<string, Set<string>>(), all = new Set<string>();
+    let filled = 0;
+    for (const row of rows) {
+      const value = (row[index] ?? "").trim(), step = (row[stepIndex] ?? "").trim();
+      if (!value) continue;
+      filled++;
+      all.add(value);
+      (at.get(step) ?? at.set(step, new Set()).get(step)!).add(value);
+    }
+    return filled >= rows.length * 0.5 && all.size <= filled * 0.5 && [...at.values()].some(values => values.size > 1) && !caseLevelDate(rows, caseIndex, index);
+  }) ?? null;
+}
+
 /**
  * Round LM-C113: a table whose case, step and time go by the usual names opens without the picker; who did each step may
  * stand under a name of its own there ("Ausgeführt von"), which the picker would have found. Null where none does.
@@ -916,7 +942,7 @@ export function resourceBeside(names: readonly string[], rows: readonly string[]
   if (roles.resourceColumn || names.includes("org:resource") || names.includes("resource")) return null;
   const found = guessCsvRoles(names, rows).resourceColumn;
   // "Case Owner" is whose case it is, not who did the step.
-  return found && personNamed(found) && !/^case\b/i.test(found) && !Object.values(roles).includes(found) ? found : null;
+  return found && personNamed(found) && !/^case\b/i.test(found) && !Object.values(roles).includes(found) ? found : machineBeside(names, rows, roles);
 }
 
 /**

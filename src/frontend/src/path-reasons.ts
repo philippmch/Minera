@@ -25,6 +25,7 @@ import { standIns, STANDING_TIMES } from "./stand-ins";
 import { amountKind } from "./case-amounts";
 import { personNamed, subjectNamed } from "./csv-column-guess";
 import { readsAsMeasure } from "./measures";
+import { bareNumber, numbersInOrder, withNumbers, otherNumbersWords, type OtherNumber } from "./numbers-in-order";
 import { bandLabel, bandWords, numberBandsOf } from "./number-bands";
 
 export interface PathWaitReason {
@@ -482,6 +483,8 @@ export interface StepDurationStandOut {
   too?: { step: number; reason: PathWaitReason }[];
   /** Round LM-C143: the hours or days at which it does, where whoever it is with (or the only other one) is as quick as the others at any other time (week-times.ts). */
   when?: WeekFinding & { kind: "work" };
+  /** Round LM-C167: the step's time with the other numbers of the column, where it goes up or down with them. */
+  numbers?: readonly OtherNumber<StepDurationStandOut>[];
 }
 
 /**
@@ -507,9 +510,9 @@ export function stepsTooWords(steps: readonly number[], activities: readonly str
 /** Round LM-C146: of the steps' stand-outs, those with whom a step itself takes longer than with the others who do it. */
 export const slowWorkers = (items: readonly StepDurationStandOut[]): StepDurationStandOut[] => items.filter(({ reason }) => reason.kind === "value" && reason.level === "event" && reason.name === "org:resource" && reason.median > reason.othersMedian);
 /** "“Operation” typically takes longer with Dr. Falk (1.5 hours) than with the others who do it (42 minutes).", or with a value of a column. */
-export const slowWorkSentence = ({ step, reason, too }: StepDurationStandOut, activities: readonly string[], duration: (seconds: number) => string): (string | { b: string })[] => {
+export const slowWorkSentence = ({ step, reason, too, numbers }: StepDurationStandOut, activities: readonly string[], duration: (seconds: number) => string): (string | { b: string })[] => {
   const person = reason.level === "event" && reason.name === "org:resource";
-  return [`“${activities[step] ?? `step ${step + 1}`}” typically takes ${reason.median > reason.othersMedian ? "longer" : "less time"} with `, { b: person ? reason.value : reason.short }, ` (${duration(reason.median)}) than ${person ? "with the others who do it" : "otherwise"} (${duration(reason.othersMedian)})${too?.length ? `; so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), activities)}` : ""}.`];
+  return [`“${activities[step] ?? `step ${step + 1}`}” typically takes ${reason.median > reason.othersMedian ? "longer" : "less time"} with `, { b: person ? reason.value : reason.short }, ` (${duration(reason.median)}) than ${person ? "with the others who do it" : "otherwise"} (${duration(reason.othersMedian)})${too?.length ? `; so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), activities)}` : ""}${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}.`];
 };
 
 /** Round LM-C77: the steps' stand-outs as a sheet, a row for each step (times in hours). */
@@ -520,7 +523,7 @@ export function stepDurationStandOutTable(items: readonly StepDurationStandOut[]
       { header: "Value" }, { header: "Step" }, { header: "Times with it", kind: "count" }, { header: "Their median time (hours)", kind: "hours" },
       { header: "Other times", kind: "count" }, { header: "Their median time (hours)", kind: "hours" }, { header: "Longer or shorter" },
     ],
-    rows: items.flatMap((item) => [item, ...item.too ?? []]).map(({ step, reason }) => [reason.also ? `${reason.short} (also ${reason.also.join(", ")})` : reason.short, activities[step] ?? `step ${step + 1}`,
+    rows: withNumbers(items).flatMap((item) => [item, ...item.too ?? []]).map(({ step, reason }) => [reason.also ? `${reason.short} (also ${reason.also.join(", ")})` : reason.short, activities[step] ?? `step ${step + 1}`,
       reason.times, reason.median / 3600, reason.others, reason.othersMedian / 3600, reason.median > reason.othersMedian ? "longer" : "shorter"]),
   };
 }
@@ -554,12 +557,13 @@ export function* stepDurationStandOutSlices(traces: readonly Trace[], activities
     if (lead) (lead.too ??= []).push(item); else told.set(id, item);
   }
   // The heaviest value of each column before a second one: that small orders are quick says no more than that large ones are slow.
-  const place = new Map<string, number>(), order = new Map([...told.values()].map((item) => {
+  const lines = numbersInOrder([...told.values()], ({ step, reason }) => ({ place: [reason.level, reason.name, step].join("\u0000"), value: reason.value, label: bareNumber(reason.short.slice(columnWords(reason.name).length)), median: reason.median, ...(reason.value.includes("..") ? { from: Number(reason.value.split("..")[0]) } : {}) }));
+  const place = new Map<string, number>(), order = new Map(lines.map((item) => {
     const column = `${item.reason.level}\u0000${item.reason.name}`, at = place.get(column) ?? 0;
     place.set(column, at + 1);
     return [item, at];
   }));
-  return [...told.values()].sort((a, b) => order.get(a)! - order.get(b)!).slice(0, limit)
+  return [...lines].sort((a, b) => order.get(a)! - order.get(b)!).slice(0, limit)
     .sort((a, b) => Number(b.reason.median > b.reason.othersMedian) - Number(a.reason.median > a.reason.othersMedian) || weight(b) - weight(a));
 }
 

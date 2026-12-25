@@ -25,7 +25,8 @@ import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits"
 import { causeSentence, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { slowHandsLines, slowOnlyThen, weekSentence, type WeekFinding, windowWords } from "./week-times";
-import { forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
+import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
+import { otherNumbersWords } from "./numbers-in-order";
 import { slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { isMadeUp } from "./made-up-day";
@@ -338,7 +339,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C162: nor that cases of one hall take longer, or one surgeon's operations, where it is those of low priority, or the hernias.
   const partlyLonger = (from: number | null, to: number | null, part: Parameters<typeof saysLongerPartOf>[2]) => combined.some((item) => saysLongerPartOf(item, { from, to }, part));
   // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
-  const telling = withoutPairs(f.outcomes ?? [], combined).filter((item) => { const { limit, before, label, step } = item; return (!limit && !forSomeOnly(item) || endsThere(data, step)) && before === undefined && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); }), [outcome] = telling;
+  const telling = withoutPairs(f.outcomes ?? [], combined).filter((item) => { const { limit, before, label, step } = item; return (!limit && !forSomeOnly(item) && !alwaysThere(item) || endsThere(data, step)) && before === undefined && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); }), [outcome] = telling;
   // Round LM-C145: how much more often the cases that come to a step end so says more than how much more often all of them do.
   // Round LM-C146: referrals are hired four times as often, and night shifts lose six in ten to a withdrawal: only the first was told.
   const gap = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return Math.abs(held / cases - othersHeld / others); };
@@ -350,7 +351,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along));
   if (f.reached && f.reached.summary.max > 0) tell({ view: "timing" }, [`Half of those that get to “${f.reached.name}” are there within `, { b: duration(f.reached.summary.median) }, `, nine in ten within ${duration(f.reached.summary.p90)}; the longest took ${duration(f.reached.summary.max)}.`]);
-  if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames).slice(along ? 1 : 0));
+  if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames, along && activityNames.indexOf(along[along.length - 1].name)).slice(along ? 1 : 0));
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
   if (grows) tell({ view: "timing", kind: "news", part: GROWING_PART }, growingSentence(grows, activityNames, f.clock, duration));
   tell(CHANGED, ...news.filter(({ first }) => first).map(({ text }) => text));
@@ -407,7 +408,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const value = mainDifference(withoutLongerParts(f.longer, combined)), [step] = f.byStep;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
   if (value) tell(apart(value) >= FAR_LONGER && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: "longer" } : null, [
-    "Cases with ", { b: value.label }, ` take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
+    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
   const waitsApart = combined.length ? f.waitingLonger.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : f.waitingLonger;
@@ -423,7 +424,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C166: that fewer phones with the long form come to the price is that more of them leave off at the step before.
   const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
   for (const item of combined.filter((pair) => !leftSooner(pair))) tell({ view: "log", kind: !item.comes || Math.abs(item.comes.held / item.comes.cases - (item.comes.alone ? Math.max(...item.comes.alone.map(({ held, cases }) => held / cases)) : item.comes.othersHeld / item.comes.others)) >= FAR_APART ? "plain" : "here" }, causeSentence(item, activityNames, duration));
-  const known = (item: OutcomeStandOut) => Boolean(board && toldOfEnds(board, item.label));
+  const known = (item: OutcomeStandOut) => Boolean(board && toldOfEnds(board, item));
   if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART ? "plain" : "here");
   const second = also?.find((item) => !known(item));
   if (second) tellOutcome(second, "plain");
@@ -576,11 +577,11 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   add("waits", waits);
   add("rules", ruleBlocks(f));
 
-  const compared = (label: string, median: number, cases: string, others: string, otherCount: number, within?: PlacedTimes): ReportText[] =>
-    [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)}).${within ? ` ${whereLongerWords(within, duration)}.` : ""}`];
+  const compared = (label: string, median: number, cases: string, others: string, otherCount: number, within?: PlacedTimes, numbers?: Parameters<typeof otherNumbersWords>[0]): ReportText[] =>
+    [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)})${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}.${within ? ` ${whereLongerWords(within, duration)}.` : ""}`];
   const differences: ReportBlock[] = [];
   const cases = [
-    ...withoutLongerParts(f.longer, f.combined ?? []).map((item) => compared(item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within)),
+    ...withoutLongerParts(f.longer, f.combined ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers)),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
   const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = withoutPairs(f.outcomes ?? [], f.combined ?? []).filter(({ limit }) => !limit);
@@ -600,12 +601,12 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some times of the day, the week or the month it goes otherwise:"] }, { kind: "list", items: f.weekTimes.map((item) => weekSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
   if (f.waitingLonger.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: f.waitingLonger.map((item) => [
-    { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)}).${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
+    { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)})${item.numbers ? `; ${otherNumbersWords(item.numbers, duration)}` : ""}.${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]) });
   // Round LM-C143: who is slow at some hours or days only is told of with those, above.
   const stepsLonger = f.stepsLonger?.filter(({ when }) => !when || !f.weekTimes?.length) ?? [];
-  if (stepsLonger.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: stepsLonger.map(({ step, reason, too }) => [
-    { b: reason.short }, `: “${name(step)}” typically takes ${duration(reason.median)} (${counted(reason.times, "time")}), its other times ${duration(reason.othersMedian)} (${count(reason.others)})`,
+  if (stepsLonger.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: stepsLonger.map(({ step, reason, too, numbers }) => [
+    { b: reason.short }, `: “${name(step)}” typically takes ${duration(reason.median)} (${counted(reason.times, "time")}), its other times ${duration(reason.othersMedian)} (${count(reason.others)})${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}`,
     too ? `, and so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), data.activities.map((activity) => activity.name))}.` : ".",
   ]) });
   if (differences.length) differences.push({ kind: "text", small: true, text: ["Differences go together with these values; they need not be caused by them."] });

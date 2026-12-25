@@ -1,7 +1,10 @@
-import type { CSSProperties } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { type MineraExport, formatDuration, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { reachedStatSlices } from "../open-cases";
+import { known, SLICED_EVENTS } from "../slices";
 import { startCaseDurationStats } from "../start-durations";
+import { useSliced } from "./useSliced";
 
 /** The overview figures of the unfiltered log, kept so a filtered view can be read against them. */
 export type KpiBaseline = {
@@ -18,6 +21,8 @@ export type KpiBaseline = {
    * hand (the server's median goes from the first end).
    */
   startMedian?: number;
+  /** Round LM-C167: in a log that people drop out of on the way, the step at its end and the median of the cases that get there. */
+  reached?: { name: string; median: number };
 };
 
 export function kpiBaseline(data: MineraExport): KpiBaseline {
@@ -44,12 +49,18 @@ function share(part: number, whole: number) {
  * also says what the whole log had, and the median case duration what it was
  * before filtering, so a filter's effect reads at a glance (round LM-C2).
  */
-export function Kpis({ data, baseline, filtered = baseline !== undefined }: { data: MineraExport; baseline?: KpiBaseline; filtered?: boolean }) {
+export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpan }: { data: MineraExport; baseline?: KpiBaseline; filtered?: boolean; logSpan?: readonly [number, number] | null }) {
   // Round LM-C40: with the cases at hand (the Event log, Timing and the dotted chart load them; this does not), a log
   // with a start column says its case durations from each case's first step start, as Timing does.
   const traces = loadedTraces(useTraces(data, false));
   const fromStarts = startCaseDurationStats(traces);
   if (fromStarts && !filtered && baseline && baseline.startMedian === undefined) baseline.startMedian = fromStarts.median;
+  // Round LM-C167: a sign-up that half the people leave on the way says how long those take that get to its end, as Timing and the report do.
+  const names = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
+  // Filtered to those that get there, nobody leaves off any more: they are held against the same figure of the whole log.
+  const end = filtered ? baseline?.reached?.name : undefined, onlyThose = end !== undefined && data.activities.some(({ name, end_count }) => name === end && 2 * end_count > data.trace_count);
+  const reached = useSliced(() => traces.length ? reachedStatSlices(traces, names, logSpan, onlyThose) : known(null), [traces, names, logSpan?.[0], logSpan?.[1], onlyThose], data.event_count < SLICED_EVENTS, true);
+  if (reached?.name && !filtered && baseline && !baseline.reached) baseline.reached = { name: reached.name, median: reached.stats.median };
   const items: [string, string, string?, string?][] = [];
   const shownBaseline = filtered ? baseline : undefined;
   const count = (label: string, value: number, whole?: number) => {
@@ -65,14 +76,14 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined }: { da
   count("transitions", data.edges.length, shownBaseline?.transitions);
   // How long a case takes, the figure most questions about a process start
   // from (round LM-C: it was computed with every log but shown nowhere).
-  const duration = fromStarts ?? data.performance?.case_duration;
+  const duration = reached?.stats ?? fromStarts ?? data.performance?.case_duration;
   // Round LM-C82: a log whose every case lasts no time (a table without times) has no duration to show, not one of "0s".
   if (duration && duration.count > 0 && duration.max > 0) {
-    const before = !filtered ? undefined : fromStarts ? baseline?.startMedian : baseline?.medianDuration;
+    const before = !filtered ? undefined : reached ? baseline?.reached?.median : fromStarts ? baseline?.startMedian : baseline?.medianDuration;
     const compared = before !== undefined && formatDuration(before) !== formatDuration(duration.median);
-    items.push(["median case duration", formatDuration(duration.median),
+    items.push([reached ? "median time to the end" : "median case duration", formatDuration(duration.median),
       compared ? `unfiltered ${formatDuration(before)}` : undefined,
-      `Mean ${formatDuration(duration.mean)} · shortest ${formatDuration(duration.min)} · longest ${formatDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${formatDuration(before)}` : ""}`]);
+      `Mean ${formatDuration(duration.mean)} · shortest ${formatDuration(duration.min)} · longest ${formatDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${reached ? `cases that get to “${reached.name ?? end}”${reached.left ? `; the ${numberFormat.format(reached.left)} that leave off on the way are not counted` : ""}` : fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${formatDuration(before)}` : ""}`]);
   }
   return (
     <section className="kpis reveal" aria-label={shownBaseline ? "Log statistics, filtered" : "Log statistics"}>

@@ -269,7 +269,7 @@ import { importedModelFetch, importedModelIdOf, setImportedModelId } from "./imp
 import {cancelMiningRequest, isActiveSourceMining, miningSourceFields, miningSourceHash, type ActiveDatasetResult, type MiningInputOptions} from "./active-mining-source";
 import {markLiveTraces} from "./mine-traces";
 import {expandCompactAnalysis} from "./compact-analysis";
-import {waitForCanceledMine} from "./mine-progress";
+import {waitForCanceledMine, waitForOtherMine} from "./mine-progress";
 import {rewriteXesBlob, type XesStartRewrite} from "./xes-starts";
 
 export interface CsvOptions {
@@ -1931,7 +1931,8 @@ export function uploadTooLargeMessage(size?: number, compressed = false): string
  * cancels its own earlier mine before it starts another and then waits for it
  * (the backend reports it as "canceling"), so a mine still running without a
  * cancel was started elsewhere: in another tab or window, or by another client
- * of the same server. Its Cancel button is there, not here, so the message
+ * of the same server. This one waits for it too (round LM-C167) and gives up
+ * after half an hour. Its Cancel button is there, not here, so the message
  * offers no cancel. (The backend's own MINE_BUSY text, which says "wait or
  * cancel it", is written for whichever client started that mine.)
  */
@@ -1940,6 +1941,8 @@ export const MINE_BUSY_MESSAGE = "Another log is being mined on this Minera serv
 export const MINE_BUSY_CANCELING_MESSAGE = "The Minera server is still stopping a canceled mine. Try again in a moment.";
 /** How long a mine waits for a canceled mine that still holds the backend's single slot. */
 export const MINE_BUSY_WAIT_MS = 120_000;
+/** And how long for one that another tab started. */
+export const MINE_OTHER_WAIT_MS = 1_800_000;
 
 /** A mine the backend refused before parsing it: 413 MINE_LIMIT, with its estimate. */
 export class MineLimitError extends Error {
@@ -2188,11 +2191,13 @@ async function mineActiveDatasetOnce(
   // A mine the app just canceled (or replaced) keeps the backend's single
   // mining slot until its next stage; the backend says so ("canceling"), and
   // this request retries after Retry-After instead of failing.
-  const started = Date.now();
+  const began = Date.now();
+  let started = began;
   if (options.waitForCanceledMine) await waitForCanceledMine(signal, MINE_BUSY_WAIT_MS);
   signal?.throwIfAborted();
   options.onPosting?.();
   for (;;) {
+    const asked = Date.now();
     try {
       response = await importedModelFetch("/api/mine", { method: "POST", body: form, signal });
     } catch (cause) {
@@ -2211,7 +2216,14 @@ async function mineActiveDatasetOnce(
     }
     const retryHeader = Number(response.headers.get("Retry-After"));
     const retrySeconds = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : finiteNumber(admission.retry_after_seconds) ?? 1;
-    if (admission.canceling !== true) throw new Error(MINE_BUSY_MESSAGE);
+    if (admission.canceling !== true) {
+      // Asked about, not sent again: a hundred megabytes went up to be refused.
+      const left = MINE_OTHER_WAIT_MS - (Date.now() - began);
+      if (left <= 0 || !await waitForOtherMine(signal, left)) throw new Error(MINE_BUSY_MESSAGE);
+      if (Date.now() - asked < 500) await waitFor(500, signal);
+      started = Date.now();
+      continue;
+    }
     if (Date.now() - started + retrySeconds * 1000 > MINE_BUSY_WAIT_MS) throw new Error(MINE_BUSY_CANCELING_MESSAGE);
     await waitFor(retrySeconds * 1000, signal);
   }

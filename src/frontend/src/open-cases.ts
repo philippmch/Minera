@@ -33,11 +33,12 @@ import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attrib
 import { fewLeave, leftAlong, LONGEST_WAY } from "./how-far";
 import { lateEntrySlices } from "./late-entries";
 import { numbersOf } from "./number-list";
-import type { Trace } from "./types";
+import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
 import { endSteps, shownEndMarks } from "./end-marks";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
+import { durationStats } from "./working-hours";
 import { stillUsualSlices, usualWait } from "./usual-waits";
 import type { SheetTable } from "./sheet-export";
 import { leaversIn, summarizeDurations, type CaseDuration, type DurationBucket, type DurationSummary } from "./timing-overview";
@@ -117,6 +118,23 @@ export function reachedEnd(durations: readonly CaseDuration[], buckets: readonly
   if (!along) return null;
   const left = new Set(endings!.stopped!.ids), open = new Set(endings!.open?.end?.ids), summary = summarizeDurations(durations.filter(({ caseId }) => !left.has(caseId) && !open.has(caseId)));
   return summary && { name: along[along.length - 1].name, left: left.size, summary, buckets: leaversIn(buckets, durations, left) };
+}
+
+/**
+ * Round LM-C167: the same for the figures above the log: "median case duration 3.1h" of sign-ups stood right over a table
+ * of who gets how far, and was when the first half of the people had left. `stopsLeftOut`: the filters keep only cases
+ * that do not stop early, so every one that is not still running got to the end.
+ */
+export function* reachedStatSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, stopsLeftOut = false): Slices<{ name: string | null; left: number; stats: DurationStats } | null> {
+  const { open, stopped } = yield* caseEndingSlices(traces, activities, span), along = stopped?.along;
+  if (!along && (!stopsLeftOut || stopped)) return null;
+  const others = new Set([...stopped?.ids ?? [], ...open?.end?.ids ?? []]), source = logStartSource(traces), took: number[] = [];
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+    const bounds = others.has(traces[index].case_id) ? null : caseSpan(traces[index], source);
+    if (bounds) took.push(calendarSeconds(bounds.first, bounds.last));
+  } });
+  const stats = durationStats(took);
+  return stats && { name: along ? along[along.length - 1].name : null, left: stopped?.ids.length ?? 0, stats };
 }
 
 /** What the figures of `reached` leave out, under them. */

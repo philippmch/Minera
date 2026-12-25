@@ -2,7 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import {MINE_AHEAD_FROM, type MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, measures, neverMoves, plannedColumnName, tellsResults, rowCodes, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, machineBeside, measures, neverMoves, plannedColumnName, tellsResults, rowCodes, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
@@ -159,7 +159,7 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   // Round LM-C82: ids Excel shortened look alike, so the status was taken for the case and the ids for the steps.
   if (picked.activityColumn && picked.caseColumn && !named.caseColumn && shortenedIds(names, rows).some(({column}) => column === picked.activityColumn)) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];
   // Round LM-C117: whom a request is about ("Employee") gives way to who did its steps ("Action By").
-  picked.resourceColumn = doerBeside(names, rows, picked) ?? picked.resourceColumn;
+  picked.resourceColumn = doerBeside(names, rows, picked) ?? picked.resourceColumn ?? machineBeside(names, rows, picked) ?? undefined;
   if (picked.resourceColumn === undefined) delete picked.resourceColumn;
   // Round LM-C97: a ledger's "Vorgang" ("Zahlung verbucht") beside its "Beleg" ("RE-3000") is what happened, not to what.
   if (picked.activityColumn && picked.caseColumn && /^(?:vorgang|prozess|process|operation)$/i.test(picked.caseColumn.trim())) {

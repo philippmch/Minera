@@ -151,7 +151,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const picked = useMemo(() => {
     if (byFilter) return null;
     // Round LM-C125: the report tells how the cases end where nothing was picked, all ends side by side, and nothing where they all end one way.
-    if (lazy && choice.by === null) { const start = groupings && startingChoice(groupings, choice), ends = start?.by === "end" ? groupings!.find(({ id }) => id === "end") : undefined; return ends ? { grouping: ends, a: ends.groups[0], b: null, every: true } : null; }
+    if (lazy && choice.by === null) { const start = groupings && startingChoice(groupings, choice, true), ends = start?.by === "end" ? groupings!.find(({ id }) => id === "end") : undefined; return ends ? { grouping: ends, a: ends.groups[0], b: null, every: true } : null; }
     if (!byLog) return groupings ? pickGroups(groupings, choice) : null;
     if (!logs) return null;
     const a = logs.groups.find((group) => group.id === choice.a) ?? logs.groups[0];

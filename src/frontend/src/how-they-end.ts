@@ -249,8 +249,11 @@ export function withBoard(overview: GroupOverview, board: EndBoard): GroupOvervi
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1), quoted = (name: string) => `“${name}”`, share = (cases: number, over: number) => shareText(cases, over);
 
-/** What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often. */
-export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong }: EndBoard, names: readonly string[]): ComparisonText[][] {
+/**
+ * What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often.
+ * Round LM-C167: `goal` is the step at the end of the way in a log that cases leave off in all along it; to end anywhere before it is to leave off.
+ */
+export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong }: EndBoard, names: readonly string[], goal?: number): ComparisonText[][] {
   const named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).filter(({ cases }, at) => at < 2 || cases >= FEW_ENDS * all.over).slice(0, 4), out: ComparisonText[][] = [];
   // Round LM-C150: 87.5% and 12.5% are "88% and 12%", not "88% and 13%".
   if (named.length === 2 && named[0].cases + named[1].cases === all.over) named[1].cases -= 1e-6;
@@ -258,7 +261,7 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end] of told) {
     const { words, over, cases, others, way } = values[value];
-    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` end with ${quoted(ends[end].name)}, ${shareOfCases(others.cases[end], others.over)} of ${way ? besideValue(values[value]) : "the others"}.`]);
+    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${goal === undefined || ends[end].step === null || ends[end].step === goal ? "end with" : "leave off after"} ${quoted(ends[end].name)}, ${shareOfCases(others.cases[end], others.over)} of ${way ? besideValue(values[value]) : "the others"}.`]);
   }
   for (const item of together) out.push(endTogetherSentence(item, ends[item.end].name));
   if (tooLong) out.push(openTooLongSentence(tooLong, ends[tooLong.end].name, names));
@@ -269,9 +272,13 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
 /** Sentences of the report's first part. */
 const IN_SHORT = 4;
 /** Round LM-C125: the board in short: how large each end is and what goes with it (since when it changed is told among the changes). */
-export const endsInShort = (board: EndBoard, names: readonly string[]): ComparisonText[][] => endBoardSentences({ ...board, changes: [], told: board.told.slice(0, 2) }, names).slice(0, IN_SHORT);
-/** Whether that tells of the cases with a value ("Customer type “New customer”"). */
-export const toldOfEnds = ({ values, told, together }: EndBoard, label: string): boolean => [...told.slice(0, 2).map(([value]) => values[value]), ...together].some(({ words }) => words === `cases with ${label}`);
+export const endsInShort = (board: EndBoard, names: readonly string[], goal?: number): ComparisonText[][] => endBoardSentences({ ...board, changes: [], told: board.told.slice(0, 2) }, names, goal).slice(0, IN_SHORT);
+/**
+ * Whether that tells of the cases with a value ("Customer type “New customer”"). Round LM-C167: that 39% of the loans "of
+ * 35,000 or more" end with “Decline” says of those "of 50,000 or more" that they go through it: a number's ranges are one matter.
+ */
+export const toldOfEnds = ({ ends, values, told, together }: EndBoard, { label, key, step, row }: { label: string; key: string; step: number; row: { band?: unknown } }): boolean =>
+  Boolean(row.band) && told.slice(0, 2).some(([value, end]) => values[value].column === key && ends[end].step === step) || [...told.slice(0, 2).map(([value]) => values[value]), ...together].some(({ words }) => words === `cases with ${label}`);
 
 /** What the cases of a value or a step are held against. */
 export const besideValue = ({ way, waited }: Pick<EndValue, "way" | "waited">): string => way === "again" ? "those that do it once" : waited ? "those that were open as long without it" : way ? "those that go on without it" : "those with another value";
