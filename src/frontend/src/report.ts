@@ -13,7 +13,7 @@ import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type Br
 import { ruleWords, type RuleResult } from "./case-rules";
 import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
-import { endsInShort, toldOfEnds, endShare } from "./how-they-end";
+import { endsInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
 import { shareText } from "./share-words";
 import { amountRows, comparisonSentences, durationFigures, eachTime, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import { FILTER_NAMES } from "./case-groups";
@@ -366,12 +366,17 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along));
   if (f.reached && f.reached.summary.max > 0) tell({ view: "timing" }, [`Half of those that get to “${f.reached.name}” are there within `, { b: duration(f.reached.summary.median) }, `, nine in ten within ${duration(f.reached.summary.p90)}; the longest took ${duration(f.reached.summary.max)}.`]);
-  if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames, along && activityNames.indexOf(along[along.length - 1].name)).slice(along ? 1 : 0));
+  // Round LM-C176: that 40% of the flexible bookings from Booking.com end with "Cancelled" is told below, beside those with either alone.
+  const samePair = ({ causes, comes }: CombinedCause, { words, among, end }: EndBoard["together"][number]) => comes !== undefined && !comes.again && causes.length === 2 && [comes.step, comes.twin].includes(board!.ends[end].step ?? -1)
+    && causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(`with ${cause.key} ${cause.words}`)));
+  const endPairs = board ? combined.filter((pair) => board.together.some((item) => samePair(pair, item))) : [], shownBoard = board && endPairs.length ? { ...board, together: board.together.filter((item) => !endPairs.some((pair) => samePair(pair, item))) } : board;
+  if (shownBoard) tell({ view: "compare", kind: "end" }, ...endsInShort(shownBoard, activityNames, along && activityNames.indexOf(along[along.length - 1].name)).slice(along ? 1 : 0));
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
   if (grows) tell({ view: "timing", kind: "news", part: GROWING_PART }, growingSentence(grows, activityNames, f.clock, duration));
   tell(CHANGED, ...news.filter(({ first }) => first).map(({ text }) => text));
   const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration) : null;
-  if (alone) tell({ view: "resources" }, alone);
+  // Round LM-C176: one case in fifty is for the report.
+  if (alone) tell({ view: "resources", ...(f.systems!.work.without < 0.05 * f.systems!.work.cases ? { kind: "minor" } as const : {}) }, alone);
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) tell({ view: "timing", kind: "held" }, line); }
   if (f.ownDate) { const { target, kept, lateness, set } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: "held" }, text: line, hold: set }); }
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) tell({ view: "rules", kind: "held" }, ruleSentence(result)!);
@@ -451,11 +456,17 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
   // Round LM-C175: that inspections of cars below 150,000 km need no parts is how the process is laid out, and stood first of all.
   const goesWithout = ({ comes }: CombinedCause) => comes !== undefined && comes.held <= GOES_WITHOUT * comes.cases && !endsThere(data, comes.step);
-  for (const item of combined.filter((pair) => !leftSooner(pair))) tell({ view: "log", kind: !item.comes || farApart(item.comes) && !goesWithout(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration));
   const known = (item: OutcomeStandOut) => Boolean(board && toldOfEnds(board, item));
-  if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART ? "plain" : "here");
   const second = also?.find((item) => !known(item));
+  // Round LM-C176: a library's log had room for four lines more, and that students renew twice as often stood in the report alone.
+  const third = second || !outcome ? undefined : telling.find((item) => item.key !== outcome.key && ![outcome.step, outcome.twin].includes(item.step) && item.twin !== outcome.step && gap(item) >= 0.1 && !known(item));
+  const outcomesTold = [outcome && !known(outcome) && gap(outcome) >= 0.1 ? outcome : undefined, second, third].filter((item) => item !== undefined);
+  // Round LM-C176: that 29% of the payments' tickets are reopened, 9% of the others, and that 13% of them are more than once, is one thing.
+  const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => item.step === comes.step && item.label === `${cause.key} ${cause.words}`));
+  for (const item of combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair))) tell({ view: "log", kind: !item.comes || endPairs.includes(item) || farApart(item.comes) && !goesWithout(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration));
+  if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART ? "plain" : "here");
   if (second) tellOutcome(second, "plain");
+  if (third) tellOutcome(third, "here");
   // Round LM-C138: and whose cases take two steps the other way round.
   if (turned) { const [share, others] = outcomeShares(turned); tell({ view: "rules" }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
@@ -465,7 +476,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const saidOfWhen = (item: WeekFinding) => item.kind === "step" && item.at !== undefined && combined.some(({ causes, comes }) => comes && [comes.step, comes.twin].includes(item.step) && causes.some((cause) => cause.kind === "when" && cause.step === item.at && cause.window.unit === item.window.unit));
   const moment = f.weekTimes?.find((item) => item !== when && item.kind === "step" && item.at !== undefined && Math.abs(item.held[0] / item.cases[0] - item.held[1] / item.cases[1]) >= 0.1 && !saidOfWhen(item));
   if (moment) tell({ view: "timing", part: WEEK_PART }, weekSentence(moment, activityNames, duration));
-  if (when && when !== then && !sameWait && !saidOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART }, weekSentence(when, activityNames, duration));
+  // Round LM-C176: that a laboratory's longest wait is that for the validation after 18:00, 2.8 hours instead of 37 minutes, was only in the report.
+  const longestThen = when?.kind === "wait" && !when.where && wait !== undefined && activityNames[when.from] === wait.from && activityNames[when.to] === wait.to && when.median[0] >= FAR_LONGER * when.median[1];
+  if (when && when !== then && !sameWait && !saidOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART, ...(longestThen ? { kind: "longer" } as const : {}) }, weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) tell(null, [
     step.kind === "again" ? "Cases with " : "Cases going ", { b: step.label },
@@ -970,7 +983,7 @@ const NAMED_STEPS = 6;
 export function reportMapNote(paths: { shown: ReadonlySet<string>; total: number } | null, steps: { shown: number; total: number; hidden?: ReadonlySet<number> } | null, activities: ReadonlyArray<{ name: string; count: number }> = []): string | null {
   const parts = [
     ...(steps && steps.shown < steps.total ? [`${count(steps.shown)} of ${count(steps.total)} steps`] : []),
-    ...(paths && paths.shown.size < paths.total ? [`${count(paths.shown.size)} of ${count(paths.total)} paths`] : []),
+    ...(paths && paths.shown.size < paths.total ? [`${count(paths.shown.size)} of ${count(paths.total)} arrows`] : []),
   ];
   if (!parts.length) return null;
   const left = [...steps?.hidden ?? []].flatMap((id) => activities[id] ?? []).sort((a, b) => b.count - a.count);

@@ -2,7 +2,7 @@ import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
 import { InShort } from "./InShort";
 import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
-import { type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { readStored, writeStored } from "../storage";
 import { csvBlob, csvBlobInTurns, downloadBlob } from "../download";
 import { caseSearchIndex } from "../app-logic";
@@ -831,6 +831,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   const foundWorth = useMemo(() => worths && deferredQuery.trim() ? amountFigures(found.map((row) => worths.get(row.trace) ?? NaN)) : null, [worths, found, deferredQuery]);
   const pinnedRows = useMemo(() => pinned ? index.filter((row) => row.trace.case_id === pinned.id) : null, [pinned, index]);
   const filtered = pinnedRows ?? ordered;
+  const nameOf = useCaseName(), nameWidth = filtered.slice(0, limit).reduce((most, { trace }) => Math.min(28, Math.max(most, nameOf(trace.case_id).length)), 11);
   // Round LM-C23: the cases the log's time frame cuts short (still running at its end, already running at its start).
   // Round LM-C24: and the cases that stop early, at a step most cases go on from, long before the end.
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
@@ -979,7 +980,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
           <button type="button" className="btn-ghost" onClick={() => setPinned(null)}>Show all cases</button>
         </div>
       )}
-      <ol className="case-list">
+      <ol className="case-list" style={{ "--case-id-width": `${nameWidth}ch` } as CSSProperties}>
         {filtered.slice(0, limit).map(({ key, trace }) => (
           <CaseRow
             key={key}

@@ -3550,10 +3550,18 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     }
     yield;
   }
+  const saysTheWait = (item: WaitStandOut, way: number) => {
+    const entry = perCase.find(({ key, level }) => key === item.key && level === item.level)!;
+    if (!entry.numeric || way < 0) return false;
+    const own = timesOf(item), sideways = waysOf.get(own)!, along = numbersOf(Int32Array, sideways, (_, place) => place).filter((place) => sideways[place] === way), valueOf = caseValues(traces, entry);
+    return restatesSpan(along.length, (index) => valueOf(own.cases[along[index]]), (index) => own.times[along[index]]);
+  };
   const kept: WaitStandOut[] = [];
   items.forEach((item, at) => {
     let way = -1, most = 0, total = 0, others = 0;
     for (const [step, { part, others: rest }] of ways[at]) { total += part.length; others += rest.length; if (part.length > most) { most = part.length; way = step; } }
+    // Round LM-C176: a booking's seven nights are the days from "Check-in" to "Check-out": the number is the wait itself.
+    if (tests[at] && saysTheWait(item, way)) return;
     const sides = ways[at].get(way);
     if (!sides || most < 0.9 * total) { kept.push(item); return; }
     if (sides.others.length === others && most === total) { kept.push({ ...item, neighbour: way }); return; }

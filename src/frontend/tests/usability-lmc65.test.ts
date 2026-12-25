@@ -115,7 +115,7 @@ describe("round LM-C65: what the report says", () => {
     expect(variantsCovering(data, 0.75)).toBe(1);
     expect(repeatedSteps([{ steps: [0, 1, 0, 1, 1], cases: 3 }, { steps: [1, 1], cases: 2 }, { steps: [0], cases: 9 }], ["A", "B"])).toEqual({ cases: 5, step: "B", stepCases: 5 });
     expect(repeatedSteps([{ steps: [0, 1], cases: 3 }], ["A", "B"])).toBeNull();
-    expect(reportMapNote({ shown: new Set(["a", "b"]), total: 9 }, { shown: 4, total: 4 })).toBe("Shown: the 2 of 9 paths taken most.");
+    expect(reportMapNote({ shown: new Set(["a", "b"]), total: 9 }, { shown: 4, total: 4 })).toBe("Shown: the 2 of 9 arrows taken most.");
     expect(reportMapNote({ shown: new Set(["a"]), total: 1 }, { shown: 4, total: 4 })).toBeNull();
   });
 });

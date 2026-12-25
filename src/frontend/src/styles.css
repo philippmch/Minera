@@ -1449,7 +1449,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
   font-family: var(--font-mono);
   font-size: 12.5px;
   font-weight: 600;
-  min-width: 11ch;
+  /* Round LM-C176: as wide as the longest name shown, so that what follows stands in columns. */
+  min-width: var(--case-id-width, 11ch);
 }
 
 .case-events {
@@ -3399,6 +3400,7 @@ a.btn-ghost { text-decoration: none; }
   .filters-field select, .attribute-breakdown-step select { min-width: 0; max-width: 100%; }
   .attribute-breakdown-step { display: flex; }
   .case-row { flex-wrap: wrap; gap: 4px 14px; }
+  .case-id { min-width: 11ch; }
   .case-seq { margin-left: 0; max-width: 100%; }
 }
 /* Round LM-C94: what the cases are worth, added up. */

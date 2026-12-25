@@ -71,7 +71,7 @@ describe("the report's map", () => {
     const { layout, note } = pageMap(chain(14, 3)), last = Math.max(...layout.nodes.map(({ id }) => id));
     expect(layout.nodes).toHaveLength(12);
     expect(layout.edges.filter(({ target }) => target === END).map(({ source }) => source)).toEqual([last]);
-    expect(note).toContain("Shown: the 12 of 14 steps and 13 of 24 paths taken most.");
+    expect(note).toContain("Shown: the 12 of 14 steps and 13 of 24 arrows taken most.");
   });
   it("shows every path where they all fit as they are", () => {
     expect(pageMap(chain(6, 3)).note).toBeNull();

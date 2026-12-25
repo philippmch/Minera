@@ -7,6 +7,7 @@
 // number formats and each cell. The cells, texts and date formats are all
 // this reads; date cells become "YYYY-MM-DD HH:MM:SS" as those of .xlsx do.
 
+import { asShown } from "./xlsx-cells";
 import { numberShown, shownNumber, type NumberShown, type WorkbookSheet } from "./xlsx-table";
 
 const DAMAGED = "the workbook is damaged. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.";
@@ -156,7 +157,7 @@ function readSheets(bytes: Uint8Array): WorkbookSheet[] {
     else if (type === 0x85 && data[5] === 0) bound.push({ at: u32(data, 0), hidden: (data[4] & 3) !== 0, name: characters(data, 8, data[6], (data[7] & 1) !== 0) });
   }
   for (const id of cellFormats) dates.push(numberShown(id, formats.get(id)));
-  const numberText = (value: number, format: number) => { const shown = dates[format]; return shown ? shownNumber(value, shown, date1904) : String(value); };
+  const numberText = (value: number, format: number) => { const shown = dates[format]; return shown ? shownNumber(value, shown, date1904) : asShown(String(value)); };
   const packed = (value: number) => {
     let number: number;
     if (value & 2) number = (value | 0) >> 2;

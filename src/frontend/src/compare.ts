@@ -561,7 +561,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     out.push([{ b: share(cases[0], of[0]) }, " of them are cases with ", { b: kindWords(kind) }, `, ${share(cases[1], of[1])} of ${others}.${these}`]);
   }
   // Round LM-C136: and in whose hands they are.
-  out.push(...whoDidLines(compared.hands, [a.cases, b.cases], names, others, share, kinds.map(({ cases }) => cases), compared.times.filter((time) => time.notable && time.perCase[0] > time.perCase[1]).map(({ to }) => to)));
+  // Round LM-C176: of the bookings kept for their source “Booking.com”, "Booking.com does “Booking created” in 100% of them" is the filter over again.
+  const pickedBy = [...keptBy, ...group.map(({ words }) => words)].join(" ").toLowerCase();
+  out.push(...whoDidLines(compared.hands.filter(({ who }) => !pickedBy.includes(`“${who.toLowerCase()}”`)), [a.cases, b.cases], names, others, share, kinds.map(({ cases }) => cases), compared.times.filter((time) => time.notable && time.perCase[0] > time.perCase[1]).map(({ to }) => to)));
   // What (nearly) as many of both do is one thing: whoever goes through "Reopened" does "Closed" more than once (round
   // LM-C106), and where "Documents requested" stands, "Documents checked" does too (round LM-C113).
   const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);
@@ -602,7 +604,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   ]);
   // Round LM-C114: what is asked for again is sent again, but for the few cases that end there: about as many of both, told once.
   const again: StepShare[][] = [], together = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= Math.max(0.15 * Math.max(count, y[side]), 0.01 * compared.groups[side].cases));
-  for (const step of compared.steps.filter((step) => step.notableAgain && step.step !== options.given).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases))) {
+  // Round LM-C176: "0% of them do “In progress” more than once" of those that never come to it says nothing of its own.
+  for (const step of compared.steps.filter((step) => step.notableAgain && step.step !== options.given && step.cases[0] > 0).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases))) {
     const same = again.find(([first]) => together(first.again, step.again));
     if (same) { if (same.length < 2) same.push(step); }
     else if (again.length < 2 && !told.some(([{ cases }]) => alike(cases, step.again)) && !ways.some(({ cases }) => together(cases, step.again))) again.push([step]);

@@ -215,10 +215,17 @@ export class SheetReader extends ElementReader {
     if (type === "b") return text === "1" ? "TRUE" : text === "0" ? "FALSE" : "";
     if (type !== "n" || text === "") return text;
     const shown = this.dates[this.style];
-    if (!shown) return text;
+    if (!shown) return asShown(text);
     const number = Number(text);
     return Number.isFinite(number) ? this.shownNumber(number, shown) : text;
   }
+}
+
+/** Round LM-C176: Excel keeps 17 digits of a number and shows 15: "9.1038599999999992" is 9.10386 to whoever made the sheet. Ids and numbers in powers of ten stay as they are. */
+export function asShown(text: string): string {
+  if (text.length <= 16 || !/^-?\d+\.\d+$/.test(text)) return text;
+  const shown = String(Number(Number(text).toPrecision(15)));
+  return shown.includes("e") ? text : shown;
 }
 
 /** The texts a workbook's cells point to: every run of an item, without phonetic hints. */

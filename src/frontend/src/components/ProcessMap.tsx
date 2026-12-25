@@ -437,8 +437,8 @@ export function ProcessMap({
             />
             <span className="threshold-value">{activities.shown} of {activities.total}</span>
           </label>}
-          {paths ? <label className="threshold" title="Each activity keeps its busiest way in and out; the slider adds the other paths, most frequent first">
-            <span className="threshold-label">paths</span>
+          {paths ? <label className="threshold" title="Each activity keeps its busiest way in and out; the slider adds the other arrows, those most cases take first">
+            <span className="threshold-label">arrows</span>
             <input
               type="range"
               min={0}
@@ -449,7 +449,7 @@ export function ProcessMap({
             />
             <span className="threshold-value">{paths.percent}% · {paths.shown} of {paths.total}</span>
           </label> : <label className="threshold">
-            <span className="threshold-label">paths ≥</span>
+            <span className="threshold-label">arrows ≥</span>
             <input
               type="range"
               min={1}
@@ -587,7 +587,7 @@ export function ProcessMap({
         </svg>
         <div className="map-hint">
           {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(layout.fit)}>Show the whole map</button></span>}
-          <span>scroll to zoom · drag to pan{details ? " · click an activity or path for details" : ""}</span>
+          <span>scroll to zoom · drag to pan{details ? " · click an activity or an arrow for details" : ""}</span>
         </div>
         {details && pickedShown && <DetailsCard picked={pickedShown} source={waits ? {...details, path: (from, to) => {
           const info = details.path(from, to), wait = waits.get(edgeKey(from, to));

@@ -87,6 +87,8 @@ const RUNNING = 0.1;
 const LEFT = 0.5;
 /** Round LM-C175: values of a column at most that says what kind a case is, cases with other amounts a kind needs to be held against, the part of a range's cases that must be of such kinds, and what is left of a difference that is theirs. */
 const KINDS = 20, SAME_KIND = 5, BESIDE_KIND = 0.6, LEFT_KIND = 0.4;
+/** Round LM-C176: how a column says no more than whether something was done. */
+const YES_NO = /^\s*(yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[ií]|n[ãa]o|0|1|x)\s*$/i;
 /** Further values named on a line. */
 const MORE = 3;
 /** The other values are alike when their shares lie within this part of the way to the odd one's. */
@@ -189,7 +191,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     entry.values.forEach((other, at) => { if (at !== row && other.band && other.band.min >= from === band.min >= from) { beside += cases[at]; through += held[at * asked.length + step]; } });
     return beside >= FEWEST && !wide(share, through / beside);
   });
-  const found: Found[] = [], errors = errorsAmong(Math.max(1, looked));
+  const found: Found[] = [], errors = errorsAmong(Math.max(1, looked)), decides = new Map<Column, Set<number>>();
   for (const column of read) {
     yield;
     const own: Found[] = [], decided = new Set<number>();
@@ -204,6 +206,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
     }
     if ([...decided].some((step) => ends.has(asked[step]))) continue;
+    decides.set(column, decided);
     found.push(...own.filter(({ step, row }) => !decided.has(step) && row === (oddOne(column, step, own) ?? row)));
   }
   found.sort((a, b) => b.weight - a.weight);
@@ -262,7 +265,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
   const twins = new Map<number, number | undefined>();
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }
-  return [...limited.filter((item, at) => limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.filter((item) => !follows(item)).map((item): OutcomeStandOut => allFrom(item) ?? ({
+  return [...limited.filter((item, at) => !byItsKindAlone(item) && limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.filter((item) => !follows(item)).map((item): OutcomeStandOut => allFrom(item) ?? ({
     key: item.column.entry.key, level: item.column.entry.level, row: parts.get(item)?.from?.row ?? item.column.entry.values[item.row], label: parts.get(item)?.from?.label ?? labelOf(item), step: asked[item.step], cases: item.cases, held: item.held,
     ...othersOf(item), ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
     ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) && !parts.has(item) ? { within: within.get(item) } : {}), ...(came.has(item) ? came.get(item) : parts.has(item) ? { after: afterOf(parts.get(item)!) } : {}),
@@ -501,12 +504,14 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
    * Round LM-C175: whether a range of a number comes to a step more or less often only for the kind of cases it holds: that 73%
    * of the jobs with an invoice of 500 to 1,300 are repairs, 14% of the others, is that repairs cost more than inspections.
    * Among the cases of one kind, by a column that parts them at the step itself, there is then little left of it.
+   * Round LM-C176: also where the kind decides the step wholly, as every inspection is serviced and nothing else is. A column
+   * of "yes" and "no" is no kind: it may only say that the step was taken.
    */
   function byItsKind({ column, row, step, held, cases }: Found): boolean {
     if (!column.entry.values[row].band) return false;
     const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases);
     return read.some((kind) => {
-      if (kind === column || kind.entry.values.some(({ band }) => band) || kind.entry.values.length > KINDS || !found.some((other) => other.column === kind && other.step === step)) return false;
+      if (kind === column || kind.entry.values.some(({ band }) => band) || kind.entry.values.length > KINDS || !(found.some((other) => other.column === kind && other.step === step) || decides.get(kind)?.has(step) && isKind(kind))) return false;
       const cells = Array.from({ length: kind.cases.length + 1 }, () => [0, 0, 0, 0]);
       for (let index = 0; index < size; index++) {
         if (column.of[index] < 0 || kind.of[index] < 0) continue;
@@ -515,10 +520,20 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
         for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) { cell[2 + side]++; break; }
       }
       const both = cells.filter(([others, own]) => others >= SAME_KIND && own > 0), weighed = both.reduce((sum, [others, own]) => sum + own * others / (own + others), 0);
+      // Where all of a kind go through the step, or none, an amount has nothing to add, though all of the inspections lie in the range.
+      if (isKind(kind) && decides.get(kind)?.has(step) && cells.reduce((sum, [others, own, theirs, ours]) => { const share = (theirs + ours) / (others + own); return share <= NEVER || share >= ALWAYS ? sum + own : sum; }, 0) >= BESIDE_KIND * cases) return true;
       if (both.reduce((sum, [, own]) => sum + own, 0) < BESIDE_KIND * cases) return false;
       return both.reduce((sum, [others, own, theirs, ours]) => sum + (ours / own - theirs / others) * own * others / (own + others), 0) / weighed * Math.sign(gap) < LEFT_KIND * Math.abs(gap);
     });
   }
+  /** Round LM-C176: whether a limit that is not kept by all ("92% of the jobs under 600 are inspected") stands for a kind of case that decides the step for every case. */
+  function byItsKindAlone({ key, step, cases, held, others, othersHeld }: OutcomeStandOut): boolean {
+    const place = asked.indexOf(step), wholly = (does: number, of: number) => does <= NEVER * of || does >= ALWAYS * of;
+    if (place < 0 || wholly(held, cases) && wholly(othersHeld, others)) return false;
+    return read.some((kind) => kind.entry.key !== key && isKind(kind) && [true, false].every((all) => kind.cases.some((own, row) => own >= FEWEST && kind.held[row * asked.length + place] >= ALWAYS * own === all)) && kind.cases.every((own, row) => own < SAME_KIND || wholly(kind.held[row * asked.length + place], own)) && kind.cases.reduce((sum, own) => sum + own, 0) >= 0.95 * kind.all);
+  }
+  /** Whether a column's values are kinds of cases: few, no numbers, and more than "yes" and "no". */
+  function isKind({ entry }: Column): boolean { return !entry.values.some(({ band }) => band) && entry.values.length <= KINDS && !entry.values.every(({ value }) => YES_NO.test(value)); }
   /** The same; null where too few cases are left to say. */
   function standsWithout({ column, row, step, held, cases }: Found, line?: Found): boolean | null {
     const others = told.flatMap((other) => other === line ? [] : [other, ...more.get(other) ?? []]);
