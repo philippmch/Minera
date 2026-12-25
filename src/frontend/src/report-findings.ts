@@ -19,7 +19,7 @@ import { computeLayout, edgeKey, type GraphLayout } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
-import { caseEndingSlices, caseEndWords, type CaseEndings } from "./open-cases";
+import { caseEndingSlices, caseEndWords, howFarTable, type CaseEndings } from "./open-cases";
 import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
 import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices } from "./week-times";
@@ -349,6 +349,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
     if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));
     if (findings.stepsLonger?.length) tables.push(inUnit(stepDurationStandOutTable(findings.stepsLonger, activities)));
   }
+  if (sections.has("ends") && findings.endings?.stopped?.along) tables.push(howFarTable(findings.endings.stopped));
   if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
   else if (findings.overview && sections.has(findings.overview.value.board ? "ends" : "comparison")) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Where the time goes" ? { ...table, name: "Time by group" } : table));
   if (findings.since && (findings.comparison || findings.overview) && sections.has("comparison")) tables.push(...sinceTables(findings.since.rows, findings.since.table));

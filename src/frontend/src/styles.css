@@ -3303,6 +3303,9 @@ a.btn-ghost { text-decoration: none; }
 /* A heading only screen readers read stays inside the table that scrolls (it made a phone's page twice as wide). */
 .query-table-wrap { position: relative; }
 .compare-every td.num { white-space: nowrap; }
+/* What is marked there is how many leave off, not how many get there. */
+.compare-far-every tr:not(.compare-total) td.num { font-weight: 400; }
+.compare-far-every small b { font-weight: 600; color: var(--ink); }
 /* Round LM-C69: several targets, and one that differs by a column. */
 .target-controls { display: grid; gap: .5rem; margin: 0 0 .9rem; }
 .target-controls .timing-working-hours { margin: 0; }

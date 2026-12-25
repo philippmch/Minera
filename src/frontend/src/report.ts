@@ -15,7 +15,7 @@ import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { endsInShort, toldOfEnds, endShare } from "./how-they-end";
 import { shareText } from "./share-words";
-import { amountRows, comparisonSentences, durationFigures, mostlyOpen, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
+import { amountRows, comparisonSentences, durationFigures, eachTime, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import { FILTER_NAMES } from "./case-groups";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
@@ -31,6 +31,7 @@ import { cumulativeCoverage } from "./variant-insights";
 import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
+import type { FarCounts } from "./how-far";
 import { mostStop, worstDropOff, type CaseEndings, type DropOff, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import { longestWaitedSentence, slowHandsSentences, type ResourceWaits } from "./resource-waits";
@@ -672,7 +673,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   const heads: ReportColumn[] = names.map((name) => ({ header: name.short, right: true }));
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
-  const open = mostlyOpen(compared), each = timed && open ? timesEach(compared).slice(0, ROWS) : [], times = timed && !open ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
+  const open = eachTime(compared), { far } = compared, each = timed && open ? timesEach(compared).slice(0, ROWS) : [], times = timed && !open ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
   const hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
@@ -685,6 +686,12 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(keptCell)]),
       ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountText(of(own)))]) : []),
     ] },
+    ...(far ? [
+      { kind: "subheading" as const, text: "How far they get" },
+      { kind: "text" as const, small: true, text: ["The share of the cases that come to each step, and of those the share that leave off there."] },
+      { kind: "table" as const, columns: [{ header: "Step" }, ...heads, ...names.map((name) => ({ header: `Leave off: ${name.short}`, right: true }))],
+        rows: far.steps.map((step, at) => [steps[step], ...far.groups.map(({ came, of }) => shareCell(came[at], of[at])), ...far.groups.map(({ left, past }) => left[at] ? shareCell(left[at], past[at]) : "–")]) },
+    ] : []),
     ...(compared.rules.length ? [
       { kind: "subheading" as const, text: "How they keep the rules" },
       { kind: "text" as const, small: true, text: ["The share of the cases a rule is for that break it."] },
@@ -835,9 +842,16 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     ...(drawn ? [{ kind: "subheading" as const, text: "Average duration by when cases started" }, { kind: "picture" as const, ...drawn }] : []),
     ...(unfinished ? [{ kind: "text" as const, small: true, text: ["The periods drawn paler are too recent: many of their cases still run or may yet go on when the log ends, so they read shorter than they will be; nothing is said of them above."] }] : []),
     ...(early ? [{ kind: "text" as const, small: true, text: ["Of the periods marked “only those still open” the log holds just the cases that were not over when its own time began, so mostly the slow ones; nothing is said of them above."] }] : []),
+    ...(value.far?.ended ? [{ kind: "text" as const, small: true, text: ["How long they take is of the cases that get to the end: one that leaves off early was not quick."] }] : []),
     { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: board ? "Of those that are over" : "Against the others", right: true }],
       rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? row.early ? "only those still open" : row.recent ? "too recent" : "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
         ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
+    ...(value.far ? [
+      { kind: "subheading" as const, text: "How far they get" },
+      { kind: "text" as const, small: true, text: ["The share of the cases that come to each step."] },
+      { kind: "table" as const, columns: [{ header: label }, ...value.far.steps.map((step) => ({ header: value.names[step], right: true }))],
+        rows: [...rows.flatMap(({ name, far }) => far ? [{ name: name.short, far: far as FarCounts }] : []), { name: "All cases", far: value.far.all }].map(({ name, far }) => [name, ...far.came.map((came, at) => far.of[at] ? shareCell(came, far.of[at]) : "–")]) },
+    ] : []),
     ...(value.rules.length ? [
       { kind: "subheading" as const, text: "How they keep the rules" },
       { kind: "text" as const, small: true, text: ["The share of the cases a rule is for that break it."] },
@@ -858,7 +872,7 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     ] : []),
     ...(times.length && !board ? [
       { kind: "subheading" as const, text: "Where their time goes" },
-      { kind: "text" as const, small: true, text: [`What an average case of each spends at the ${times.length === 1 ? "time" : `${times.length} times`} the groups differ most at.`] },
+      { kind: "text" as const, small: true, text: [`What an average case of each${value.far?.ended ? " that gets to the end" : ""} spends at the ${times.length === 1 ? "time" : `${times.length} times`} the groups differ most at.`] },
       { kind: "table" as const, columns: [{ header: label }, ...times.map((item) => ({ header: upper(timeWords(item, value.names)), right: true }))],
         rows: rows.map((row) => [row.name.short, ...times.map((_, index) => time(row.perCase[index]))]) },
     ] : []),

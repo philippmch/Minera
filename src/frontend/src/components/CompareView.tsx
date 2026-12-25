@@ -2,7 +2,7 @@ import { handsTogether, handSteps } from "../who-did";
 import { useMemo, useState } from "react";
 import { besideAtFirst, EVERY, everyGroup, LOGS, manyGroups, OTHERS, RULES, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { combinedStandIn } from "../combined-log";
-import { amountRows, comparisonSentences, comparisonTables, durationFigures, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { amountRows, comparisonSentences, comparisonTables, durationFigures, eachTime, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
 import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
 import { amountText } from "../case-amounts";
@@ -192,7 +192,7 @@ function JoinedNote({ names, joined, renamed, same, onSame }: {
 function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration, byEnd, byStart, duration, working }: {
   compared: Comparison; keptBy?: readonly string[]; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byEnd: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
 }) {
-  const [a, b] = compared.groups, steps = compared.names, { ends } = compared;
+  const [a, b] = compared.groups, steps = compared.names, { ends, far } = compared;
   const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy }), [compared, names, duration, given, byDuration, byEnd, keptBy]);
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds), spent = (seconds: number) => seconds < 1 ? "0" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0);
@@ -219,12 +219,22 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
         <div className="activity-table-scroll"><table className="activity-table compare-figures"><thead><tr><th aria-label="Figure" />{heads}</tr></thead>
           <tbody>{figures.map(([label, one, two]) => <tr key={label}><td>{label}</td><td className="num compare-a">{one}</td><td className="num">{two}</td></tr>)}</tbody></table></div>
       </section>
+      {/* Round LM-C165: how far each gets, where cases leave off all along the way. */}
+      {far && <section className="panel compare-table reveal" aria-label="How far they get">
+        <div className="panel-head"><h2>How far they get</h2><span className="panel-meta">share of the cases that come to each step</span></div>
+        <p className="filters-hint">In the order cases take the steps. Those that leave off at a step are counted among the cases that come to it.</p>
+        <div className="activity-table-scroll"><table className="activity-table compare-far"><thead><tr><th rowSpan={2}>Step</th><th colSpan={2} className="num">Get there</th><th rowSpan={2} aria-label="Shares as bars" /><th colSpan={2} className="num">Leave off there</th></tr><tr>{heads}{heads}</tr></thead>
+          <tbody>{far.steps.map((step, at) => <tr key={step}><td className="compare-label">{steps[step]}</td>
+            {far.groups.map(({ came, of }, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(came[at])} of ${counted(of[at])}`}>{shareCell(came[at], of[at])}</td>)}
+            <td className="compare-shares">{far.groups.map(({ came, of }, side) => <i key={side} style={{ width: `${100 * came[at] / Math.max(1, of[at])}%` }} />)}</td>
+            {far.groups.map(({ left, past }, side) => <td key={`left${side}`} className={side ? "num" : "num compare-a"} title={`${count(left[at])} of the ${count(past[at])} that come to it go no further${far.apart.left[at] ? "" : ": no more apart than chance would have them"}`}>{!left[at] ? "–" : far.apart.left[at] ? <strong>{shareCell(left[at], past[at])}</strong> : shareCell(left[at], past[at])}</td>)}</tr>)}</tbody></table></div>
+      </section>}
       {/* Round LM-C159: of cases that mostly still run an average one says nothing: the longest wait is the one they are in. */}
-      {timed && mostlyOpen(compared) && <More title="How long each step is waited for" meta="each time, where it is over" rows={timesEach(compared)}
-        intro={`What each time typically took${working ? ", in working hours" : ""}, the widest difference first. What the cases still running wait for now is not in it.`}
+      {timed && eachTime(compared) && <More title="How long each step is waited for" meta="each time, where it is over" rows={timesEach(compared)}
+        intro={`What each time typically took${working ? ", in working hours" : ""}, the widest difference first.${mostlyOpen(compared) ? " What the cases still running wait for now is not in it." : ""}`}
         head={<tr><th>Time</th>{heads}</tr>}
         row={(item) => <tr key={`${item.from}:${item.to}`}><td className="compare-label">{upper(timeWords(item, steps))}</td>{item.median.map((typical, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(item.times[side])} times`}>{spent(typical)}</td>)}</tr>} />}
-      {timed && !mostlyOpen(compared) && compared.times.length > 0 && <More title="Where the difference comes from" meta="time of an average case" rows={compared.times}
+      {timed && !eachTime(compared) && compared.times.length > 0 && <More title="Where the difference comes from" meta="time of an average case" rows={compared.times}
         intro={`What an average case spends ${compared.started ? "waiting between steps and working on them" : "between each two steps"}${working ? ", in working hours" : ""}, the largest difference first${compared.overlapping ? ". Steps that go on side by side are counted from the step each waits for, so these times overlap" : "; the differences add up to that of the average durations"}.`}
         head={<tr><th>Time</th>{heads}<th className="num">Difference</th><th aria-label="Difference as a bar" /><th className="num" title={`Each time, typically: ${names[0].short}`}>Typical, {names[0].short}</th><th className="num" title={`Each time, typically: ${names[1].short}`}>Typical, {names[1].short}</th></tr>}
         row={(item) => {

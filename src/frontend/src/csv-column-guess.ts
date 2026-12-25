@@ -182,7 +182,7 @@ const STEP_WORD = /(^|[^a-z])(aktion|andamento|movimentacao|tramitacao|(?:proces
 /** Round LM-C137: how far the work is, or whether it is done, where a column called "Bearbeitung" says that. */
 const WORK_STATE = /^\W*(ja|nein|offen|neu|laufend|lauft|aktiv|begonnen|gestartet|beendet|abgeschlossen|erledigt|fertig|wartet|wartend|zuruckgestellt|storniert|abgebrochen|manuell|automatisch|in (bearbeitung|arbeit|prufung)|nicht .*)\W*$/;
 /** Round LM-C69: and who did it. Round LM-C114: "Quittiert von", "Ändrad av", a "Rep Name". Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". Round LM-C113: "Ausgeführt von", "Freigegeben von". Round LM-C115: "Referent", vTiger's "Whodid", "Кем изменено". */
-const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer|referent|whodid|creator|usr?nam|erlnam|qname)([^a-z]|$)|кем (?:изменен|создан|выполнен|обработан)|(^|[^a-z])(door|durch|par|av|af)$|(^|[^a-z])(?:sales[ _-]?)?rep(?:[ _-]?name)?$|(^|[^a-z])(?!kopiert|importiert|exportiert)[a-z]+iert von$|(^|[^a-z])(?!verschoben|umgezogen)(ge|be|er|ver|ent|an|auf|aus|ab|durch|ein|frei|fertig|uber|unter|vor|zu)[a-z]+(t|en) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|виконавець|користувач|відповідальн|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|کارشناس|کاربر|مسئول|操作人|操作员|操作員|操作者|作業者|更新者|処理者|登録者|承認者|修改人|更新人|审批人|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
+const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung|officer|dispatcher|supervisor|driver|fahrer|referent|whodid|creator|usr?nam|uname|erlnam|qname)([^a-z]|$)|кем (?:изменен|создан|выполнен|обработан)|(^|[^a-z])(door|durch|par|av|af)$|(^|[^a-z])(?:sales[ _-]?)?rep(?:[ _-]?name)?$|(^|[^a-z])(?!kopiert|importiert|exportiert)[a-z]+iert von$|(^|[^a-z])(?!verschoben|umgezogen)(ge|be|er|ver|ent|an|auf|aus|ab|durch|ein|frei|fertig|uber|unter|vor|zu)[a-z]+(t|en) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|виконавець|користувач|відповідальн|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|کارشناس|کاربر|مسئول|操作人|操作员|操作員|操作者|作業者|更新者|処理者|登録者|承認者|修改人|更新人|审批人|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
 /** Round LM-C118: "Opérateur", "Saisi par", "Chargé de clientèle", "Atendido por", "Addetto", "Erfasser", "Disponent". */
 const PERSON_CALLED = /(^|[^a-z])(?:operateur|operatrice|operador[a]?|intervenant[e]?|conseiller|conseillere|vendeur|vendeuse|preparateur|preparatrice|collaborateur|collaboratrice|acteur|redacteur|redactrice|controleur|charge[e]? (?:de|d'|du)|vendedor[a]?|encargad[oa]|tramitador[a]?|colaborador[a]?|addett[oa]|utente|bearbetare|utforare|medarbeider|betjent|erfasser|ersteller|disponent|verkaufer|prufer|referente|gestor[a]?)([^a-z]|$)|(^|[^a-z])[a-z]+(?:ad|id)[oa] por$|(^|[^a-z])[a-z]+(?:at|it|ut)[oa] da$/;
 /** Round LM-C117: in more languages ("Wykonał", "Spracoval", "Izvršio", "Realizado por", "Eseguito da", "Yapan", "Végezte"). */
@@ -199,6 +199,8 @@ const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|personnel|rup|kurzel|instruct
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
 /** Round LM-C164: the transactions a user of SAP called up, by their codes ("ME21N", "/SCWM/MON"): a few, each on many rows. */
 const SAP_CALL = /^(?:sap[ _-]?)?(?:t[ _-]?code|(?:transaction|transaktions?|transaccion|transacao|transazione)(?:[ _-]?code)?)$/, SAP_CODE = /^(?:\/[A-Z\d]+\/)?[A-Z][A-Z\d_]{1,19}$/;
+/** Round LM-C165: where a user sat, not what the transaction was for. */
+const SAP_PLACE = /^(?:terminal|terminalname|term|host|server|client|instance|instanz|ip|ip[ _-]?(?:address|adresse)|computer|report|program|programm|session|mandant|mandt)$/;
 const sapTransactions = (columns: readonly ColumnProfile[], rows: readonly string[][]) => columns.find(({ name, index, distinct, filled }) => {
   if (!SAP_CALL.test(folded(name).trim()) || distinct < 2 || distinct * 5 > filled || filled < rows.length * 0.8) return false;
   const codes = new Set(rows.map(row => (row[index] ?? "").trim()).filter(Boolean));
@@ -235,6 +237,9 @@ const KIND_CODE = /(^|[^a-z])milestone[ _-]?(?:code|cd)$|(?:vorgangs?|schritt|st
 const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$|^(transitioned|moved|changed)[ _-]to$/;
 /** Round LM-C106: who did a step where no person is named: a crew, a team, a department. "Material Group" is none. */
 const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
+/** Round LM-C165: the hours a shift has ("Früh", "Nachtschicht", "Late shift"), rather than its people ("Schicht A"); and cases that are people themselves. */
+const SHIFT_TIME = /^(?:fruh|spat|nacht|tag|mittel|morning|early|day|late|evening|afternoon|night|matin|apres-midi|soir|nuit|manana|tarde|noche|mattina|pomeriggio|notte|vroeg|laat|dag|avond)(?:[ -]?(?:schicht|dienst|shift|turno|poste|equipe))?$/;
+const PERSON_CASE = /patient|applicant|candidate|bewerber|visitor|besucher|guest|(?:^|[^a-z])gast|customer|kunde|student|passenger|caller/;
 /** Round LM-C144: where work is done, for want of who did it; and what a pipeline runs in its stages. */
 const STATION = /^(?:work[ _-]?|arbeits)?(?:stations?|cent(?:er|re)|cell|bench|platz)(?:[ _-]?name)?$|^units?$/, UNIT_OF_AMOUNT = /^(?:pcs?|pieces?|ea|each|k?g|mg|lbs?|oz|t|m?l|c?m|mm|m[23²³]|st(?:k|ck|ück)?|h|hrs?|hours?|min|days?|%|eur|usd|gbp|box|boxes|pallets?)\.?$/, JOB_NAME = /^(?:job|task|build)(?:[ _-]?name)?$/;
 /** Teams at most, and rows of ten that must name one. */
@@ -487,7 +492,13 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // An object or a document, by its name or as more different ones come back than users and transactions there are.
     const kinds = 1.5 * Math.max(called.distinct, columns.find(column => column.name === user)?.distinct ?? 0), when = (column: ColumnProfile) => column.dates >= column.filled * 0.5 || column.clock >= column.filled * 0.5 || hinted(column.name, TIME_HINT) || hinted(column.name, AMOUNT_NAME);
     const isCase = (column: ColumnProfile) => column !== called && column.name !== user && column.distinct < column.filled && !when(column) && (column.distinct > kinds || whichCase(column.name) || subjectNamed(column.name) || SAP_STATUS.test(folded(column.name).trim()));
-    if (user && user !== called.name && !columns.some(isCase)) { guess.activityColumn = called.name; guess.caseColumn = user; delete guess.resourceColumn; }
+    const cases = columns.filter(isCase);
+    if (user && user !== called.name && !cases.length) { guess.activityColumn = called.name; guess.caseColumn = user; delete guess.resourceColumn; }
+    // Round LM-C165: an object under a name nobody knows ("Objektschlüssel", "KEYVAL") is found by its many values that come back; the terminal was the case.
+    else if (cases.length && !cases.some(({name}) => whichCase(name) || subjectNamed(name))) {
+      const [object] = [...cases].filter(({name, distinct, filled}) => !hinted(name, MACHINE_WORD) && !SAP_PLACE.test(folded(name).trim()) && filled >= rows.length * 0.8 && distinct * 1.5 <= filled).sort((a, b) => b.distinct - a.distinct || a.index - b.index);
+      if (object) { guess.caseColumn = object.name; if (!columns.some(({name}) => SAP_STATUS.test(folded(name).trim()))) guess.activityColumn ??= called.name; }
+    }
   }
   const marks = stepMarksColumn(names, rows, guess.activityColumn);
   if (!guess.caseColumn) {
@@ -631,7 +642,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     guess.resourceColumn ??= notDates().find(column => /^\W*bearbeitung\W*$/i.test(column.name) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= column.filled * 0.5 && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index) &&
       !rows.some(row => WORK_STATE.test(folded(row[column.index] ?? ""))))?.name;
     // Round LM-C106: with no person anywhere, the team, where the steps of a case are done by several; one that stays through each case is whose case it is.
-    guess.resourceColumn ??= notDates().find(column => hinted(column.name, TEAM_WORD) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
+    // Round LM-C165: "Schicht" with "Früh" and "Spät" is when a patient came, not who saw them; nor is the queue a person waits in.
+    const ofPeople = guess.caseColumn !== undefined && PERSON_CASE.test(folded(guess.caseColumn));
+    guess.resourceColumn ??= notDates().find(column => hinted(column.name, TEAM_WORD) && !(ofPeople && /^(?:queue|warteschlange)$/.test(folded(column.name).trim())) && !rows.every(row => { const value = folded(row[column.index] ?? "").trim(); return !value || SHIFT_TIME.test(value); }) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
     // Round LM-C144: or the station of a workshop, a laboratory or a kitchen, where a case goes from one to the next and a step is done at several.
     guess.resourceColumn ??= notDates().find(column => STATION.test(folded(column.name).trim()) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index)
       && guess.activityColumn !== undefined && !within(rows, names.indexOf(guess.activityColumn), column.index)

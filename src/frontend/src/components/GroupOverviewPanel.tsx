@@ -7,6 +7,7 @@ import { targetHead } from "../case-target";
 import { overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
 import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, timeColor } from "../period-chart";
 import { dayWords } from "../case-groups";
+import type { FarCounts } from "../how-far";
 import { shareCell } from "../report";
 import { shareChangeSentence, type ShareChange } from "../share-changes";
 import { EndBoardSections, EndShare } from "./EndBoardSections";
@@ -17,6 +18,11 @@ const count = (value: number) => value.toLocaleString("en-US");
 const ROWS = 15;
 
 const Runs = ({ text }: { text: readonly ComparisonText[] }) => <>{text.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</>;
+
+/** The share of a group's cases that come to each step, and of those the ones that go no further. */
+const FarCells = ({ far }: { far: FarCounts & Partial<Pick<NonNullable<OverviewRow["far"]>, "apart" | "others">> }) => <>{far.came.map((came, at) => {
+  const { others } = far, more = others && far.left[at] / far.past[at] > others.left[at] / others.past[at];
+  return <td key={at} className={far.apart?.left[at] ? more ? "num compare-more" : "num compare-less" : "num"} title={`${count(came)} of ${count(far.of[at])} cases come to it; ${count(far.left[at])} go no further`}>{far.of[at] ? shareCell(came, far.of[at]) : "–"}{far.left[at] > 0 && <small>{far.apart?.left[at] ? <b>{shareCell(far.left[at], far.past[at])} leave off</b> : <>{shareCell(far.left[at], far.past[at])} leave off</>}</small>}</td>; })}</>;
 
 /** Round LM-C67: every group of a grouping side by side: how long its cases take and what that time is made up of. */
 export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, changes, duration, working, onPick, onPickOf, onPart }: {
@@ -55,6 +61,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         <div className="panel-head"><h2>Side by side</h2><span className="panel-meta">{count(rows.length)} groups by {byStart ? "when they started" : byEnd ? "how they end" : label}</span></div>
         <ul className="compare-sentences">{sentences.map((text, index) => <li key={index}><Runs text={text} /></li>)}</ul>
         {overview.more > 0 && <p className="filters-hint">The {count(rows.length)} with the most cases; {count(overview.more)} more are left out.</p>}
+        {overview.far?.ended && <p className="filters-hint">How long they take is of the cases that get to the end: one that leaves off early was not quick.</p>}
         {overview.overlap && <p className="filters-hint">A case can be in several of the groups.</p>}
         {change && <button type="button" className="btn-ghost compare-part" onClick={() => onPart(change.from)}>Compare the cases from {dayWords(change.from)} on with those before</button>}
         {unfinished > 0 && <p className="filters-hint">{unfinished === 1 ? `One ${byStart ? "period" : "log"} holds` : `${count(unfinished)} ${byStart ? "periods" : "logs"} hold`} many cases {recent ? "that still run, or may yet go on from where cases can end," : "still running"} when {byStart ? "the log ends" : "it ends"}. {unfinished === 1 ? "It is" : "They are"} drawn paler, as {unfinished === 1 ? "its" : "their"} cases read shorter than they will be, and left out of what is said above.</p>}
@@ -88,6 +95,17 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
           </tbody></table></div>
         {more}
       </section>}
+      {/* Round LM-C165: how far the cases of each group get. */}
+      {overview.far && <section className="panel compare-table compare-far-every reveal" aria-label="How far they get">
+        <div className="panel-head"><h2>How far they get</h2><span className="panel-meta">share of the cases that come to each step</span></div>
+        <p className="filters-hint">In small, the share of those that come to a step and leave off there. Marked: more or less often than the other cases, beyond what chance would have.</p>
+        <div className="activity-table-scroll"><table className="activity-table compare-every">
+          <thead><tr><th>{byStart ? "Started" : label}</th>{overview.far.steps.map((step) => <th key={step} className="num compare-time">{names[step]}</th>)}</tr></thead>
+          <tbody>{shown.map((row) => row.far && <tr key={row.id} className={row.unfinished ? "period-unfinished" : undefined}><td className="compare-label">{row.name.short}</td><FarCells far={row.far} /></tr>)}
+            <tr className="compare-total"><td>All cases</td><FarCells far={overview.far.all} /></tr>
+          </tbody></table></div>
+        {more}
+      </section>}
       {/* Round LM-C122: what comes of the cases of each group, or of each month's. */}
       {overview.ends.length > 0 && <section className="panel compare-table reveal" aria-label="How they end">
         <div className="panel-head"><h2>How they end</h2><span className="panel-meta">share of the cases that are over</span></div>
@@ -102,7 +120,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         {more}
       </section>}
       {!board && told.length > 0 && <section className="panel compare-table reveal" aria-label="Where the time goes">
-        <div className="panel-head"><h2>Where the time goes</h2><span className="panel-meta">time of an average case</span></div>
+        <div className="panel-head"><h2>Where the time goes</h2><span className="panel-meta">time of an average case{overview.far?.ended ? " that gets to the end" : ""}</span></div>
         <p className="filters-hint">The {told.length === 1 ? "time" : `${told.length} times`} the groups differ most at{working ? ", in working hours" : ""}. Marked: more or less than the other cases by more than chance would have it, and by how much.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
           <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th>{words.map((text, index) => <th key={index} className="num compare-time">{text}</th>)}{others && <th className="num">Everything else</th>}</tr></thead>

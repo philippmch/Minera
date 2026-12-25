@@ -30,6 +30,7 @@
 import { farDateSlices, isNear } from "./far-dates";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
+import { fewLeave, leftAlong, LONGEST_WAY } from "./how-far";
 import { lateEntrySlices } from "./late-entries";
 import { numbersOf } from "./number-list";
 import type { Trace } from "./types";
@@ -38,6 +39,7 @@ import { endSteps, shownEndMarks } from "./end-marks";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { stillUsualSlices, usualWait } from "./usual-waits";
+import type { SheetTable } from "./sheet-export";
 
 export interface CutStep {
   /** The step's index in the log's activities. */
@@ -98,13 +100,12 @@ export interface StoppedCases {
 /** Round LM-C164: how many cases come to a step of the usual way, and those that go no further. */
 export interface DropOff { activity: number; name: string; came: number; ids: string[]; }
 
+/** Round LM-C165: and that as a sheet. */
+export const howFarTable = ({ along, total }: StoppedCases): SheetTable => ({ name: "How far the cases get", columns: [{ header: "Step" }, { header: "Cases that get there", kind: "count" }, { header: "Of all", kind: "percent" }, { header: "Leave off there", kind: "count" }, { header: "Of those that come to it", kind: "percent" }],
+  rows: (along ?? []).map(({ name, came, ids }) => [name, came, came / Math.max(1, total), ids.length, ids.length / Math.max(1, came)]) });
+
 /** The step the largest share of those that come to it leave off at. */
 export const worstDropOff = (along: readonly DropOff[]): DropOff => along.reduce((most, step) => step.ids.length / step.came > most.ids.length / most.came ? step : most);
-
-/** Where no more leave off than this in all, by these many steps, they are single cases and no way cases go. */
-const DROP_SHARE = 0.15, DROP_STEPS = 3, DROP_CASES = 50;
-/** Of those that come to a step this many must leave off there to count. */
-const DROP_AT_STEP = 0.03, DROP_AT_LEAST = 5;
 
 /**
  * Round LM-C164: an online application, a sign-up or a campaign loses people at every step: "608 cases stop early: they
@@ -112,24 +113,15 @@ const DROP_AT_STEP = 0.03, DROP_AT_LEAST = 5;
  * leave off all along one way that hardly any of them goes around.
  */
 function dropOffs(traces: readonly Trace[], activities: readonly string[], early: readonly number[], lasts: ReadonlyArray<readonly [number, number]>, ends: Uint8Array, withStep: Uint32Array): DropOff[] | undefined {
-  if (early.length < DROP_CASES || early.length < DROP_SHARE * traces.length) return undefined;
-  // The way most of the cases that get to an end take, each step where it comes first.
-  const ways = new Map<string, number>();
+  if (fewLeave(early.length, traces.length)) return undefined;
+  const ways = new Map<string, number>(), left = activities.map(() => [] as string[]);
   for (let c = 0; c < traces.length; c++) {
-    if (lasts[c][0] < 0 || !ends[lasts[c][0]] || traces[c].events.length > 200) continue;
+    if (lasts[c][0] < 0 || !ends[lasts[c][0]] || traces[c].events.length > LONGEST_WAY) continue;
     const way = [...new Set(traces[c].events.map(({ activity }) => activity))].join(" ");
     ways.set(way, (ways.get(way) ?? 0) + 1);
   }
-  let usual = "", most = 0;
-  for (const [way, cases] of ways) if (cases > most) { usual = way; most = cases; }
-  const steps = usual.split(" ").map(Number), left = new Map(steps.map((step) => [step, [] as string[]]));
-  if (!most || steps.length <= DROP_STEPS) return undefined;
-  // One more step that many skip is not on the way.
-  for (let at = 1; at < steps.length; at++) if (withStep[steps[at]] > 1.02 * withStep[steps[at - 1]]) return undefined;
-  let along = 0;
-  for (const c of early) { const ids = left.get(lasts[c][0]); if (ids) { ids.push(traces[c].case_id); along++; } }
-  const losing = steps.filter((step) => left.get(step)!.length >= Math.max(DROP_AT_LEAST, DROP_AT_STEP * withStep[step])).length;
-  return along >= 0.8 * early.length && losing >= DROP_STEPS ? steps.map((step) => ({ activity: step, name: activities[step], came: withStep[step], ids: left.get(step)! })) : undefined;
+  for (const c of early) left[lasts[c][0]]?.push(traces[c].case_id);
+  return leftAlong({ cases: traces.length, early: early.length, leftAt: left.map((ids) => ids.length), withStep, ways })?.map((step) => ({ activity: step, name: activities[step], came: withStep[step], ids: left[step] }));
 }
 
 /** Round LM-C87: whether most of the cases leave off on the way: then stopping there is how cases go, not an exception. */
