@@ -42,7 +42,7 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
   /** Round LM-C62: a step's start and end column were read as two steps. */
   stepsApart = false,
   /** Round LM-C64: each step's other end reckoned from how long it took, or the time in each status read as steps. */
-  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles" | "visits">, timeColumn?: string): string {
+  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles" | "visits" | "namesAgain">, timeColumn?: string): string {
   // Round LM-C93: cases made of pauses are said last, in place of the column written for them.
   if (choice?.visits) {
     const { visits, ...others } = choice, { caseColumn: _made, ...rest } = roles, read = logColumnsText(rest, startColumn, steps, stepBy, stepResource, stepsApart, others, timeColumn);
@@ -61,7 +61,7 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
       : `${role.label.toLowerCase()} from “${roles[role.key]}”`);
   if (steps?.length) {
     const listed = (items: readonly string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-    return `Read with ${listed(parts)}; the steps are the dates in ${listed(units.map(unit => unit.start ? `“${unit.start}” to “${unit.column}”` : `“${unit.column}”`))}.`;
+    return `Read with ${listed(parts)}; the steps are the dates in ${listed(units.map(unit => unit.start ? `“${unit.start}” to “${unit.column}”` : `“${unit.column}”`))}.${choice?.namesAgain ? ` ${choice.namesAgain === 1 ? "1 row has a" : `${choice.namesAgain.toLocaleString("en-US")} rows have a`} ${roles.caseColumn} that stands on an earlier row too, with other dates: ${choice.namesAgain === 1 ? "it is a case of its own, with “(2)” behind the name" : "each is a case of its own, with “(2)” behind the name"}.` : ""}`;
   }
   if (parts.length && startColumn && !Object.values(roles).includes(startColumn)) parts.push(`each step's start from “${startColumn}”`);
   return parts.length ? `Read with ${parts.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "";

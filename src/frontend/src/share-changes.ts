@@ -70,6 +70,13 @@ export interface ShareChange {
 
 /** Standard errors a change of all cases and one of a part must have at least, and findings about the steps at most. */
 const ERRORS = 4, PART_ERRORS = 4.5, TOLD = 3;
+/**
+ * Round LM-C194: a part known to do something more often than the others, whenever its cases started, is asked since when. That
+ * 27% of the cases from Graz are appealed against, 9% of the others, was told, and not that it was 9% there too until June: that
+ * question was one of the thousand asked of every part at every step. It is one of a few: `SPLITS` places to part the periods for each.
+ */
+const SPLITS = 10, ERRORS_SINCE = 3;
+const ASKED_SINCE: ReadonlySet<CaseDeed["kind"]> = new Set(["through", "again", "ends", "target"]);
 /** Of a change in one part of the cases, how much of it there may be among the others for it to lie there alone, and the part of all the cases' change it must account for. */
 const ELSEWHERE = 0.25, MOST_OF_IT = 0.75;
 /** Cases that do it, on the side where more do. */
@@ -154,7 +161,7 @@ function* recentOf({ later, ahead, open }: Deeds, { recent, of }: CasePeriods, {
   return Array.from(lacking, (sum, at) => sum >= TO_COME * Math.max(1, all[at]) && running[at] < 0.5 * sum);
 }
 
-interface Candidate { deed: number; part: LogPart | null; before: number[]; after: number[]; gap: number; weight: number; usable: number[]; own: Tally; rest: Tally | null; }
+interface Candidate { deed: number; part: LogPart | null; before: number[]; after: number[]; gap: number; weight: number; usable: number[]; own: Tally; rest: Tally | null; /** Round LM-C194: whether it is only told as its part is known to differ, and by a change of this many standard errors. */ since?: (errors: number) => boolean; }
 
 /** What cases do more or less often since some period, the clearest first: `most` findings at most, none that the ones before it explain. */
 export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, most: number, least = ERRORS): Slices<ShareChange[]> {
@@ -162,7 +169,12 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
   const wholeErrors = Math.max(least, errorsAmong(3 * among)), partErrors = Math.max(PART_ERRORS, errorsAmong(3 * among * parts.length));
   const whole = yield* tallySlices(deeds, when, told, null);
   const recent = yield* recentOf(deeds, when, whole);
-  let candidates: Candidate[] = [];
+  let candidates: Candidate[] = [], differing = 0;
+  const differ = (own: Tally, rest: Tally, deed: number, usable: readonly number[]) => {
+    if (!ASKED_SINCE.has(deeds.deeds[deed].kind)) return false;
+    const of = (tally: Tally): [number, number] => [usable.reduce((total, at) => total + tally.held[deed * count + at], 0), sum(tally.all, usable)], [held, cases] = of(own), [beside, others] = of(rest);
+    return Math.min(cases, others) >= FEWEST && wide(held / cases, beside / others) && sharesApart(held, cases, beside, others, partErrors);
+  };
   for (const part of [null, ...parts]) {
     const own = part ? yield* tallySlices(deeds, when, told, part.cases) : whole, rest = part ? less(whole, own) : null, errors = part ? partErrors : wholeErrors;
     const settled = ({ all, yet, coming }: Tally, deed: number, at: number) => yet[deed * count + at] < UNFINISHED * Math.max(1, all[at]) && !recent?.[at] && !(deeds.ahead?.goOn && coming[deed * count + at] >= TO_COME * Math.max(1, all[at]));
@@ -176,12 +188,14 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
       // Where more do it, those still open count as cases that do not; where fewer do, as cases that do.
       const might = known ? does : usable.map((at, place) => does[place] + own.yet[deed * count + at]);
       if (might.reduce((one, other) => one + other, 0) < HOLDERS || total === sum(own.all, usable)) continue;
-      const more = changePoint(all, does, does, errors, wide), fewer = more && more.mean[1] > more.mean[0] ? null : changePoint(all, might, might, errors, wide);
-      const split = more && more.mean[1] > more.mean[0] ? more : fewer && fewer.mean[1] < fewer.mean[0] ? fewer : null;
+      const splitBy = (errors: number) => { const more = changePoint(all, does, does, errors, wide), fewer = more && more.mean[1] > more.mean[0] ? null : changePoint(all, might, might, errors, wide); return more && more.mean[1] > more.mean[0] ? more : fewer && fewer.mean[1] < fewer.mean[0] ? fewer : null; };
+      const differs = rest !== null && differ(own, rest, deed, usable), sure = splitBy(errors), split = sure ?? (differs ? splitBy(ERRORS_SINCE) : null);
+      if (differs) differing++;
       if (!split || Math.min(...split.cases) < FEWEST || Math.max(split.mean[0] * split.cases[0], split.mean[1] * split.cases[1]) < HOLDERS) continue;
       const before = usable.slice(0, split.at), after = usable.slice(split.at), gap = split.mean[1] - split.mean[0];
       // Two of 87 cases say less of how rare a thing was than their own spread has it: that of both sides together counts too.
-      if (!sharesApart(split.mean[0] * split.cases[0], split.cases[0], split.mean[1] * split.cases[1], split.cases[1], errors)) continue;
+      const apart = (errors: number) => sharesApart(split.mean[0] * split.cases[0], split.cases[0], split.mean[1] * split.cases[1], split.cases[1], errors), certain = sure !== null && apart(errors);
+      if (!certain && !(differs && apart(ERRORS_SINCE))) continue;
       const spread = split.mean.reduce((total, share, side) => total + share * (1 - share) / split.cases[side], 0);
       let weight = Math.abs(gap) / Math.sqrt(spread);
       if (rest) {
@@ -192,10 +206,11 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
         // As for durations: the others changed less than half as much, and by less beyond chance.
         if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < BY_ITSELF) continue;
       }
-      candidates.push({ deed, part, before, after, gap, weight, usable, own, rest });
+      candidates.push({ deed, part, before, after, gap, weight, usable, own, rest, ...(certain ? {} : { since: apart }) });
     }
     yield;
   }
+  if (differing) { const errors = errorsAmong(SPLITS * differing); candidates = candidates.filter(({ since }) => !since || since(errors)); }
   /** How far the share of other cases went the same way as a finding. */
   const change = (tally: Tally, { deed, gap, before, after }: Candidate) => Math.sign(gap) * (shareOf(tally, deed, after, gap < 0) - shareOf(tally, deed, before, gap < 0));
   // What more cases do says more than what fewer do in its place, a step they come to more than one they come back to.

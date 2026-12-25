@@ -316,7 +316,7 @@ import { dataClock, logSpan, rememberUnnamedZone, type LogClock, zoneUnnamed } f
 
 /** The choices a file's steps were put together with, as the column picker starts from them. */
 /** How `sampleNotice` begins. */
-const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initialJoin: made.join, initialSteps: made.steps, initialStepBy: made.stepBy, initialStepsApart: made.stepsApart, initialTook: made.took ?? null, initialStatuses: made.statuses?.columns, initialPause: made.visits?.pause});
+const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initialJoin: made.join, initialSteps: made.steps, initialStepBy: made.stepBy, initialStepsApart: made.stepsApart, initialNamesTogether: made.namesTogether, initialTook: made.took ?? null, initialStatuses: made.statuses?.columns, initialPause: made.visits?.pause});
 /** The file opened at the part of it chosen in the one before, or null where it has no such part. */
 /** Round LM-C79: the file a log's steps were read together from, to keep beside it. */
 /** Round LM-C93: and the table its columns were chosen on, with the choices. */
@@ -385,7 +385,7 @@ export default function App() {
     /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
     initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean; again?: boolean; tab?: Tab;
     /** Round LM-C58: a change history's choices (its activity's second column, the field read alone), chosen again. */
-    initialJoin?: JoinedFileChoice["join"]; initialSteps?: string[]; initialStepBy?: Record<string, string>; initialStepsApart?: boolean; initialTook?: JoinedFileChoice["took"]; initialStatuses?: string[]; initialPause?: number;
+    initialJoin?: JoinedFileChoice["join"]; initialSteps?: string[]; initialStepBy?: Record<string, string>; initialStepsApart?: boolean; initialNamesTogether?: boolean; initialTook?: JoinedFileChoice["took"]; initialStatuses?: string[]; initialPause?: number;
     /** Round LM-C76: the log whose columns, chosen by hand, these start from; `auto`: it opens with them without asking. */
     before?: string; auto?: boolean} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
@@ -2176,7 +2176,7 @@ export default function App() {
       if (table && live()) await startMineAhead(table.file, table.options);
     } catch {/* the open meets it itself, and says so */}
   };
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker onAhead={prepare => void readAhead(columnChoice, prepare)} key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined); if (chosen.tab) reopenTab.current = chosen.tab;}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} closing={columnChoice.closing} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker onAhead={prepare => void readAhead(columnChoice, prepare)} key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined); if (chosen.tab) reopenTab.current = chosen.tab;}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} closing={columnChoice.closing} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialNamesTogether={columnChoice.initialNamesTogether} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   // Round LM-C94: with `split`, only the pause that starts a new case is another one, and the log opens without asking.

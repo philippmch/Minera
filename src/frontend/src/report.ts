@@ -387,9 +387,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const every = f.overview?.value.board, all = every && turned ? { ...every, told: every.told.filter(([value, end]) => !saysEnd(every.values[value].words, every.ends[end].step)) } : every,
     // Round LM-C177: nor that 12% of the cases with Patient “New” end with “No-show”, where it is those of them without a reminder, 27%.
     ofPair = (item: EndBoard, value: number, end: number) => { const words = item.values[value].words, step = item.ends[end].step; return step !== null && words.startsWith("cases with ") && partly(step, { label: words.slice(11) }); },
+    // Round LM-C194: nor that 19% of the claims from the South are rejected, right below "Since Aug 2026 29% of the cases with Region “South” go through “Claim rejected”, 11% before".
+    isNews = (item: EndBoard, value: number, end: number) => { const step = item.ends[end].step; return step !== null && newly.some((line) => line.includes(item.values[value].words) && line.includes(`“${activityNames[step]}”`)); },
     // Round LM-C182: nor that 85% of the freehold sales are completed, where half of the leasehold ones fall through is told.
     otherWayOut = (item: EndBoard, value: number, end: number) => outcome !== undefined && item.values[value].column === outcome.key && item.ends[end].step !== outcome.step && item.ends.some(({ step }) => step === outcome.step) && tellsMuch(outcome),
-    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome) ? { ...all, told: all.told.filter(([value, end]) => !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
+    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome || newly.length) ? { ...all, told: all.told.filter(([value, end]) => !isNews(all, value, end) && !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along));

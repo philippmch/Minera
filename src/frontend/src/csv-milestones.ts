@@ -422,7 +422,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const named = suggested.caseColumn;
   if (named !== undefined && ids.some((id) => id.name === named && !id.unique)) return null;
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
-  const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates) : undefined);
+  const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
 }
@@ -476,19 +476,50 @@ function codeColumn(names: readonly string[], rows: readonly string[][], dates: 
   });
 }
 
+/** Round LM-C194: rows another name must stand on for the column to name what each row is of, where some come again. */
+const MOST_NAMES = 0.6;
+/**
+ * Round LM-C194: whether a column names what each row is of, by a name and not by a number, so that a name can come again for
+ * someone else: two employees called Lena Haas, hired in March and in August, were one case that did every step twice. Where the
+ * rows of one name begin on the same day (an order's articles, one a row), they are one all the same.
+ */
+export function namesOwnRows(names: readonly string[], rows: readonly string[][], column: string | undefined, dates: readonly Pick<MilestoneDate, "name" | "step" | "notes">[], dayFirst: boolean): boolean {
+  const at = column === undefined ? -1 : names.indexOf(column), steps = dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name));
+  if (at < 0 || steps.length < 2 || ID_NAME.test(plain(names[at])) && !TITLE_NAME.test(names[at].trim()) || dates.some((date) => date.notes && date.step)) return false;
+  const begins = new Map<string, Set<number>>();
+  let filled = 0, words = 0, again = 0, same = 0;
+  for (const row of rows) {
+    const name = (row[at] ?? "").trim();
+    if (!name) continue;
+    filled++;
+    if (/\p{L}/u.test(name) && !/\d/.test(name) && name.length <= 60) words++;
+    const begin = beginOf(steps.map((step) => row[step]), dayFirst), known = begins.get(name);
+    if (!known) { begins.set(name, new Set([begin])); continue; }
+    again++;
+    if (known.has(begin)) same++;
+    known.add(begin);
+  }
+  return filled >= 5 && words >= filled * 0.95 && begins.size >= filled * MOST_NAMES && same <= again * 0.1;
+}
+/** The first of a row's dates (NaN without one). */
+const beginOf = (cells: readonly (string | undefined)[], dayFirst: boolean): number => cells.reduce((first, cell) => {
+  const text = (cell ?? "").trim(), time = text && !isFillerDate(text, dayFirst) ? changeTime(dashedDate(text) ?? text, dayFirst) : NaN;
+  return Number.isNaN(time) || first <= time ? first : time;
+}, NaN);
+
 const STEP_NAMED = /milestone|meilenstein|mijlpaal|jalon|hito|phase|stage|step|schritt|stap|etape|etapa|task|activity|aufgabe|taak|tache/;
 /**
  * Round LM-C119: a checklist kept by hand is of whoever or whatever stands in its first column ("Employee", "Supplier",
- * "Building"), another on each row beside three dates or more. A few names can come twice.
+ * "Building"), another on each row beside three dates or more. A few names can come twice (`namesOwnRows`).
  */
-function subjectColumn(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): string | undefined {
+function subjectColumn(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): string | undefined {
   const steps = dates.filter((date) => date.step && !date.notes && date.filled >= rows.length * 0.5);
   // The other way round, a plan has its projects across ("P-101", "P-102") and its milestones down.
   if (rows.length < 5 || steps.length < 3 || steps.every((step) => /\d/.test(step.name)) || STEP_NAMED.test(plain(names[0]))) return undefined;
   return names.slice(0, 2).find((name, index) => {
     if (!name.trim() || SIGNED_BY.test(name.trim()) || dates.some((date) => date.name === name)) return false;
     const values = rows.map((row) => (row[index] ?? "").trim()).filter(Boolean), words = values.filter((value) => /\p{L}/u.test(value) && value.length <= 60 && !looksLikeDate(value));
-    return words.length >= rows.length * 0.95 && new Set(values).size >= rows.length * 0.95;
+    return words.length >= rows.length * 0.95 && (new Set(values).size >= rows.length * 0.95 || namesOwnRows(names, rows, name, dates, dayFirst));
   });
 }
 
@@ -681,6 +712,8 @@ export interface MilestonePlan {
   textName?: string;
   /** Round LM-C120: the step columns whose dated entries say the step themselves. */
   said?: string[];
+  /** Round LM-C194: a case whose name comes again on a row that begins at another time is another one: "Lena Haas (2)" (`namesOwnRows`). */
+  ownRows?: boolean;
 }
 
 /** A column name the table does not have yet, from the candidates. */
@@ -729,7 +762,9 @@ const cell = (value: string, delimiter: string) => value.includes(delimiter) || 
  */
 export function withMilestoneSteps(text: string, delimiter: string, plan: MilestonePlan,
   /** The steps already written for each case ("case\0step\0date"): a case of several rows (an order's lines) gets each step at each date once. */
-  seen = new Set<string>()): string {
+  seen = new Set<string>(),
+  /** Round LM-C194: with `ownRows`, how many rows were read as another case of a name there was. */
+  counted: { again: number } = { again: 0 }): string {
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (!records.length) return text;
   const header = csvHeaderNames(records[0], delimiter);
@@ -767,6 +802,16 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       while (seen.has(`${id}\u0000#${count}`)) count += 1;
       seen.add(`${id}\u0000#${count}`);
       if (count > 1) id = `${id} (${count})`;
+    }
+    if (plan.ownRows && caseAt >= 0 && id) {
+      const begin = beginOf(stepAt.map((column) => values[column]), plan.dayFirst);
+      let count = 1;
+      while (!Number.isNaN(begin) && seen.has(`${id}\u0000#${count}`) && !seen.has(`${id}\u0000#${count}\u0000${begin}`)) count++;
+      if (!Number.isNaN(begin)) {
+        if (count > 1 && !seen.has(`${id}\u0000#${count}`)) counted.again++;
+        seen.add(`${id}\u0000#${count}`).add(`${id}\u0000#${count}\u0000${begin}`);
+      }
+      if (count > 1) values[caseAt] = id = `${id} (${count})`;
     }
     const rest = [...kept.map((column) => values[column] ?? ""), ...(plan.caseName ? [id] : [])].map((value) => cell(value, delimiter)).join(delimiter);
     if (dayAt) {
@@ -829,15 +874,17 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
 }
 
 /** The file as one row per step (see withMilestoneSteps), rewritten in pieces. */
-export function fileWithMilestoneSteps(file: File, delimiter: string, plan: MilestonePlan): Promise<File> {
+export function fileWithMilestoneSteps(file: File, delimiter: string, plan: MilestonePlan, counted?: { again: number }): Promise<File> {
   const seen = new Set<string>();
-  return fileRewrittenInPieces(file, (text) => withMilestoneSteps(text, delimiter, plan, seen));
+  return fileRewrittenInPieces(file, (text) => withMilestoneSteps(text, delimiter, plan, seen, counted));
 }
 
 /** What the picker says of the table read as steps. */
 export function milestoneText(columns: MilestoneColumns, steps: readonly string[],
   /** Round LM-C60: the column holding who did each step, and the resource picked for the others. */
-  stepBy: Readonly<Record<string, string>> = {}, resource?: string, apart = false): string {
+  stepBy: Readonly<Record<string, string>> = {}, resource?: string, apart = false,
+  /** Round LM-C194: the case column, where it holds names that come again for other cases. */
+  ownRows?: string): string {
   const quoted = (items: readonly string[]) => items.map((name) => `“${name}”`).join(", ");
   const units = stepUnits(steps, apart);
   const listed = units.map((unit) => unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
@@ -876,6 +923,6 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   // Round LM-C91: a table read this way on its own says why.
   const why = columns.likely ? "Each row has several dates, one after the other, and no column names a step. " : "";
   if (columns.lines) return `${why}Each case (${columns.caseColumn}) keeps its dates through its rows: each date filled in is read as a step named after its column, at that date, once a case (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
-  if (columns.caseColumn === null) return `${why}Each date filled in is read as a step named after its column, at that date (${listed}), in time order; a step at the same date in another row of the same case is read once.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
-  return `${why}One row per case (${columns.caseColumn}${columns.caseDay ? ` and ${columns.caseDay}${columns.again ? ", a second row of the same day a case of its own" : ""}` : ""}): each ${days.length ? "time" : "date"} filled in is read as a step named after its column, at that ${days.length ? "time" : "date"} (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
+  if (columns.caseColumn === null) return `${why}Each date filled in is read as a step named after its column, at that date (${listed}), in time order; ${ownRows ? `a ${ownRows} that comes again with other dates is another case` : "a step at the same date in another row of the same case is read once"}.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
+  return `${why}One row per case (${columns.caseColumn}${columns.caseDay ? ` and ${columns.caseDay}${columns.again ? ", a second row of the same day a case of its own" : ""}` : ownRows && !columns.caseDay ? "; one that comes again with other dates is another case" : ""}): each ${days.length ? "time" : "date"} filled in is read as a step named after its column, at that ${days.length ? "time" : "date"} (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
 }

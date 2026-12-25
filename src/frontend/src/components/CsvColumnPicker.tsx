@@ -40,7 +40,7 @@ import {fileCaseColumn, fileCasesText} from "../csv-file-cases";
 import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
-import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
+import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
 import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
 import {stepPairs} from "../csv-step-pairs";
@@ -234,7 +234,7 @@ export interface PreparedTable {file: File; options: MineOptions}
 /** How long the choices stand before a big table is read ahead with them. */
 const AHEAD_AFTER_MS = 600;
 
-export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: onOpenFile, onAhead, onCancel, onReadAs, guessed = false, asBefore = false, again = true, skippedLines = [], closing = [], groupTitles, repeated = [], initial, initialJoin, initialSteps, initialStepBy, initialStepsApart = false, initialTook, initialStatuses, initialPause}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: onOpenFile, onAhead, onCancel, onReadAs, guessed = false, asBefore = false, again = true, skippedLines = [], closing = [], groupTitles, repeated = [], initial, initialJoin, initialSteps, initialStepBy, initialStepsApart = false, initialNamesTogether = false, initialTook, initialStatuses, initialPause}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
   /** Round MW: a big table's choices have stood for a moment: it can be read ahead, as `prepare` gives it. */
   onAhead?: (prepare: () => Promise<PreparedTable>) => void;
   /** Round LM-C76: the log these columns were chosen on before; `auto`: this one has the same and opens by itself. */
@@ -257,6 +257,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   initialStepBy?: Readonly<Record<string, string>>;
   /** Round LM-C62: a step's start and end column read as two steps, as the log was opened with. */
   initialStepsApart?: boolean;
+  /** Round LM-C194: the rows of one name are one case, whenever they begin. */
+  initialNamesTogether?: boolean;
   /** Round LM-C58: the activity's second column, the field read alone and the fields carried, as the log was opened with. */
   initialJoin?: JoinedFileChoice["join"];
   /** Round LM-C12: the columns to start from (an open log's, when they are chosen again). */
@@ -290,7 +292,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const [chosenBy, setChosenBy] = useState<Readonly<Record<string, string>>>(initialStepBy ?? {});
   const [columnNames, setColumnNames] = useState<Readonly<Record<string, string>>>({});
   // Round LM-C62: "Picking Start" and "Picking End" read as one step, "Picking", with how long it took.
-  const [apart, setApart] = useState(initialStepsApart);
+  const [apart, setApart] = useState(initialStepsApart), [namesTogether, setNamesTogether] = useState(initialNamesTogether);
   // Round LM-C64: a duration column read as the step's missing end or start (undefined: as found, null: not read), and
   // the time spent in each status read as steps.
   const [tookChoice, setTookChoice] = useState<StepDurationChoice | null | undefined>(initialTook);
@@ -431,6 +433,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     if (value === "" && picked.resourceColumn === picked.caseColumn) setPicked(current => ({...current, resourceColumn: undefined}));
   };
   const pairsFound = stepsFromDates ? stepPairs(stepColumns) : [];
+  // Round LM-C194: a name that comes again is of someone else.
+  const nameRows = !!stepsFromDates && !!milestones && !milestones.caseDay && !milestones.lines && namesOwnRows(preview.names, sampleRows, picked.caseColumn, milestones.dates.map(date => ({...date, step: stepColumns.includes(date.name)})), milestones.dayFirst), ownRows = nameRows && !namesTogether;
+  const namesRepeat = nameRows && (() => {const at = preview.names.indexOf(picked.caseColumn!), all = sampleRows.map(row => (row[at] ?? "").trim()).filter(Boolean); return new Set(all).size < all.length;})();
   const byFound = stepsFromDates ? stepByColumns(preview.names, sampleRows, stepColumns, [picked.caseColumn ?? ""], apart ? [] : pairsFound) : [];
   const stepBy: Record<string, string> = Object.fromEntries(stepColumns.flatMap((step, index) => byFound[index] ? [[step, byFound[index]!]] : []));
   const units = stepUnits(stepColumns, apart);
@@ -528,8 +533,10 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       const plan = milestonePlan(preview.names, milestones, stepColumns, picked.caseColumn, usedBy, picked.resourceColumn, apart);
       // Round LM-C72: a numbered column named here names its step too.
       if (named && plan.names) plan.names = plan.names.map(name => columnNames[name]?.trim() || name);
-      opened = await fileWithMilestoneSteps(file, preview.delimiter ?? ",", plan);
-      rememberJoinedFile(opened, {file, roles: picked, steps: plan.steps, stepBy: usedBy, stepsApart: apart});
+      const counted = {again: 0};
+      if (ownRows) plan.ownRows = true;
+      opened = await fileWithMilestoneSteps(file, preview.delimiter ?? ",", plan, counted);
+      rememberJoinedFile(opened, {file, roles: picked, steps: plan.steps, stepBy: usedBy, stepsApart: apart, ...(counted.again ? {namesAgain: counted.again} : {}), ...(nameRows && namesTogether ? {namesTogether} : {})});
       return withNames(opened, {...options, ...(plan.caseName ? {caseColumn: plan.caseName} : {}), activityColumn: plan.stepName, timestampColumn: plan.timeName, ...(plan.resourceName ? {resourceColumn: plan.resourceName} : {})});
     }
     if (stepsFromStatuses && statuses && picked.timestampColumn) {
@@ -694,7 +701,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       {!stepsFromDates && !stepsFromStatuses && !join && picked.activityColumn && measures(sampleRows, preview.names.indexOf(picked.activityColumn), picked.activityColumn) && <span role="alert">“{picked.activityColumn}” holds measurements, and each different number would become a step of its own. Choose the column that says what happened; a table without one holds no process to show.</span>}
       {namesProblem && <span role="alert">{namesProblem}</span>}
       {combined && split && <span role="status">{joinedTimestampText(split)}</span>}
-      {stepsFromDates && milestones && stepColumns.length > 0 && <span role="status">{milestoneText(milestones, stepColumns, usedBy, picked.resourceColumn, apart)}</span>}
+      {stepsFromDates && milestones && stepColumns.length > 0 && <span role="status">{milestoneText(milestones, stepColumns, usedBy, picked.resourceColumn, apart, ownRows && namesRepeat ? picked.caseColumn : undefined)}</span>}
+      {namesRepeat && <label className="csv-carry-toggle"><input type="checkbox" checked={namesTogether} onChange={event => setNamesTogether(event.target.checked)} />Put the rows with the same {picked.caseColumn} together as one case</label>}
       {stepsFromStatuses && statuses && statusColumns.length > 0 && picked.timestampColumn && <span role="status">{statusTimesText(statuses, statusColumns, picked.timestampColumn)}</span>}
       {took && timeName && <span role="status">{stepDurationText(timeName, took)}</span>}
       {join && <span role="status">{activityJoinText(join, history)}{join.carry && otherFields.length > 0 ? ` ${carriedFieldsText(otherFields, join.only ?? "")}` : ""}</span>}

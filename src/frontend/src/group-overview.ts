@@ -301,6 +301,8 @@ export const groupOverview = (table: FlatCases, groups: readonly CaseGroup[], me
 
 /** Periods on each side of a change, at least; and the share of them that lie on their own side of the middle. */
 const CHANGE_PERIODS = 2, CHANGE_HELD = 0.8;
+/** Round LM-C194: that share where the periods on the wrong side are of so few cases that luck puts them there, the standard errors that is judged by, and how many more the change must have then. */
+const MOSTLY_HELD = 2 / 3, OF_LUCK = 3, SURER = 0.5;
 
 /** Where a row of periods is best parted in two: its place, and the cases and average durations before it and from it on. */
 export interface ChangePoint { at: number; cases: readonly [number, number]; mean: readonly [number, number]; }
@@ -330,7 +332,24 @@ export function changePoint(timed: readonly number[], sums: readonly number[], s
   const holds = (from: number, to: number, side: number) => {
     let own = 0, all = 0;
     for (let at = from; at < to; at++) if (timed[at] > few) { all++; if (Math.sign(sums[at] / timed[at] - middle) === side) own++; }
-    return all >= CHANGE_PERIODS && own >= CHANGE_HELD * all;
+    return all >= CHANGE_PERIODS && (own >= CHANGE_HELD * all || own >= MOSTLY_HELD * all && byLuck(from, to, side));
+  };
+  /**
+   * Round LM-C194: of some fifty claims a month three in ten are 7 one month and 17 the next. That "Region South" has had 29% refused
+   * since August, 11% before, was not told for the one month of 16%. The periods on the wrong side must be within luck of
+   * their own side's average, and the change must be there without the period that speaks for it most.
+   */
+  const byLuck = (from: number, to: number, side: number): boolean => {
+    if (!meansDiffer(sum[0], square[0], cases[0], sum[1], square[1], cases[1], errors + SURER)) return false;
+    const own = from ? 1 : 0, other = 1 - own, spread = Math.max(0, square[own] / cases[own] - mean[own] * mean[own]);
+    let strongest = from, most = -Infinity;
+    for (let at = from; at < to; at++) {
+      if (timed[at] > few && Math.sign(sums[at] / timed[at] - middle) !== side && Math.abs(sums[at] / timed[at] - mean[own]) > OF_LUCK * Math.sqrt(spread / timed[at])) return false;
+      const part = side * (sums[at] - middle * timed[at]);
+      if (part > most) { most = part; strongest = at; }
+    }
+    const left = cases[own] - timed[strongest], rest = sum[own] - sums[strongest];
+    return left > 0 && wide(own ? mean[0] : rest / left, own ? rest / left : mean[1]) && Math.sign(rest / left - mean[other]) === side && meansDiffer(sum[other], square[other], cases[other], rest, square[own] - squares[strongest], left, OF_LUCK);
   };
   return holds(0, best, -Math.sign(gap)) && holds(best, size, Math.sign(gap)) ? { at: best, cases, mean } : null;
 }
