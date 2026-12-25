@@ -25,15 +25,17 @@ const FEWEST = 30, MOST_VALUES = 12, FAR_LONGER = 2;
  * Of these cases (`stopped`, by their places in the table), each at `step` for `waited` ms and so longer than usual there: the ones that are
  * no longer there than the cases with the same value of a column usually are, where those wait far longer than the others.
  */
-export function* stillUsualSlices({ offsets, steps, ends, columns }: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
+export function* stillUsualSlices({ names, offsets, steps, ends, columns }: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
   const kinds = [...columns?.values() ?? []].filter(({ tells, label, values }) => tells && values.length <= MOST_VALUES && !saysOutcome(label)), still = new Set<number>();
   if (!stopped.length || !kinds.length) return still;
   const asked = new Map(stopped.map(({ step }) => [step, { cases: placeList(), waits: numberList() }]));
+  // Round NW: by step in a list: a Map was asked for every event of the log.
+  const lists = Array.from({ length: names.length }, (_, step) => asked.get(step) ?? null);
   yield* inChunks(offsets.length - 1, (from, to) => { for (let index = from; index < to; index++) {
     let before = -1;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       if (Number.isNaN(ends[at])) continue;
-      const own = before >= 0 && ends[at] >= ends[before] ? asked.get(steps[before]) : undefined;
+      const own = before >= 0 && ends[at] >= ends[before] ? lists[steps[before]] : null;
       if (own) { own.cases.push(index); own.waits.push(ends[at] - ends[before]); }
       before = at;
     }

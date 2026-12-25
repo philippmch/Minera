@@ -8,6 +8,7 @@
 import type { FlatCases } from "./flat-cases";
 import { inChunks, type Slices } from "./slices";
 import { ascending, orderOf } from "./sorted";
+import { Counts } from "./step-counts";
 
 /** A step, or doing it more than once, and the cases with (1) and without it (0) that can be held against each other; -1 for all others. */
 export interface EndStep {
@@ -38,13 +39,13 @@ const LEADS_THERE = 0.9;
 export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, of: ArrayLike<number>, width: number, fewest: number, decided: Float64Array | null = null, given: readonly number[] = []): Slices<EndStep[]> {
   const size = ids.length, count = names.length;
   const through = new Int32Array(count), again = new Int32Array(count), last = new Int32Array(count), seen = new Int32Array(count).fill(-1), times = new Int32Array(count);
-  const before = new Map<number, number>();
+  const before = new Counts(count * count);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       const step = steps[at];
       if (seen[step] === index) { if (++times[step] === 2) again[step]++; continue; }
       seen[step] = index; times[step] = 1; through[step]++;
-      if (at > offsets[index]) { const key = steps[at - 1] * count + step; before.set(key, (before.get(key) ?? 0) + 1); }
+      if (at > offsets[index]) before.add(steps[at - 1] * count + step);
     }
     if (of[index] >= 0 && offsets[index + 1] > offsets[index]) last[steps[offsets[index + 1] - 1]]++;
   } });
@@ -69,7 +70,7 @@ export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, 
   const leadsTo = items.map(({ step }, place) => given.filter((end, at) => end !== step && alsoThere[place][at] >= LEADS_THERE * through[step]));
   const settled = (index: number, place: number) => leadsTo[place].reduce((soonest, end) => { const came = first(index, end); return came < soonest ? came : soonest; }, decided![index]);
   // The steps that come right before each often enough.
-  const passes = items.map(({ step }) => new Set(names.map((_, from) => from).filter((from) => from !== step && (before.get(from * count + step) ?? 0) >= 0.05 * through[step])));
+  const passes = items.map(({ step }) => new Set(names.map((_, from) => from).filter((from) => from !== step && before.get(from * count + step) >= 0.05 * through[step])));
   if (decided) for (let place = 0; place < items.length; place++) {
     const { step, again: twice } = items[place], from = follows[step], waits: number[] = [], opens: number[] = [];
     if (twice || openToAll[place]) continue;

@@ -17502,6 +17502,56 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NW, the ninety-fifth usability round: what is found out about a big log takes a tenth to a sixth less work, suggested rules come in half the
+time, and Resources opens without its freeze (big logs/speed/memory line, on LM-C181). Frontend only, and one C++ test.
+
+In a Chrome nobody watches, main with LM-C181 and the new page, the same server, four cores, seconds; big is 3,142,882 events of 14 columns (431 MB). Runs in
+turns; this machine was faster than round NV's, so its numbers do not compare with that table:
+
+| | before | now |
+|---|---|---|
+| big: "Cases by attribute", from picking the file | 12.8, 13.1, 12.8, 13.1 | 12.6, 13.0, 12.7, 13.4 |
+| big: all of "In short" | 27.8, 28.4, 28.7, 29.0 | 26.0, 26.9, 26.9, 27.2 |
+| big: all of "In short" after a first Keep (814,026 events) | 8.4 and 8.6 | 8.1 and 8.1 |
+| big: Rules opens (one run each) | 5.6 | 3.0 |
+| big: the longest stop of the page as Resources opens (one run each) | 0.69 | 0.22 |
+
+"Cases by attribute" and the overview are as they were, the page's highest memory too (3.8 to 4.1 GB before, 3.5 to 3.9 now). Alone in Node, seconds of work on big, before and now:
+
+| | before | now |
+|---|---|---|
+| all findings together | 45.9 | 39.5 |
+| two things together (`combined`) | 6.1 | 3.6 |
+| the week (`week`) | 4.1 | 3.2 |
+| what changed over time (`changes`) | 7.5 | 7.1 |
+| late cases (`late`) | 1.4 | 0.9 |
+| who does the next step (`hands`) | 1.8 | 1.2 |
+| two groups compared (`compareSlices`), six splits | 0.7 to 1.4 | 0.4 to 1.0 |
+| suggested rules; the longest stop among them | 5.9; 0.31 | 3.2; 0.19 |
+
+**How**: a Map asked once or twice for each event took most of the time in many findings.
+
+- `step-counts.ts` (new): `Counts` counts small whole numbers in a table and lists them in the order they were met, as a Map does (above 4 million places it is a Map); `Paths`
+  gives each way through the steps a number without making a text of it.
+- `momentTallySlices` takes several units (hour, day, day of the month) and goes through the cases once for all of them.
+- Tallies by part and period are laid out by what is read together (`value-changes.ts`, `share-changes.ts`).
+- Amounts with cents are sorted as whole numbers of cents (`sorted.ts`); suggested rules put each amount in order once, not for each step.
+- Resources asked of every candidate column whether it changes within a case by making every event of the log; `LeanCases.changesWithin` looks at the column's numbers.
+
+Same answers: all fifteen helper jobs and all findings byte for byte on big, claims (943,141 events) and a made log with findings planted for most kinds (that one in working hours too), as
+are comparisons of six splits and the suggested rules on the three. Event log, report and Timing say the same on both pages on the three, twelve views of the two smaller after
+a Keep and Undo. CSV, XES and Excel downloads of the two smaller are identical with those of the page before round NV, which had not looked.
+vitest 14,098 of 14,098 on exactly this code, `tsc` clean. No C++ but the test changed, so of ctest only the two tests below were run.
+
+**Two cancelling tests failed on macOS** (run 51779043045): the runner was a quick one, not a slow one (10 s for a test that takes 14 to 21 there), and the work was over before the cancel came; cancelling
+itself is sound. 6a820acf asks again where that happens, but left out the call that failed, the XES source build: it is timed first now as the others are.
+
+Tests: `usability-nw.test.ts`. Harness: `round-nw.tgz` (README.nw; `cmpj.sh` for all jobs and findings old against new, `prof.js` for who holds the page while a view opens, `tour.js` for all views).
+
+Leads for NX, biggest first: `changes` has no single large cause left (two tallies of 0.8 and 0.6 s, held back by memory; one pass over all parts of a column might halve them); columns 3 s; the board 2.4 s,
+on the page alone; helpers and page are about equally busy to the end, so only less work brings "In short" sooner, not another split of it. Models 7 to 11 s, Clustering 5 s and Query's 3.8 s
+(one of its requests got a 400 in one tour, not looked into) are open.
+
 Round NV, the ninety-fourth usability round: a big log's cases come to the page as ready-made numbers, and after a first Keep the page no
 longer finds out by itself what its helper threads do (big logs/speed/memory line, on LM-C178). C++ and frontend.
 

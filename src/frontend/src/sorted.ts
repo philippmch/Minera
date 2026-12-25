@@ -44,6 +44,20 @@ function byDigits(values: ArrayLike<number>, places: boolean): { keys: Uint32Arr
   return { keys, order };
 }
 
+/** Round NW: amounts with cents as the whole numbers of cents they are, which sort as quickly as seconds do; null where one is no such number, or the list is short. */
+function inCents(values: ArrayLike<number>): Float64Array | null {
+  const size = values.length;
+  if (size < FEWEST) return null;
+  const cents = new Float64Array(size);
+  for (let at = 0; at < size; at++) {
+    const value = values[at], own = Math.round(value * 100);
+    if (!(own >= 0 && own < 2 ** 32) || own / 100 !== value) return null;
+    cents[at] = own;
+  }
+  return cents;
+}
+const byCents = (values: ArrayLike<number>) => { const cents = inCents(values); return cents && byDigits(cents, true); };
+
 /** Puts the numbers themselves in order, from the lowest up (NaN last). */
 export function inOrder(values: Float64Array): Float64Array {
   const digits = byDigits(values, false);
@@ -79,7 +93,7 @@ function withPlaces(values: ArrayLike<number>): { held: Float64Array; unit: numb
 
 /** The places of the numbers from the lowest up, equal ones as they stand. None may be NaN. */
 export function orderOf(values: ArrayLike<number>): Int32Array {
-  const digits = byDigits(values, true);
+  const digits = byDigits(values, true) ?? byCents(values);
   if (digits) return new Int32Array(digits.order);
   const order = new Int32Array(values.length), whole = withPlaces(values);
   if (whole) { for (let at = 0; at < order.length; at++) order[at] = whole.held[at] % whole.unit; return order; }
@@ -90,7 +104,7 @@ export function orderOf(values: ArrayLike<number>): Int32Array {
 
 /** Each number's place in order, from 0 on; equal numbers share the middle of theirs. None may be NaN. */
 export function ranks(values: ArrayLike<number>): Float64Array {
-  const size = values.length, out = new Float64Array(size), digits = byDigits(values, true);
+  const size = values.length, out = new Float64Array(size), digits = byDigits(values, true) ?? byCents(values);
   if (digits) {
     const { keys, order } = digits;
     for (let from = 0, to = 0; from < size; from = to) {

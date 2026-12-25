@@ -34,6 +34,7 @@ import { sharesApart, type ComparisonText } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
+import { Counts } from "./step-counts";
 
 /** Whose `step` is followed by `then` more often than the others' (`less`: less often), the most often first: how many of the times they did it. */
 export interface HandsNext { less?: true; /** Round LM-C142: not right after it, but at some time later in the case. */ later?: true; /** Round LM-C179: `then` is what these people do themselves when they take a case on after `step`, instead of something else. */ own?: true; step: number; then: number; people: readonly { name: string; times: number; of: number }[]; others: { times: number; of: number }; }
@@ -66,7 +67,7 @@ const MOST_KINDS = 60;
 export function* handsNextSlices({ names, offsets, steps, ids, people, columns }: FlatCases, running: Uint8Array, apart: ReadonlySet<string>, systems: ReadonlySet<string> = new Set()): Slices<HandsNext[]> {
   const width = names.length;
   if (!people || width < 2 || width > MOST_STEPS || people.names.length > MOST_PEOPLE) return [];
-  const staff = people.names.map((name) => !apart.has(name)), own = people.names.map((name, who) => staff[who] || systems.has(name)), after = new Int32Array(width * width), of = new Map<number, number>(), next = new Map<number, number>(), size = width * people.names.length;
+  const staff = people.names.map((name) => !apart.has(name)), own = people.names.map((name, who) => staff[who] || systems.has(name)), after = new Int32Array(width * width), size = width * people.names.length, of = new Counts(size), next = new Counts(width * size);
   // The first time a case comes to a step: what a second repair is followed by hangs on the first. The last thing done in a
   // running case may yet be followed by anything.
   const seenIn = new Int32Array(width);
@@ -83,8 +84,8 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     if (then >= 0) after[step * width + then]++;
     if (who < 0 || !own[who]) return;
     const doer = who * width + step;
-    of.set(doer, (of.get(doer) ?? 0) + 1);
-    if (then >= 0) next.set(then * size + doer, (next.get(then * size + doer) ?? 0) + 1);
+    of.add(doer);
+    if (then >= 0) next.add(then * size + doer);
   });
   const channels = yield* channelsOf();
   // What the staff do: whoever is looked at is held against them.
@@ -101,7 +102,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   interface Found { doer: number; then: number; times: number; of: number; }
   const found: Found[] = [];
   for (const [key, times] of next) {
-    const doer = key % size, then = Math.floor(key / size), step = doer % width, count = of.get(doer)!;
+    const doer = key % size, then = Math.floor(key / size), step = doer % width, count = of.get(doer);
     if (channels.has(doer)) continue;
     const mine = byStaff(doer) ? 1 : 0, rest = all[step] - mine * count, others = ways[step * width + then] - mine * times;
     if (count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) || !sharesApart(times, count, others, rest, looked) || beside(step, then) || !mine && !doneAgain(step, then)) continue;
@@ -115,12 +116,12 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   const told: (HandsNext & { weight: number })[] = [];
   for (const [key, items] of groups) {
     const step = Math.floor(key / width), then = key % width, sum = (value: (item: Found) => number) => items.reduce((total, item) => total + value(item), 0), hands = items.filter(({ doer }) => byStaff(doer)), ofStaff = (value: (item: Found) => number) => hands.reduce((total, item) => total + value(item), 0), rest = all[step] - ofStaff((item) => item.of), others = ways[key] - ofStaff((item) => item.times);
-    const doers = [...of.keys()].filter((doer) => doer % width === step && byStaff(doer) && of.get(doer)! >= FEWEST).length;
+    const doers = [...of.keys()].filter((doer) => doer % width === step && byStaff(doer) && of.get(doer) >= FEWEST).length;
     // Beside the few whose work never is, that of all the others is as it always was.
     if (rest < FEWEST || hands.length > (doers - hands.length) + 1) continue;
     const left = [...of].filter(([doer]) => doer % width === step && byStaff(doer) && !hands.some((item) => item.doer === doer)).sort((a, b) => b[1] - a[1])[0];
     if (hands.length > 1 && hands.length === items.length && left && left[1] >= ONE * rest) {
-      told.push({ less: true, step, then, weight: sum((item) => item.times - others / rest * item.of), others: { times: ofStaff((item) => item.times), of: ofStaff((item) => item.of) }, people: [{ name: people.names[Math.floor(left[0] / width)], times: next.get(then * size + left[0]) ?? 0, of: left[1] }] });
+      told.push({ less: true, step, then, weight: sum((item) => item.times - others / rest * item.of), others: { times: ofStaff((item) => item.times), of: ofStaff((item) => item.of) }, people: [{ name: people.names[Math.floor(left[0] / width)], times: next.get(then * size + left[0]), of: left[1] }] });
       continue;
     }
     told.push({ step, then, weight: sum((item) => item.times - others / rest * item.of), others: { times: others, of: rest },
@@ -165,8 +166,8 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
         if (steps[at + 1] !== steps[at] && who >= 0 && staff[who]) visit(index, steps[at], who, [steps[at + 1]], people!.of[at]);
       } });
     };
-    const did = new Map<number, number>(), handed = new Float64Array(width), passed = new Float64Array(width);
-    yield* taken((_, step, who, [then], by) => { const key = then * size + who * width + step; did.set(key, (did.get(key) ?? 0) + 1); passed[step]++; if (by !== who) handed[step]++; });
+    const did = new Counts(width * size), handed = new Float64Array(width), passed = new Float64Array(width);
+    yield* taken((_, step, who, [then], by) => { did.add(then * size + who * width + step); passed[step]++; if (by !== who) handed[step]++; });
     // Of each step and what may come next, those who decide: they did both it and something else.
     const own = new Map<number, number>();
     for (const [key, times] of did) own.set(key % size, (own.get(key % size) ?? 0) + times);
@@ -236,19 +237,19 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
         }
       } });
     };
-    const done = new Map<number, number>(), came = new Map<number, number>(), every = new Float64Array(width), reach = new Float64Array(width * width);
+    const done = new Counts(size), came = new Counts(width * size), every = new Float64Array(width), reach = new Float64Array(width * width);
     yield* walk((_, step, who, later) => {
       if (who < 0 || !staff[who]) return;
       const doer = who * width + step;
-      every[step]++; done.set(doer, (done.get(doer) ?? 0) + 1);
-      for (const then of later) { reach[step * width + then]++; const key = then * size + doer; came.set(key, (came.get(key) ?? 0) + 1); }
+      every[step]++; done.add(doer);
+      for (const then of later) { reach[step * width + then]++; came.add(then * size + doer); }
     });
     const errors = errorsAmong(Math.max(1, 2 * came.size)), likely: Found[] = [], mixed = new Map<number, boolean>();
     /** Whether the two steps run beside each other: where `then` comes first as well, more of it later says only that it came later. */
     const eitherWay = (step: number, then: number) => { const key = step * width + then; if (!mixed.has(key)) mixed.set(key, then !== step && reach[then * width + step] >= EITHER_WAY * (reach[key] + reach[then * width + step]) && !comesBack(step, then)); return mixed.get(key)!; };
-    const none = [...done].filter(([, count]) => count >= FEWEST).flatMap(([doer]) => names.map((_, then) => then * size + doer)).filter((key) => !came.has(key) && reach[key % size % width * width + Math.floor(key / size)] > 0);
+    const none = [...done].filter(([, count]) => count >= FEWEST).flatMap(([doer]) => names.map((_, then) => then * size + doer)).filter((key) => !came.get(key) && reach[key % size % width * width + Math.floor(key / size)] > 0);
     for (const [key, times] of [...came, ...none.map((key) => [key, 0] as const)]) {
-      const doer = key % size, then = Math.floor(key / size), step = doer % width, count = done.get(doer)!, rest = every[step] - count, others = reach[step * width + then] - times;
+      const doer = key % size, then = Math.floor(key / size), step = doer % width, count = done.get(doer), rest = every[step] - count, others = reach[step * width + then] - times;
       if (channels.has(doer) || count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) && !wide(others / rest, times / count) || !sharesApart(times, count, others, rest, errors) || eitherWay(step, then)) continue;
       likely.push({ doer, then, times, of: count });
     }
@@ -278,7 +279,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     }
     function withoutNamed({ doer: own, then, others }: (typeof stays)[number]): { times: number; of: number } {
       const left = { ...others };
-      for (let who = 0; who < people!.names.length; who++) if (staff[who] && one.has(people!.names[who])) { const doer = who * width + own % width; left.of -= done.get(doer) ?? 0; left.times -= came.get(then * size + doer) ?? 0; }
+      for (let who = 0; who < people!.names.length; who++) if (staff[who] && one.has(people!.names[who])) { const doer = who * width + own % width; left.of -= done.get(doer); left.times -= came.get(then * size + doer); }
       return left;
     }
     function tell(item: (typeof stays)[number]): void {

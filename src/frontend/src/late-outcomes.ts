@@ -14,6 +14,7 @@ import { RUNNING, type TargetUnit } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
 import { FEWEST, UNFINISHED, type CasePeriods } from "./log-parts";
+import { numberList, placeList } from "./number-list";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { firstTwin, twinWords } from "./step-twins";
@@ -21,6 +22,7 @@ import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
 import { quantile, type Measure } from "./timing-overview";
 import { ascending } from "./sorted";
+import { Counts, Paths } from "./step-counts";
 
 /** A time as people set one, and as a target is typed. */
 export interface RoundTime { seconds: number; words: string; amount: string; unit: TargetUnit; }
@@ -70,7 +72,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   const asked = (index: number) => running[index] !== RUNNING && !(when && when.of[index] >= 0 && when.recent?.[when.of[index]]) && !(when && when.of[index] >= 0 && open![when.of[index]][1] > UNFINISHED * open![when.of[index]][0]);
 
   // Where each case first comes to each step, one after another: its place among the case's steps.
-  const reached = new Int32Array(width), inOrder = new Map<number, number>(), before = new Map<number, number>(), seen = new Int32Array(width), firsts: number[] = [];
+  const reached = new Int32Array(width), inOrder = new Counts(width <= 200 ? width * width : 0), before = new Counts(width * width), seen = new Int32Array(width), firsts: number[] = [];
   yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
     if (!asked(index)) continue;
     firsts.length = 0;
@@ -78,13 +80,13 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
       const step = steps[at];
       if (seen[step] === index + 1) continue;
       seen[step] = index + 1; reached[step]++;
-      if (at > offsets[index]) before.set(step * width + steps[at - 1], (before.get(step * width + steps[at - 1]) ?? 0) + 1);
-      if (width <= 200) for (const other of firsts) inOrder.set(other * width + step, (inOrder.get(other * width + step) ?? 0) + 1);
+      if (at > offsets[index]) before.add(step * width + steps[at - 1]);
+      if (width <= 200) for (const other of firsts) inOrder.add(other * width + step);
       firsts.push(step);
     }
   } });
   if (width > 200) return [];
-  const follows = (step: number, then: number) => { const there = inOrder.get(step * width + then) ?? 0, back = inOrder.get(then * width + step) ?? 0; return there >= HOLDERS && back < EITHER_WAY * (there + back); };
+  const follows = (step: number, then: number) => { const there = inOrder.get(step * width + then), back = inOrder.get(then * width + step); return there >= HOLDERS && back < EITHER_WAY * (there + back); };
   const targets = names.map((_, step) => step).filter((step) => reached[step] >= 2 * FEWEST).sort((a, b) => reached[b] - reached[a]).slice(0, MOST_STEPS);
 
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
@@ -158,7 +160,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   }
 
   function* waysTo(to: number, from: readonly number[]): Slices<Way[]> {
-    const lists = [null, ...from].map((step) => ({ from: step, cases: [] as number[], seconds: [] as number[], first: 0 }));
+    const lists = [null, ...from].map((step) => ({ from: step, cases: placeList(), seconds: numberList(), first: 0 }));
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
       if (!asked(index)) continue;
       let at = offsets[index];
@@ -170,7 +172,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
       if (own && came >= ends[at - 1]) { own.cases.push(index); own.seconds.push(measure(ends[at - 1], came)); if (at - 1 === offsets[index]) own.first++; }
     } });
     // The step every case starts with is the start.
-    return lists.filter((list) => list.from === null || list.first < 0.9 * list.cases.length).map((list) => ({ from: list.from, to, cases: Int32Array.from(list.cases), seconds: Float64Array.from(list.seconds) }));
+    return lists.filter((list) => list.from === null || list.first < 0.9 * list.cases.length).map((list) => ({ from: list.from, to, cases: list.cases.all(), seconds: list.seconds.all() }));
   }
 
   /** What tells the cases apart: their columns, the months they started in, and what they are worth. */
@@ -190,16 +192,21 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
 
   /** Whether the late cases still go on otherwise than the quick ones of the same kind, whatever tells these apart. */
   function* onSameCases({ way, cut, then, late, soon }: Found, kinds: readonly { count: number; of: (index: number) => number }[]): Slices<boolean> {
-    const size = way.cases.length, did = new Uint8Array(size), behind = new Int32Array(size), length = new Int32Array(size), sets = new Map<string, number>(), own = new Set<number>();
+    const size = way.cases.length, did = new Uint8Array(size), behind = new Int32Array(size), length = new Int32Array(size), sets = new Map<string, number>(), paths = new Paths(steps), setOf: number[] = [], own = new Set<number>();
     yield* inChunks(size, (start, stop) => { for (let at = start; at < stop; at++) {
       const index = way.cases[at];
       let event = offsets[index];
-      own.clear();
-      for (; steps[event] !== way.to; event++) own.add(steps[event]);
+      while (steps[event] !== way.to) event++;
+      const path = paths.of(offsets[index], event);
       length[at] = Math.min(20, event - offsets[index]);
-      const key = [...own].sort((a, b) => a - b).join(" ");
-      if (!sets.has(key)) sets.set(key, sets.size);
-      behind[at] = sets.get(key)!;
+      if (setOf[path] === undefined) {
+        own.clear();
+        for (let place = offsets[index]; place < event; place++) own.add(steps[place]);
+        const key = [...own].sort((a, b) => a - b).join(" ");
+        if (!sets.has(key)) sets.set(key, sets.size);
+        setOf[path] = sets.get(key)!;
+      }
+      behind[at] = setOf[path];
       for (event++; event < offsets[index + 1]; event++) if (steps[event] === then) { did[at] = 1; break; }
     } });
     const gap = late.held / late.cases - soon.held / soon.cases;

@@ -27,7 +27,7 @@ import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import { OPEN_WAIT_SHARE, stillUsualSlices, usualWait } from "./usual-waits";
 import type { WorkingSchedule } from "./working-hours";
-import { ascending, inOrder } from "./sorted";
+import { ascending, inOrder, orderOf } from "./sorted";
 
 export type TargetUnit = "seconds" | "minutes" | "hours" | "days";
 export const TARGET_UNITS: readonly TargetUnit[] = ["seconds", "minutes", "hours", "days"];
@@ -470,7 +470,7 @@ function* missingLonger(table: FlatCases, lastTime: Float64Array, logEnd: number
     const moment = starts && starts[at] <= ends[at] ? starts[at] : ends[at];
     if (!Number.isNaN(moment) && !(first[index] <= moment)) first[index] = moment;
   } });
-  const order = numbersOf(Int32Array, size, (_, index) => index).filter((index) => !Number.isNaN(first[index]) && lastTime[index] >= first[index]).sort((a, b) => first[a] - first[b]);
+  const timed = numbersOf(Int32Array, size, (_, index) => index).filter((index) => !Number.isNaN(first[index]) && lastTime[index] >= first[index]), order = numbersOf(Int32Array, orderOf(numbersOf(Float64Array, timed, (index) => first[index])), (place) => timed[place]);
   const together = Math.max(3 * EARLIER_FEWEST, Math.ceil(order.length / STARTED_TOGETHER));
   // A log often starts with a few cases over a long time: fewer are looked at together there.
   for (let from = EARLIER_FEWEST, until; from < order.length; from = until) {

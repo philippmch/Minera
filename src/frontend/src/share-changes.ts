@@ -108,6 +108,8 @@ export function* tallySlices({ deeds, counts, open, visit, lists }: Deeds, { per
   const count = periods.length, { until, does } = lists ?? {}, found: Tally = { all: new Float64Array(count), open: new Float64Array(count), held: new Float64Array(count * deeds.length), heldOpen: new Float64Array(count * deeds.length) };
   let at = 0, still = false;
   const take = (deed: number) => { found.held[deed * count + at]++; if (still) found.heldOpen[deed * count + at]++; };
+  // Round NW: what a case adds to stands side by side, by its period and whether it is still open first, and is added up at the end.
+  const room = until ? new Float64Array(2 * found.held.length) : null;
   yield* inChunks(members?.length ?? of.length, (from, to) => {
     for (let place = from; place < to; place++) {
       const index = members ? members[place] : place;
@@ -116,10 +118,11 @@ export function* tallySlices({ deeds, counts, open, visit, lists }: Deeds, { per
       still = open(index);
       found.all[at]++;
       if (still) found.open[at]++;
-      if (until && does) for (let next = until[index]; next < until[index + 1]; next++) { const cell = does[next] * count + at; found.held[cell]++; if (still) found.heldOpen[cell]++; }
+      if (until && does && room) for (let next = until[index], row = (2 * at + (still ? 1 : 0)) * deeds.length; next < until[index + 1]; next++) room[row + does[next]]++;
       else visit(index, take);
     }
   });
+  if (room) for (let deed = 0; deed < deeds.length; deed++) for (let at = 0; at < count; at++) { const cell = deed * count + at, open = room[(2 * at + 1) * deeds.length + deed]; found.held[cell] = room[2 * at * deeds.length + deed] + open; found.heldOpen[cell] = open; }
   return found;
 }
 

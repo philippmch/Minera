@@ -22,15 +22,17 @@ import type { FlatCases } from "./flat-cases";
 import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
 import { keepsRange } from "./number-bands";
+import { numberList, type Numbers } from "./number-list";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
 import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
+import { Paths } from "./step-counts";
 import { partedTimesWalk } from "./step-spans";
 import { middleOf } from "./timing-overview";
 import { whoDidLines, whoDidSlices, type HandShare } from "./who-did";
-import { ascending, inOrder } from "./sorted";
+import { ascending, inOrder, orderOf } from "./sorted";
 
 /** Which group a case belongs to: 1 the first, 2 the second, 0 neither. */
 export type CaseSides = Uint8Array;
@@ -138,7 +140,7 @@ function* farSlices(table: FlatCases, sides: CaseSides, running: Uint8Array | nu
   return { ...far, apart: farApart(one, two, sharesApart), typical: [middleOf(took[0]), middleOf(took[1])], durationsApart: compareMedians(together, took[0], false) !== null && apart(together, took[0]) };
 }
 
-const middle = (values: readonly number[]) => {
+const middle = (values: ArrayLike<number>) => {
   if (!values.length) return NaN;
   const sorted = ascending(values);
   return sorted[Math.ceil(0.5 * sorted.length) - 1];
@@ -323,10 +325,16 @@ const PATHS = 50;
 /** Round LM-C177: the end behind a difference between the durations of two groups, by the places of these in the order of all. */
 function endsBehind({ steps }: CaseEnds, durations: Pair<readonly number[]>, lasts: Pair<readonly number[]>, sorted: Float64Array): number | null {
   if (steps.length < 2) return null;
-  const place = new Map(steps.map(({ step }, at) => [step, at])), below = (value: number) => { let low = 0, high = sorted.length; while (low < high) { const middle = (low + high) >> 1; if (sorted[middle] < value) low = middle + 1; else high = middle; } return low; };
+  const place = new Map(steps.map(({ step }, at) => [step, at]));
   const [own, others] = ([0, 1] as const).map((side) => {
     const cases = new Float64Array(steps.length), sum = new Float64Array(steps.length);
-    durations[side].forEach((took, at) => { const end = place.get(lasts[side][at]); if (end !== undefined) { cases[end]++; sum[end] += below(took); } });
+    // Round NW: from the shortest up, so that the place of each is found on the way.
+    let below = 0;
+    for (const at of orderOf(durations[side])) {
+      const took = durations[side][at], end = place.get(lasts[side][at]);
+      while (sorted[below] < took) below++;
+      if (end !== undefined) { cases[end]++; sum[end] += below; }
+    }
     return { cases, sum };
   });
   const at = endBehind(own, others);
@@ -377,15 +385,15 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const durations: [number[], number[]] = [[], []];
   const through = [new Int32Array(count), new Int32Array(count)], came = [new Int32Array(count), new Int32Array(count)], still = [0, 0], again = [new Int32Array(count), new Int32Array(count)];
   // Times by from * (count + 1) + to; from === count for a step's own time.
-  interface Entry { from: number | null; to: number; values: [number[], number[]]; sum: [number, number]; squares: [number, number]; inCase: number; lastCase: number; }
-  const entries = new Map<number, Entry>();
+  interface Entry { from: number | null; to: number; values: [Numbers, Numbers]; sum: [number, number]; squares: [number, number]; inCase: number; lastCase: number; }
+  const entries = new Map<number, Entry>(), listed: (Entry | undefined)[] | null = count < 1000 ? new Array<Entry | undefined>((count + 1) ** 2).fill(undefined) : null;
   const touched: Entry[] = [];
-  const paths = new Map<string, [number, number]>();
+  const paths = new Paths(steps), taken: [number, number][] = [];
   const seen = new Int32Array(count).fill(-1), repeated = new Int32Array(count).fill(-1);
   const add = (index: number, side: number, from: number | null, to: number, shown: number, seconds: number) => {
     const key = (from ?? count) * (count + 1) + to;
-    let entry = entries.get(key);
-    if (!entry) entries.set(key, entry = { from, to, values: [[], []], sum: [0, 0], squares: [0, 0], inCase: 0, lastCase: -1 });
+    let entry = listed ? listed[key] : entries.get(key);
+    if (!entry) { entries.set(key, entry = { from, to, values: [numberList(), numberList()], sum: [0, 0], squares: [0, 0], inCase: 0, lastCase: -1 }); if (listed) listed[key] = entry; }
     if (!Number.isNaN(shown)) entry.values[side].push(shown);
     if (entry.lastCase !== index) { entry.lastCase = index; entry.inCase = 0; touched.push(entry); }
     entry.inCase += seconds;
@@ -416,9 +424,9 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
       rules.forEach(({ met }, place) => { if (met[index] === MET) held[place][side].met++; else if (met[index] === MISSED) held[place][side].missed++; });
       for (const entry of touched) { entry.sum[side] += entry.inCase; entry.squares[side] += entry.inCase * entry.inCase; }
       touched.length = 0;
-      const path = steps.subarray(begin, end).join(",");
-      const known = paths.get(path);
-      if (known) known[side]++; else paths.set(path, side === 0 ? [1, 0] : [0, 1]);
+      const path = paths.of(begin, end);
+      if (path === taken.length) taken.push([0, 0]);
+      taken[path][side]++;
     }
   });
   if (!cases[0] || !cases[1]) return null;
@@ -427,7 +435,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const figures = [0, 1].map((side): GroupFigures => {
     const all = sorted[side], size = all.length;
     let distinct = 0;
-    for (const share of paths.values()) if (share[side]) distinct++;
+    for (const share of taken) if (share[side]) distinct++;
     return {
       cases: cases[side], steps: events[side] / cases[side], timed: size, repeating: repeating[side], paths: distinct,
       median: middleOf(all), p90: size ? all[Math.ceil(0.9 * size) - 1] : NaN,
@@ -459,7 +467,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   for (const entry of entries.values()) {
     if (!entry.sum[0] && !entry.sum[1]) continue;
     times.push({
-      from: entry.from, to: entry.to, times: [entry.values[0].length, entry.values[1].length], median: [middle(entry.values[0]), middle(entry.values[1])],
+      from: entry.from, to: entry.to, times: [entry.values[0].length, entry.values[1].length], median: [middle(entry.values[0].all()), middle(entry.values[1].all())],
       perCase: [entry.sum[0] / timed[0], entry.sum[1] / timed[1]],
       notable: meansDiffer(entry.sum[0], entry.squares[0], timed[0], entry.sum[1], entry.squares[1], timed[1], timeErrors),
     });
@@ -467,9 +475,9 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const gain = (time: TimeShare) => Math.abs(time.perCase[0] - time.perCase[1]);
   times.sort((a, b) => gain(b) - gain(a) || b.times[0] + b.times[1] - a.times[0] - a.times[1]);
   yield;
-  const common = [...paths].sort((a, b) => Math.max(b[1][0] / cases[0], b[1][1] / cases[1]) - Math.max(a[1][0] / cases[0], a[1][1] / cases[1]))
+  const common = taken.map((share, path) => [path, share] as const).sort((a, b) => Math.max(b[1][0] / cases[0], b[1][1] / cases[1]) - Math.max(a[1][0] / cases[0], a[1][1] / cases[1]))
     .slice(0, PATHS).filter(([, share]) => share[0] + share[1] > 1)
-    .map(([path, share]): PathShare => ({ steps: path ? path.split(",").map(Number) : [], cases: share }))
+    .map(([path, share]): PathShare => ({ steps: [...paths.stepsOf(path)], cases: share }))
     .sort((a, b) => gapOf(b.cases) - gapOf(a.cases));
   const kinds = yield* kindSlices(table, sides, by, missing), next = yield* nextStepSlices(table, sides, running), hands = by === "resource" || by === "systems" ? [] : yield* whoDidSlices(table, sides, by !== null && Boolean(table.columns?.has(by)));
   yield* ownSteps(table, sides, kinds, shares);

@@ -3,7 +3,7 @@
 // does both of, an invoice number that is there twice. The few exceptions are what a review looks for, and nobody
 // has to know them beforehand.
 
-import { amountValues } from "./case-amounts";
+import { amountValues, type AmountColumn } from "./case-amounts";
 import { NO_VALUE } from "./case-columns";
 import { caseText, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } from "./case-rules";
 import { columnLabel } from "./case-target";
@@ -11,7 +11,9 @@ import { amountNamed } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
 import { doerIn, stepsIn } from "./lean-cases";
 import { measureNamed } from "./measures";
+import { numbersOf, placeList } from "./number-list";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import { orderOf } from "./sorted";
 import { outsideNamed, systemNamed } from "./system-work";
 import type { Trace } from "./types";
 
@@ -166,6 +168,15 @@ function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, who
 /** A step taken by the cases from an amount on, or with one value of a column, before most of them go on. */
 function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Steps): Slices<Found[]> {
   const { names } = table, width = ids.length, size = table.ids.length, found: Found[] = [];
+  // Round NW: the cases by each amount, from the lowest up: put in order once, not for each step.
+  const byAmount = new Map<string, { values: Float64Array; order: Int32Array }>(), ordered = (column: AmountColumn) => {
+    let own = byAmount.get(column.id);
+    if (!own) {
+      const values = amountValues(column, { how: "last" }), having = numbersOf(Int32Array, size, (_, index) => index).filter((index) => !Number.isNaN(values[index]));
+      byAmount.set(column.id, own = { values, order: numbersOf(Int32Array, orderOf(numbersOf(Float64Array, having, (index) => values[index])), (place) => having[place]) });
+    }
+    return own;
+  };
   for (let step = 0; step < width; step++) {
     if (cases[step] < FEWEST_CASES || cases[step] > 0.8 * size) continue;
     // The step it has to be done before: the last of those nearly every case with it goes on to.
@@ -173,13 +184,13 @@ function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Step
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const row = index * width, own = first[row + step]; if (!Number.isNaN(own)) for (let b = 0; b < width; b++) if (first[row + b] >= own) after[b]++; } });
     const next = ids.map((_, b) => b).filter((b) => b !== step && after[b] >= 0.8 * cases[step] && cases[b] > 1.2 * cases[step]).sort((x, y) => place[y] - place[x])[0];
     if (next === undefined) continue;
-    const reached: number[] = [], did = new Uint8Array(size);
-    for (let index = 0; index < size; index++) if (whole[index] && !Number.isNaN(first[index * width + next])) { reached.push(index); did[index] = Number(first[index * width + step] <= first[index * width + next]); }
+    const reached: number[] = [], did = new Uint8Array(size), there = new Uint8Array(size);
+    for (let index = 0; index < size; index++) if (whole[index] && !Number.isNaN(first[index * width + next])) { reached.push(index); there[index] = 1; did[index] = Number(first[index * width + step] <= first[index * width + next]); }
     const rule = { kind: "before" as const, a: names[ids[step]], b: names[ids[next]] }, own: Found[] = [];
     const add = (when: CaseRule["when"], holds: (index: number) => boolean) => { const broken = reached.filter((index) => holds(index) && !did[index]); if (broken.length) own.push({ rule: { ...rule, when }, broken, weight: -broken.length }); };
     for (const column of table.amounts?.columns ?? []) {
       if (column.against) continue;
-      const values = amountValues(column, { how: "last" }), from = boundOf(reached.filter((index) => !Number.isNaN(values[index])), values, did);
+      const { values, order } = ordered(column), from = boundOf(order.filter((index) => there[index]), values, did);
       if (from !== null) add({ column: column.id, test: "from", value: String(from) }, (index) => values[index] >= from);
     }
     for (const [id, column] of table.columns ?? []) {
@@ -199,9 +210,8 @@ function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Step
 const isPart = (did: number, of: number, didElse: number, elsewhere: number) =>
   of >= FEWEST_CASES && elsewhere >= FEWEST_CASES && did < of && of - did <= PART_EXCEPTIONS * of && didElse <= ELSEWHERE * elsewhere;
 
-/** The amount from which on the cases do the step, as round as the log allows; null where none tells them apart. */
-function boundOf(cases: number[], values: Float64Array, did: Uint8Array): number | null {
-  cases.sort((x, y) => values[x] - values[y]);
+/** `cases`: from the lowest amount up. The amount from which on the cases do the step, as round as the log allows; null where none tells them apart. */
+function boundOf(cases: Int32Array, values: Float64Array, did: Uint8Array): number | null {
   const doing = cases.reduce((sum, index) => sum + did[index], 0);
   let best = -1, fewest = Infinity, below = 0;
   for (let at = 0; at < cases.length; at++) {
@@ -230,10 +240,10 @@ export function roundest(low: number, high: number): number {
 /** Two steps that are hardly ever done by one person: whoever enters it does not approve it. */
 function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, place, cases }: Steps): Slices<Found[]> {
   const width = ids.length, of = new Map(ids.map((step, at) => [step, at])), people = new Set<number>();
-  const both = new Int32Array(width * width), same = new Int32Array(width * width), byWhom: Map<number, number>[] = ids.map(() => new Map()), withWhom = new Int32Array(width);
+  const both = new Int32Array(width * width), same = new Int32Array(width * width), byWhom: Map<number, { did: number }>[] = ids.map(() => new Map()), withWhom = new Int32Array(width);
   // Round NA: each name is read once, not at each of its steps; and who did which step is kept for the pairs below:
   // from starts[case] on the step (its place in `ids`) and the number of whoever did it.
-  const read = new Map<string, { of: number; system: boolean }>(), numbers = new Map<string, number>(), starts = new Int32Array(traces.length + 1), done: number[] = [], doers: number[] = [];
+  const read = new Map<string, { of: number; system: boolean }>(), numbers = new Map<string, number>(), starts = new Int32Array(traces.length + 1), done = placeList(), doers = placeList();
   const whoIs = (resource: string) => {
     let known = read.get(resource);
     if (!known) {
@@ -246,23 +256,31 @@ function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, pl
     return known;
   };
   const doer = doerIn(traces);
+  // Round NW: whoever did a step in the case being read is nearly always one: only where there are more is a list made of them.
+  const who = new Int32Array(width).fill(-1), more = new Map<number, number[]>(), met: number[] = [];
+  const didIt = (at: number, person: number) => who[at] === person || (more.get(at)?.includes(person) ?? false);
   yield* inChunks(traces.length, (from, to) => {
-    const who: Set<number>[] = [];
     for (let index = from; index < to; index++) {
-      who.length = 0;
+      for (const at of met) who[at] = -1;
+      met.length = 0;
+      if (more.size) more.clear();
       const own = stepsIn(traces[index]);
       for (let event = 0; event < own.length; event++) {
         const at = of.get(own[event]), resource = at === undefined ? undefined : doer(index, event);
         if (at === undefined || !resource) continue;
         const person = whoIs(resource);
         done.push(at); doers.push(person.of);
-        if (!person.system) (who[at] ??= new Set()).add(person.of);
+        if (person.system || didIt(at, person.of)) continue;
+        if (who[at] < 0) { who[at] = person.of; met.push(at); withWhom[at]++; } else more.set(at, [...more.get(at) ?? [], person.of]);
+        const known = byWhom[at].get(person.of);
+        if (known) known.did++; else byWhom[at].set(person.of, { did: 1 });
       }
       starts[index + 1] = done.length;
-      for (let a = 0; a < who.length; a++) if (who[a]) {
-        withWhom[a]++;
-        for (const person of who[a]) byWhom[a].set(person, (byWhom[a].get(person) ?? 0) + 1);
-        for (let b = a + 1; b < who.length; b++) if (who[b]) { both[a * width + b]++; for (const person of who[a]) if (who[b].has(person)) { same[a * width + b]++; break; } }
+      for (let one = 0; one < met.length; one++) for (let other = 0; other < met.length; other++) {
+        const a = met[one], b = met[other];
+        if (a >= b) continue;
+        both[a * width + b]++;
+        if (didIt(b, who[a]) || more.get(a)?.some((person) => didIt(b, person))) same[a * width + b]++;
       }
     }
   });
@@ -273,12 +291,13 @@ function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, pl
     if (cases < FEWEST_CASES || !one || one > 2 * EXCEPTIONS * cases) continue;
     // By chance as many as the people who do both steps would do, were the cases dealt out at random.
     let chance = 0;
-    for (const [person, did] of byWhom[a]) chance += did / withWhom[a] * (byWhom[b].get(person) ?? 0) / withWhom[b] * cases;
+    for (const [person, { did }] of byWhom[a]) chance += did / withWhom[a] * (byWhom[b].get(person)?.did ?? 0) / withWhom[b] * cases;
     const checks = APPROVAL.test(names[ids[second]]);
     if (checks || (chance >= 15 && one <= chance / 3)) pairs.push({ a: first, b: second, chance, weight: (checks ? 2 : 0) + (APPROVAL.test(names[ids[first]]) ? 0 : 1) - place[first] });
   }
+  const doneAt = done.all(), doersAt = doers.all();
   const oneDidBoth = (index: number, a: number, b: number) => {
-    for (let one = starts[index]; one < starts[index + 1]; one++) if (done[one] === a) for (let other = starts[index]; other < starts[index + 1]; other++) if (done[other] === b && doers[other] === doers[one]) return true;
+    for (let one = starts[index]; one < starts[index + 1]; one++) if (doneAt[one] === a) for (let other = starts[index]; other < starts[index + 1]; other++) if (doneAt[other] === b && doersAt[other] === doersAt[one]) return true;
     return false;
   };
   const found: Found[] = [];

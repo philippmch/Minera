@@ -5,7 +5,7 @@
 // work from group A to group B where an event of A is directly followed by one of B (an event without a group breaks
 // the chain, as an event without a resource does for people).
 
-import { cellAt } from "./lean-cases";
+import { cellAt, leanLog } from "./lean-cases";
 import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
 import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
@@ -79,6 +79,8 @@ function median(values: number[]): number | null {
 
 /** Whether the column's value changes within at least one case (else it is a case's attribute: no handovers). */
 export function changesWithinCases(traces: readonly Trace[], key: string): boolean {
+  const lean = leanLog(traces);
+  if (lean) return lean.changesWithin(key);
   for (const trace of traces) {
     let seen: string | null = null;
     for (const event of trace.events) {

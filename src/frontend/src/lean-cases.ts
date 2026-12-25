@@ -302,6 +302,22 @@ export class LeanCases {
   }
   /** Whether any event has the column. */
   hasColumn(key: string): boolean { return this.columns.has(key); }
+  /** Round NW: whether a column has different values within one of the cases; events without a value do not count. */
+  changesWithin(key: string): boolean {
+    const column = this.columns.get(key), { starts } = this.reader;
+    if (!column) return false;
+    const { coded } = column, valueAt = coded ? (at: number) => coded.codes[at] : (at: number) => column.at(at);
+    for (let index = 0; index < this.cases; index++) {
+      let seen: number | string | null = null;
+      for (let at = starts[index]; at < starts[index + 1]; at++) {
+        const value = valueAt(at);
+        if (!value) continue;
+        if (seen !== null && value !== seen) return true;
+        seen = value;
+      }
+    }
+    return false;
+  }
   /** The columns of an event, null without any. */
   layoutAt(at: number): LeanLayout | null { const own = this.headOf(at); return own < 0 ? null : this.layouts[this.laidOut[own] - 1]; }
   /** The event that has its values (itself, or one before it with the same), below 0 without any. */
@@ -368,6 +384,13 @@ export function stepsIn(trace: Trace): ArrayLike<number> {
   if (!(trace instanceof LeanTrace)) return trace.events.map(({ activity }) => activity);
   const { starts, steps } = trace.log.reader;
   return steps.subarray(starts[trace.index], starts[trace.index + 1]);
+}
+/** Round NW: the first value the case has in a column of its events; none of them need be made for that. */
+export function firstCell(trace: Trace, key: string): string | null {
+  if (!(trace instanceof LeanTrace)) { for (const { attributes } of trace.events) { const value = attributes?.[key]; if (value) return value; } return null; }
+  const { log, index } = trace, { starts } = log.reader;
+  for (let at = starts[index]; at < starts[index + 1]; at++) { const value = log.cellAt(at, key); if (value) return value; }
+  return null;
 }
 /** Who did an event of a case: by the places of the case and of the event in it. */
 export function doerIn(traces: readonly Trace[]): (index: number, event: number) => string | undefined {

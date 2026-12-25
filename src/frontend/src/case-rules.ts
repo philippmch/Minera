@@ -14,6 +14,7 @@ import { amountValues } from "./case-amounts";
 import { columnLabel, countTarget, MET, MISSED, NOT_FOR, OPEN, RUNNING, type TargetCount } from "./case-target";
 import { NO_VALUE } from "./case-columns";
 import type { FlatCases } from "./flat-cases";
+import { firstCell } from "./lean-cases";
 import { numbersOf } from "./number-list";
 import { inChunks, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
@@ -148,8 +149,7 @@ export interface RuleResult {
 export function caseText(trace: Trace, id: string): string {
   const key = columnLabel(id);
   if (id.startsWith("case:")) return trace.attributes?.[key]?.trim() ?? "";
-  for (const event of trace.events) { const value = event.attributes?.[key]; if (value) return value.trim(); }
-  return "";
+  return firstCell(trace, key)?.trim() ?? "";
 }
 
 /** For which cases a rule is; null for all of them. Without the traces (a log kept as a table), by the columns the table has. */

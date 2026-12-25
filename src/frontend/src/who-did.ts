@@ -22,10 +22,11 @@ const NEARLY = 0.6;
 
 const gapOf = ({ cases, of }: Pick<HandShare, "cases" | "of">) => cases[0] / of[0] - cases[1] / of[1];
 
+interface Doer { cases: [number, number]; last: number; }
 /** Who does each step in the cases of side 1 and of side 2, the widest difference first; steps that one alone does are left out. */
 export function* whoDidSlices({ ids, offsets, steps, names, people }: FlatCases, sides: Uint8Array, byColumn = false): Slices<HandShare[]> {
   if (!people || people.names.length < 2) return [];
-  const width = names.length, of = [new Int32Array(width), new Int32Array(width)], met = new Int32Array(width).fill(-1), doers = new Map<number, { cases: [number, number]; last: number }>();
+  const width = names.length, of = [new Int32Array(width), new Int32Array(width)], met = new Int32Array(width).fill(-1), keys = width * people.names.length, doers = new Map<number, Doer>(), listed = keys <= 1_000_000 ? new Array<Doer | undefined>(keys).fill(undefined) : null;
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
     const side = sides[index] - 1;
     if (side < 0) continue;
@@ -34,8 +35,8 @@ export function* whoDidSlices({ ids, offsets, steps, names, people }: FlatCases,
       if (who < 0) continue;
       if (met[step] !== index) { met[step] = index; of[side][step]++; }
       const key = who * width + step;
-      let doer = doers.get(key);
-      if (!doer) doers.set(key, doer = { cases: [0, 0], last: -1 });
+      let doer = listed ? listed[key] : doers.get(key);
+      if (!doer) { doers.set(key, doer = { cases: [0, 0], last: -1 }); if (listed) listed[key] = doer; }
       if (doer.last !== index) { doer.last = index; doer.cases[side]++; }
     }
   } });

@@ -49,30 +49,38 @@ export function stepsDoneAgain({ names, offsets, steps }: Pick<FlatCases, "names
   return new Set(names.map((_, step) => step).filter((step) => again[step] >= fewest && again[step] <= usual * over.length));
 }
 
-/** `placeOf`: the hour, the day or the day of the month of an event; `places`: how many there are. */
-export function* momentTallySlices({ names, offsets, steps }: Pick<FlatCases, "names" | "offsets" | "steps">, over: Int32Array, moments: readonly number[], later: readonly number[], placeOf: (at: number) => number, places: number): Slices<MomentTally> {
+/** What the times of the steps are looked at by: `placeOf`: the hour, the day or the day of the month of an event; `places`: how many there are. */
+export interface MomentUnit { placeOf: (at: number) => number; places: number; }
+/** A tally for each of the units. Round NW: the cases are gone through once for all of them. */
+export function* momentTallySlices({ names, offsets, steps }: Pick<FlatCases, "names" | "offsets" | "steps">, over: Int32Array, moments: readonly number[], later: readonly number[], units: readonly MomentUnit[]): Slices<MomentTally[]> {
   const width = names.length, many = moments.length, wide = later.length, own = new Int32Array(width).fill(-1), then = new Int32Array(width).fill(-1), last = new Int32Array(width), begun = new Int32Array(width), seen = new Int32Array(width);
   moments.forEach((step, at) => { own[step] = at; });
   later.forEach((step, at) => { then[step] = at; });
-  const first = new Int32Array(over.length * many).fill(-1), cases = new Float64Array(many * places), held = new Float64Array(many * places * wide), both = new Float64Array(many * wide), turned = new Float64Array(many * wide);
-  yield* inChunks(over.length, (from, to) => { for (let place = from; place < to; place++) {
-    const index = over[place], did: number[] = [];
+  const first = new Int32Array(over.length * many).fill(-1), tallies = units.map(({ places }) => ({ cases: new Float64Array(many * places), held: new Float64Array(many * places * wide) })), both = new Float64Array(many * wide), turned = new Float64Array(many * wide);
+  yield* inChunks(over.length, (from, to) => { const did: number[] = [], after: number[] = []; for (let place = from; place < to; place++) {
+    const index = over[place];
+    did.length = 0;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) { const step = steps[at]; if (seen[step] !== index + 1) { seen[step] = index + 1; begun[step] = at; did.push(step); } last[step] = at; }
     for (const step of did) {
       const row = own[step];
       if (row < 0) continue;
-      const at = first[place * many + row] = begun[step], cell = row * places + placeOf(at);
-      cases[cell]++;
+      const at = first[place * many + row] = begun[step];
+      after.length = 0;
       for (const other of did) {
         const to = then[other];
         if (to < 0) continue;
         both[row * wide + to]++;
         if (begun[other] < at) turned[row * wide + to]++;
-        if (last[other] > at) held[cell * wide + to]++;
+        if (last[other] > at) after.push(to);
+      }
+      for (let unit = 0; unit < units.length; unit++) {
+        const { cases, held } = tallies[unit], cell = row * units[unit].places + units[unit].placeOf(at), from = cell * wide;
+        cases[cell]++;
+        for (let to = 0; to < after.length; to++) held[from + after[to]]++;
       }
     }
   } });
-  return { moments, first, cases, held, both, turned };
+  return tallies.map((tally) => ({ moments, first, ...tally, both, turned }));
 }
 
 /** Whether two steps run beside each other, so that the later one comes first nearly as often. */

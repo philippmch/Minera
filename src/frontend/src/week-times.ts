@@ -127,10 +127,15 @@ const OWN_DAYS = 2, ON_THEM = 0.95, DATES = 8, BEFORE_THEM = 0.6;
 const WAITED = 0.75 * 86_400, HOLDS = 0.05;
 
 /** The hour of the day of a time on the log's clock, and its day of the week from Monday on. */
-export function hourAndDay(clock: LogClock, time: number): readonly [hour: number, day: number] {
-  const wall = time + clockOffset(clock, time) * 60_000, day = Math.floor(wall / DAY);
+export const hourAndDay = (clock: LogClock, time: number): readonly [hour: number, day: number] => [hourOf(clock, time), dayOf(clock, time)];
+/** Round NW: each by itself, for whoever asks it of every event: a pair is an object to make and to clear away. */
+export function hourOf(clock: LogClock, time: number): number {
+  const wall = time + clockOffset(clock, time) * 60_000;
+  return Math.floor((wall - Math.floor(wall / DAY) * DAY) / HOUR);
+}
+export function dayOf(clock: LogClock, time: number): number {
   // 1 January 1970 was a Thursday.
-  return [Math.floor((wall - day * DAY) / HOUR), ((day + 3) % 7 + 7) % 7];
+  return ((Math.floor((time + clockOffset(clock, time) * 60_000) / DAY) + 3) % 7 + 7) % 7;
 }
 
 /**
@@ -258,14 +263,16 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
   // When everything was done, and what each step was done at.
   const byMonth = units.includes("month"), hour = new Uint8Array(steps.length), day = new Uint8Array(steps.length), month = new Uint8Array(byMonth ? steps.length : 0), dateOf = new Uint8Array(month.length), busy = { hour: Array.from({ length: width + 1 }, () => new Float64Array(24)), day: Array.from({ length: width + 1 }, () => new Float64Array(7)), month: names.map(() => new Float64Array(PLACES.month)), date: names.map(() => new Float64Array(PLACES.month)) };
+  const busyHours = new Float64Array(24 * width), busyDays = new Float64Array(7 * width);
   const since = starts && { hour: new Uint8Array(steps.length), day: new Uint8Array(steps.length), month: new Uint8Array(month.length) };
   yield* inChunks(size, (from, to) => { for (let at = offsets[from]; at < offsets[to]; at++) {
     if (Number.isNaN(ends[at])) continue;
-    [hour[at], day[at]] = hourAndDay(clock, ends[at]);
-    if (since) [since.hour[at], since.day[at]] = hourAndDay(clock, moment(at));
+    hour[at] = hourOf(clock, ends[at]); day[at] = dayOf(clock, ends[at]);
+    if (since) { const from = moment(at); since.hour[at] = hourOf(clock, from); since.day[at] = dayOf(clock, from); }
     if (byMonth) { const [place, , date] = monthPlace(clock, ends[at]); month[at] = place; dateOf[at] = date; busy.month[steps[at]][place]++; busy.date[steps[at]][date - 1]++; if (since) [since.month[at]] = monthPlace(clock, moment(at)); }
-    for (const step of [steps[at], width]) { busy.hour[step][hour[at]]++; busy.day[step][day[at]]++; }
+    busyHours[24 * steps[at] + hour[at]]++; busyDays[7 * steps[at] + day[at]]++;
   } });
+  for (let step = 0; step < width; step++) for (const [own, all, counts] of [[busy.hour[step], busy.hour[width], busyHours], [busy.day[step], busy.day[width], busyDays]]) for (let place = 0; place < own.length; place++) { own[place] = counts[own.length * step + place]; all[place] += own[place]; }
   // Nights and weekends lie in every part of a month alike.
   const placeOf = { hour, day, month }, pauses = (unit: WeekWindow["unit"], step: number) => unit !== "month" && !working && quietest(busy[unit][step], unit === "hour" ? 6 : 2) < PAUSE;
 
@@ -278,9 +285,14 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   // Waits and how long each step took (`from`: -1), with each who did it (`who`; -1: with everybody), and from the last of the people on those of each value of a column.
   const staff = people?.names.length ?? 0, kindsOf = kindColumns(columns, people?.names ?? []).filter(({ values, tells }) => tells && values.length <= MOST_KINDS), valued = kindsOf.flatMap((column) => column.values.map((_, value) => ({ column, value })));
   const spent = new Map<number, Spent>(), marked = (yield* stepColumnSlices(table)).flatMap((column) => column.values.map((_, value) => ({ column, value }))), before = staff + valued.length, marksFrom = before + staff, everybody = marksFrom + marked.length + 1, keyOf = (from: number, step: number, who: number) => ((from + 1) * width + step) * everybody + who + 1;
+  // Round NW: found by a table of their places where that is not too large; a Map was asked twice for each event.
+  const keys = (width + 1) * width * everybody, places = keys <= 4_000_000 ? new Int32Array(keys) : null, spots: (Spent | undefined)[] = [undefined];
   const add = (from: number, step: number, who: number, seconds: number) => {
-    const key = keyOf(from, step, who), times = spent.get(key);
-    if (times) { times.count++; times.all += seconds; } else spent.set(key, { from, step, who, count: 1, all: seconds });
+    const key = keyOf(from, step, who), times = places ? spots[places[key]] : spent.get(key);
+    if (times) { times.count++; times.all += seconds; return; }
+    const first = { from, step, who, count: 1, all: seconds };
+    spent.set(key, first);
+    if (places) places[key] = spots.push(first) - 1;
   };
   const doer = (at: number) => people ? people.of[at] : -1;
   const pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
@@ -288,7 +300,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     const first = offsets[index], last = offsets[index + 1] - 1;
     if (last < first || Number.isNaN(ends[first])) continue;
     began[index] = first;
-    [start.hour[index], start.day[index]] = hourAndDay(clock, moment(first));
+    start.hour[index] = hourOf(clock, moment(first)); start.day[index] = dayOf(clock, moment(first));
     if (byMonth) [start.month[index]] = monthPlace(clock, moment(first));
     if (running[index] !== RUNNING) over.push(index);
     const told = (since: number, step: number, at: number, done: number, seconds: number) => {
@@ -327,6 +339,12 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   /** Times are held against each other by how many are over the middle of all: a few cases of a month each move no typical time. */
   const timed = (cases: Int32Array, at: (unit: WeekWindow["unit"], place: number) => number, when: Asked["when"], calendar: Float64Array, inOffice: () => Float64Array | null, elapsed: () => Float64Array, until: number, what: Candidate["what"]) => {
     let counted: Float64Array | null | undefined;
+    // Round NW: which of the times are over the middle of all is the same for the hours, the days and the months.
+    const above = new Map<Float64Array, Uint8Array>(), aboveOf = (seconds: Float64Array) => {
+      let does = above.get(seconds);
+      if (!does) { const middle = median(seconds.slice()); above.set(seconds, does = new Uint8Array(seconds.length)); for (let place = 0; place < seconds.length; place++) if (seconds[place] > middle) does[place] = 1; }
+      return does;
+    };
     for (const unit of units) {
       const paused = pauses(unit, until);
       // By the day alone: what comes late in the day is done some time the next morning, which no working hours tell.
@@ -338,8 +356,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
         // Round LM-C156: what one radiologist gets after 17:00 is read the next morning, the others read theirs the same evening: no pause tells that.
         const one = what.kind !== "case" && what.kind !== "step" && what.who >= 0 && unit === "hour", nights = overNight(() => true, seconds.length);
         if (nights && !one) continue;
-        const middle = median(seconds.slice()), does = numbersOf(Uint8Array, seconds, (value) => Number(value > middle));
-        const asked: Asked = { places: numbersOf(Uint8Array, cases, (_, place) => at(unit, place)), does, cases, when }, best = bestWindow(asked, unit, true, errors);
+        const asked: Asked = { places: numbersOf(Uint8Array, cases.length, (_, place) => at(unit, place)), does: aboveOf(seconds), cases, when }, best = bestWindow(asked, unit, true, errors);
         const night = nights || Boolean(best && overNight((place) => inside(best.window, asked.places[place]), best.cases[0]));
         if (night && !one) continue;
         if (best) {
@@ -429,8 +446,9 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     const moments = momentSteps(table, cases, 4 * FEWEST, MOST_STEPS), again = stepsDoneAgain(table, cases, FEWEST, USUAL), later = [...new Set([...asked, ...again])], wideness = later.length;
     if (!moments.length || !wideness) return;
     const sure = errorsAmong(moments.length * wideness * units.reduce((sum, unit) => sum + windowsOf(unit), 0)), known = new Set(asked);
-    for (const unit of units) {
-      const width = PLACES[unit], places = (since ?? placeOf)[unit], tally = yield* momentTallySlices(table, cases, moments, later, (at) => places[at], width);
+    const tallies = yield* momentTallySlices(table, cases, moments, later, units.map((unit) => { const own = (since ?? placeOf)[unit]; return { places: PLACES[unit], placeOf: (at: number) => own[at] }; }));
+    for (const [which, unit] of units.entries()) {
+      const width = PLACES[unit], places = (since ?? placeOf)[unit], tally = tallies[which];
       for (const [row, done] of moments.entries()) {
         yield;
         const all = tally.cases.slice(row * width, (row + 1) * width);

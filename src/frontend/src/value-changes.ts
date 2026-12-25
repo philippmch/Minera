@@ -89,23 +89,40 @@ function* rankSlices(values: readonly CaseValue[], until: Int32Array, which: Int
   return { values, until, which, numbers, ranks, grow };
 }
 
+/** The time spent at one place of the process: by how many cases, and which was the last; and its number among those looked at, or -1. */
+interface Place { sum: number; cases: number; last: number; one: number; }
+/** Round NW: the places by their numbers below `limit`, in a list where there are not too many: a Map was asked for one twice an event. */
+class Spent {
+  readonly met: [key: number, place: Place][] = [];
+  private readonly list: (Place | undefined)[] | null;
+  private readonly map = new Map<number, Place>();
+  constructor(limit: number) { this.list = limit <= 1_000_000 ? new Array<Place | undefined>(limit).fill(undefined) : null; }
+  at(key: number): Place {
+    let place = this.list ? this.list[key] : this.map.get(key);
+    if (!place) { this.met.push([key, place = { sum: 0, cases: 0, last: -1, one: -1 }]); if (this.list) this.list[key] = place; else this.map.set(key, place); }
+    return place;
+  }
+}
+
 /** The times each case spends at the places most time goes to. */
 function* timeNumbers({ table }: Pick<LogCases, "table">, measure: SpanMeasure): Slices<Numbers> {
-  const walk = yield* caseTimesWalk(table, measure), size = table.ids.length, count = table.names.length, spent = new Map<number, { sum: number; cases: number; last: number }>();
+  const walk = yield* caseTimesWalk(table, measure), size = table.ids.length, count = table.names.length, spent = new Spent((table.names.length + 1) ** 2);
   const keyOf = (from: number | null, to: number) => (from ?? count) * (count + 1) + to;
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => {
-    const key = keyOf(from, to), place = spent.get(key);
-    if (!place) spent.set(key, { sum: own, cases: 1, last: index }); else { place.sum += own; if (place.last !== index) { place.last = index; place.cases++; } }
+    const place = spent.at(keyOf(from, to));
+    place.sum += own;
+    if (place.last !== index) { place.last = index; place.cases++; }
   }); });
-  const kept = [...spent].filter(([, place]) => place.cases >= FEWEST + A_FEW && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
-  const places = new Map(kept.map(([key], at) => [key, at])), values = kept.map(([key]): CaseTime => { const from = Math.floor(key / (count + 1)); return { kind: "time", from: from === count ? null : from, to: key % (count + 1) }; });
+  const kept = [...spent.met].filter(([, place]) => place.cases >= FEWEST + A_FEW && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
+  kept.forEach(([, place], at) => { place.one = at; });
+  const values = kept.map(([key]): CaseTime => { const from = Math.floor(key / (count + 1)); return { kind: "time", from: from === count ? null : from, to: key % (count + 1) }; });
   const total = kept.reduce((sum, [, place]) => sum + place.cases, 0), until = new Int32Array(size + 1), which = new Int32Array(total), numbers = new Float64Array(total);
   let end = 0;
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     const begin = end;
     walk(index, (from, to, own) => {
-      const one = places.get(keyOf(from, to));
-      if (one === undefined) return;
+      const { one } = spent.at(keyOf(from, to));
+      if (one < 0) return;
       for (let at = begin; at < end; at++) if (which[at] === one) { numbers[at] += own; return; }
       which[end] = one; numbers[end++] = own;
     });
@@ -134,18 +151,21 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
   const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * among * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(3 * among * values.length * parts.length));
   /** `told`: the cases already spoken of for each number. */
   const tally = function* (members: Int32Array | null, told: ReadonlyMap<number, Uint8Array> | null): Slices<Tally> {
-    const out: Tally = { all: new Float64Array(count), open: new Float64Array(count), cases: new Float64Array(count * values.length), sums: new Float64Array(count * values.length), squares: new Float64Array(count * values.length) };
+    const out: Tally = { all: new Float64Array(count), open: new Float64Array(count), cases: new Float64Array(count * values.length), sums: new Float64Array(count * values.length), squares: new Float64Array(count * values.length) }, room = new Float64Array(3 * out.cases.length);
     yield* inChunks(members?.length ?? size, (from, to) => { for (let place = from; place < to; place++) {
       const index = members ? members[place] : place, at = of[index];
       if (at < 0) continue;
       out.all[at]++;
       if (own.grow && running[index] === RUNNING) out.open[at]++;
+      // Round NW: what a case adds to stands side by side, by its period first: every part of the cases goes through all of them.
+      const row = 3 * at * values.length;
       for (let next = until[index]; next < until[index + 1]; next++) {
-        if (told?.get(which[next])?.[index]) continue;
-        const cell = which[next] * count + at, rank = ranks[next];
-        out.cases[cell]++; out.sums[cell] += rank; out.squares[cell] += rank * rank;
+        if (told !== null && told.get(which[next])?.[index]) continue;
+        const cell = row + 3 * which[next], rank = ranks[next];
+        room[cell]++; room[cell + 1] += rank; room[cell + 2] += rank * rank;
       }
     } });
+    for (let one = 0; one < values.length; one++) for (let at = 0; at < count; at++) { const cell = one * count + at, from = 3 * (at * values.length + one); out.cases[cell] = room[from]; out.sums[cell] = room[from + 1]; out.squares[cell] = room[from + 2]; }
     return out;
   };
   const meanOf = (from: Tally, one: number, side: readonly number[]) => side.reduce((total, at) => total + from.sums[one * count + at], 0) / casesOf(from, one, side);

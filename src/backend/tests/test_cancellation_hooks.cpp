@@ -242,12 +242,19 @@ int main() {
     std::istringstream big_xes_input(big_xes);
     // Moved in, as the server moves its import: copying 200,000 events in
     // this -O0 test took most of a second before the first poll (CI flake).
-    auto big_xes_log = minera::import_xes_event_log(big_xes_input);
+    // Round NW: timed first as well (a macOS CI build was over 62 ms after a
+    // disconnect at 200 ms), so there is a log for the timed build and two
+    // for those that are cancelled.
+    std::vector<minera::EventLog> big_xes_logs(1, minera::import_xes_event_log(big_xes_input));
+    while (big_xes_logs.size() < 3) big_xes_logs.push_back(big_xes_logs.front());
     check_disconnect("XES source build (200,000 events)", CallbackOnly{}, [&](const CallbackOnly& o) {
-      return minera::ActiveEventSource::from_xes_frame(std::move(big_xes_log), {"x.xes", "xes", ""}, xes_selectors,
+      assert(!big_xes_logs.empty());
+      auto log = std::move(big_xes_logs.back());
+      big_xes_logs.pop_back();
+      return minera::ActiveEventSource::from_xes_frame(std::move(log), {"x.xes", "xes", ""}, xes_selectors,
                                                        minera::EventDataKind::kEventLog, o.cancelled)
           .checked_log().traces.size();
-    }, std::chrono::milliseconds(200));
+    }, std::chrono::milliseconds(200), true);
   }
 
   const auto small = random_log(40, 2, 7, 5, 7);
