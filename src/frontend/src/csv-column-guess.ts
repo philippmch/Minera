@@ -932,6 +932,36 @@ export function machineBeside(names: readonly string[], rows: readonly string[][
   }) ?? null;
 }
 
+/** A header that only says there is a name, and one that says it is somebody's on a computer. */
+const ONLY_NAME = /^(?:(?:full|display)[ _-]?)?(?:name|nom|nombre|nome|naam|namn|navn)$/, ONLY_LOGIN = /^(?:log[ _-]?in|logon|identifiant|kurzzeichen|kurzel|initialen)(?:[ _-]?(?:name|id))?$/;
+
+/**
+ * Round LM-C171: who did each step under a bare "Name" or "Login": it was a column like any other, and Resources was empty.
+ * A "Name" may be a customer's or an article's, so it must change within the cases, a step be done by more than one, and
+ * most of the names be people's; the rest may be programs ("ci-bot", "monitoring").
+ */
+export function nameBeside(names: readonly string[], rows: readonly string[][], roles: CsvRoleColumns): string | null {
+  const {caseColumn, activityColumn, resourceColumn} = roles, caseIndex = names.indexOf(caseColumn ?? ""), stepIndex = names.indexOf(activityColumn ?? ""), used = new Set(Object.values(roles));
+  if (resourceColumn || caseIndex < 0 || stepIndex < 0) return null;
+  return names.find((name, index) => {
+    const own = folded(name).trim(), login = ONLY_LOGIN.test(own);
+    if (used.has(name) || !login && !ONLY_NAME.test(own) || caseLevelDate(rows, caseIndex, index)) return false;
+    const at = new Map<string, Set<string>>(), all = new Set<string>();
+    let filled = 0, told = 0;
+    const person = (value: string) => FULL_NAME.test(value) || LOGIN.test(value) || LAST_FIRST.test(value) || TITLED.test(value);
+    for (const row of rows) {
+      const value = (row[index] ?? "").trim(), step = (row[stepIndex] ?? "").trim();
+      if (!value) continue;
+      filled++; all.add(value);
+      if (login ? !/\s/.test(value) && !looksLikeDate(value) : person(value)) told++;
+      (at.get(step) ?? at.set(step, new Set()).get(step)!).add(value);
+    }
+    if (filled < rows.length * 0.5 || all.size > filled * 0.5 || told < filled * (login ? 0.9 : 0.5) || ![...at.values()].some(values => values.size > 1)) return false;
+    const people = [...all].filter(person);
+    return login || people.length >= all.size * 0.6 && peopleValues(people);
+  }) ?? null;
+}
+
 /**
  * Round LM-C113: a table whose case, step and time go by the usual names opens without the picker; who did each step may
  * stand under a name of its own there ("Ausgeführt von"), which the picker would have found. Null where none does.
@@ -942,7 +972,7 @@ export function resourceBeside(names: readonly string[], rows: readonly string[]
   if (roles.resourceColumn || names.includes("org:resource") || names.includes("resource")) return null;
   const found = guessCsvRoles(names, rows).resourceColumn;
   // "Case Owner" is whose case it is, not who did the step.
-  return found && personNamed(found) && !/^case\b/i.test(found) && !Object.values(roles).includes(found) ? found : machineBeside(names, rows, roles);
+  return found && personNamed(found) && !/^case\b/i.test(found) && !Object.values(roles).includes(found) ? found : nameBeside(names, rows, roles) ?? machineBeside(names, rows, roles);
 }
 
 /**

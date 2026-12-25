@@ -2088,10 +2088,13 @@ const stepRow = (value: string, cases: number): AttributeValueRow => ({ label: v
  * Round LM-C18: the values whose share of the cases shown differs most from
  * their share of all cases (by at least 5 points, on at least 5 cases, and
  * beyond chance: three standard errors of a sample of that size), more
- * common first. Values every case shown has (the value kept) are left out.
+ * common first. Values every case shown has (the value kept) are left out,
+ * and (round LM-C171) of the columns the filters name, `filters` in words,
+ * those that none or all of the other cases have: "Hub “York”: 41% of these
+ * cases, 0% of the other 407" once some cases of Hub “Hull” are left out.
  */
-export function standOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5): StandOut[] {
-  return wholly(standOutSlices(traces, breakdowns, whole, activities, limit));
+export function standOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5, filters: readonly string[] = []): StandOut[] {
+  return wholly(standOutSlices(traces, breakdowns, whole, activities, limit, filters));
 }
 
 /** Round LM-C61: whether the `total` cases shown are exactly those of the whole log holding one of the list's items, or not holding it. */
@@ -2108,7 +2111,7 @@ function listFiltered(entry: AttributeBreakdown, values: ReadonlyMap<string, num
 }
 
 /** Round LM-C33: `standOuts` in slices (see slices.ts). */
-export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5): Slices<StandOut[]> {
+export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5, filters: readonly string[] = []): Slices<StandOut[]> {
   const total = traces.length;
   if (total === 0 || whole.cases <= total) return [];
   let found: StandOut[] = [], looked = 0;
@@ -2169,8 +2172,9 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
   const complement = (item: StandOut) => item.share < item.wholeShare && found.some((other) => other !== item && other.key === item.key && other.level === item.level
     && other.step === item.step && other.share > other.wholeShare && other.cases + item.cases === total && other.wholeCases + item.wholeCases === whole.cases);
   const leftOver = (item: StandOut) => item.cases === item.wholeCases && emptied.has(`${item.level}:${item.key}:${item.step ?? ""}`);
+  const named = (item: StandOut) => (item.wholeCases === item.cases || item.wholeCases - item.cases === whole.cases - total) && filters.some((text) => text.includes(`${item.key} “`));
   return found
-    .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`)) && !complement(item) && !leftOver(item))
+    .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`)) && !complement(item) && !leftOver(item) && !named(item))
     .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
     .slice(0, limit)
     .sort((a, b) => Number(b.share > b.wholeShare) - Number(a.share > a.wholeShare) || Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare));

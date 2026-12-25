@@ -902,7 +902,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} />}
     {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={logFiltered} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
-    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} />}
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} filterWords={filterWords} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">
         <h2>Cases</h2>

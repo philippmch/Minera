@@ -298,6 +298,12 @@ const WORK_LOST = 0.03;
 const FAR_LONGER = 1.5;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
+/** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
+const TIMES_APART = 4, APART = 0.2;
+const farApart = ({ held, cases, others, othersHeld, alone }: NonNullable<CombinedCause["comes"]>): boolean => {
+  const share = held / cases, beside = alone ? Math.max(...alone.map((side) => side.held / side.cases)) : othersHeld / others;
+  return Math.abs(share - beside) >= FAR_APART || share - beside >= APART && share >= TIMES_APART * beside;
+};
 
 /** Round LM-C164: "1,173 of 2,400 cases (49%) get to “Account opened”; the others leave off on the way, most often at “Email confirmed”: 26% of those that come to it go no further." */
 function howFarSentence({ finished, total, usual }: StoppedCases, along: readonly DropOff[]): ReportText[] {
@@ -375,8 +381,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       { b: `${shareText(top.count, data.trace_count)} of the cases` }, ` take the most common path (${pathWords(names, 8, true)})`,
       // Round LM-C148: not "2 of the 2 different paths cover all cases".
       data.variants.length === 2 ? "; the others all take the same other path."
-        : covering === data.variants.length ? `; the others take ${count(covering - 1)} different paths.`
-          : `; ${count(covering)} of the ${count(data.variants.length)} different paths ${covering === 1 ? "covers" : "cover"} 80%.`,
+        // Round LM-C171: nor "83% take the most common path; 1 of the 4 different paths covers 80%".
+        : covering === data.variants.length || covering === 1 ? `; the others take ${count(data.variants.length - 1)} different paths.`
+          : `; ${count(covering)} of the ${count(data.variants.length)} different paths cover 80%.`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
   } else if (top) tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
   // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
@@ -432,7 +439,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "here") => { const [share, others] = outcomeShares(item); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}.${item.within ? ` ${whereWords(item)}` : ""}`]); };
   // Round LM-C166: that fewer phones with the long form come to the price is that more of them leave off at the step before.
   const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
-  for (const item of combined.filter((pair) => !leftSooner(pair))) tell({ view: "log", kind: !item.comes || Math.abs(item.comes.held / item.comes.cases - (item.comes.alone ? Math.max(...item.comes.alone.map(({ held, cases }) => held / cases)) : item.comes.othersHeld / item.comes.others)) >= FAR_APART ? "plain" : "here" }, causeSentence(item, activityNames, duration));
+  for (const item of combined.filter((pair) => !leftSooner(pair))) tell({ view: "log", kind: !item.comes || farApart(item.comes) ? "plain" : "here" }, causeSentence(item, activityNames, duration));
   const known = (item: OutcomeStandOut) => Boolean(board && toldOfEnds(board, item));
   if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART ? "plain" : "here");
   const second = also?.find((item) => !known(item));
@@ -442,7 +449,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
   const late = f.lateOutcomes?.find(({ then: comes }) => !combined.some(({ causes, comes: own }) => own && !own.again && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
   if (late) tell({ view: "timing", part: "What long waits lead to" }, lateOutcomeSentence(late, activityNames));
-  if (when && when !== then && !sameWait && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART }, weekSentence(when, activityNames, duration));
+  // Round LM-C171: what comes of a step done at a weekend is said already where it is that of one kind of cases, or of the Friday's afternoons.
+  const saidOfWhen = (item: WeekFinding) => item.kind === "step" && item.at !== undefined && combined.some(({ causes, comes }) => comes && [comes.step, comes.twin].includes(item.step) && causes.some((cause) => cause.kind === "when" && cause.step === item.at && cause.window.unit === item.window.unit));
+  const moment = f.weekTimes?.find((item) => item !== when && item.kind === "step" && item.at !== undefined && Math.abs(item.held[0] / item.cases[0] - item.held[1] / item.cases[1]) >= 0.1 && !saidOfWhen(item));
+  if (moment) tell({ view: "timing", part: WEEK_PART }, weekSentence(moment, activityNames, duration));
+  if (when && when !== then && !sameWait && !saidOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART }, weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) tell(null, [
     step.kind === "again" ? "Cases with " : "Cases going ", { b: step.label },
@@ -463,6 +474,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
 
 /** Findings the Event log opens with. */
 const MOST_IN_SHORT = 6, MOST_NEWS = 3;
+/** Round LM-C171: of what goes with one kind of cases before how the process goes and where it waits. */
+const MOST_PLAIN = 3;
 /** Lines that set the cases filtered for apart from those left out. */
 const MOST_BESIDE = 3;
 
@@ -488,7 +501,7 @@ function besideTheRest({ comparison, duration, filters }: ReportFindings): Summa
 export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number } {
   const all = summaryItems(f).filter(({ at }) => at !== null), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
   // Round LM-C142: three changes left no room for 92% of the old tools' claims being rejected.
-  const beside = besideTheRest(f), plain = kinds("plain"), first = [...kinds("news").slice(0, MOST_NEWS - plain.length), ...plain, ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
+  const beside = besideTheRest(f), plain = kinds("plain"), first = [...kinds("news").slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
   const here = kinds("here"), below = [...kinds("longer"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT - beside.length);
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }

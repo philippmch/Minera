@@ -499,6 +499,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   else if (a.timed && b.timed && (a.max > 0 || b.max > 0)) {
     if (compared.durationsApart) out.push([`${first} typically take `, { b: duration(a.median) }, `, ${others} ${duration(b.median)}.`]);
     else if (duration(a.median) === duration(b.median)) out.push([`${first} and ${others} take equally long: typically ${duration(a.median)}.`]);
+    // Round LM-C171: "take about as long: typically 12.8 days and 10 days. On average they take 2 days longer" said two things.
+    else if (compared.meansApart && Math.abs(a.median - b.median) >= A_LONGER * Math.min(a.median, b.median)) out.push([`${first} typically take ${duration(a.median)}, ${others} ${duration(b.median)}.`]);
     else out.push([`${first} take about as long as ${others}: typically ${duration(a.median)} and ${duration(b.median)}${compared.meansApart ? "" : ", no more apart than chance would have them"}.`]);
   }
   // Where the difference between the averages comes from: the notable parts that go its way.
@@ -543,7 +545,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const has = (side: 0 | 1) => new Set(compared.kinds.filter(({ cases }) => cases[side] > 0).map(({ id }) => id)), one = has(0), two = has(1);
   const parts = (id: string) => !shared.has(id) && one.has(id) && two.has(id);
   // Round LM-C159: nor "100% of them are cases with CompanyCode “2000”" of the cases with “Paid” and CompanyCode “2000”.
-  const picked = ({ label, cases, of, none }: KindShare) => (cases[0] === 0 || cases[0] === of[0]) && keptBy.some((text) => text.includes(none ? `no ${label}` : `${label} “`));
+  // Round LM-C171: nor "41% are cases with Hub “York”, 0% of the cases the filters leave out" once some of Hub “Hull” are left out.
+  const picked = ({ label, cases, of, none }: KindShare) => ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(none ? `no ${label}` : `${label} “`));
   for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
     const { cases, of } = kind;
     if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id) || picked(kind)) continue;

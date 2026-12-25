@@ -82,7 +82,7 @@ const NO_ACTIVITIES: readonly string[] = [];
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan, renames }: {
+export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, filterWords, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan, renames }: {
   /** Round LM-C168: the values and resources named anew, for the shares of the whole log beside a filtered one. */
   renames?: FilterOptions | null;
   traces: readonly Trace[];
@@ -94,6 +94,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   logSpan?: readonly [number, number] | null;
   /** Round LM-C18: the cases shown are a filtered part of the log. */
   filtered?: boolean;
+  /** Round LM-C171: those filters in words. */
+  filterWords?: readonly string[];
   /** Round LM-C18: names the log as opened (file and reading); its unfiltered counts are kept under it. */
   wholeId?: string;
   /** The log's activity names (events refer to them by index). */
@@ -172,7 +174,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   }, [countsWhole, wholeId, traces, counted]); // eslint-disable-line react-hooks/exhaustive-deps
   const wholeCounts = filtered && wholeId !== undefined && wholeLog.id === wholeId && wholeLog.counts && wholeLog.counts.cases > traces.length ? wholeLog.counts : null;
   const all = useMemo(() => wholeCounts && renamedCounts(onSteps(wholeCounts, wholeLog.activities, activities), renames ?? {}), [wholeCounts, activities, renames]);
-  const outstanding = useSliced(() => all && counted ? standOutSlices(traces, counted, all, activities) : known([]), [all, traces, counted, activities], small) ?? [];
+  const outstanding = useSliced(() => all && counted ? standOutSlices(traces, counted, all, activities, undefined, filterWords) : known([]), [all, traces, counted, activities, filterWords], small) ?? [];
   // Round LM-C19: the values whose cases take notably longer or shorter than the other cases shown, worked out
   // once the table shows (0.2 s on 100,000 cases).
   // Round LM-C22: and the steps that go with longer or shorter cases (through a step, a step more than once).

@@ -350,8 +350,9 @@ const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.f
 /** "After “Repair” comes “Failed again” more often where Marek (28% of the times) does it than where the others do (6%)." */
 export function handsNextSentence({ less, later, step, then, people, others }: HandsNext, resources: readonly string[], names: readonly string[]): ComparisonText[] {
   const shown = people.slice(0, NAMED), more = people.length - shown.length, spelled = (name: string) => resources.find((resource) => resource.trim().toLowerCase() === name) ?? name;
-  return [`After “${names[step]}” `, { b: later ? step === then ? "it comes again later" : `“${names[then]}” comes later` : step === then ? "it comes again" : `“${names[then]}” comes next` }, ` ${less ? "less" : "more"} often where it is done by `, ...listed([
+  const again = step === then;
+  return [...(again ? [`“${names[step]}” `, { b: later ? "is done again later" : "is done again right away" }] : [`After “${names[step]}” `, { b: `“${names[then]}” comes ${later ? "later" : "next"}` }]), ` ${less ? "less" : "more"} often ${again ? "after" : "where it is done by"} `, ...listed([
     ...shown.map(({ name, times, of }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${shareText(times, of)}${at ? "" : " of the times"})`]),
     ...(more ? [[`${more} more`]] : []),
-  ]), ` than by the others (${shareText(others.times, others.of)}).`];
+  ]), ` than ${again ? "after" : "by"} the others (${shareText(others.times, others.of)}).`];
 }
