@@ -51,6 +51,8 @@ export interface AttributeValueRow {
    * hold it (what Keep sends); `separator` splits a value into its items.
    */
   item?: { members: string[]; separator: string };
+  /** Round LM-C184: the values a finding joins ("“New” or “Extension”"), each kept as it is written. */
+  values?: readonly string[];
   /**
    * Round LM-C17: cases picked from the cases themselves (those that ended
    * after their due date), sent by id; `text` names them ("cases that ended
@@ -964,13 +966,15 @@ export function severalAmounts(key: string, numbers: readonly number[]): boolean
 
 /** Numbers a column needs for them to count something, and names of what only numbers something. */
 const COUNTS = 5, NUMBERED = /(?:^|[^\p{L}])(?:quarter|quartal|trimestre|trimester|weekday|wochentag|weekdag|hour|stunde|heure|hora|uur|mes|mois|maand|jaar|année|año|shift|schicht|machine|maschine|floor|etage|table|tisch|gate|counter|lane|grade|zone|area|sector|phase|stage|round|run|cluster|channel)(?:$|[^\p{L}])/iu;
+/** Round LM-C184: 3, 6, 9 or 12 instalments: four numbers that go up by the lowest of them count something as well. Not 10, 20, 30, 40, as plants and steps are numbered. */
+const inSteps = (numbers: readonly number[]): boolean => { const least = Math.min(...numbers); return numbers.length === COUNTS - 1 && least > 1 && least % 10 !== 0 && numbers.every((value) => value % least === 0); };
 /**
  * Round LM-C182: whether a few whole numbers may count something though nothing in the name says so: "systems_affected" of 1
  * to 12 was twelve values, of which none by itself was rolled back so much more often that it was told. The cases say
  * whether they do (step-limits.ts).
  */
 export const countsUp = (key: string, numbers: readonly number[]): boolean =>
-  numbers.length >= COUNTS && amountKind(key) === 0 && !NUMBERED.test(plainWords(key)) && numbers.every((value) => Number.isInteger(value) && value >= 0) && Math.max(...numbers) < 10 * numbers.length;
+  (numbers.length >= COUNTS || inSteps(numbers)) && amountKind(key) === 0 && !NUMBERED.test(plainWords(key)) && numbers.every((value) => Number.isInteger(value) && value >= 0) && Math.max(...numbers) < 10 * numbers.length;
 
 /** A case's value in a column that keeps one through the case: its attribute, or the first event's that has it. */
 function valueInCase(trace: Trace, { level, key }: Pick<AttributeBreakdown, "level" | "key">): string | null | undefined {
@@ -1698,7 +1702,7 @@ export function requestText(request: BreakdownFilterRequest): string {
 
 /** Whether a value written in a column is one of a row of its breakdown. */
 export function rowTest(row: AttributeValueRow): (value: string | null | undefined) => boolean {
-  const members = new Set(row.period ? row.period.members : row.item ? row.item.members : [row.value]);
+  const members = new Set(row.period ? row.period.members : row.item ? row.item.members : row.values ?? [row.value]);
   return (value) => {
     if (value === null || value === undefined || value === "") return false;
     if (row.item) return listParts(value, row.item.separator).includes(row.value);
@@ -1736,12 +1740,12 @@ export function breakdownFilters(applied: FilterOptions | null, request: Breakdo
   // Round LM-C85: a column picked in the Filters panel is a condition already: its values join it there.
   const where = { key: request.level === "case" ? `case:${request.key}` : request.key, activity: request.activity || undefined };
   if (!request.row.band && !request.row.period && !request.row.picked && request.valueStep === undefined && applied?.attributeConditions?.some((condition) => condition.key === where.key && (condition.activity || undefined) === where.activity))
-    return { filters: withCondition(applied, where, request.row.item ? request.row.item.members : [request.row.value], request.keep), replaces: null };
+    return { filters: withCondition(applied, where, request.row.item ? request.row.item.members : request.row.values ?? [request.row.value], request.keep), replaces: null };
   const result = slotFilters(applied, request);
   if (result.replaces === null || !request.shown || request.row.picked) return result;
   // Round LM-C55: a value (not a band or a period) beside the column that filter holds: one more condition, which a
   // saved filter set and the next log keep (case ids belong to this log).
-  if (!request.row.band && !request.row.period) return { filters: withCondition(applied ?? {}, where, request.row.item ? request.row.item.members : [request.row.value], request.keep), replaces: null };
+  if (!request.row.band && !request.row.period) return { filters: withCondition(applied ?? {}, where, request.row.item ? request.row.item.members : request.row.values ?? [request.row.value], request.keep), replaces: null };
   // Round LM-C17: the filter for this kind of value already holds another column: the shown cases go by id.
   const ids = requestCaseIds(request.shown, request);
   return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids, text: requestText(request) } } });
@@ -1834,7 +1838,7 @@ function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequ
   }
   // Round LM-C16: a period of a date column sends the values written in it, and says the period in words.
   // Round LM-C61: an item of a list column sends the values holding it, and says the item ("holding “urgent”").
-  const values = row.period ? row.period.members : row.item ? row.item.members : [row.value];
+  const values = row.period ? row.period.members : row.item ? row.item.members : row.values ?? [row.value];
   const words = row.item ? `holding “${row.label}”` : row.label;
   const phrase = (before: string | undefined, same: boolean) => row.period || row.item ? (same && before ? `${before} or ${row.item ? `“${row.label}”` : row.label}` : words) : undefined;
   if (request.level === "case") {

@@ -19,7 +19,7 @@
 // Round LM-C171: and when a step was done (step-moments.ts), with a value or the weekday together with the hour: databases changed at a
 // weekend are rolled back in 45%, and what goes out on a Friday afternoon leads to an incident in 38%. Of what a step was done with, by
 // whom and when also that it has to be done again, where no other step says so.
-import { caseValues, compareMedians, OWNER_KEY, restatesSpan, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, compareMedians, countsUp, OWNER_KEY, restatesSpan, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
@@ -44,7 +44,7 @@ import type { Trace } from "./types";
 import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
 import { dayOf, hourOf, weekUnits, windowWords, type WeekWindow } from "./week-times";
 
-export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string } | { from: number; years?: true } | { below: number; years?: true });
+export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string; /** Round LM-C184: other values that go the same way. */ or?: readonly string[] } | { from: number; years?: true } | { below: number; years?: true });
 
 /** One thing the cases have in common. */
 export type Cause =
@@ -354,7 +354,8 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     yield;
     const of = new Int16Array(size).fill(-1);
     // Round LM-C180: "Minutes to connect “55”" of connections of 35, 45, 55, 70 or 90 minutes: a few numbers are less than one of them as well.
-    const few = entry.numeric && !entry.values.some(({ band }) => band) && entry.values.length < 13 && !entry.more && severalAmounts(entry.key, entry.values.map(({ value }) => Number(value)));
+    // Round LM-C184: and "items “6”" of parcels of shoes, where those of four or more are graded twice.
+    const few = entry.numeric && !entry.values.some(({ band }) => band) && entry.values.length < 13 && !entry.more && [severalAmounts, countsUp].some((counts) => counts(entry.key, entry.values.map(({ value }) => Number(value))));
     if (few || entry.values.some(({ band }) => band)) {
       const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => { const value = valueOf(index); return value ? Number(value) : NaN; }), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...(entry.jump == null ? [] : [entry.jump])]);
       if (!cuts.length) continue;
@@ -721,7 +722,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   const asKinds = facets.filter(({ at, people, number }) => !at && !people && !number);
   // Round LM-C183: where the works do all the street lights, the two say the same: the column's value, which a filter can keep, before who does it.
   const rank = ({ a, b, weight }: Candidate) => weight * ([a, b].some(({ at, moment }) => at && !moment) ? BY_WHOM : 1);
-  const plainly = errorsAmong(Math.max(1, looked)), byTime = errorsAmong(Math.max(1, looked + timed)), told: CombinedCause[] = [], out = new Uint8Array(size);
+  const plainly = errorsAmong(Math.max(1, looked)), byTime = errorsAmong(Math.max(1, looked + timed)), told: CombinedCause[] = [], sides: Int8Array[] = [], out = new Uint8Array(size);
   for (const { a, b, own, other, step, way, weight } of candidates.sort((x, y) => rank(y) - rank(x))) {
     if (told.length === TOLD) break;
     const errors = a.moment || b.moment ? byTime : plainly;
@@ -775,9 +776,45 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       told.push({ causes: doing, ids: idsOf((index) => side[index] === 0, size), waits: { from, to, cases: both.length, median: middle(both), others: others.length, othersMedian: middle(others), alone: [apart[0], apart[1]] } });
     }
     for (const index of told.at(-1)!.ids) out[index] = 1;
+    sides.push(side);
   }
-  return told;
+  return withValuesJoined(told, sides, ({ comes }, side) => countSides(side, over, going(steps.indexOf(comes!.step), undefined)));
 }
+
+/**
+ * Round LM-C184: two values of a column that go the same way with one of another, told as one: "100% of the cases with plan “No” and
+ * type “New” go through “Neighbours heard”; 29% of the others with plan “No”", and the same again of type “Extension”: the 29% were
+ * mostly the other line's. Now "with plan “No” and type “New” or “Extension”: 100%; 2% of the others with plan “No”".
+ */
+function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Array[], count: (item: CombinedCause, side: Int8Array) => { cases: number[]; held: number[] }): CombinedCause[] {
+  const out: CombinedCause[] = [], taken = new Set<number>(), same = (a: Cause, b: Cause) => a.kind === "value" && b.kind === "value" && a.key === b.key && a.words === b.words;
+  told.forEach((item, first) => {
+    if (taken.has(first)) return;
+    let joined = item, side = sides[first];
+    for (let next = first + 1; next < told.length; next++) {
+      const other = told[next];
+      if (taken.has(next) || !joined.comes || joined.comes.again || !other.comes || other.comes.again || other.comes.step !== joined.comes.step || joined.causes.length !== 2 || other.causes.length !== 2) continue;
+      const own = [0, 1].find((at) => other.causes.some((cause) => same(cause, joined.causes[at])));
+      if (own === undefined) continue;
+      const shared = joined.causes[own], value = joined.causes[1 - own]!, at = other.causes.findIndex((cause) => same(cause, shared)), more = other.causes[1 - at]!;
+      if (value.kind !== "value" || more.kind !== "value" || value.key !== more.key || !value.sought || !more.sought || !("value" in value.sought) || !("value" in more.sought)) continue;
+      // 0: both; 1: the first thing alone; 2: the second alone. Here the thing they share is the first, whichever it was.
+      const withShared = (from: Int8Array, place: number, index: number) => from[index] === 0 || from[index] === 1 + place, withValue = (from: Int8Array, place: number, index: number) => from[index] === 0 || from[index] === 2 - place, before = side, beside = sides[next];
+      const both = Int8Array.from(before, (_, index) => before[index] < 0 || beside[index] < 0 ? -1 : (withShared(before, own, index) ? 0 : 2) + (withValue(before, own, index) || withValue(beside, at, index) ? 0 : 1));
+      const { cases, held } = count(joined, both), shares = held.map((one, place) => one / cases[place]), [mine, theirs] = [joined.comes, other.comes].map((comes) => comes.held / comes.cases);
+      // Only two that go alike, and by which the cases without either stand as far off as before.
+      if (Math.min(...cases.slice(0, 3)) === 0 || Math.abs(mine - theirs) > ALIKE || !together(shares[0], shares[1], shares[2], cases[3] ? shares[3] : Math.min(shares[1], shares[2]))) continue;
+      taken.add(next);
+      joined = { causes: [shared, { ...value, words: `${value.words} or ${more.words}`, sought: { ...value.sought, or: [...(value.sought.or ?? []), more.sought.value] } }], ids: Int32Array.from(new Set([...joined.ids, ...other.ids])).sort(),
+        comes: { ...joined.comes, cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } };
+      side = Int8Array.from(both);
+    }
+    out.push(joined);
+  });
+  return out;
+}
+/** By how much two values' shares may differ and be told as one. */
+const ALIKE = 0.1;
 
 /**
  * Round LM-C179: whether the cases of both take no longer than those of one of the two alone that end the same way. Half of the
@@ -848,7 +885,7 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
   if (comes) {
     const { step, again, cases, held, alone } = comes;
     // Round LM-C183: "where Hold B does “Reparation” do it more than once", not its name twice in a row.
-    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also} ${again ? `do ${plain(runs).includes(`“${names[step]}”`) ? "it" : `“${names[step]}”`} more than once` : comesTo(names, comes)}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
+    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also} ${again ? `do ${plain(runs).includes(`“${names[step]}”`) ? "it" : `“${names[step]}”`} more than once` : comesTo(names, comes)}${alone && comes.othersHeld ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
   }
   const { from, to, median, othersMedian, alone } = waits!;
   if (to !== null && from === null) {
@@ -858,15 +895,18 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
   return ["Cases ", ...runs, `${also} typically ${to === null ? "take" : "wait"} `, { b: duration(median) }, `${to === null ? "" : ` from “${names[from!]}” to “${names[to]}”`}; ${alone ? `${others(0)} ${duration(alone[0].median)}, ${others(1)} ${duration(alone[1].median)}` : `the others ${duration(othersMedian)}`}.`];
 }
 
+/** Whether a cause is the value of this label, or (round LM-C184) one of the values it joins. */
+const saysValue = (cause: Cause, label: string): boolean => cause.kind === "value" && (`${cause.key} ${cause.words}` === label || cause.sought !== undefined && "or" in cause.sought && cause.words.split(" or ").some((words) => `${cause.key} ${words}` === label));
+
 /** Whether a finding about one value, one person or one weekday says a part of this one: that the technician's repairs fail their test more often, or those of the model. */
 export const saysPartOf = ({ causes, comes }: CombinedCause, step: number, part: { label: string } | { name: string } | { day: number }): boolean =>
-  causes.length === 2 && comes !== undefined && !comes.again && (comes.step === step || comes.twin === step) && causes.some((cause) => "label" in part ? cause.kind === "value" && `${cause.key} ${cause.words}` === part.label
+  causes.length === 2 && comes !== undefined && !comes.again && (comes.step === step || comes.twin === step) && causes.some((cause) => "label" in part ? saysValue(cause, part.label)
     // Round LM-C176: a booking's first step is done by "Booking.com", which is its source as well.
     : "name" in part ? (cause.kind === "who" ? cause.name : cause.kind === "value" ? cause.words.replace(/^“|”$/g, "") : "").trim().toLowerCase() === part.name.trim().toLowerCase() : cause.kind === "day" && cause.day === part.day);
 
 /** Round LM-C166: the values that part the cases at a step, without those that do above all with a value of the other column of a pair told of there: "Supplier “Kern”: 19%, above all with Group “Electronics”: 67%" is that pair, 67%. */
 export const withoutPairs = <T extends { key: string; step: number; twin?: number; before?: number; within?: { label: string } }>(items: readonly T[], combined: readonly CombinedCause[]): T[] => items.filter(({ key, step, before, within }) => !within || before !== undefined || !combined.some(({ causes, comes }) =>
-  comes && !comes.again && (comes.step === step || comes.twin === step) && causes.length === 2 && causes.every((cause) => cause.kind === "value") && causes.some((cause, at) => { const other = causes[1 - at] as typeof cause; return cause.kind === "value" && other.kind === "value" && cause.key === key && within.label === `${other.key} ${other.words}`; })));
+  comes && !comes.again && (comes.step === step || comes.twin === step) && causes.length === 2 && causes.every((cause) => cause.kind === "value") && causes.some((cause, at) => { const other = causes[1 - at] as typeof cause; return cause.kind === "value" && other.kind === "value" && cause.key === key && saysValue(other, within.label); })));
 
 /**
  * Round LM-C179: the pairs without those that are one number among the cases that come to a step: only repairs out of warranty
@@ -881,7 +921,7 @@ export const withoutSaidAfter = (combined: readonly CombinedCause[], outcomes: r
 
 /** Round LM-C162: the same of a finding about time: that cases with one of the two take longer, wait longer there, or that a step takes longer. */
 export const saysLongerPartOf = ({ causes, waits }: CombinedCause, way: Way, part: { label: string } | { name: string }): boolean =>
-  causes.length === 2 && waits !== undefined && waits.from === way.from && waits.to === way.to && causes.some((cause) => "label" in part ? cause.kind === "value" && `${cause.key} ${cause.words}` === part.label
+  causes.length === 2 && waits !== undefined && waits.from === way.from && waits.to === way.to && causes.some((cause) => "label" in part ? saysValue(cause, part.label)
     : cause.kind === "who" && cause.name.trim().toLowerCase() === part.name.trim().toLowerCase());
 
 /** Round LM-C169: the waits around a step, without those that are only another next step: after the instrument whose samples are measured again the next step comes sooner, as it is the order to repeat it. */
@@ -905,6 +945,7 @@ export function causeParts({ causes }: CombinedCause, traces: readonly Trace[]):
     if (cause.kind !== "value" || !cause.sought) return null;
     const { key, sought } = cause, label = "value" in sought ? sought.value : "from" in sought ? fromWords(sought.from, sought.years) : belowWords(sought.below, sought.years);
     const row: AttributeValueRow = { label, value: label, cases: 0, events: 0, median: null, mean: null };
+    if ("value" in sought && sought.or) row.values = [label, ...sought.or];
     if (!("value" in sought)) {
       let min = Infinity, max = -Infinity;
       const see = (text: string | null | undefined) => { const number = text?.trim() ? Number(text) : NaN; if ("from" in sought ? number >= sought.from : number < sought.below) { min = Math.min(min, number); max = Math.max(max, number); } };

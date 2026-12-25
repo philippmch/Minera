@@ -14,7 +14,7 @@ import { visitsText, WHOLE_TABLE } from "../csv-visits";
 import { PauseSelect } from "./PauseNotice";
 import { stepDurationColumnsText } from "../csv-step-duration";
 import { statusColumnsText } from "../csv-status-times";
-import { stepMarksText } from "../csv-step-marks";
+import { stepMarksText, START_COLUMNS, stepsReadTogether } from "../csv-step-marks";
 import { newestFirstText } from "../csv-newest-first";
 import { tieOrderText } from "../csv-row-order";
 
@@ -154,7 +154,9 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, on
   if (!names || names.length < 2) return null;
   const roles = logColumnRoles(names, options);
   // Round LM-C59: a table of one row per case names the date columns its steps came from, not the columns made of them.
-  const text = logColumnsText(roles, start, steps, stepBy, stepResource, stepsApart, choice, choice?.took?.of);
+  // Round LM-C184: nor the column a step's start was written to where its two rows were read together ("start_timestamp"): no such column is in the file, and the notice below says it.
+  const written = stepsReadTogether(file) !== null && start !== null && START_COLUMNS.includes(start);
+  const text = logColumnsText(roles, written ? null : start, steps, stepBy, stepResource, stepsApart, choice, choice?.took?.of);
   if (!text) return null;
   const used = new Set([...Object.values(roles), start].filter((name): name is string => !!name));
   // Round LM-C64: a "duration" without a unit is not read by itself; the line says where to.

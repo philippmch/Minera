@@ -175,7 +175,7 @@ const inTurn = (start: string, end: string, dayFirst: boolean) => start.length =
   || !(parseStartTime(start, dayFirst) > parseStartTime(end, dayFirst));
 
 /** The names a step's start is written under, the first the table does not have yet. */
-const START_COLUMNS = ["start_timestamp", "step start", "step start time"];
+export const START_COLUMNS = ["start_timestamp", "step start", "step start time"];
 
 /**
  * The file with one row for each step: its end, and the time it started in a column of its own. In each case the first
