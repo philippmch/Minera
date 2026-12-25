@@ -9,6 +9,7 @@ import { amountCell, amountFigures, amountKey, type AmountFigures, type ChosenAm
 import { STOPPED } from "./case-target";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
+import { unendedSlices } from "./open-steps";
 import { hours, type SheetTable } from "./sheet-export";
 import { hiddenKey, inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
@@ -28,6 +29,8 @@ export interface StepStanding {
   median: number;
   max: number;
   worth: AmountFigures | null;
+  /** Round LM-C187: those for which the step has started and not ended, where there are such (open-steps.ts). */
+  ongoing?: number;
 }
 
 /** Where fewer than this share of the cases get to an end, there is none to stand short of (as open-cases.ts has it). */
@@ -64,15 +67,23 @@ function* findStanding(table: FlatCases, running: Uint8Array, end: number, measu
     }
   });
   if (timed - unfinished < FEWEST_FINISHED * timed) return [];
-  const rows: StepStanding[] = [];
+  const rows: StepStanding[] = [], unended = yield* unendedSlices(table, end);
   for (const [step, cases] of at) {
     yield;
     cases.sort((a, b) => since[b] - since[a] || a - b);
     const worth = amount && amountFigures(cases.map((index) => amount.values[index]));
-    rows.push({ activity: table.names[step], cases, since: cases.map((index) => since[index]), long: cases.reduce((sum, index) => sum + (running[index] === STOPPED ? 1 : 0), 0), median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
+    const ongoing = unended ? cases.reduce((sum, index) => sum + unended[index], 0) : 0;
+    rows.push({ ...(ongoing ? { ongoing } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: cases.reduce((sum, index) => sum + (running[index] === STOPPED ? 1 : 0), 0), median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
   }
   const total = (row: StepStanding) => row.worth?.total ?? 0;
   return rows.sort((a, b) => total(b) - total(a) || b.cases.length - a.cases.length || a.activity.localeCompare(b.activity));
+}
+
+/** Round LM-C187: where they are: "12 cases (4%) have got no further than a step most cases go on from". */
+export function standingWords(rows: readonly StepStanding[]): string {
+  const { cases } = standingTotal(rows), ongoing = rows.reduce((sum, row) => sum + (row.ongoing ?? 0), 0), one = cases === 1;
+  if (!ongoing) return `${one ? "has" : "have"} got no further than a step most cases go on from`;
+  return `${one ? "is" : "are"} at a step that has not ended${ongoing < cases ? ", or have got no further than one most cases go on from," : ""}`;
 }
 
 /** All of them together: the cases, and what they are worth. */

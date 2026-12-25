@@ -4,6 +4,7 @@ import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
+import {wentOnTo} from "./csv-first-stages";
 import {milestoneColumns} from "./csv-milestones";
 import {statusTimes} from "./csv-status-times";
 import {stepDurationColumns} from "./csv-step-duration";
@@ -645,6 +646,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   }
   // Round LM-C95: "Completed" on nearly every row says how it went, beside the kind of booking (PayPal's "Type").
   if (guess.activityColumn && guess.caseColumn) guess.activityColumn = kindBeside(names, rows, names.indexOf(guess.activityColumn), names.indexOf(guess.caseColumn)) ?? stepBeside(names, rows, guess.activityColumn, guess.caseColumn) ?? guess.activityColumn;
+  // Round LM-C187: the stage a move went to, not the one it left.
+  if (guess.activityColumn && guess.caseColumn) guess.activityColumn = wentOnTo(names, rows, guess.activityColumn, guess.caseColumn, guess.timestampColumn) ?? guess.activityColumn;
   // Round LM-C144: the jobs of a pipeline ("job_name": "unit-tests") rather than the stage they belong to ("test").
   if (guess.activityColumn && guess.caseColumn && /^(?:stage|phase)(?:[ _-]?name)?$/.test(folded(guess.activityColumn).trim())) {
     const stage = columns.find(column => column.name === guess.activityColumn)!, caseIndex = names.indexOf(guess.caseColumn);

@@ -685,7 +685,7 @@ export const furtherValues = ({ more = [] }: OutcomeStandOut): string => more.ma
 const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => [[held, cases], [othersHeld, others]].reduce((sum, [does, of]) => { const share = (does + 0.5) / (of + 1); return sum + share * (1 - share) / of; }, 0);
 
 /** "; and 17% go through “Withdrawn”, 6% of the others", or nothing. */
-export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareText(further.held, cases)} ${comesTo(activities, further)}, ${shareText(further.othersHeld, others)} of the others` : "";
+export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareOfCases(further.held, cases)} ${comesTo(activities, further)}, ${shareOfCases(further.othersHeld, others)} of the others` : "";
 /** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", or nothing. */
 export const whereWords = ({ within }: OutcomeStandOut): string => within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
 
@@ -694,7 +694,7 @@ export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[
 /** "go through “Hired”"; "do “Order sent” before “Approved”". */
 export const outcomeDeed = (item: OutcomeStandOut, activities: readonly string[]) => item.after ? `go on to ${outcomeSteps(item, activities)}` : item.before === undefined ? comesTo(activities, item) : `do “${activities[item.step]}” before “${activities[item.before]}”`;
 /** "24% go through “Hired”", and "6%" of the others. */
-export const outcomeShares = (item: OutcomeStandOut): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareText(held, cases), shareOfCases(othersHeld, others)]; };
+export const outcomeShares = (item: OutcomeStandOut, starts = false): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareOfCases(held, cases, starts), shareOfCases(othersHeld, others)]; };
 /** Round LM-C145: the cases it is told of: those that come to the step they part after, or all. */
 export const outcomeCounts = (item: OutcomeStandOut): OutcomeShares => item.after ?? item;
 /** " that come to “payment_failed”" behind "60% of the 268 cases", or nothing. */

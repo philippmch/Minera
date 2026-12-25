@@ -155,10 +155,10 @@ export function restatesDuration(traces: readonly Trace[], valueOf: (trace: Trac
 export function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number, second: number, counted = false): boolean {
   const step = Math.max(1, Math.floor(cases / RESTATE_SAMPLE)), values: number[] = [], spans: number[] = [];
   for (let index = 0; index < cases; index += step) {
-    const text = valueOf(index)?.trim();
-    if (!text || !NUMBER.test(text)) continue;
+    const text = valueOf(index)?.trim(), value = text ? numberOrClock(text) : NaN;
+    if (Number.isNaN(value)) continue;
     const span = spanOf(index);
-    if (!Number.isNaN(span)) { values.push(Number(text)); spans.push(span); }
+    if (!Number.isNaN(span)) { values.push(value); spans.push(span); }
   }
   if (values.length < RESTATE_CASES || new Set(values).size < 5) return false;
   const a = ranks(values), b = ranks(spans), middle = (values.length - 1) / 2;
@@ -170,6 +170,13 @@ export function restatesSpan(cases: number, valueOf: (index: number) => string |
   // order of the days booked could never be that of the days taken to more than 0.975. A number that is the time in a unit of
   // it is held to what it could be; one the time only grows with (the pieces of a batch) says what makes it longer.
   return both / own >= RESTATE && inUnits(values, spans, second);
+}
+
+/** Round LM-C187: a time as its minutes ("1:20" is 80, or 1 and a third where it is minutes and seconds: a unit of time both ways), and a number as it is. */
+export function numberOrClock(text: string): number {
+  if (NUMBER.test(text)) return Number(text);
+  const clock = /^(\d{1,4}):([0-5]\d)(?::([0-5]\d))?$/.exec(text);
+  return clock ? Number(clock[1]) * 60 + Number(clock[2]) + Number(clock[3] ?? 0) / 60 : NaN;
 }
 
 /** How far the time that one more of a number adds may be from a unit of time for the number to count them. */
@@ -2593,8 +2600,9 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   }
   // Round LM-C186: a case of a single step takes no time, and one side being mostly of those says how far its cases get, not how
   // long they take: "Referral takes longer: 5.2 days, the others 0 seconds", as most of the others were rejected at once.
+  // Round LM-C187: nor does one whose steps are all at one time, in a log that has times of day: applied and rejected in one row.
   let none = 0, single = 0;
-  if (all[0] === 0) durationsOf.forEach((took, index) => { if (took === 0) { none++; if (eventsIn(traces[index]) === 1) single++; } });
+  if (all[0] === 0) { const atOnce = hasTimesOfDay(traces); durationsOf.forEach((took, index) => { if (took === 0) { none++; if (atOnce || eventsIn(traces[index]) === 1) single++; } }); }
   const alone = single > none / 2;
   for (const { item: asked, part, base } of looked) {
     // Round LM-C20: also apart by Mood's median test (case durations gather around whole days too).
@@ -4047,6 +4055,13 @@ export function stepStandOutTable(items: readonly StepStandOut[]): SheetTable {
 }
 
 const DAY_MS = 86_400_000;
+/** Round LM-C187: whether a log's times fall at more than the two times of day that dates have (midnight, in summer and in winter), whatever its clock. */
+function hasTimesOfDay(traces: readonly Trace[]): boolean {
+  const seen = new Set<number>();
+  for (const trace of traces) for (const time of eventTimes(trace)) if (!Number.isNaN(time) && seen.add(((time % DAY_MS) + DAY_MS) % DAY_MS).size > 2) return true;
+  return false;
+}
+
 const dateOnlyLogs = new WeakMap<readonly Trace[], boolean>();
 
 /**

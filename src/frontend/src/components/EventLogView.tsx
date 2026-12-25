@@ -218,7 +218,7 @@ export function CaseRow({
           <span className="case-duration" title={`${spanWords} in working hours (${working.words}); ${longDuration(calendar)} on the calendar`}>{workingDuration(duration, working.schedule.dayHours)}</span>
         ) : duration !== undefined && duration > 0 && <span className="case-duration" title={spanWords}>{dateOnly ? dayDuration(duration) : longDuration(duration)}</span>}
         {running && <span className={running === "stopped" ? "case-running case-stopped" : "case-running"} title={running === "end"
-          ? "Probably still running when the log ends: it stopped at a step most cases go on from, less than its usual wait before the end, so its duration is cut short"
+          ? "Probably still running when the log ends: its last step has not ended, or it stopped at one most cases go on from, less than its usual wait before the end, so its duration is cut short"
           : running === "start" ? "Probably already running when the log begins: it starts at a step most cases come to from an earlier one, less than its usual wait after the start, so its duration is cut short"
           : "Stops early: it ends at a step most cases go on from, long before the log ends (closed outside the log, cancelled or left unfinished)"}>{running === "end" ? "running at the end" : running === "start" ? "running at the start" : "stopped early"}</span>}
         <span className="case-seq">

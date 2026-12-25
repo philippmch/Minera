@@ -26,6 +26,7 @@ import {fileWithStepTexts, stepTexts, stepTextsText} from "./csv-step-texts";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithStepsDown, stepsAcrossText} from "./csv-across";
 import {openEndsText} from "./csv-open-ends";
+import {firstStagesText} from "./csv-first-stages";
 import {fileWithNamesApart, fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
 import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
@@ -2370,6 +2371,9 @@ export default function App() {
         )}
         {openEndsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{openEndsText(source.file)}</p></div>
+        )}
+        {firstStagesText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{firstStagesText(source.file)}</p></div>
         )}
         {stepsAcrossText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{stepsAcrossText(source.file)}</p></div>

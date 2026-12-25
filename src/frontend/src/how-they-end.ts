@@ -319,6 +319,10 @@ export const endsInShort = (board: EndBoard, names: readonly string[], goal?: nu
 export const toldOfEnds = ({ ends, values, told, together }: EndBoard, { label, key, step, row }: { label: string; key: string; step: number; row: { band?: unknown } }): boolean =>
   Boolean(row.band) && told.slice(0, 2).some(([value, end]) => values[value].column === key && ends[end].step === step) || [...told.slice(0, 2).flatMap(([value, , also = []]) => [value, ...also].map((at) => values[at])), ...together].some(({ words }) => words === `cases with ${label}`);
 
+/** Round LM-C187: whether it tells that only cases with other values of the column end so ("51% with “Stroke” end with “Rehabilitation”, none of the others"). */
+export const onlyTheseEndSo = ({ ends, values, told }: EndBoard, { key, step }: { key: string; step: number }): boolean =>
+  told.slice(0, 2).some(([value, end, also = []]) => values[value].column === key && ends[end].step === step && withoutAlso(values, value, end, also).held === 0);
+
 /** What the cases of a value or a step are held against. */
 export const besideValue = ({ way, waited }: Pick<EndValue, "way" | "waited">): string => way === "again" ? "those that do it once" : waited ? "those that were open as long without it" : way ? "those that go on without it" : "those with another value";
 

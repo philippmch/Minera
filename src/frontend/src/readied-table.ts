@@ -9,9 +9,10 @@ import {logColumnRoles} from "./components/LogColumnsLine";
 import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
 import {fileWithDatesRead} from "./csv-date-order";
 import {fileWithTimesRead, timeColumnRewrite} from "./csv-date-time";
-import {fileOldestFirst} from "./csv-newest-first";
+import {fileWithFirstStages} from "./csv-first-stages";
+import {fileOldestFirst, keepNewestFirst} from "./csv-newest-first";
 import {endsOpen, fileWithOpenEnds, openEndsText} from "./csv-open-ends";
-import {fileInTieOrder} from "./csv-row-order";
+import {fileInTieOrder, keepTieOrder} from "./csv-row-order";
 import {fileWithStepMarks, fileWithStepsTogether, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether} from "./csv-step-marks";
 import {keepLeftOutColumns} from "./opened-log-file";
 import {jsonTableNote} from "./json-table";
@@ -108,6 +109,14 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
     const placed = await fileInTieOrder(file, delimiter, {id, step, time}) ?? await fileOldestFirst(file, delimiter, {id, step, time});
     if (!live()) return null;
     if (placed) file = keepLeftOutColumns(file, placed);
+    // Round LM-C187: a table of moves says where a case was before the first one.
+    const begins = !begun && !lifecycle ? await fileWithFirstStages(file, delimiter, {id, step, time, who: roles.resourceColumn}, rows) : null;
+    if (!live()) return null;
+    if (begins) {
+      keepNewestFirst(file, begins);
+      keepTieOrder(file, begins);
+      file = keepLeftOutColumns(file, begins);
+    }
   }
   // Round LM-C91: a step's start and end on two rows are read as one step as the log opens, with a way back to every row.
   if (joinSteps && id && step && time && lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)

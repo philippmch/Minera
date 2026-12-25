@@ -118,6 +118,7 @@ export function tieOrderColumn(names: readonly string[], rows: readonly string[]
 }
 
 const tied = new WeakMap<File, string>();
+export function keepTieOrder(from: File, to: File): void { const column = tied.get(from); if (column !== undefined) tied.set(to, column); }
 /** What the line that names the columns says of a table put in the order of such a column; "" for any other. */
 export const tieOrderText = (file: File): string => { const column = tied.get(file); return column === undefined ? "" : `Of steps at the same time, “${column}” says which comes first.`; };
 

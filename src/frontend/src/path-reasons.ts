@@ -14,7 +14,7 @@
 
 import { cellAt, columnsOf, leanLog } from "./lean-cases";
 import type { WeekFinding } from "./week-times";
-import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, restatesSpan, saysNothing, type SpanMeasure } from "./attribute-breakdown";
+import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, numberOrClock, restatesSpan, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseStarts, codedColumn } from "./event-codes";
 import { caseSteps, type StartSource, type StepInstance } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
@@ -261,7 +261,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       }
       const { codes, texts } = coded;
       const textAt = (position: number) => { const code = codes[starts[caseOf[position]] + at[position]]; return code ? texts[code - 1] : null; };
-      if (key !== "org:resource" && texts.length && NUMBER.test(texts[0].trim()) && saysTime(textAt)) continue;
+      if (key !== "org:resource" && texts.length && !Number.isNaN(numberOrClock(texts[0].trim())) && saysTime(textAt)) continue;
       if (key !== "org:resource" && !NOT_COMPARED.has(key) && texts.length > MOST_NUMBERS && NUMBER.test(texts[0].trim())) { yield* byRange("event", key, textAt); continue; }
       yield* take("event", key, () => {
         const known = new Uint8Array(texts.length + 1);

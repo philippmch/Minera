@@ -52,6 +52,7 @@ export function listsNewestFirst(names: readonly string[], rows: readonly string
 }
 
 const turned = new WeakSet<File>();
+export function keepNewestFirst(from: File, to: File): void { if (turned.has(from)) turned.add(to); }
 /** What the line that names the columns says of a table turned over; "" for any other. */
 export const newestFirstText = (file: File): string => turned.has(file) ? "The table lists the latest rows first, so of steps at the same time the lower one is read as the earlier." : "";
 

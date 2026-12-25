@@ -25,6 +25,7 @@ import { leaverSlices } from "./how-far";
 import { numbersOf } from "./number-list";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
+import { unendedSlices } from "./open-steps";
 import { OPEN_WAIT_SHARE, stillUsualSlices, usualWait } from "./usual-waits";
 import type { WorkingSchedule } from "./working-hours";
 import { ascending, inOrder, orderOf } from "./sorted";
@@ -390,7 +391,7 @@ export function targetByValue({ target, met, took }: TargetResult, columns: Case
 
 /**
  * 1 for each case probably still running when its log ends (`end`, ms; null: the table's last time): its last step is
- * one most cases go on from, and it came less than that step's usual wait before the end. Round LM-C69: 2 (STOPPED) where
+ * one most cases go on from, and it came less than that step's usual wait before the end; or it has not ended (open-steps.ts). Round LM-C69: 2 (STOPPED) where
  * it came longer before the end: such a case goes on no more, or waits far longer than others do (round LM-C159: than those of
  * its kind do, see usual-waits.ts).
  */
@@ -415,6 +416,9 @@ function* markRunning(table: FlatCases, end: number | null = null): Slices<Uint8
     if (running[index] === STOPPED) stopped.push({ index, step, waited });
   }
   for (const index of yield* stillUsualSlices(table, stopped)) running[index] = RUNNING;
+  // Round LM-C187: and those whose last step has started and not ended, whether cases usually end there or not.
+  const unended = yield* unendedSlices(table, logEnd);
+  if (unended) for (let index = 0; index < size; index++) if (unended[index]) running[index] = RUNNING;
   return running;
 }
 
