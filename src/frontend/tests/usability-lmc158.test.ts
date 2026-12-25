@@ -153,6 +153,6 @@ describe("findings that were chance, half the truth or told twice", () => {
     const lines = (running: Uint8Array) => comparisonSentences(wholly(compareSlices(table, Uint8Array.from({ length: 400 }, (_, index) => index < 100 ? 1 : 2), calendarSeconds, [], null, null, [], running))!, [{ short: "Shown", words: "the cases shown" }, { short: "Left out", words: "the cases left out" }], { duration: longDuration, share: percent }).map(plainText);
     expect(lines(Uint8Array.from({ length: 400 }, (_, index) => index < 97 ? 1 : 0))[0]).toBe("97% of the cases shown probably still run, 0% of the cases left out: how long they have taken so far does not compare.");
     expect(lines(Uint8Array.from({ length: 400 }, (_, index) => index < 97 ? 1 : 0)).join(" ")).not.toMatch(/typically|On average/);
-    expect(lines(new Uint8Array(400))[0]).toBe("The cases shown typically take 10 hours, the cases left out 25 days.");
+    expect(lines(new Uint8Array(400))[0]).toBe("The cases shown typically take 10 hours, as none of them comes to “Granted”; the cases left out typically take 25 days, and 100% of them come to “Granted”.");
   });
 });

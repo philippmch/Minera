@@ -4,7 +4,7 @@
 // filter leaves out and for a log opened earlier, whose own rows are gone.
 
 import { onlyOffsets } from "./zoned-times";
-import { restatesDuration } from "./attribute-breakdown";
+import { restatesDuration, saysNothing } from "./attribute-breakdown";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -91,6 +91,59 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))) });
   }
   return columns;
+}
+
+/** Round LM-C164: by the same ids, 1 for each case without a value in the column, null where every case has one. */
+export type CaseGaps = ReadonlyMap<string, Uint8Array | null>;
+
+/** A column is told from the start where nearly all that have a value have it in their first row. */
+const FROM_START = 0.95;
+/** Longer texts say something: no need to look at them twice. */
+const NOTHING_LONG = 16;
+
+/**
+ * Round LM-C164: which cases have no value in which column, kept beside the flat cases: Compare says "71% of them are cases
+ * with no Energy certificate" also of the cases a filter leaves out and of a log opened earlier, whose rows are gone. A
+ * column that is filled in on the way, or that says something of the steps, is not among them.
+ */
+export function* caseGapSlices(traces: readonly Trace[]): Slices<CaseGaps> {
+  const size = traces.length;
+  interface Seen { given: Uint8Array; cases: number; first: number; changing: number; }
+  const seen = { case: new Map<string, Seen>(), event: new Map<string, Seen>() };
+  const says = (value: string | null | undefined): value is string => Boolean(value) && (value!.length > NOTHING_LONG || !saysNothing(value!));
+  const give = (level: "case" | "event", key: string, index: number, first: boolean) => {
+    let column = seen[level].get(key);
+    if (!column) seen[level].set(key, column = { given: new Uint8Array(size), cases: 0, first: 0, changing: 0 });
+    if (!column.given[index]) { column.given[index] = 1; column.cases++; if (first) column.first++; }
+    return column;
+  };
+  yield* inChunks(size, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const { attributes, events } = traces[index], first = events[0]?.attributes, last = events.length > 1 ? events[events.length - 1].attributes : null;
+      if (attributes) for (const key in attributes) if (key !== "concept:name" && says(attributes[key])) give("case", key, index, true);
+      if (first) for (const key in first) if (says(first[key])) give("event", key, index, true);
+      if (last) for (const key in last) if (says(last[key])) { const column = give("event", key, index, false); if (first && says(first[key]) && first[key] !== last[key]) column.changing++; }
+    }
+  });
+  const gaps = new Map<string, Uint8Array | null>();
+  for (const level of ["case", "event"] as const) for (const [key, { given, cases, first, changing }] of seen[level])
+    if (first >= FROM_START * cases && changing <= CHANGING * cases) gaps.set(`${level}:${key}`, cases === size ? null : given.map((one) => 1 - one));
+  return gaps;
+}
+
+/** Two logs' cases without a value, the second log's after the first's: of the columns both have. */
+export function joinGaps(a: CaseGaps | undefined, b: CaseGaps | undefined, sizeA: number, sizeB: number): CaseGaps {
+  const joined = new Map<string, Uint8Array | null>();
+  for (const [id, first] of a ?? []) {
+    const second = b?.get(id);
+    if (second === undefined) continue;
+    if (!first && !second) { joined.set(id, null); continue; }
+    const lacks = new Uint8Array(sizeA + sizeB);
+    if (first) lacks.set(first);
+    if (second) lacks.set(second, sizeA);
+    joined.set(id, lacks);
+  }
+  return joined;
 }
 
 const numbers = (names: readonly string[]) => names.length >= 5 && names.every((name) => name.trim() !== "" && Number.isFinite(Number(name)));

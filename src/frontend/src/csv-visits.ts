@@ -38,7 +38,7 @@ export interface VisitColumns {
 export interface Comings { groups: { of: string; from: number[]; to: number[]; /** What a day begins by: the offset the time is written with. */ zone: number[]; rows: number[]; steps: string[] }[]; /** Whether the times say more than the day. */ clock: boolean; rows: number; }
 
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
-const COMES_BACK = /(^|[^a-z])(user|username|login|visitor|besucher|customer|kunde|client|member|mitglied|account|konto|device|gerat|badge|card ?holder|card ?(?:number|no)|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot|employee|mitarbeiter|person|player|student)([^a-z]|$)/;
+const COMES_BACK = /(^|[^a-z])(user|personal ?(?:nummer|nr|no)|pernr|staff ?(?:id|no|number)|username|login|visitor|besucher|customer|kunde|client|member|mitglied|account|konto|device|gerat|badge|card ?holder|card ?(?:number|no)|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot|employee|mitarbeiter|person|player|student)([^a-z]|$)/;
 /** Whether a column names someone or something (a place is neither) that comes back again and again, and is no case by itself. */
 export const comesBack = (name: string): boolean => !/(^|[^a-z])(loan|darlehens?\p{L}*|kredit\p{L}*|mortgage|hypothek|lease|leasing|contract|vertrag|claim|ticket|order|case|session|door|gate|reader|room|zone|station|location)([^a-z]|$)/u.test(plain(name)) && (personNamed(name) || machineNamed(name) || COMES_BACK.test(plain(name)));
 /** Whose way over weeks and months is a case as well: a pause is offered, and not taken by itself. */

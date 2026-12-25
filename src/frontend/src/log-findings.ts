@@ -8,7 +8,7 @@ import { calendarSeconds } from "./calendar-seconds";
 import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
 import { shownEndMarks } from "./end-marks";
 import { helped, type FindingJob } from "./finding-help";
-import { caseEndingSlices, runningIds, unfinishedIds } from "./open-cases";
+import { caseEndingSlices, leftOffIds, runningIds, unfinishedIds } from "./open-cases";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { logCasesSlices } from "./over-time";
 import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
@@ -42,7 +42,7 @@ const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepSt
 
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
-  () => byHelper("longer", asked, () => durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); })));
+  () => byHelper("longer", asked, () => durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); })));
 
 /** The steps that go with longer or shorter cases. */
 export const longerThroughSlices = (asked: FindingsAsked): Slices<StepStandOut[]> => through(asked.traces, keyOf({ ...asked, breakdowns: [] }),

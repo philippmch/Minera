@@ -31,7 +31,7 @@ import { cumulativeCoverage } from "./variant-insights";
 import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
-import { mostStop, type CaseEndings } from "./open-cases";
+import { mostStop, worstDropOff, type CaseEndings, type DropOff, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import { longestWaitedSentence, slowHandsSentences, type ResourceWaits } from "./resource-waits";
 import { handsNextSentence } from "./hands-next";
@@ -290,6 +290,13 @@ const FAR_LONGER = 1.5;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
 
+/** Round LM-C164: "1,173 of 2,400 cases (49%) get to “Account opened”; the others leave off on the way, most often at “Email confirmed”: 26% of those that come to it go no further." */
+function howFarSentence({ finished, total, usual }: StoppedCases, along: readonly DropOff[]): ReportText[] {
+  const worst = worstDropOff(along);
+  return [{ b: `${count(finished)} of ${counted(total, "case")} (${shareText(finished, total)}) get to ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` },
+    `; the others leave off on the way, most often at “${worst.name}”: ${shareText(worst.ids.length, worst.came)} of those that come to it go no further.`];
+}
+
 /** Whether the cases that come to a step nearly always end with it. */
 function endsThere({ variants }: MineraExport, step: number): boolean {
   let come = 0, end = 0;
@@ -333,8 +340,13 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C146: referrals are hired four times as often, and night shifts lose six in ten to a withdrawal: only the first was told.
   const gap = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return Math.abs(held / cases - othersHeld / others); };
   const also = outcome && telling.filter((item) => item.key !== outcome.key && item.step !== outcome.step && item.step !== outcome.twin && item.twin !== outcome.step && gap(item) >= FAR_APART), further = also?.[0]?.after ? also[0] : undefined;
-  const all = f.overview?.value.board, better = [outcome, further].filter((item) => item?.after), board = all && better.length ? { ...all, told: all.told.filter(([value, end]) => !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
-  if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames));
+  // Round LM-C164: that Cork's deviations end with “Effectiveness checked” is said by their doing it after “Closed”.
+  const turned = f.outcomes?.find(({ before }) => before !== undefined), saysEnd = (label: string, end: number | null) => turned !== undefined && label === `cases with ${turned.label}` && [turned.step, turned.before].some((step) => step === end);
+  const every = f.overview?.value.board, all = every && turned ? { ...every, told: every.told.filter(([value, end]) => !saysEnd(every.values[value].words, every.ends[end].step)) } : every, better = [outcome, further].filter((item) => item?.after), board = all && better.length ? { ...all, told: all.told.filter(([value, end]) => !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
+  // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
+  const along = f.endings?.stopped?.along;
+  if (along) tell(null, howFarSentence(f.endings!.stopped!, along));
+  if (board) tell({ view: "compare", kind: "end" }, ...endsInShort(board, activityNames).slice(along ? 1 : 0));
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
   if (grows) tell({ view: "timing", kind: "news", part: GROWING_PART }, growingSentence(grows, activityNames, f.clock, duration));
   tell(CHANGED, ...news.filter(({ first }) => first).map(({ text }) => text));
@@ -407,7 +419,6 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const second = also?.find((item) => !known(item));
   if (second) tellOutcome(second, "plain");
   // Round LM-C138: and whose cases take two steps the other way round.
-  const turned = f.outcomes?.find(({ before }) => before !== undefined);
   if (turned) { const [share, others] = outcomeShares(turned); tell({ view: "rules" }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
   const late = f.lateOutcomes?.find(({ then: comes }) => !combined.some(({ causes, comes: own }) => own && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
@@ -420,12 +431,12 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   ]);
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
   if (running && !mostStop(f.endings?.stopped)) tell(null, [{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
-  if (mostStop(f.endings?.stopped)) {
+  if (!along && mostStop(f.endings?.stopped)) {
     // Round LM-C87: where most cases leave off, how many get to the end is the finding.
     const { finished, total, usual, steps } = f.endings!.stopped!;
     tell(null, [{ b: finished && usual.length ? `${finished.toLocaleString("en-US")} of ${counted(total, "case")} (${shareText(finished, total)}) end with ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` : `Most cases (${shareText(stopped!, total)}) leave off on the way` },
       `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
-  } else if (stopped) tell(null, [{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]);
+  } else if (stopped && !along) tell(null, [{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]);
   if (f.endMarks?.length) tell(null, [`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
   // "over 99%" begins a sentence like any other word.
   return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
@@ -589,8 +600,11 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (differences.length) differences.push({ kind: "text", small: true, text: ["Differences go together with these values; they need not be caused by them."] });
   add("differences", differences);
 
+  // Round LM-C164: how many get how far, in a log whose cases leave off all along the way.
+  const far = f.endings?.stopped?.along ? howFarBlocks(f.endings.stopped) : [], board = !f.comparison && f.overview?.value.board;
+  if (far.length && !board) add("ends", far);
   if (f.comparison) add("comparison", [...sinceBlocks(f), ...comparisonBlocks(f, f.comparison)]);
-  else if (f.overview) add(f.overview.value.board ? "ends" : "comparison", [...sinceBlocks(f), ...overviewBlocks(f, f.overview)]);
+  else if (f.overview) add(f.overview.value.board ? "ends" : "comparison", [...(board ? far : []), ...sinceBlocks(f), ...overviewBlocks(f, f.overview)]);
 
   if (f.workPictures.length) add("work", [
     ...(f.workNote ? [{ kind: "text" as const, text: f.workNote }] : []),
@@ -746,6 +760,15 @@ function ruleBlocks({ rules = [] }: ReportFindings): ReportBlock[] {
         { kind: "table", columns: [{ header: "Case" }, { header: "What happened" }, { header: "When" }], rows: latest.map(({ id, what, when }) => [id, what, when]) },
         ...(result.kept.missed > latest.length ? [{ kind: "text" as const, small: true, text: [`The latest ${latest.length} of ${count(result.kept.missed)}; the Excel figures hold them all.`] }] : [])];
     }),
+  ] : [];
+}
+
+/** Round LM-C164: how many cases come to each step of the usual way, and how many go no further. */
+function howFarBlocks({ along, total }: StoppedCases): ReportBlock[] {
+  return along ? [
+    { kind: "subheading", text: "How far the cases get" },
+    { kind: "table", columns: [{ header: "Step" }, { header: "Cases that get there", right: true }, { header: "Of all", right: true }, { header: "Leave off there", right: true }, { header: "Of those that come to it", right: true }],
+      rows: along.map(({ name, came, ids }) => [name, count(came), shareCell(came, total), ids.length ? count(ids.length) : "–", ids.length ? shareCell(ids.length, came) : "–"]) },
   ] : [];
 }
 

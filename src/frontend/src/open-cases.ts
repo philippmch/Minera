@@ -91,6 +91,45 @@ export interface StoppedCases {
   /** The cases with a readable time, and those ending with a usual end step. */
   total: number;
   finished: number;
+  /** Round LM-C164: the steps cases usually take one after the other, where cases leave off all along them (see `dropOffs`). */
+  along?: DropOff[];
+}
+
+/** Round LM-C164: how many cases come to a step of the usual way, and those that go no further. */
+export interface DropOff { activity: number; name: string; came: number; ids: string[]; }
+
+/** The step the largest share of those that come to it leave off at. */
+export const worstDropOff = (along: readonly DropOff[]): DropOff => along.reduce((most, step) => step.ids.length / step.came > most.ids.length / most.came ? step : most);
+
+/** Where no more leave off than this in all, by these many steps, they are single cases and no way cases go. */
+const DROP_SHARE = 0.15, DROP_STEPS = 3, DROP_CASES = 50;
+/** Of those that come to a step this many must leave off there to count. */
+const DROP_AT_STEP = 0.03, DROP_AT_LEAST = 5;
+
+/**
+ * Round LM-C164: an online application, a sign-up or a campaign loses people at every step: "608 cases stop early: they
+ * may have been closed outside the log" said nothing of what its owner asks, how many get how far. Null unless the cases
+ * leave off all along one way that hardly any of them goes around.
+ */
+function dropOffs(traces: readonly Trace[], activities: readonly string[], early: readonly number[], lasts: ReadonlyArray<readonly [number, number]>, ends: Uint8Array, withStep: Uint32Array): DropOff[] | undefined {
+  if (early.length < DROP_CASES || early.length < DROP_SHARE * traces.length) return undefined;
+  // The way most of the cases that get to an end take, each step where it comes first.
+  const ways = new Map<string, number>();
+  for (let c = 0; c < traces.length; c++) {
+    if (lasts[c][0] < 0 || !ends[lasts[c][0]] || traces[c].events.length > 200) continue;
+    const way = [...new Set(traces[c].events.map(({ activity }) => activity))].join(" ");
+    ways.set(way, (ways.get(way) ?? 0) + 1);
+  }
+  let usual = "", most = 0;
+  for (const [way, cases] of ways) if (cases > most) { usual = way; most = cases; }
+  const steps = usual.split(" ").map(Number), left = new Map(steps.map((step) => [step, [] as string[]]));
+  if (!most || steps.length <= DROP_STEPS) return undefined;
+  // One more step that many skip is not on the way.
+  for (let at = 1; at < steps.length; at++) if (withStep[steps[at]] > 1.02 * withStep[steps[at - 1]]) return undefined;
+  let along = 0;
+  for (const c of early) { const ids = left.get(lasts[c][0]); if (ids) { ids.push(traces[c].case_id); along++; } }
+  const losing = steps.filter((step) => left.get(step)!.length >= Math.max(DROP_AT_LEAST, DROP_AT_STEP * withStep[step])).length;
+  return along >= 0.8 * early.length && losing >= DROP_STEPS ? steps.map((step) => ({ activity: step, name: activities[step], came: withStep[step], ids: left.get(step)! })) : undefined;
 }
 
 /** Round LM-C87: whether most of the cases leave off on the way: then stopping there is how cases go, not an exception. */
@@ -157,6 +196,9 @@ export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null
 /** Those still running when the log ends. */
 export const runningIds = (endings: CaseEndings): ReadonlySet<string> => new Set(endings.open?.end?.ids);
 export const unfinishedIds = (endings: CaseEndings): ReadonlySet<string> => new Set([...endings.open?.ids ?? [], ...endings.stopped?.ids ?? []]);
+
+/** Round LM-C164: where leaving off on the way is how cases go, those that did or may yet; null elsewhere. */
+export const leftOffIds = (endings: CaseEndings): ReadonlySet<string> | null => endings.stopped?.along || mostStop(endings.stopped) ? new Set([...endings.stopped!.ids, ...endings.open?.end?.ids ?? []]) : null;
 
 /** Round LM-C110: the cases already under way when the log starts, 1 each in the order of `traces`. */
 export function* begunCaseSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null): Slices<Uint8Array> {
@@ -252,6 +294,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   yield;
   const length = measure ?? calendarSeconds;
   const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases) : null;
+  yield;
+  if (stopped) { const along = dropOffs(traces, activities, early, lasts, lastOnes, withStep); if (along) stopped.along = along; }
   yield;
   if (!atEnd && !atStart) return { open: null, stopped };
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);

@@ -197,6 +197,13 @@ const CARE_STEP = /(^|[^a-z])(ma(ß|ss)nahme|behandlung|leistung|prozedur|unters
 const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|personnel|rup|kurzel|instructeur|interviewer|arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
 /** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does. */
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
+/** Round LM-C164: the transactions a user of SAP called up, by their codes ("ME21N", "/SCWM/MON"): a few, each on many rows. */
+const SAP_CALL = /^(?:sap[ _-]?)?(?:t[ _-]?code|(?:transaction|transaktions?|transaccion|transacao|transazione)(?:[ _-]?code)?)$/, SAP_CODE = /^(?:\/[A-Z\d]+\/)?[A-Z][A-Z\d_]{1,19}$/;
+const sapTransactions = (columns: readonly ColumnProfile[], rows: readonly string[][]) => columns.find(({ name, index, distinct, filled }) => {
+  if (!SAP_CALL.test(folded(name).trim()) || distinct < 2 || distinct * 5 > filled || filled < rows.length * 0.8) return false;
+  const codes = new Set(rows.map(row => (row[index] ?? "").trim()).filter(Boolean));
+  return [...codes].every(code => SAP_CODE.test(code)) && [...codes].filter(code => /\d/.test(code)).length * 2 >= codes.size && !numberedValues(rows, index);
+});
 /** Round LM-C108: the status a change document or JCDS sets ("I0002"), rather than the transaction it was set in. */
 const SAP_STATUS = /^(stat|statu|jstat|estat)$/;
 /** Round LM-C108: what a workflow engine calls its steps (jBPM's "nodeName" beside "nodeType", round LM-C114: Camunda 8's "flowNodeName" beside "flowNodeId"), no computer. */
@@ -471,6 +478,17 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   // Nor is a date or time-of-day column the picker joins into the timestamp (SAP's six-digit UTIME) the case.
   const split = splitDateTimeColumns(names, rows);
   const historyValues = new Set([...(history ? [history.value, history.old ?? ""] : []), ...(split ? [split.date, split.time, split.start?.date ?? "", split.start?.time ?? ""] : [])]);
+  // Round LM-C164: what SAP's users called up (SM20, STAD: "User", "Transaction Code", "Program", "Terminal"): each transaction is a
+  // step, and nothing says which document it was for. Its cases were "ME21N" and "MIRO", or the terminals.
+  const called = guess.caseColumn && guess.caseColumn !== "case_id" ? undefined : sapTransactions(columns, rows);
+  if (called && guess.caseColumn) guess.activityColumn ??= called.name; // Read again with the cases made of a user's pauses.
+  else if (called) {
+    const user = guess.resourceColumn ?? columns.find(column => column !== called && personNamed(column.name) && column.distinct > 1)?.name;
+    // An object or a document, by its name or as more different ones come back than users and transactions there are.
+    const kinds = 1.5 * Math.max(called.distinct, columns.find(column => column.name === user)?.distinct ?? 0), when = (column: ColumnProfile) => column.dates >= column.filled * 0.5 || column.clock >= column.filled * 0.5 || hinted(column.name, TIME_HINT) || hinted(column.name, AMOUNT_NAME);
+    const isCase = (column: ColumnProfile) => column !== called && column.name !== user && column.distinct < column.filled && !when(column) && (column.distinct > kinds || whichCase(column.name) || subjectNamed(column.name) || SAP_STATUS.test(folded(column.name).trim()));
+    if (user && user !== called.name && !columns.some(isCase)) { guess.activityColumn = called.name; guess.caseColumn = user; delete guess.resourceColumn; }
+  }
   const marks = stepMarksColumn(names, rows, guess.activityColumn);
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.

@@ -7,7 +7,7 @@
 
 import { eventTimes } from "./attribute-breakdown";
 import { amountsOfLogSlices, joinAmounts, type CaseAmounts } from "./case-amounts";
-import { caseColumnSlices, joinColumns, type CaseColumns } from "./case-columns";
+import { caseColumnSlices, caseGapSlices, joinColumns, joinGaps, type CaseColumns, type CaseGaps } from "./case-columns";
 import { caseDateSlices, joinDates, type CaseDates } from "./case-dates";
 import { farDateSlices } from "./far-dates";
 import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
@@ -28,6 +28,8 @@ export interface FlatCases {
   starts: Float64Array | null;
   /** Round LM-C69: each case's value in the columns that tell cases apart. */
   columns?: CaseColumns;
+  /** Round LM-C164: and the cases without a value in a column. */
+  gaps?: CaseGaps;
   /** Round LM-C70: and the dates it is due by. */
   dates?: CaseDates;
   /** Round LM-C94: and what it is worth. */
@@ -86,7 +88,7 @@ export const casesOfLogSlices = (traces: readonly Trace[], names: readonly strin
 function* readCases(traces: readonly Trace[], names: readonly string[]): Slices<FlatCases> {
   const far = yield* farDateSlices(traces);
   const flat = yield* flatCaseSlices(traces, names, far?.within);
-  return { ...flat, columns: yield* caseColumnSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
+  return { ...flat, columns: yield* caseColumnSlices(traces), gaps: yield* caseGapSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
 }
 
 /** The first time of each case (ms), NaN without one. */
@@ -200,7 +202,7 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
   if (a.begun || b.begun) { begun = new Uint8Array(size); if (a.begun) begun.set(a.begun); if (b.begun) begun.set(b.begun, sizeA); }
   const ids = new Set(a.ids), usedByB = new Set([...inB].map((id) => step[id]));
   return {
-    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns), dates: joinDates(a.dates, b.dates, moved), amounts: joinAmounts(a.amounts, b.amounts), ...(people ? { people } : {}), ...(begun ? { begun } : {}) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
+    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns), gaps: joinGaps(a.gaps, b.gaps, sizeA, b.ids.length), dates: joinDates(a.dates, b.dates, moved), amounts: joinAmounts(a.amounts, b.amounts), ...(people ? { people } : {}), ...(begun ? { begun } : {}) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
     startsLeftOut: a.starts && !b.starts ? 0 : b.starts && !a.starts ? 1 : null,
     only: [[...inA].filter((id) => !usedByB.has(id)).map((id) => names[id]), [...usedByB].filter((id) => !inA.has(id)).map((id) => names[id])],
   };

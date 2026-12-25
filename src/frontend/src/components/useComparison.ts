@@ -10,7 +10,7 @@ import { endBoardSlices, withBoard } from "../how-they-end";
 import { groupOverviewSlices, type GroupOverview } from "../group-overview";
 import { clockDay, dataClock, type LogClock } from "../log-clock";
 import { casePeriodSlices } from "../log-parts";
-import { missingValueSlices, type MissingValues } from "../missing-values";
+import { missingInTable, missingValueSlices, type MissingValues } from "../missing-values";
 import { begunCaseSlices, caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { shownLogName } from "../opened-log-file";
@@ -224,7 +224,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const compared = useSliced(function* () { 
     const held = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults, running };
     if (!table || !sides || !held) return null;
-    const amount = chosenAmount(table.amounts, amountPicks), compare = function* () { return yield* compareSlices(table, sides.sides, measure, held.targets, amount, aside ? null : picked!.grouping.id, held.rules, held.running, aside || !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)))); };
+    const amount = chosenAmount(table.amounts, amountPicks), compare = function* () { return yield* compareSlices(table, sides.sides, measure, held.targets, amount, aside ? null : picked!.grouping.id, held.rules, held.running, aside ? yield* missingInTable(table) : !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)))); };
     return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, measure, held.running, ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
   }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns], small);
   const result = useMemo(() => compared?.value && table && sides ? {

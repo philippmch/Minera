@@ -2105,7 +2105,7 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 }
 
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
-export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>): Slices<DurationStandOut[]> {
+export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>, leftOff?: () => Slices<ReadonlySet<string> | null>): Slices<DurationStandOut[]> {
   const breakdowns = tellingColumns(columns);
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));
@@ -2162,6 +2162,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   yield* leaveOutChance(traces, found, breakdowns, varying, durationsOf);
   yield* leaveOutSteps(traces, found, varying);
   if (running && found.some((item) => item.step === null)) yield* leaveOutRunning(traces, found, breakdowns, yield* running(), durationsOf);
+  const left = leftOff && found.some((item) => item.step === null) ? yield* leftOff() : null;
+  if (left) yield* leaveOutLeavers(traces, found, breakdowns, left, durationsOf);
   // A value written on one step only is named once, with its step.
   const sameCases = (item: DurationStandOut) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.median}`;
   const onStep = new Set(found.filter((item) => item.step !== null).map(sameCases));
@@ -2262,6 +2264,29 @@ function* leaveOutRunning(traces: readonly Trace[], found: DurationStandOut[], b
     if (!mostly(openOthers, others, open, cases)) continue;
     const again = compareMedians(inOrder(over.all()), inOrder(own.all()));
     if (!again || again.median < again.othersMedian) found.splice(at, 1);
+  }
+}
+
+/**
+ * Round LM-C164: leaves out the values whose cases only get further, or less far: applications "with Device “Desktop”" took
+ * 19 hours and "the others" 1, as phones leave off before the first wait. They must stand out among those that get to the end.
+ */
+function* leaveOutLeavers(traces: readonly Trace[], found: DurationStandOut[], breakdowns: readonly AttributeBreakdown[], left: ReadonlySet<string>, durations: readonly (number | null)[]): Slices<void> {
+  for (let at = found.length - 1; at >= 0; at--) {
+    const item = found[at];
+    if (item.step !== null) continue;
+    const kept = item.level === "case" || breakdowns.some((entry) => entry.perCase && entry.level === item.level && entry.key === item.key);
+    const valueOf = kept ? caseValues(traces, item) : null, hit = rowTest(item.row), among = requestTest({ key: item.key, level: item.level, row: item.row }), done = numberList(), own = numberList();
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      const took = durations[index];
+      if (took === null || left.has(traces[index].case_id)) continue;
+      const held = valueOf ? hit(valueOf(index)) : among(traces[index]);
+      if (!held && item.among && saysNothing(valueInCase(traces[index], item) ?? "")) continue;
+      done.push(took);
+      if (held) own.push(took);
+    } });
+    const all = inOrder(done.all()), part = inOrder(own.all()), again = compareMedians(all, part);
+    if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(item.median - item.othersMedian)) found.splice(at, 1);
   }
 }
 

@@ -3,6 +3,7 @@
 // round LM-C163, by Compare: "What kind of cases they are" listed the values each side has, and of the blocked invoices
 // nobody learned that two thirds came without an order number.
 import { caseValues, saysNothing, type AttributeBreakdown } from "./attribute-breakdown";
+import type { FlatCases } from "./flat-cases";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -37,8 +38,25 @@ export function* missingValueSlices(traces: readonly Trace[], columns: readonly 
     } });
     // One that is filled in on the way says how far a case got.
     if (lacking < FEWEST || given < FEWEST || first < 0.95 * given) continue;
-    const same = found.find((other) => { let differ = 0; for (let index = 0; index < size; index++) if (other.lacks[index] !== lacks[index]) differ++; return differ <= 0.02 * lacking; });
-    if (same) same.also.push(entry.key); else found.push({ id: `${entry.level}:${entry.key}`, key: entry.key, lacks, lacking, also: [] });
+    tellOnce(found, { id: `${entry.level}:${entry.key}`, key: entry.key, lacks, lacking, also: [] });
+  }
+  return found;
+}
+
+/** Columns the same cases lack are one. */
+function tellOnce(found: MissingValues[], next: MissingValues): void {
+  const { lacks, lacking } = next, same = found.find((other) => { let differ = 0; for (let index = 0; index < lacks.length; index++) if (other.lacks[index] !== lacks[index]) differ++; return differ <= 0.02 * lacking; });
+  if (same) same.also.push(next.key); else found.push(next);
+}
+
+/** Round LM-C164: the same of cases whose rows are not at hand: those a filter leaves out, and those of another log. */
+export function* missingInTable({ gaps, ids }: Pick<FlatCases, "gaps" | "ids">): Slices<MissingValues[]> {
+  const found: MissingValues[] = [];
+  for (const [id, lacks] of gaps ?? []) {
+    if (!lacks) continue;
+    yield;
+    const lacking = lacks.reduce((sum, one) => sum + one, 0), at = id.indexOf(":");
+    if (lacking >= FEWEST && ids.length - lacking >= FEWEST) tellOnce(found, { id, key: id.slice(at + 1), lacks, lacking, also: [] });
   }
   return found;
 }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
-import { mostStop, STOPPED_CASES_TEXT, type CutSide, type OpenCases, type StoppedCases } from "../open-cases";
+import { mostStop, STOPPED_CASES_TEXT, worstDropOff, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { formatDuration, numberFormat } from "../types";
 
 const SHOWN_STEPS = 3;
@@ -87,6 +87,26 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
 }
 
 
+/** Round LM-C164: how many cases come to each step of the usual way, and how many leave off there. */
+function HowFar({ along, total, onFilter, busy }: { along: readonly DropOff[]; total: number; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy: boolean }) {
+  const percent = (part: number, whole: number) => { const share = 100 * part / Math.max(1, whole); return part && share < 1 ? "under 1%" : `${Math.round(share)}%`; };
+  const worst = worstDropOff(along);
+  return (
+    <table className="activity-table how-far" aria-label="How far the cases get">
+      <thead><tr><th>Step</th><th>Get there</th><th className="bar-col" aria-hidden="true" /><th>Leave off there</th>{onFilter && <th aria-label="Filter" />}</tr></thead>
+      <tbody>{along.map((step) => (
+        <tr key={step.activity}>
+          <td title={step.name}>{cutName(step.name)}</td>
+          <td className="num">{numberFormat.format(step.came)} ({percent(step.came, total)})</td>
+          <td className="bar-col" aria-hidden="true"><span className="how-far-bar" style={{ width: `${100 * step.came / Math.max(total, along[0].came)}%` }}><i style={{ width: `${100 * step.ids.length / step.came}%` }} /></span></td>
+          <td className="num" title={step.ids.length ? `${numberFormat.format(step.ids.length)} of the ${numberFormat.format(step.came)} cases that come to “${step.name}” go no further` : undefined}>{step.ids.length ? step === worst ? <strong>{numberFormat.format(step.ids.length)} ({percent(step.ids.length, step.came)})</strong> : `${numberFormat.format(step.ids.length)} (${percent(step.ids.length, step.came)})` : "–"}</td>
+          {onFilter && <td>{step.ids.length > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Keep only the ${numberFormat.format(step.ids.length)} cases that leave off at “${step.name}”`} onClick={() => onFilter(step.ids, true, `cases that leave off at “${step.name}”`)}>Keep</button>}</td>}
+        </tr>
+      ))}</tbody>
+    </table>
+  );
+}
+
 /**
  * Round LM-C24: the cases that stop early, at a step most cases go on from,
  * long before the log ends (closed outside the log, cancelled or left
@@ -120,15 +140,18 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
   const changes = stopped.allMedian !== null && stopped.othersMedian !== null && shown(stopped.allMedian) !== shown(stopped.othersMedian)
     && Math.abs(stopped.othersMedian - stopped.allMedian) >= 0.05 * Math.max(stopped.othersMedian, stopped.allMedian);
   // Round LM-C87: where most cases leave off (visits to a shop, applications), they are no exception to be left out: how many get to the end is the finding.
-  if (mostStop(stopped)) return (
+  // Round LM-C164: nor where they leave off all along the way: how many get how far is what the owner of a sign-up asks.
+  const { along } = stopped;
+  if (mostStop(stopped) || along) return (
     <div className="lifecycle-steps-notice open-cases-note stopped-cases-note reveal" role="note" aria-label="Cases that stop early">
       <p>
         <strong>{stopped.finished && usual ? `${numberFormat.format(stopped.finished)} of ${numberFormat.format(stopped.total)} cases (${Math.round(100 * stopped.finished / stopped.total) || "under 1"}%) end with ${usual}` : `Most cases (${percent}) leave off on the way`}</strong>.{" "}
-        {count} leave off earlier, at a step most cases go on from:{" "}
+        {along ? <>{count} ({percent}) leave off on the way.</> : <>{count} leave off earlier, at a step most cases go on from:{" "}
         {steps.map((step, index) => <span key={step.activity}>{index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})</span>)}
-        {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.
+        {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.</>}
         {durations ? <> They run typically {shown(stopped.median)}, the cases that get to the end <strong>{shown(stopped.finishedMedian)}</strong>.</> : ""}
       </p>
+      {along && <HowFar along={along} total={stopped.total} onFilter={onFilter} busy={busy} />}
       <span className="carried-filters-actions">
         {onFilter && <>
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)} title={`Leave out the ${count} cases that leave off earlier; the filter shows among the others and can be removed`}>Keep those that end</button>

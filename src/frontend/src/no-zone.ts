@@ -26,16 +26,29 @@ export function namesNoZone(cells: readonly string[]): boolean {
   });
 }
 
+/** The first characters of the file; round LM-C164: of a compressed one too, unpacked as far as is looked at. */
+async function headOf(file: File): Promise<string> {
+  if (!/\.gz$/i.test(file.name) || typeof DecompressionStream === "undefined") return file.slice(0, HEAD).text();
+  const reader = file.stream().pipeThrough(new DecompressionStream("gzip")).getReader(), parts: Uint8Array<ArrayBuffer>[] = [];
+  for (let size = 0; size < HEAD;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value as Uint8Array<ArrayBuffer>);
+    size += value.byteLength;
+  }
+  reader.cancel().catch(() => undefined);
+  return new Blob(parts).slice(0, HEAD).text();
+}
+
 /** Whether the opened table or XES log writes its times without a zone; false where the file can no longer be read. */
 export async function fileNamesNoZone(file: File, options: Partial<MineOptions>): Promise<boolean> {
-  if (/\.gz$/i.test(file.name)) return false;
   // Read as written though a column names the zone of each: all on one clock, whichever it is.
   if (rowZonesOf(file)?.applied === false) return true;
-  const text = await file.slice(0, HEAD).text().catch(() => "");
-  if (/\.xes$/i.test(file.name)) return namesNoZone([...text.matchAll(/<date\s+key="time:timestamp"\s+value="([^"]*)"/g)].map(([, value]) => value));
+  const text = await headOf(file).catch(() => ""), name = file.name.replace(/\.gz$/i, "");
+  if (/\.xes$/i.test(name)) return namesNoZone([...text.matchAll(/<date\s+key="time:timestamp"\s+value="([^"]*)"/g)].map(([, value]) => value));
   const header = csvHeaderLine(text);
   if (!header) return false;
-  const rows = csvDataRows(text, file.size > HEAD, ROWS), delimiter = options.delimiter ?? delimiterForHeader(file.name, header, rows) ?? ",", names = csvHeaderNames(header, delimiter);
+  const rows = csvDataRows(text, text.length >= HEAD / 4 || file.size > HEAD, ROWS), delimiter = options.delimiter ?? delimiterForHeader(name, header, rows) ?? ",", names = csvHeaderNames(header, delimiter);
   const column = logColumnRoles(names, options as MineOptions).timestampColumn, at = column ? names.indexOf(column) : -1;
   return at >= 0 && !SAYS_ZONE.test(column!) && namesNoZone(rows.map((row) => csvHeaderNames(row, delimiter)[at] ?? ""));
 }

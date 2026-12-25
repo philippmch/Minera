@@ -2985,6 +2985,13 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .lifecycle-steps-notice strong { margin-right: 4px; }
 /* Round LM-C24: bold words inside the text of a case-end note run on without a gap before their comma. */
 .open-cases-note p strong { margin-right: 0; }
+.how-far { flex: 1 1 100%; order: 1; margin: 0; }
+.how-far th:nth-child(2), .how-far th:nth-child(4) { text-align: right; }
+.how-far td { padding-top: 5px; padding-bottom: 5px; }
+.how-far td:first-child { max-width: 34ch; }
+.how-far td:last-child .btn-ghost { font-size: 12px; padding: 2px 8px; }
+.how-far-bar { display: flex; justify-content: flex-end; height: 9px; background: color-mix(in srgb, var(--copper) 32%, var(--paper)); }
+.how-far-bar i { background: var(--copper); }
 /* Round LM-C126: a handful of unfinished cases, as a line. */
 .few-case-ends { margin: 8px 0 12px; }
 .few-case-ends > summary { color: var(--ink-70); font-size: 13px; }
