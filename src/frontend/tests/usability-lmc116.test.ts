@@ -93,9 +93,9 @@ describe("an opened case", () => {
     expect([...gaps]).toEqual([NaN, 7200, 0, 9 * 86_400 - 7200]);
     expect(longest).toBe(3);
     const markup = render(one);
-    expect(markup).toContain(">2.0h</td>");
+    expect(markup).toContain(">2 hours</td>");
     expect(markup).toContain(">at once</td>");
-    expect(markup).toMatch(/case-event-longest"[^>]*>8\.9d<\/td>/);
+    expect(markup).toMatch(/case-event-longest"[^>]*>8\.9 days<\/td>/);
   });
   it("marks no pause where none is a good part of the case, or it has but two events", () => {
     expect(gapsBefore(trace("E", 0, rows(9, (index): Step => [0, index * HOUR])), calendarSeconds).longest).toBe(-1);

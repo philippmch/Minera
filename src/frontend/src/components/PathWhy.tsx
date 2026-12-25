@@ -1,3 +1,4 @@
+import { longDuration } from "../timing-overview";
 import { useMemo } from "react";
 import type { SpanMeasure } from "../attribute-breakdown";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -5,7 +6,7 @@ import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { caseEndings } from "../open-cases";
 import { pathWaitReasonSlices, startWaitReasonSlices, stepDurationReasonSlices, stepEnding, type PathWaitReason } from "../path-reasons";
 import { caseSteps, findStartSource, type StartSource } from "../step-durations";
-import { formatDuration, numberFormat, type MineraExport } from "../types";
+import { numberFormat, type MineraExport } from "../types";
 import type { MapFilterRequest } from "./ProcessMap";
 import { StepSpanToAnother } from "./StepSpanTiming";
 import { logDateOnly } from "../attribute-breakdown";
@@ -37,7 +38,7 @@ const percent = (part: number, whole: number) => {
  * runs from the end of `from` to the start of `to`, as Timing measures it on
  * a log with step starts.
  */
-export function PathWhy({ cases, from, to, format = formatDuration, measure, onFilter, busy, emptyText, starts }: {
+export function PathWhy({ cases, from, to, format = longDuration, measure, onFilter, busy, emptyText, starts }: {
   cases: MapCases; from: string; to: string;
   format?: (seconds: number) => string;
   measure?: SpanMeasure;
@@ -67,7 +68,7 @@ export function PathWhy({ cases, from, to, format = formatDuration, measure, onF
  * depends on: the steps the case finished before it, who did it and its
  * columns, and the case's columns, each with Keep and Leave out.
  */
-export function StepWhy({ cases, step, format = formatDuration, measure, onFilter, busy, emptyText }: {
+export function StepWhy({ cases, step, format = longDuration, measure, onFilter, busy, emptyText }: {
   cases: MapCases; step: string;
   format?: (seconds: number) => string;
   measure?: SpanMeasure;
@@ -212,7 +213,7 @@ export function EndMark({ name, here, withStep }: { name: string; here: number; 
  * Round LM-C57: the time from a step clicked on the Process map to another step picked in its details (Timing's
  * "From one step to another", the bands with Keep), on the cases loaded for the card.
  */
-export function StepSpanFromStep({ cases, step, format = formatDuration, measure, dayHours, onFilter, busy }: {
+export function StepSpanFromStep({ cases, step, format = longDuration, measure, dayHours, onFilter, busy }: {
   cases: MapCases; step: string;
   format?: (seconds: number) => string;
   measure?: SpanMeasure;
@@ -233,7 +234,7 @@ export function StepSpanFromStep({ cases, step, format = formatDuration, measure
  * Round LM-C58: on a log whose steps are moments (no step starts), how long cases stay at the step until their next
  * one (the time in status), for the Process map's details of a step: "Stays: 1.2 days typically until the next step".
  */
-export function StepStayLine({ cases, step, format = formatDuration, measure }: { cases: MapCases; step: string; format?: (seconds: number) => string; measure?: SpanMeasure }) {
+export function StepStayLine({ cases, step, format = longDuration, measure }: { cases: MapCases; step: string; format?: (seconds: number) => string; measure?: SpanMeasure }) {
   const load = useTraces(cases.data);
   const traces = loadedTraces(load);
   const stay = useMemo(() => {

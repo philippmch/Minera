@@ -113,7 +113,7 @@ describe("round LM-C26: what a wait on Timing depends on", () => {
     expect(html).toContain("Where cases wait longest");
     expect(html.match(/timing-why-toggle/g)?.length).toBeGreaterThan(0);
     const why = renderToStaticMarkup(createElement(PathWhy, { cases: { data }, from: "Approve", to: "Ship", onFilter: () => {}, emptyText: "Nothing stands out" }));
-    expect(why).toMatch(/After “Escalate”: typically <strong>2\.0d<\/strong> \(30 times\)/);
+    expect(why).toMatch(/After “Escalate”: typically <strong>2 days<\/strong> \(30 times\)/);
     expect(renderToStaticMarkup(createElement(PathWhy, { cases: { data }, from: "Check", to: "Approve", emptyText: "Nothing stands out" }))).toBe('<p class="map-details-note">Nothing stands out</p>');
   });
 });

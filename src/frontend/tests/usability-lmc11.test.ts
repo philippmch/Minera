@@ -43,7 +43,7 @@ describe("cases by the wait on one path (round LM-C11)", () => {
     expect(waitBound(196_234)).toBe(198_720);
     expect(formatDuration(waitBound(196_234))).toBe(formatDuration(196_234));
     expect(waitBound(5_000)).toBe(5_040);
-    expect(waitBound(1_234)).toBe(1_236);
+    expect(waitBound(1_234)).toBe(1_260);
     expect(waitBound(42.4)).toBe(42);
     // Working time: hours under two working days, else working days of the schedule.
     expect(waitBound(4.62 * 3600, 8)).toBeCloseTo(4.6 * 3600);
@@ -59,8 +59,8 @@ describe("cases by the wait on one path (round LM-C11)", () => {
     const requests: MapFilterRequest[] = [];
     const source = {activity: () => { throw new Error("no"); }, path: () => path, onFilter: (request: MapFilterRequest) => requests.push(request)};
     const html = renderToStaticMarkup(createElement(DetailsCard, {picked: {kind: "edge", source: 0, target: 1}, source, onClose: () => {}}));
-    expect(html).toContain("Keep cases waiting 2.3d or more");
-    expect(html).toContain("Keep cases waiting up to 2.3d");
+    expect(html).toContain("Keep cases waiting 2.3 days or more");
+    expect(html).toContain("Keep cases waiting up to 2.3 days");
     const working = renderToStaticMarkup(createElement(DetailsCard, {picked: {kind: "edge", source: 0, target: 1}, source, onClose: () => {}, format: (s: number) => shortWorking(s, 8), workingDayHours: 8}));
     expect(working).toContain("Keep cases waiting 6.8 wd or more");
     // No wait (an untimed log), or a path through hidden activities: no wait buttons.

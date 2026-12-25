@@ -107,8 +107,8 @@ describe("round LM-C38: times written to the minute and durations of a log of da
     const days = renderToStaticMarkup(createElement(AttributeBreakdownPanel, { traces, activities: ["Create", "Pay"], dateOnly: true }));
     expect(days).toContain("8 days");
     expect(days).not.toContain("8.0d");
-    const compact = renderToStaticMarkup(createElement(AttributeBreakdownPanel, { traces, activities: ["Create", "Pay"] }));
-    expect(compact).toContain("8.0d");
+    // Since LM-C174 in words on a log with times too.
+    expect(renderToStaticMarkup(createElement(AttributeBreakdownPanel, { traces, activities: ["Create", "Pay"] }))).toContain("8 days");
   });
 });
 

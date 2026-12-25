@@ -1,3 +1,4 @@
+import { longDuration } from "../timing-overview";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { type MineraExport, type Trace, numberFormat } from "../types";
 import { rasterDotSlices } from "../dotted-raster";
@@ -425,7 +426,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
     if (!trace) return "";
     let first = Infinity, last = -Infinity;
     for (const time of eventInstants(trace.events)) if (!Number.isNaN(time)) { first = Math.min(first, time); last = Math.max(last, time); }
-    return `${counted(trace.events.length, "event")}, ${clockText(clock, first, "minute")} to ${clockText(clock, last, "minute")} (${formatDuration((last - first) / 1000)})`;
+    return `${counted(trace.events.length, "event")}, ${clockText(clock, first, "minute")} to ${clockText(clock, last, "minute")} (${longDuration((last - first) / 1000)})`;
   };
   const hovered = hoverRow !== null && !pick ? (() => {
     const trace = traces[chart.rowTraces?.[hoverRow] ?? -1];

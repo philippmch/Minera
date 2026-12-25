@@ -1,3 +1,4 @@
+import { longDuration } from "../timing-overview";
 import { useMemo, useState } from "react";
 import type { SpanMeasure } from "../attribute-breakdown";
 import { amountShare, amountsOfLogSlices, amountText } from "../case-amounts";
@@ -6,7 +7,7 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { shareText } from "../share-words";
 import { known, SLICED_EVENTS } from "../slices";
 import { findStartSource, type StartSource } from "../step-durations";
-import { END, formatDuration, numberFormat } from "../types";
+import { END, numberFormat } from "../types";
 import { useChosenAmount } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
 import type { MapCases } from "./PathWhy";
@@ -47,7 +48,7 @@ export function MapCaseList(props: CaseListProps) {
 }
 
 /** Round LM-C98: the list itself, also under a row of Timing's tables, whose own button shows it. */
-export function CasesBehind({ cases: { data, hidden }, source = null, target = END, variant, place: where = "on the process map", name, ownTime, format = formatDuration, measure, starts, byAmount = false }: CaseListProps) {
+export function CasesBehind({ cases: { data, hidden }, source = null, target = END, variant, place: where = "on the process map", name, ownTime, format = longDuration, measure, starts, byAmount = false }: CaseListProps) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready", small = !(data.event_count >= SLICED_EVENTS);
   const names = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const steps = useMemo(() => starts ?? (ownTime && ready ? findStartSource(traces) : null), [starts, ownTime, ready, traces]);

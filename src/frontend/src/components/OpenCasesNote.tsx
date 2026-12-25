@@ -2,7 +2,8 @@ import { useState } from "react";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
 import { howFarTable, mostStop, STOPPED_CASES_TEXT, worstDropOff, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
-import { formatDuration, numberFormat } from "../types";
+import { durationCell, longDuration } from "../timing-overview";
+import { numberFormat } from "../types";
 import { TableExport } from "./TableExport";
 
 const SHOWN_STEPS = 3;
@@ -22,7 +23,7 @@ function Side({ side, end, when }: { side: CutSide; end: boolean; when: string }
       <strong>{numberFormat.format(side.ids.length)} case{one ? " was" : "s were"} probably {end ? "still running when the log ends" : "already running when the log begins"}</strong> ({when}):{" "}
       {one ? "it" : "they"} {end ? "stopped at a step most cases go on from, less than its usual wait before the end" : `${one ? "starts" : "start"} at a step most cases come to from an earlier one, less than its usual wait after the start`}:{" "}
       {steps.map((step, index) => (
-        <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case ${end ? "went on from" : "came to"} “${step.name}”, it did within ${formatDuration(step.within)}`}>
+        <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case ${end ? "went on from" : "came to"} “${step.name}”, it did within ${longDuration(step.within)}`}>
           {index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})
         </span>
       ))}
@@ -51,7 +52,7 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
   const [dismissed, setDismissed] = useState<string | null>(null);
   const key = `${open.ids.length}:${open.ids[0]}:${open.ids[open.ids.length - 1]}`;
   if (dismissed === key) return null;
-  const shown = duration ?? formatDuration;
+  const shown = duration ?? durationCell;
   const count = numberFormat.format(open.ids.length);
   const share = (100 * open.ids.length) / Math.max(1, open.total);
   const percent = share < 1 ? "under 1%" : `${Math.round(share)}%`;
@@ -124,7 +125,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
   const [dismissed, setDismissed] = useState<string | null>(null);
   const key = `${stopped.ids.length}:${stopped.ids[0]}:${stopped.ids[stopped.ids.length - 1]}`;
   if (dismissed === key) return null;
-  const shown = duration ?? formatDuration;
+  const shown = duration ?? durationCell;
   const count = numberFormat.format(stopped.ids.length);
   const one = stopped.ids.length === 1;
   const share = (100 * stopped.ids.length) / Math.max(1, stopped.total);
@@ -171,7 +172,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
         <strong>{count} case{one ? "" : "s"} ({percent}) stop{one ? "s" : ""} early</strong>:{" "}
         {one ? "it ends" : "they end"} at a step most cases go on from, long before the log ends:{" "}
         {steps.map((step, index) => (
-          <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case went on from “${step.name}”, it did within ${formatDuration(step.within)}; ${one ? "this case" : "these cases"} stopped there longer before the log's end`}>
+          <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case went on from “${step.name}”, it did within ${longDuration(step.within)}; ${one ? "this case" : "these cases"} stopped there longer before the log's end`}>
             {index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})
           </span>
         ))}
@@ -260,7 +261,7 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
   const stoppedNote = stopped && <StoppedCasesNote stopped={stopped} duration={duration} onFilter={onFilter} busy={busy} fileBase={fileBase} />;
   // Round LM-C126: 29 of 4,200 cases, with or without which half the cases take 5.9 days, stood in two boxes with seven
   // buttons before anything else. So few are a line, with all that was said of them behind it.
-  const shown = duration ?? formatDuration, few = (cases: OpenCases | StoppedCases | null) => cases !== null && cases.total >= FEW_OF && cases.ids.length < FEW * cases.total
+  const shown = duration ?? durationCell, few = (cases: OpenCases | StoppedCases | null) => cases !== null && cases.total >= FEW_OF && cases.ids.length < FEW * cases.total
     && (cases.allMedian === null || cases.othersMedian === null || shown(cases.allMedian) === shown(cases.othersMedian) || Math.abs(cases.allMedian - cases.othersMedian) <= SAME * cases.othersMedian);
   const fewOpen = few(open), fewStopped = few(stopped), said = fewWords(fewOpen ? open : null, fewStopped ? stopped : null);
   return <>

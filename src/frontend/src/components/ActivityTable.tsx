@@ -1,4 +1,5 @@
-import { type DurationStats, type MineraExport, formatDuration, numberFormat } from "../types";
+import { longDuration } from "../timing-overview";
+import { type DurationStats, type MineraExport, numberFormat } from "../types";
 import { TableExport } from "./TableExport";
 import { activityTable, pathTable } from "../stat-tables";
 
@@ -84,7 +85,7 @@ export function ActivityTable({ data, fileBase, workingWaits, waitUnit }: { data
               {serviceTimes.size > 0 && (
                 <td className="num">
                   {serviceTimes.has(activity.name)
-                    ? formatDuration(serviceTimes.get(activity.name) ?? 0)
+                    ? longDuration(serviceTimes.get(activity.name) ?? 0)
                     : "·"}
                 </td>
               )}

@@ -36,7 +36,7 @@ import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { FarCounts } from "./how-far";
 import { leaversNote, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
-import { longestWaitedSentence, slowHandsSentences, type ResourceWaits } from "./resource-waits";
+import { longestWaitedSentence, slowHandsSentences, workedSentence, type ResourceWaits } from "./resource-waits";
 import { handsNextSentence } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
@@ -240,10 +240,12 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 const WAIT_LOST = 0.05, WAIT_LONGER = 1.5;
 /** Round LM-C155: and where it is that many times as long, a smaller part: a site that takes three times as long as the others to look at returns held 4% of the time, and was not told. */
 const FAR_LOST = 0.03, FAR_WAIT = 2.5;
+/** Round LM-C174: and where nothing holds that much and there is room: one district's flats waited four days for their contract and the others one, but only a third of the applicants come that far. */
+const ROOM_LOST = 0.01;
 /** Round LM-C151: the value whose cases lose most time by waiting longer at one place than the others, where that is much. */
-export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "waitingLonger" | "summary">): WaitStandOut | undefined {
+export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "waitingLonger" | "summary">, farLost = FAR_LOST): WaitStandOut | undefined {
   const all = summary ? summary.mean * summary.count : 0, lost = (item: WaitStandOut) => item.cases * (item.median - item.othersMedian);
-  return waitingLonger.filter((item) => lost(item) >= (item.median >= FAR_WAIT * item.othersMedian ? FAR_LOST : WAIT_LOST) * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
+  return waitingLonger.filter((item) => lost(item) >= (item.median >= FAR_WAIT * item.othersMedian ? farLost : WAIT_LOST) * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
     .reduce<WaitStandOut | undefined>((best, item) => best && lost(best) >= lost(item) ? best : item, undefined);
 }
 
@@ -438,7 +440,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
   const held = longestHeld({ ...f, waitingLonger: waitsApart }), told = (item: WaitStandOut | undefined) => item && value && opensWith(value) && (value.label === item.label || Boolean(value.within));
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
-  const alsoHeld = held && longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== held.key && (item.step !== held.step || item.direction !== held.direction) && item.step !== (held.neighbour ?? -1)) });
+  const alsoHeld = !held ? longestHeld({ ...f, waitingLonger: waitsApart }, ROOM_LOST) : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== held.key && (item.step !== held.step || item.direction !== held.direction) && item.step !== (held.neighbour ?? -1)) });
   for (const [at, item] of [held, alsoHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitWords(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
@@ -497,7 +499,8 @@ function besideTheRest({ comparison, duration, filters }: ReportFindings): Summa
   const { compared, names, given, byDuration, byEnd } = comparison, lines = comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy: filters });
   const [first] = lines, apart = compared.durationsApart || compared.meansApart || lines.length > 2 || lines.length === 2 && lines[1].length > 1;
   if (!apart || !first.some((run) => typeof run === "string" && run.includes(names[1].words))) return [];
-  const shown = lines.slice(0, MOST_BESIDE);
+  // Round LM-C174: that a target is kept as often as by the others is no news, and how often it is kept has a line of its own.
+  const shown = lines.filter((line) => !(typeof line.at(-1) === "string" && (line.at(-1) as string).endsWith(", no notable difference."))).slice(0, MOST_BESIDE);
   return shown.map((text, index) => ({ at: { view: index === shown.length - 1 ? "compare" : "log" }, text }));
 }
 
@@ -665,16 +668,16 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
     const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
-    const oneOwner = oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), said = waits ? [...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration), ...waits.next.map((next) => handsNextSentence(next, all, names))] : [];
+    const oneOwner = oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration), ...waits.next.map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
       // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.
       ...(said.length ? [{ kind: "list" as const, items: said }] : []),
       { kind: "table",
-        columns: [{ header: "Resource" }, { header: "Events", right: true }, { header: "Share", right: true }, ...(work ? [{ header: "Cases", right: true }] : []), ...(waits ? [{ header: "Cases' time waiting for them", right: true }, { header: "Typical wait", right: true }] : []), ...(work || ends ? [{ header: ends ? "How their cases end" : "Main steps" }] : [])],
+        columns: [{ header: "Resource" }, { header: "Events", right: true }, { header: "Share", right: true }, ...(work ? [{ header: "Cases", right: true }] : []), ...(waits ? [{ header: "Cases' time waiting for them", right: true }, { header: "Typical wait", right: true }] : []), ...(waits?.worked ? [{ header: "Their work on them", right: true }, { header: "Typical work", right: true }] : []), ...(work || ends ? [{ header: ends ? "How their cases end" : "Main steps" }] : [])],
         rows: shown.map((person) => {
           const own = work?.get(person.name), wait = waits?.of.get(person.name.trim().toLowerCase());
           return [person.name, count(person.event_count), shareCell(person.event_count, total),
-            ...(work ? [own ? count(own.cases) : "–"] : []), ...(waits ? [wait ? shareText(wait.sum, waits.total) : "–", wait ? f.duration(wait.typical) : "–"] : []), ...(ends ? [ends.has(person.name) ? endsText(ends.get(person.name)!, names) : "–"] : work ? [own?.steps.map((step) => step.name).join(", ") ?? ""] : [])];
+            ...(work ? [own ? count(own.cases) : "–"] : []), ...(waits ? [wait?.sum ? shareText(wait.sum, waits.total) : "–", wait?.sum ? f.duration(wait.typical) : "–"] : []), ...(waits?.worked ? [wait?.work ? shareText(wait.work.sum, waits.total) : "–", wait?.work ? f.duration(wait.work.typical) : "–"] : []), ...(ends ? [ends.has(person.name) ? endsText(ends.get(person.name)!, names) : "–"] : work ? [own?.steps.map((step) => step.name).join(", ") ?? ""] : [])];
         }) },
       ...(people.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} busiest of ${count(people.length)}; together they did ${shareText(shown.reduce((sum, person) => sum + person.event_count, 0), total)} of the events.`] }] : []),
       ...systemBlocks(f),

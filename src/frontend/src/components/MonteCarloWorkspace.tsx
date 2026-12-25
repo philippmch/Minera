@@ -11,7 +11,7 @@ import {downloadQueryBlob} from "../log-query";
 import {DiagnosticTableView} from "./ModelDiagnosticsInspection";
 import {Advanced} from "./ui";
 import {defaultModelExchange, requestModelExchange, type ModelFormat} from "../model-exchange";
-import {formatDuration} from "../types";
+import {longDuration} from "../timing-overview";
 import {learnedLogSetup} from "../log-setup";
 
 const labels: Record<MonteCarloOperation, string> = {simulate_net: "Simulate an original Petri net", simulate_log: "Simulate with fitting from an original log", fit_options: "Fit simulation options from an original log", fit_then_simulate: "Fit options, then simulate the original net"};
@@ -86,7 +86,7 @@ function SimpleSimulation({initialModel, original, source, onOpenLog}: {initialM
     {pending && <p role="status">Simulating… <button className="btn-ghost" onClick={reset}>Cancel</button></p>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {run && <div className="monte-carlo-outcome" role="status">
-      <p><strong>{simulated.toLocaleString("en-US")} cases simulated · {events.toLocaleString("en-US")} events</strong>{Number.isFinite(median) ? <> · a case takes {formatDuration(median)} (median)</> : null}</p>
+      <p><strong>{simulated.toLocaleString("en-US")} cases simulated · {events.toLocaleString("en-US")} events</strong>{Number.isFinite(median) ? <> · a case takes {longDuration(median)} (median)</> : null}</p>
       {completed < simulated && <p className="conf-inline-note">{monteCarloIncompleteNote(run.value)}</p>}
       <div className="query-actions">
         {onOpenLog && xes !== null && <button className="btn-open" onClick={() => onOpenLog(simulatedLog())}>Open the simulated log</button>}

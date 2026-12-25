@@ -1,12 +1,13 @@
 import { cutName } from "../display-label";
 import { Fragment, useMemo, useState } from "react";
-import { type MineraExport, formatDuration, numberFormat } from "../types";
+import { durationCell } from "../timing-overview";
+import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { resourceWorkSlices } from "../resource-work";
 import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 import { useResourceWaits } from "./useResourceWaits";
-import { longestWaitedSentence } from "../resource-waits";
+import { longestWaitedSentence, workedSentence } from "../resource-waits";
 import { longerStepSlices } from "../log-findings";
 import { slowWorkers, slowWorkSentence } from "../path-reasons";
 import { slowHandsLines, weekSentence } from "../week-times";
@@ -122,7 +123,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const resources = order === "events" || !work ? byEvents
     : [...byEvents].sort((a, b) => order === "waits" ? waited(b.name) - waited(a.name) : order === "cases" ? (work.get(b.name)?.cases ?? 0) - (work.get(a.name)?.cases ?? 0) : caseTime(b.name) - caseTime(a.name));
   const actions = Boolean(onKeepResource || onShowOnMap || onShowOverTime);
-  const columns = (actions ? 4 : 3) + (work ? 3 : 0) + (waits ? 1 : 0);
+  const columns = (actions ? 4 : 3) + (work ? 3 : 0) + (waits ? waits.worked ? 2 : 1 : 0);
   const sortHead = (key: "events" | "cases" | "time" | "waits", label: string, title: string) => (
     <th className="num" aria-sort={order === key ? "descending" : "none"}>
       <button type="button" className="btn-ghost resource-sort" title={`${title}; click to put the highest first`} aria-pressed={order === key} onClick={() => setOrder(key)}>{label}{order === key ? " ↓" : ""}</button>
@@ -134,10 +135,10 @@ export function Resources({ data, available = false, mining = false, fileBase, o
     .sort((a, b) => (b!.versus!.median - b!.versus!.othersMedian) - (a!.versus!.median - a!.versus!.othersMedian)) : [];
 
   // Round LM-C114: whom the cases wait for, and at which steps one of several people takes longer than the others.
-  const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration);
+  const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration), worked = waits && workedSentence(waits, all, duration);
   const workLines = slowWorkers(slowWork ?? []).filter(({ step, reason }) => !waits?.slow.some((item) => item.work && item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())))
     .map((item) => item.when ? weekSentence(item.when, activityNames, duration) : slowWorkSentence(item, activityNames, duration));
-  const waitLines = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []), ...(mostWaited && !oneOwner ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
+  const waitLines = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []), ...(worked ? [worked] : []), ...(mostWaited && !oneOwner ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
 
   const handovers = network.handovers
     .map((h) => ({
@@ -164,10 +165,10 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         <LookalikeStepsNote kind="resource" activities={resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={mining}
           where="This table and the handovers below" />
         {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</li>)}</ul>}
-        {waits && waits.slow.length > 0 && <p className="filters-hint">Counted from the step before to theirs. Whoever takes longer may have more on their desk, or the harder cases.</p>}
+        {waits && waits.slow.length > 0 && <p className="filters-hint">Counted from the {waits.worked > 0 ? "end of the step before to the start of theirs" : "step before to theirs"}. Whoever takes longer may have more on their desk, or the harder cases.</p>}
         {waits && waits.next.length > 0 && <p className="filters-hint">What comes next is compared among cases of the same kind, by each column of the log.</p>}
         {longer.length > 0 && !waitLines.length && <p className="filters-hint resource-longer">
-          The cases {longer.slice(0, 3).map((row, index) => <Fragment key={row!.name}>{index > 0 ? (index === Math.min(longer.length, 3) - 1 ? " and " : ", ") : ""}<strong>{row!.name}</strong> ({formatDuration(row!.versus!.median)} against {formatDuration(row!.versus!.othersMedian)})</Fragment>)} worked
+          The cases {longer.slice(0, 3).map((row, index) => <Fragment key={row!.name}>{index > 0 ? (index === Math.min(longer.length, 3) - 1 ? " and " : ", ") : ""}<strong>{row!.name}</strong> ({durationCell(row!.versus!.median)} against {durationCell(row!.versus!.othersMedian)})</Fragment>)} worked
           on typically take longer than the cases they did not{longer.length > 3 ? <>, and so do those of {numberFormat.format(longer.length - 3)} more (tagged “longer”)</> : null}.
           A person on the slow cases may hold them up, or simply be the one the hard cases go to.
         </p>}
@@ -179,6 +180,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
               {work && sortHead("cases", "Cases", "Cases with at least one step the resource did")}
               {work && sortHead("time", "Typical case", "Typical (median) time of the cases the resource worked on, first step to last")}
               {waits && sortHead("waits", "Waited for", "Share of the time of the finished cases that goes by before a step of the resource, and the typical wait each time")}
+              {waits && waits.worked > 0 && <th className="num" title="Share of the time of the finished cases in which the resource works on them, and how long that typically takes each time">Works on them</th>}
               {work && (ends ? <th title="The steps the resource's cases end with most, those still running not counted">How their cases end</th> : <th title="The steps the resource did most">Main steps</th>)}
               <th className="bar-col"></th>
               {actions && <th aria-label="Actions" />}
@@ -192,8 +194,9 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                   onClick={() => setRenaming(renaming === resource.name ? null : resource.name)}>Rename…</button>}</td>
                 <td className="num">{numberFormat.format(resource.event_count)}</td>
                 {work && <td className="num">{row ? numberFormat.format(row.cases) : "—"}</td>}
-                {work && <td className="num">{formatDuration(row?.caseTime)}{row?.versus && <span className="tag" title={`Cases ${resource.name} worked on typically take ${formatDuration(row.versus.median)}, the other cases ${formatDuration(row.versus.othersMedian)}`}>{row.versus.median > row.versus.othersMedian ? "longer" : "shorter"}</span>}</td>}
-                {waits && (() => { const wait = waitOf(resource.name); return <td className="num" title={wait?.steps.slice(0, 5).map((item) => `Before “${activityNames[item.step]}”: typically ${duration(item.typical)} (${numberFormat.format(item.times)} times)`).join("\n")}>{wait ? <>{shareText(wait.sum, waits.total)}<span className="resource-wait">{duration(wait.typical)}</span></> : "–"}</td>; })()}
+                {work && <td className="num">{durationCell(row?.caseTime)}{row?.versus && <span className="tag" title={`Cases ${resource.name} worked on typically take ${durationCell(row.versus.median)}, the other cases ${durationCell(row.versus.othersMedian)}`}>{row.versus.median > row.versus.othersMedian ? "longer" : "shorter"}</span>}</td>}
+                {waits && (() => { const wait = waitOf(resource.name); return <td className="num" title={wait?.steps.slice(0, 5).map((item) => `Before “${activityNames[item.step]}”: typically ${duration(item.typical)} (${numberFormat.format(item.times)} times)`).join("\n")}>{wait?.sum ? <>{shareText(wait.sum, waits.total)}<span className="resource-wait">{duration(wait.typical)}</span></> : "–"}</td>; })()}
+                {waits && waits.worked > 0 && (() => { const own = waitOf(resource.name)?.work; return <td className="num">{own ? <>{shareText(own.sum, waits.total)}<span className="resource-wait">{duration(own.typical)}</span></> : "–"}</td>; })()}
                 {work && ends ? <td className="resource-steps" title={ends.get(resource.name)?.last.map(({ step, cases }) => `${activityNames[step]}: ${numberFormat.format(cases)}`).join("\n")}>{ends.has(resource.name) ? endsText(ends.get(resource.name)!, activityNames, 2, shortName) : "—"}</td> : work && <td className="resource-steps" title={row?.steps.map((step) => `${step.name}: ${numberFormat.format(step.events)}`).join("\n")}>{row?.steps.map((step) => shortName(step.name)).join(" · ") ?? "—"}</td>}
                 <td className="bar-col">
                   <div className="freq-bar">

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
+import { durationCell } from "../timing-overview";
+import { type MineraExport, type Trace, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { caseHandsOver, caseReturns, changesWithinCases, groupColumnCandidates, groupWorkSlices, type GroupWork } from "../group-work";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
@@ -124,8 +125,8 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
         Each step's group is its {label}; work goes from one group to another where a step of one is directly followed by a step of the other
         (a step with no {label} breaks the chain). {count(work.casesHanded)} of {count(work.cases)} cases ({share(work.casesHanded, work.cases)}) changed groups at least once
         {bounces.cases > 0 ? <>, and <strong>{count(bounces.cases)} ({share(bounces.cases, work.cases)}) went back to a group they had handed on</strong></> : null}.
-        {slowest && <> Cases stay longest with <strong>{slowest.name}</strong>: typically {formatDuration(slowest.time)}, counted from the step that handed it the work.</>}
-        {slower && <> Cases handed from <strong>{slower.from}</strong> to <strong>{slower.to}</strong> typically take {formatDuration(slower.caseTime)} against {formatDuration(slower.othersTime)} without it{slowerCount > 1 ? <> ({count(slowerCount)} handovers tagged “longer”)</> : null}.</>}
+        {slowest && <> Cases stay longest with <strong>{slowest.name}</strong>: typically {durationCell(slowest.time)}, counted from the step that handed it the work.</>}
+        {slower && <> Cases handed from <strong>{slower.from}</strong> to <strong>{slower.to}</strong> typically take {durationCell(slower.caseTime)} against {durationCell(slower.othersTime)} without it{slowerCount > 1 ? <> ({count(slowerCount)} handovers tagged “longer”)</> : null}.</>}
       </p>
       <div className="activity-table-scroll"><table className="activity-table group-work-groups">
         <thead>
@@ -139,7 +140,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
               <td className="num">{count(group.events)}</td>
               <td className="num">{count(group.cases)}</td>
               <td className="num">{group.people ? count(group.people) : "—"}</td>
-              <td className="num">{formatDuration(group.time)}</td>
+              <td className="num">{durationCell(group.time)}</td>
               <td className="bar-col"><div className="freq-bar"><i style={{ width: `${(group.events / maxEvents * 100).toFixed(1)}%` }} /></div></td>
               {(onFilter || onShowOnMap || onShowOverTime) && <td className="attribute-breakdown-actions">
                 {onShowOnMap && <button type="button" className="btn-ghost" title={`Light the steps of ${label} “${group.name}” on the Process map, with the wait before work handed to it`}
@@ -167,8 +168,8 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
                 <td>{handover.from} <span className="trail-sep">→</span> {handover.to}</td>
                 <td className="num">{count(handover.times)}</td>
                 <td className="num">{count(handover.cases)}</td>
-                <td className="num">{formatDuration(handover.wait)}</td>
-                <td className="num">{formatDuration(handover.caseTime)}{handover.othersTime !== null && handover.caseTime !== null && <span className="tag" title={`Cases handed from “${handover.from}” to “${handover.to}” typically take ${formatDuration(handover.caseTime)}, the cases without it ${formatDuration(handover.othersTime)}`}>{handover.caseTime > handover.othersTime ? "longer" : "shorter"}</span>}</td>
+                <td className="num">{durationCell(handover.wait)}</td>
+                <td className="num">{durationCell(handover.caseTime)}{handover.othersTime !== null && handover.caseTime !== null && <span className="tag" title={`Cases handed from “${handover.from}” to “${handover.to}” typically take ${durationCell(handover.caseTime)}, the cases without it ${durationCell(handover.othersTime)}`}>{handover.caseTime > handover.othersTime ? "longer" : "shorter"}</span>}</td>
                 <td className="bar-col"><div className="freq-bar"><i style={{ width: `${(handover.times / maxTimes * 100).toFixed(1)}%` }} /></div></td>
                 {onKeepCases && filterButtons(handoverText(handover.from, handover.to),
                   (keep) => onKeepCases((trace) => caseHandsOver(trace, work.key, handover.from, handover.to), keep, handoverText(handover.from, handover.to)), handover.cases >= work.cases)}

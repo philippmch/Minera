@@ -132,7 +132,7 @@ const ONE_PERSON = /^(?:\p{Lu}\.? ?)?\p{Lu}\p{Ll}*\.? \p{Lu}[\p{L}'-]+$|^\p{L}+[
  * much longer than for the others, and they do a step or two that nobody else does. It is asked, not taken for granted.
  */
 export function perhapsOutside(waits: ResourceWaits, resources: readonly string[], marks: SystemMarks): { name: string; typical: number }[] {
-  const done = new Map<number, number>(), known = resources.flatMap((name) => { const wait = waits.of.get(plainName(name)); return wait && doerOf(name, marks) === "person" ? [{ name, wait }] : []; });
+  const done = new Map<number, number>(), known = resources.flatMap((name) => { const wait = waits.of.get(plainName(name)); return wait?.times && doerOf(name, marks) === "person" ? [{ name, wait }] : []; });
   for (const { steps } of waits.of.values()) for (const { step, times } of steps) done.set(step, (done.get(step) ?? 0) + times);
   if (known.length < 4) return [];
   const usual = middleOf(Float64Array.from(known, ({ wait }) => wait.typical).sort());
@@ -155,6 +155,8 @@ export interface SystemWork {
   system: number; people: number; outside: number; nobody: number;
   /** Round LM-C113: the time of the finished cases by who does the step it ends with (seconds): what they wait for. */
   waits: Readonly<Record<Waited, number>>;
+  /** Round LM-C174: and of that time what is work on the cases, not waiting; 0 where the log knows no starts. */
+  worked: number;
   /** The steps, those people do most often first. */
   steps: readonly StepHands[];
   /** For each case the steps (by name) people did in it; -1 where it still runs or a step that names nobody leaves it open. */
@@ -221,7 +223,7 @@ function* countSystemWork({ table, running, later }: Pick<LogCases, "table" | "r
   }
   yield;
   const when = yield* casePeriodSlices(table, clock, measure, later);
-  const work: SystemWork = { system, people: person, outside, nobody, waits: yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure), touched, onlyStep, cases, without, one, running: open, unclear, times: yield* timesApart(table, touched, measure), periods: null, change: null, stepChanges: [],
+  const work: SystemWork = { system, people: person, outside, nobody, ...yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure), touched, onlyStep, cases, without, one, running: open, unclear, times: yield* timesApart(table, touched, measure), periods: null, change: null, stepChanges: [],
     compared: own.filter(({ only }) => only > 0).sort((a, b) => b.only - a.only).slice(0, LISTED).map(({ step }) => step),
     steps: own.filter((item) => item.system + item.people + item.outside + item.nobody > 0).sort((a, b) => b.people - a.people || b.system - a.system || b.outside - a.outside || a.step - b.step) };
   if (!when) return work;
@@ -280,10 +282,11 @@ function* findAloneChange(work: SystemWork, { table }: Pick<LogCases, "table">, 
 }
 
 /** The finished cases' time by who does the step each part of it ends with. */
-function* waitedFor(table: FlatCases, running: Uint8Array, by: (who: number) => Waited, measure: SpanMeasure): Slices<SystemWork["waits"]> {
+function* waitedFor(table: FlatCases, running: Uint8Array, by: (who: number) => Waited, measure: SpanMeasure): Slices<Pick<SystemWork, "waits" | "worked">> {
   const waits = { system: 0, people: 0, outside: 0, nobody: 0 }, { of } = table.people!;
-  yield* caseWaitPieces(table, running, measure, (at, seconds) => { waits[by(of[at])] += seconds; });
-  return waits;
+  let worked = 0;
+  yield* caseWaitPieces(table, running, measure, (at, seconds, wait) => { const waited = Number.isNaN(wait) ? 0 : wait; waits[by(of[at])] += waited; worked += seconds - waited; });
+  return { waits, worked };
 }
 
 function* timesApart({ offsets, ends, starts, ids }: FlatCases, touched: Int32Array, measure: SpanMeasure): Slices<SystemWork["times"]> {
@@ -329,12 +332,12 @@ export function withoutPersonSentence(work: SystemWork, duration: (seconds: numb
 const LEAST_WAIT = 0.01;
 /** Round LM-C113: what the cases wait for, where a system or someone outside is part of it: "Of the time cases take, 52% goes by waiting for “Kunde”, 40% for staff and 8% for systems." */
 export function waitSentence(work: SystemWork, outsiders: readonly string[]): ComparisonText[] | null {
-  const all = work.waits.system + work.waits.people + work.waits.outside + work.waits.nobody;
+  const all = work.waits.system + work.waits.people + work.waits.outside + work.waits.nobody + work.worked;
   const label: Record<Waited, string> = { system: "systems", people: handWords(work).people, outside: outsideWords(outsiders), nobody: "steps that name nobody" };
   const parts = (Object.keys(label) as Waited[]).map((who) => ({ who, share: work.waits[who] / all })).filter(({ share }) => share >= LEAST_WAIT).sort((a, b) => b.share - a.share);
   if (!(all > 0) || parts.length < 2) return null;
   const [first, ...rest] = parts.map(({ who, share }) => ({ share: shareText(share, 1), who: label[who] }));
-  return ["Of the time cases take, ", { b: `${first.share} goes by waiting for ${first.who}` }, `, ${list(rest.map(({ share, who }) => `${share} for ${who}`))}.`];
+  return ["Of the time cases take, ", { b: `${first.share} goes by waiting for ${first.who}` }, `, ${list(rest.map(({ share, who }) => `${share} for ${who}`))}${work.worked >= LEAST_WAIT * all ? `; ${shareText(work.worked, all)} is work on them` : ""}.`];
 }
 
 /** What there is to say of the systems' share of the work, a sentence each. */

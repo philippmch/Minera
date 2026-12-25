@@ -144,6 +144,8 @@
 .model-state-inspector details, .model-native-data { padding: 12px 0; }
 .model-table-wrap { width: 100%; overflow-x: auto; }
 .model-table-wrap td { overflow-wrap: anywhere; }
+/* Round LM-C174: on a phone a name in such a table was written one letter below the other. */
+.model-table-wrap td:has(.social-network-name) { min-width: 16ch; }
 .model-graph-search { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 16px; align-items: center; }
 .model-graph-search input { padding: 6px 8px; font: inherit; background: var(--paper-raised); border: 1px solid var(--line); color: var(--ink); }
 .model-pagination { display: flex; justify-content: flex-end; gap: 12px; align-items: center; margin: 12px 16px; }
@@ -2563,6 +2565,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .declare-fit-summary { margin: .4rem 0 1rem; }
 .log-skeleton-meaning { font-size: .78rem; margin: 0 0 .4rem; }
 .temporal-pairs, .temporal-unusual { width: 100%; }
+.temporal-pairs td:nth-child(n+3) { white-space: nowrap; }
 .tool-shortcut { margin-bottom: 1rem; }
 .declare-conformance { display: grid; gap: .55rem; }
 .declare-diagnostics { display: grid; gap: .55rem; }
@@ -3385,7 +3388,7 @@ a.btn-ghost { text-decoration: none; }
 .target-why .link-button { font-size: .86rem; }
 .compare-other.disabled { opacity: .5; pointer-events: none; }
 .compare-other:has(input:focus-visible) { outline: 2px solid var(--copper); outline-offset: 2px; }
-@media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } .activity-table td:first-child { min-width: 100px; } }
+@media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } .activity-table td:first-child { min-width: 100px; } .activity-table td:first-child:has(+ td .social-network-name) { min-width: 4ch; } }
 /* Round LM-C87: the value beside its links made each row 130 px tall on a phone. */
 @media (max-width: 600px) { .attribute-breakdown-table td.attribute-breakdown-value { min-width: 150px; } }
 /* Round LM-C73: on a phone a long step name no longer widens its list past the page, and a case's

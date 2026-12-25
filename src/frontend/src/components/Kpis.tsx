@@ -1,6 +1,6 @@
 import { useMemo, type CSSProperties } from "react";
 import { longDuration } from "../timing-overview";
-import { type MineraExport, formatDuration, numberFormat } from "../types";
+import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { reachedStatSlices } from "../open-cases";
 import { known, SLICED_EVENTS } from "../slices";
@@ -85,7 +85,7 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
     // Round LM-C173: in the words of "In short" below it: "7 days", not "7.0d".
     items.push([reached ? "median time to the end" : "median case duration", longDuration(duration.median),
       compared ? `unfiltered ${longDuration(before)}` : undefined,
-      `Mean ${formatDuration(duration.mean)} · shortest ${formatDuration(duration.min)} · longest ${formatDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${reached ? `cases that get to “${reached.name ?? end}”${reached.left ? `; the ${numberFormat.format(reached.left)} that leave off on the way are not counted` : ""}` : fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${formatDuration(before)}` : ""}`]);
+      `Mean ${longDuration(duration.mean)} · shortest ${longDuration(duration.min)} · longest ${longDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${reached ? `cases that get to “${reached.name ?? end}”${reached.left ? `; the ${numberFormat.format(reached.left)} that leave off on the way are not counted` : ""}` : fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${longDuration(before)}` : ""}`]);
   }
   return (
     <section className="kpis reveal" aria-label={shownBaseline ? "Log statistics, filtered" : "Log statistics"}>

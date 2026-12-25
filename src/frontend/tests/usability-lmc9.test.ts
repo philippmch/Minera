@@ -69,7 +69,7 @@ describe("the Process map's performance view in working hours (round LM-C9)", ()
     const html = renderToStaticMarkup(createElement(DetailsCard, {picked: {kind: "edge", source: 0, target: 1}, source, onClose: () => {}, format: (seconds: number) => shortWorking(seconds, 8)}));
     expect(html).toContain("2.0 wh typically, 2.0 wh on average, at most 3.0 wh");
     const calendar = renderToStaticMarkup(createElement(DetailsCard, {picked: {kind: "edge", source: 0, target: 1}, source, onClose: () => {}}));
-    expect(calendar).toContain("2.0h typically");
+    expect(calendar).toContain("2 hours typically");
   });
 });
 

@@ -76,8 +76,8 @@ describe("CorrelationMining", () => {
     expect(html).toContain("classic");
     expect(html).toContain("trace based");
     expect(html).toContain("Probability and duration diagnostics");
-    expect(html).toContain("0s");
-    expect(html).toContain("5s");
+    expect(html).toContain("0 seconds");
+    expect(html).toContain("5 seconds");
     expect(html).toContain("0.2500");
     expect(html).toContain("0.7500");
   });

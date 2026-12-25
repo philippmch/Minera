@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { type MineraExport, formatDuration, numberFormat } from "../types";
+import { longDuration } from "../timing-overview";
+import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { workOnMap, type MapFocusRequest, type WorkOnMap } from "../work-on-map";
 import { TraceLoadNote } from "./TraceLoadNote";
@@ -38,7 +39,7 @@ export function MapWorkNote({ focus, work, load, stepNames, onKeep, onClear, bus
         Lit: where {name} works ({count(work.events)} steps in {count(work.cases)} of {count(work.total)} cases) and the paths into and out of their steps; the lit numbers count theirs only.{" "}
         {work.steps.slice(0, 4).map((step, index) => <span key={step.activity} className="map-focus-step">{index > 0 ? " · " : ""}{stepNames[step.activity] ?? `Activity ${step.activity}`} {count(step.events)}{step.events < step.all ? <> of {count(step.all)}</> : <> (all)</>}</span>)}
         {work.steps.length > 4 ? <> and {count(work.steps.length - 4)} more step{work.steps.length === 5 ? "" : "s"}</> : null}.
-        {work.pickup && <> Work handed to them typically waited <strong>{formatDuration(work.pickup.median)}</strong> for their next step ({count(work.pickup.count)} times).</>}
+        {work.pickup && <> Work handed to them typically waited <strong>{longDuration(work.pickup.median)}</strong> for their next step ({count(work.pickup.count)} times).</>}
         {hiddenNote && <> Some of their steps are hidden at this activity detail.</>}
       </p>
       <span className="map-focus-actions">

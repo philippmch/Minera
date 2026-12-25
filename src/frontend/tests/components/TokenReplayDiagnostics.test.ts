@@ -121,7 +121,7 @@ describe("token replay duration comparisons", () => {
     expect(html).toContain('<th scope="col" class="num">Label present, no reported problem cases</th>');
     expect(html).toContain('<th scope="col" class="num">Problem execution median</th>');
     expect(html).toContain('<td class="num">2</td><td class="num">1</td>');
-    expect(html).toContain('<td class="num"><span title="10.5 s">11s</span></td><td class="num"><span title="-5.25 s">-5s</span></td>');
+    expect(html).toContain('<td class="num"><span title="10.5 s">11 seconds</span></td><td class="num"><span title="-5.25 s">-5.3 seconds</span></td>');
     expect(html).toContain('<td class="num">-0.5×</td>');
     expect(html).toContain("<code>completed_at</code>");
     expect(html).toContain("Unknown activity duration comparisons: no comparisons.");
@@ -134,7 +134,7 @@ describe("token replay duration comparisons", () => {
       const html = renderDurations({ timestamp_attribute: "time:timestamp", transitions: [
         { ...comparison, transition_index: 1, fit_median_seconds, relative_throughput: 0 },
       ], unknown_activities: [] });
-      expect(html).toContain(`<span title="${fit_median_seconds} s">${fit_median_seconds}s</span>`);
+      expect(html).toContain(`<span title="${fit_median_seconds} s">${fit_median_seconds} seconds</span>`);
       expect(html).toContain('<td class="num">0×</td>');
       expect(html).toContain("it is 0 when the baseline median is zero or negative.");
     }

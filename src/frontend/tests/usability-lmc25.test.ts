@@ -132,7 +132,7 @@ describe("How the cases ending at a step end, on the Process map (round LM-C25)"
     const orderData = { activities: activities.map((name) => ({ name, count: 1, start_count: 0, end_count: 0 })), traces: orders() } as unknown as MineraExport;
     const html = renderToStaticMarkup(createElement(PathWhy, { cases: { data: orderData }, from: "Approve", to: "Ship", onFilter: () => {} }));
     expect(html).toContain("The wait depends on:");
-    expect(html).toMatch(/After “Escalate” \(also after “Notify”\): typically <strong>2\.0d<\/strong> \(50 times\), otherwise 3\.1h/u);
+    expect(html).toMatch(/After “Escalate” \(also after “Notify”\): typically <strong>2 days<\/strong> \(50 times\), otherwise 3\.1 hours/u);
     expect(html).toContain(">Keep<");
     expect(html).toContain(">Leave out<");
     expect(renderToStaticMarkup(createElement(PathWhy, { cases: { data: orderData }, from: "Check", to: "Approve" }))).toBe("");

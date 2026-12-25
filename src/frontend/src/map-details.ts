@@ -93,7 +93,7 @@ export function pathDetails(shown: MineraExport, original: MineraExport, source:
 
 /**
  * Round LM-C11: a wait as the bound of a "slow waits" filter, rounded the way
- * the map labels it (formatDuration, or shortWorking for working time with a
+ * the card words it (longDuration, or workingDuration for working time with a
  * working day of `dayHours`), so "Keep cases waiting 2.3d or longer" filters
  * at 2.3 days and the form reads back "2.3 days", not 196,234 seconds.
  */
@@ -107,7 +107,7 @@ export function waitBound(seconds: number, dayHours?: number): number {
     return seconds / day >= 10 ? step(day) : Math.round(seconds / day * 10) / 10 * day;
   }
   if (seconds < 60) return Math.max(1, Math.round(seconds));
-  if (seconds < 3600) return step(6);
-  if (seconds < 86400) return step(360);
+  if (seconds < 3600) return step(seconds < 600 ? 6 : 60);
+  if (seconds < 86400) return step(seconds < 36_000 ? 360 : 3600);
   return step(8640);
 }

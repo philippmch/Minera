@@ -1,3 +1,4 @@
+import { longDuration, workingDuration } from "../timing-overview";
 import { NodeName } from "./NodeName";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StepRenameAction } from "./StepRenameFields";
@@ -80,7 +81,7 @@ const share = (part: number, whole: number) => whole > 0 ? ` (${part / whole >= 
 /** The succession filter takes "a -> b" pairs joined by commas, so names holding either cannot be sent. */
 const pathFilterable = (from: string, to: string) => ![from, to].some((name) => name.includes(",") || name.includes("->"));
 
-export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours, measure, starts, amount }: { picked: Picked; /** Round LM-C95: what the cases there are worth, on the map by amounts. */ amount?: MapAmount; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number;
+export function DetailsCard({ picked, source, onClose, format = longDuration, workingDayHours, measure, starts, amount }: { picked: Picked; /** Round LM-C95: what the cases there are worth, on the map by amounts. */ amount?: MapAmount; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number;
   /** Round LM-C25: how the waits shown are counted (working hours), for the reasons a path waits. */ measure?: SpanMeasure;
   /** Round LM-C41: the waits shown run to the next step's start (a start column); its Keep goes by the cases' ids. */
   starts?: { source: StartSource } }) {
@@ -103,10 +104,10 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
           {info.service && source.cases && <StepCounts cases={source.cases} step={info.name} events={info.events} reworkCases={info.reworkCases} part="repeats" />}
           {/* Round LM-C58: steps recorded as moments (status changes): the time until the next step. */}
           {!info.service && source.cases && <StepStayLine cases={source.cases} step={info.name} format={format} measure={measure} />}
-          {info.service && <><dt>Takes</dt><dd>{formatDuration(info.service.median)} typically, {formatDuration(info.service.mean)} on average{format !== formatDuration ? " (calendar time)" : ""}</dd></>}
+          {info.service && <><dt>Takes</dt><dd>{longDuration(info.service.median)} typically, {longDuration(info.service.mean)} on average{format !== longDuration ? " (calendar time)" : ""}</dd></>}
         </dl>
         {source.cases && <EndMark name={info.name} here={info.ends} withStep={info.cases} />}
-        {source.cases && <MapCaseList key={`cases-${info.name}`} cases={source.cases} source={null} target={picked.id} name={`“${info.name}”`} count={info.cases} ownTime={Boolean(info.service)} format={info.service ? formatDuration : format} measure={info.service ? undefined : measure} byAmount={amount !== undefined} />}
+        {source.cases && <MapCaseList key={`cases-${info.name}`} cases={source.cases} source={null} target={picked.id} name={`“${info.name}”`} count={info.cases} ownTime={Boolean(info.service)} format={info.service ? longDuration : format} measure={info.service ? undefined : measure} byAmount={amount !== undefined} />}
         {source.cases && info.service && info.service.max > 0 && <StepWhy cases={source.cases} step={info.name} onFilter={filter} busy={source.busy} />}
         {/* Round LM-C57: from this step to another, picked here (as Timing's "From one step to another"). */}
         {source.cases && <StepSpanFromStep key={`to-${info.name}`} cases={source.cases} step={info.name} format={format} measure={measure} dayHours={workingDayHours} onFilter={filter} busy={source.busy} />}
@@ -263,6 +264,8 @@ export function ProcessMap({
   const focusWaits = waits ? null : focus?.edgeWaits ?? null;
   const durationOf = (edge: GraphLayout["edges"][number]) => waits ? waits.get(edge.key)?.mean : focusWaits?.get(edge.key) ?? edge.duration;
   const formatTime = waits && working ? working.label : formatDuration;
+  // Round LM-C174: in words wherever there is room for them; the short form is for the labels on the arrows.
+  const timeInWords = waits && working?.measure ? (seconds: number) => workingDuration(seconds, working.dayHours) : longDuration;
   const heat = useMemo(() => showTime ? edgeHeat(layout.edges.filter((edge) => edge.count >= threshold).map((edge) => ({key: edge.key, count: edge.count, duration: durationOf(edge)})), layout.showLabels) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [showTime, layout, threshold, waits, focusWaits]);
@@ -404,8 +407,8 @@ export function ProcessMap({
           )}
           {showTime && shownCaseDuration && (
             <span className="map-stat" title={`Median / mean case throughput time${working?.measure ? ", in working hours" : ""}${working?.startCaseDuration ? ", from each case's first step start to its last event" : ""}`}>
-              cases take {formatTime(shownCaseDuration.median)} typically,{" "}
-              {formatTime(shownCaseDuration.mean)} on average
+              cases take {timeInWords(shownCaseDuration.median)} typically,{" "}
+              {timeInWords(shownCaseDuration.mean)} on average
             </span>
           )}
           {showTime && !working?.measure && (caseArrival?.count ?? 0) > 0 && caseArrival && (
@@ -413,7 +416,7 @@ export function ProcessMap({
               className="map-stat"
               title="Mean gap between consecutive case starts (case arrival rate)"
             >
-              a new case every {formatDuration(caseArrival.mean)}
+              a new case every {longDuration(caseArrival.mean)}
             </span>
           )}
           {heat && (
@@ -590,7 +593,7 @@ export function ProcessMap({
           const info = details.path(from, to), wait = waits.get(edgeKey(from, to));
           const {wait: _calendar, ...rest} = info;
           return from === START || to === END || !wait ? rest : {...rest, wait};
-        }} : details} format={formatTime} workingDayHours={waits && working?.measure ? working.dayHours : undefined} measure={waits && working ? working.measure : undefined}
+        }} : details} format={timeInWords} workingDayHours={waits && working?.measure ? working.dayHours : undefined} measure={waits && working ? working.measure : undefined}
           amount={mode === "amount" ? amount : undefined}
           starts={waits && working?.starts ? { source: working.starts } : undefined} onClose={() => setPicked(null)} />}
       </div>

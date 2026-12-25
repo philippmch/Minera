@@ -19,13 +19,13 @@ import { otherNumbersWords } from "../numbers-in-order";
 import { whereLongerWords } from "../where-longer";
 import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useSliced } from "./useSliced";
-import { formatDuration, type Trace } from "../types";
+import { type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
 import { againstPlan, againstWords, caseAgainstPlan, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountValues, otherSide, pickAmount } from "../case-amounts";
 import { wholeFlatCases } from "../flat-cases";
-import { dayDuration, longDuration, workingDuration } from "../timing-overview";
-import { shortWorking, type WorkingSchedule } from "../working-hours";
+import { dayDuration, longDuration, workingDuration, durationCell } from "../timing-overview";
+import { type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
@@ -137,8 +137,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const plan = useMemo(() => amounts && amount ? againstPlan(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
   const furthest = plan?.far.cases.length ? caseAgainstPlan(amounts!, plan, plan.far.cases[0]) : null;
   const breakdowns = counted ?? NO_BREAKDOWNS;
-  const calendarDuration = (seconds: number | null | undefined) => dateOnly && seconds !== null && seconds !== undefined ? dayDuration(seconds) : formatDuration(seconds ?? null);
-  const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : calendarDuration(seconds);
+  const calendarDuration = (seconds: number | null | undefined) => dateOnly && seconds !== null && seconds !== undefined ? dayDuration(seconds) : durationCell(seconds);
+  const duration = (seconds: number | null | undefined) => working ? workingDuration(seconds ?? NaN, working.schedule.dayHours) : calendarDuration(seconds);
   // Round LM-C135: written out in a sentence ("typically 2.4 days"), as every other view does; a table keeps them short.
   const inWords = (seconds: number) => working ? workingDuration(seconds, working.schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds);
   // Round LM-C18: the log as opened is counted once, so its filtered views say how common each value is in all cases.

@@ -61,9 +61,9 @@ export function TemporalOverview({ available, mining, dataset }: { available: bo
           <option value="common">Most common pairs first</option><option value="longest">Longest typical time first</option><option value="variable">Most varying time first</option>
         </select></label>
       </div>
-      <table className="temporal-pairs"><thead><tr><th>From</th><th>To</th><th title="How often the second step follows the first in a case">Times seen</th><th>Typical time</th><th>Varies by</th></tr></thead><tbody>
+      <div className="activity-table-scroll"><table className="temporal-pairs"><thead><tr><th>From</th><th>To</th><th title="How often the second step follows the first in a case">Times seen</th><th>Typical time</th><th>Varies by</th></tr></thead><tbody>
         {shown.map((pair) => <tr key={pair.source + "\u0000" + pair.target}><td>{pair.source}</td><td>{pair.target}</td><td>{pair.cases.toLocaleString("en-US")}</td><td><DurationValue seconds={pair.mean} /></td><td>± <DurationValue seconds={pair.deviation} /></td></tr>)}
-      </tbody></table>
+      </tbody></table></div>
       <p className="muted">{sorted.length === profile.pairs.length ? `${profile.pairs.length.toLocaleString("en-US")} pairs of steps in ${profile.cases.toLocaleString("en-US")} cases.` : `${sorted.length.toLocaleString("en-US")} of ${profile.pairs.length.toLocaleString("en-US")} pairs match.`}
         {sorted.length > SHOWN && <> <button className="btn-ghost" onClick={() => setAll(!all)}>{all ? `Show the first ${SHOWN}` : `Show all ${sorted.length.toLocaleString("en-US")}`}</button></>}</p>
       <h3>Cases with unusual timing</h3>

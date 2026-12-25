@@ -81,8 +81,8 @@ describe("time with each group and slower handovers (round LM-C51)", () => {
     expect(handover).toMatchObject({ cases: 12, caseTime: 72 * 3600, othersTime: 2 * 3600 });
     const html = renderToStaticMarkup(createElement(GroupWorkPanel, { data, onKeepCases: () => {} }));
     expect(html).toContain("Typical time with it");
-    expect(html).toContain("Cases stay longest with <strong>Network</strong>: typically 2.0d");
-    expect(html).toContain('typically take 3.0d, the cases without it 2.0h">longer</span>');
+    expect(html).toContain("Cases stay longest with <strong>Network</strong>: typically 2 days");
+    expect(html).toContain('typically take 3 days, the cases without it 2 hours">longer</span>');
     const [, sheet] = groupWorkTables(work);
     expect([...sheet.rows].find((row) => row[0] === "Service Desk")).toEqual(["Service Desk", "Network", 12, 12, 24, 72, 2]);
   });

@@ -108,6 +108,9 @@ function mostOften({ target, met }: TargetResult, table: FlatCases): LateWhy["of
   return found.filter(({ often }) => sharesApart(often.late, often.of, often.lateOthers, often.others, errors)).sort((a, b) => b.weight - a.weight)[0]?.often ?? null;
 }
 
+/** Round LM-C174: steps whose shares of the late cases and of the others are this near each other are the same cases going on: "84% go through “Contract drawn up”, 6% of those in time" and once more of “Contract signed”. */
+const SAME = 0.02;
+
 /** What the cases late for a target have in common, or null while too few are late (or in time) to tell. */
 export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: SpanMeasure): Slices<LateWhy | null> {
   const { target, met, waits } = result, size = met.length, sides = new Uint8Array(size);
@@ -142,7 +145,7 @@ export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: 
   // What the late ones do says more than what they do not.
   ]).sort((a, b) => Number(b.gap > 0) - Number(a.gap > 0) || Math.abs(b.gap) - Math.abs(a.gap));
   const told: { step: number; again: boolean; late: number; met: number }[] = [];
-  for (const { step: at, again, late: of, met: ofMet } of steps) if (told.length < STEPS && !told.some((other) => other.step === at)) told.push({ step: at, again, late: of, met: ofMet });
+  for (const { step: at, again, late: of, met: ofMet } of steps) if (told.length < STEPS && !told.some((other) => other.step === at || !again && !other.again && Math.abs(other.late - of) <= SAME * late && Math.abs(other.met - ofMet) <= SAME * inTime)) told.push({ step: at, again, late: of, met: ofMet });
   yield;
   return { ...why, longer: times.length ? longer : 0, times, steps: told, given: target.due ? givenTime(table, target.due.id, sides, measure) : null };
 }

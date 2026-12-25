@@ -117,13 +117,16 @@ export function resourceTable(data: MineraExport, work?: ReadonlyMap<string, Res
         { header: "Typical case time (hours)", kind: "hours" }, { header: "The other cases' typical time, where notably different (hours)", kind: "hours" },
         // Round LM-C114: whom the cases wait for.
         ...(waits ? [{ header: "Share of the cases' time waiting for them", kind: "percent" as const }, { header: "Typical wait for them (hours)", kind: "hours" as const }] : []),
+        // Round LM-C174: and how long they work on them, where the log knows when steps start.
+        ...(waits?.worked ? [{ header: "Share of the cases' time they work on them", kind: "percent" as const }, { header: "Typical work each time (hours)", kind: "hours" as const }] : []),
         // Round LM-C169: how each one's cases end, where one person has each case.
         ...(ends ? [{ header: "How their cases end" }] : []), { header: "Main steps" }],
       rows: sorted.map((resource) => {
         const row = work.get(resource.name), wait = waits?.of.get(resource.name.trim().toLowerCase());
         return [resource.name, resource.event_count, total > 0 ? resource.event_count / total : null, row?.cases ?? null,
           row?.caseTime == null ? null : row.caseTime / 3600, row?.versus ? row.versus.othersMedian / 3600 : null,
-          ...(waits ? [wait ? wait.sum / waits.total : null, wait ? hours(wait.typical) : null] : []),
+          ...(waits ? [wait?.sum ? wait.sum / waits.total : null, wait?.sum ? hours(wait.typical) : null] : []),
+          ...(waits?.worked ? [wait?.work ? wait.work.sum / waits.total : null, wait?.work ? hours(wait.work.typical) : null] : []),
           ...(ends ? [ends.has(resource.name) ? endsText(ends.get(resource.name)!, data.activities.map(({ name }) => name), Infinity) : null] : []),
           row?.steps.map((step) => `${step.name} (${step.events})`).join(", ") ?? null];
       }),

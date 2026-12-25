@@ -98,8 +98,8 @@ describe("variant durations from the step starts (round LM-C42)", () => {
     } as unknown as MineraExport;
     const html = renderToStaticMarkup(createElement(VariantList, { data, selected: null, onSelect: () => {} }));
     expect(html).toContain("median time from the first step&#x27;s start to the last step&#x27;s end");
-    expect(html).toContain(">1.8d<");
-    expect(html).not.toContain(">1.7d<");
+    expect(html).toContain(">1.8 days<");
+    expect(html).not.toContain(">1.7 days<");
   });
 });
 

@@ -21,11 +21,11 @@ describe("event times", () => {
 
 describe("durations in advanced tables", () => {
   it("print readable units with the exact seconds on hover", () => {
-    expect(durationLabel(72001.666667)).toBe("20.0h");
-    expect(durationLabel(-5.25)).toBe("-5s");
+    expect(durationLabel(72001.666667)).toBe("20 hours");
+    expect(durationLabel(-5.25)).toBe("-5.3 seconds");
     expect(durationLabel(null)).toBe("—");
     const html = renderToStaticMarkup(createElement(DurationValue, { seconds: 72001.666667 }));
-    expect(html).toBe('<span title="72,001.666667 s">20.0h</span>');
+    expect(html).toBe('<span title="72,001.666667 s">20 hours</span>');
   });
 });
 

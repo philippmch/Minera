@@ -109,11 +109,11 @@ describe("round LM-C27: what a step's own duration depends on", () => {
     const shown = data(claims());
     const html = renderToStaticMarkup(createElement(StepWhy, { cases: { data: shown }, step: "Approve", onFilter: () => {} }));
     expect(html).toContain("How long it takes depends on:");
-    expect(html).toMatch(/Resource “Clerk 4”: typically <strong>2\.\dh<\/strong> \(33 times\)/);
+    expect(html).toMatch(/Resource “Clerk 4”: typically <strong>2\.\d hours<\/strong> \(33 times\)/);
     expect(html).toContain("Leave out");
     expect(renderToStaticMarkup(createElement(StepWhy, { cases: { data: shown }, step: "Ship", emptyText: "Nothing stands out" }))).toBe('<p class="map-details-note">Nothing stands out</p>');
     const wait = renderToStaticMarkup(createElement(PathWhy, { cases: { data: shown }, from: "Approve", to: "Ship", starts: { kind: "lifecycle" } }));
-    expect(wait).toMatch(/Team “Risk”: typically <strong>1\.1d<\/strong> \(50 times\)/);
+    expect(wait).toMatch(/Team “Risk”: typically <strong>1\.1 days<\/strong> \(50 times\)/);
   });
 
   it("offers Why? on Timing's step table and on its waits when the log has step starts", async () => {

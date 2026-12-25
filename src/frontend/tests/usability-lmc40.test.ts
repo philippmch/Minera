@@ -130,7 +130,7 @@ describe("round LM-C40: the overview and the Process map measure cases from thei
     const kept = traces.filter((_, index) => index % 5 === 4);  // 9 h each
     const filtered = { ...data, trace_count: 6, event_count: 12, traces: kept } as unknown as MineraExport;
     const html = renderToStaticMarkup(createElement(Kpis, { data: filtered, baseline, filtered: true }));
-    expect(html).toContain("9.0h");
+    expect(html).toContain("9 hours");
     expect(html).toContain("unfiltered 7 hours");
     expect(html).toContain("6 of the unfiltered log&#x27;s 30 cases");
     expect(html).toContain("of 30");

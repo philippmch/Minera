@@ -173,14 +173,15 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
     }
   }
   // Round LM-C124: and by the steps on the way.
+  // Those that go on without a step come to an end that is closed to the others: they are cases of another kind, not the same without the step.
+  const closedBehind = (rest: readonly number[], ways: readonly number[]) => { const [others, cases] = [rest, ways].map((counts) => counts.reduce((sum, own) => sum + own, 0)); return rest.some((count, end) => count / others >= 0.05 && ways[end] / cases <= NEVER); };
   const decided = yield* decidedSlices(table, of, width);
   const steps = groupings.some(({ id }) => id === "step") ? yield* endStepSlices(table, of, width, FEWEST, decided) : [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
   for (const { step, again, cases: [rest, ways], open: [without, withIt], side, waited, matched } of steps) {
     yield;
     const cases = ways.reduce((sum, own) => sum + own, 0), others = rest.reduce((sum, own) => sum + own, 0), name = table.names[step];
     if (cases < FEWEST || others < FEWEST || Math.abs(withIt / (withIt + cases) - without / (without + others)) > STILL) continue;
-    // Those that go on without it come to an end that is closed to the others: they are cases of another kind, not the same without the step.
-    if (rest.some((count, end) => count / others >= 0.05 && ways[end] / cases <= NEVER)) continue;
+    if (closedBehind(rest, ways)) continue;
     // Round LM-C125: where a step opens an end the others never come to (the board that rejects), the rest must differ among those that come to neither.
     const both = (counts: readonly number[]) => counts.reduce((sum, own, end) => sum + (Math.min(ways[end] / cases, rest[end] / others) > NEVER ? own : 0), 0), elsewhere = [both(ways), both(rest)];
     // An end (nearly) all or none of one side come to lies behind the step, or is reached around it only: that is the way there.
@@ -243,7 +244,8 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   // Round LM-C125: a value and a step, or two values, that lead there only together.
   const factors: Factor[] = [
     ...read.map(({ item, crossing }): Factor => ({ by: item.id, of: crossing.group, groups: item.groups.map(({ id, name }) => ({ words: name.words, among: name.words.replace(/^cases /, ""), left: id === "\u0000none" })) })),
-    ...steps.filter(({ again, cases }) => !again && !cases.some((ways) => { const all = ways.reduce((sum, own) => sum + own, 0); return all < FEWEST || ways.some((count) => count >= ALWAYS * all); })).map(({ step, side, waited }): Factor => ({ by: `through:${table.names[step]}`, of: numbersOf(Int8Array, of, (_, index) => side(index)), step: { without: besideValue({ way: "step", ...(waited === null ? {} : { waited: true }) }) },
+    // Round LM-C174: "95% of those going through “Documents requested” are paid out" only said that the refused never came to it.
+    ...steps.filter(({ again, cases }) => !again && !closedBehind(...cases) && !cases.some((ways) => { const all = ways.reduce((sum, own) => sum + own, 0); return all < FEWEST || ways.some((count) => count >= ALWAYS * all); })).map(({ step, side, waited }): Factor => ({ by: `through:${table.names[step]}`, of: numbersOf(Int8Array, of, (_, index) => side(index)), step: { without: besideValue({ way: "step", ...(waited === null ? {} : { waited: true }) }) },
       groups: [{ words: "", among: "", left: true }, { words: `cases going through “${table.names[step]}”`, among: `going through “${table.names[step]}”` }] })),
   ];
   const asked = groups.map(({ given }) => given !== undefined), together = yield* endsTogetherSlices(factors, of, width, asked);

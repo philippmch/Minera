@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { type MineraExport, formatDuration, numberFormat } from "../types";
+import { durationCell } from "../timing-overview";
+import { type MineraExport, numberFormat } from "../types";
 import { cumulativeCoverage } from "../variant-insights";
 import { TableExport } from "./TableExport";
 import { variantTable } from "../stat-tables";
@@ -81,7 +82,7 @@ export function VariantList({ data, selected, onSelect, onFilter, busy = false, 
                   </span>
                   {duration && duration.count > 0 && (
                     <span className="variant-duration" title={startDurations?.[index] ? "median time from the first step's start to the last step's end" : "median throughput time"}>
-                      {formatDuration(duration.median)}
+                      {durationCell(duration.median)}
                     </span>
                   )}
                   <span className="variant-cumulative" title="cumulative share of cases">

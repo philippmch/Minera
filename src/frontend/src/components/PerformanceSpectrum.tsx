@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { type MineraExport, formatDuration, numberFormat } from "../types";
+import { longDuration } from "../timing-overview";
+import { type MineraExport, numberFormat } from "../types";
 import { buildSpectrum, nearSpectrum, serverSpectrumToSpectrum } from "../performance-spectrum";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
@@ -173,7 +174,7 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
                   })
                   .join(" ")}
               >
-                <title>{`${line.activityNames?.length ? `${line.activityNames.join(" → ")} · ` : ""}${nativeOnly?`span ${line.duration / 1000} native timestamp units`:`flow time ${formatDuration(line.duration / 1000)}`}`}</title>
+                <title>{`${line.activityNames?.length ? `${line.activityNames.join(" → ")} · ` : ""}${nativeOnly?`span ${line.duration / 1000} native timestamp units`:`flow time ${longDuration(line.duration / 1000)}`}`}</title>
               </polyline>
             ))}
             {/* Round LM-C14: the step names over the lines, on a halo, so a dense spectrum leaves them readable. */}

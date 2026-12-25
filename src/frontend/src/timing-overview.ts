@@ -297,6 +297,8 @@ export function longDuration(seconds: number): string {
   return `${shown} ${name}${shown === "1" ? "" : "s"}`;
 }
 const YEAR_SECONDS = 365.25 * 86400;
+/** Round LM-C174: the same in a table's cell, a dash where there is none: "4.2h" stood beside "33 minutes" in one row. */
+export const durationCell = (seconds: number | null | undefined): string => seconds === null || seconds === undefined ? "—" : longDuration(seconds);
 
 /**
  * Round LM-C37: a duration on a log of dates, where events are whole days apart: in days ("1 day",

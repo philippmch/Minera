@@ -78,7 +78,7 @@ describe("a person's or group's work on the Process map (round LM-C52)", () => {
     expect(html).toContain("where <strong>Dan</strong> works (24 steps in 12 of 24 cases)");
     expect(html).toContain("Work started 12 (all)");
     expect(html).toContain("Resolved 12 of 24");
-    expect(html).toContain("typically waited <strong>1.0d</strong> for their next step (12 times)");
+    expect(html).toContain("typically waited <strong>1 day</strong> for their next step (12 times)");
     expect(html).toContain(">Keep their cases</button>");
     const none = renderToStaticMarkup(createElement(MapWorkNote, { focus: { who: { kind: "event", key: "org:group" }, value: "Hardware", serial: 1 },
       work: workOnMap(traces, { kind: "event", key: "org:group" }, "Hardware"), load: { status: "ready", traces }, stepNames: names, onClear: () => {} }));
