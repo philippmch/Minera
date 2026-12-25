@@ -100,18 +100,26 @@ void check_disconnect(const char* name, Options options, Call call,
     const auto run = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begun);
     after = std::min(after, run / 3);
   }
-  const auto started = Clock::now();
-  const auto disconnected = started + after;
-  options.cancelled = [disconnected] { return Clock::now() >= disconnected; };
-  bool threw = false;
-  try { (void)call(options); }
-  catch (const minera::OperationCancelled&) { threw = true; }
-  const auto stopped = Clock::now();
-  const auto late = std::chrono::duration_cast<std::chrono::milliseconds>(stopped - disconnected);
-  std::cerr << name << ": stopped " << late.count() << " ms after the disconnect"
-            << (threw ? "" : " (finished first)") << '\n';
-  assert(threw);
-  assert(late < std::chrono::seconds(1));
+  // Round LM-C179: a run timed while the machine was busy can be over before
+  // a third of that has passed (macOS CI, the XES source build). A run that
+  // finished first says nothing of how soon it stops: it is asked again with
+  // the disconnect at half the time, and has to stop in the end.
+  for (int turn = 1;; ++turn, after /= 2) {
+    const auto started = Clock::now();
+    const auto disconnected = started + after;
+    options.cancelled = [disconnected] { return Clock::now() >= disconnected; };
+    bool threw = false;
+    try { (void)call(options); }
+    catch (const minera::OperationCancelled&) { threw = true; }
+    const auto stopped = Clock::now();
+    const auto late = std::chrono::duration_cast<std::chrono::milliseconds>(stopped - disconnected);
+    std::cerr << name << ": stopped " << late.count() << " ms after the disconnect"
+              << (threw ? "" : " (finished first)") << '\n';
+    if (!threw && within_run && turn < 5) continue;
+    assert(threw);
+    assert(late < std::chrono::seconds(1));
+    return;
+  }
 }
 
 // For calls that take the callback alone.

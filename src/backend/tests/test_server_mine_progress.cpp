@@ -310,8 +310,11 @@ int main(int argc, char** argv) {
       check(took < 1.0, "an unknown field is refused before the log is read (" + std::to_string(took) + " s)");
     }
     // A cancel during "Reading the event log" stops the read part-way.
-    {
-      const std::string read_id = "8d1e2f30-4a5b-4c6d-9e7f-0a1b2c3d4e5f";
+    // Round LM-C179: a fast machine with much else to do had read the rows
+    // before the cancel came (macOS CI), which says nothing of the read: it
+    // is asked again then, up to four times.
+    for (int turn = 1; turn <= 4; ++turn) {
+      const std::string read_id = "8d1e2f30-4a5b-4c6d-9e7f-0a1b2c3d4e5" + std::to_string(turn);
       std::optional<httplib::Result> read_mined;
       std::thread reader([&] {
         httplib::Client mining("127.0.0.1", port);
@@ -328,13 +331,18 @@ int main(int argc, char** argv) {
         if (!reading) sleep_ms(10);
       }
       check(reading, "the mine reached the reading stage");
-      sleep_ms(50);
+      sleep_ms(turn == 1 ? 50 : 5);
       const auto canceled_at = std::chrono::steady_clock::now();
       r = client.Post("/api/cancel-mine?request_id=" + read_id, "", "text/plain");
       check(r && r->status == 200 && contains(r->body, "\"canceled\":true"), "cancel-mine while reading: " + describe(r));
       // The record may already be cleared (see the long-stage cancel above).
       const auto still = poll(client, read_id);
-      check(still && (!still->running || still->stage == "Reading the event log"), "the cancel arrived while reading");
+      const bool while_reading = still && (!still->running || still->stage == "Reading the event log");
+      if (!while_reading && turn < 4) {
+        reader.join();
+        continue;
+      }
+      check(while_reading, "the cancel arrived while reading");
       bool stopped = false;
       while (!stopped && std::chrono::steady_clock::now() - canceled_at < std::chrono::seconds(30)) {
         const auto progress = poll(client, read_id);
@@ -348,6 +356,7 @@ int main(int argc, char** argv) {
       check(read_mined && *read_mined && (*read_mined)->status == 400 &&
                 contains((*read_mined)->body, "mining request was canceled or replaced by a newer source request"),
             "the canceled read answers with the cancel's error: " + (read_mined ? describe(*read_mined) : std::string("none")));
+      break;
     }
     // A cancel while an XES upload is parsed (its bytes are read in a few
     // milliseconds; the parse and the source build take longer) stops the
