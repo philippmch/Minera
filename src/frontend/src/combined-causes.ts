@@ -73,18 +73,20 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
 /** What the cases are told apart by: each one's place among the bins, -1 for one that says nothing. */
-interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; }
+export interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; }
 
 /** Every step's and every way's figures of the cases looked at. */
 interface Read { size: number; steps: number[]; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
 
-export function* combinedCauseSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
+export function* combinedCauseSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, /** Who finds the pairs (`own`: the page). */ by: (facets: readonly Facet[], own: () => Slices<CombinedCause[]>) => Slices<CombinedCause[]> = (_, own) => own()): Slices<CombinedCause[]> {
   if (traces.length < 3 * FEWEST) return [];
   const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
-  const gaps = yield* gapSlices(traces, columns, table, read), pairs = yield* pairSlices(yield* facetSlices(traces, columns, table, clock), read, table);
+  const gaps = yield* gapSlices(traces, columns, table, read), facets = yield* facetSlices(traces, columns, table, clock), pairs = yield* by(facets, () => pairSlices(facets, read, table));
   return [...gaps, ...pairs];
 }
+/** Round NR: the pairs of a very large log, by a helper thread that has its case table: 5 s of the page's 6 for this finding on 3.1 million events. */
+export function* pairsOfFacets(facets: readonly Facet[], cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<CombinedCause[]> { return yield* pairSlices(facets, yield* readCases(cases, measure), cases.table); }
 
 function* readCases({ table: { names, offsets, steps, ends, starts }, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<Read> {
   const size = offsets.length - 1, width = names.length, over = new Uint8Array(size), through = new Int32Array(width), seen = new Int32Array(width);

@@ -244,9 +244,12 @@ export function severalZones(clock: LogClock): boolean {
   return offsets.length - 1 > 2 * Math.ceil((starts[starts.length - 1] - starts[1]) / 31_557_600_000) + 2;
 }
 
-/** Whether two clocks show every time alike. */
+/**
+ * Whether two clocks show every time alike. Round NR: one whose file names no zone shows them as UTC does, whatever it says of
+ * them: the two were taken for different ones, and the page found out again what helper threads had answered (finding-help.ts).
+ */
 export const sameClock = (a: LogClock, b: LogClock): boolean =>
-  a === b || a.utc === b.utc && a.label === b.label && a.starts.length === b.starts.length && a.starts.every((start, at) => start === b.starts[at] && a.offsets[at] === b.offsets[at]);
+  a === b || a.utc === b.utc && a.starts.length === b.starts.length && a.starts.every((start, at) => start === b.starts[at] && a.offsets[at] === b.offsets[at]);
 
 const summaryClocks = new WeakMap<object, LogClock>();
 

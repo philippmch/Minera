@@ -64,7 +64,10 @@ export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> =
 
 /** Round LM-C161: what goes with a missing value, and with two things only together. */
 export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> => combined(asked.traces, keyOf(asked),
-  () => byHelper("combined", asked, function* () { return yield* combinedCauseSlices(asked.traces, yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.breakdowns, logClock(asked.traces), asked.measure ?? calendarSeconds); }));
+  () => byHelper("combined", asked, function* () {
+    const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), clock = logClock(asked.traces), usual = areUsualColumns(asked.traces, asked.breakdowns, asked.measure);
+    return yield* combinedCauseSlices(asked.traces, cases, asked.breakdowns, clock, asked.measure ?? calendarSeconds, (facets, own) => usual ? helped("pairs", { ...asked, cases, given: facets }, own, clock) : own());
+  }));
 
 /** The values whose cases wait longer or shorter at a step. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }),

@@ -1,8 +1,9 @@
 // Round NH: what a helper thread of finding-help.ts does: it reads the log's cases as the page does, and works out what it
 // is asked by the page's own functions.
-import { attributeBreakdownSlices, columnsSent, columnsToSend, countedColumns, takeColumns, type SentColumns } from "./attribute-breakdown";
+import { attributeBreakdownSlices, columnsFromNumbers, columnsSent, columnsToSend, countedColumns, takeColumns, type ColumnNumbers, type SentColumns } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { amountsOfLogSlices, chosenAmount, picksGiven, type AmountPick } from "./case-amounts";
+import { pairsOfFacets, type Facet } from "./combined-causes";
 import { growingWaitSlices } from "./growing-waits";
 import { queueWaitSlices } from "./queue-waits";
 import { repeatsEventSlices } from "./csv-doubled-rows";
@@ -29,7 +30,7 @@ import type { Trace } from "./types";
 import { weekTimeSlices } from "./week-times";
 import { workingSchedule, type WorkingSchedule } from "./working-hours";
 
-interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; /** Given by the page, and nothing else of the log. */ cases: LogCases | null; }
+interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; /** Given by the page, and nothing else of the log. */ cases: LogCases | null; /** Round NR: what else the page has read for a finding. */ given: Map<FindingJob, unknown>; }
 
 /** The columns with the picked amount added up for each value, as the Event log shows them: whoever does not ask for it is told the same of the cases. */
 function* columnsOf({ asked: { traces, activities, measure }, picks }: Prepared) { return yield* attributeBreakdownSlices(traces, { measure, amounts: chosenAmount(yield* amountsOfLogSlices(traces, activities), picks)?.values }); }
@@ -38,8 +39,14 @@ const casesOf = ({ asked: { traces, activities, logSpan }, cases }: Prepared) =>
 
 const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   * cases({ asked: { traces, activities } }) { yield* casesOfLogSlices(traces, activities); return null; },
-  * columns(prepared) { return columnsToSend(prepared.asked.traces, yield* columnsOf(prepared)); },
+  * columns(prepared) {
+    const { given, asked: { traces, measure } } = prepared, numbers = given.get("columns") as ColumnNumbers | undefined;
+    // They are counted once and handed over: nothing else goes by them.
+    given.delete("columns");
+    return columnsToSend(traces, numbers ? yield* columnsFromNumbers(numbers, measure!) : yield* columnsOf(prepared));
+  },
   longer: (prepared) => byColumns(prepared, longerCaseSlices),
+  * pairs({ asked: { measure }, cases, given }) { const facets = given.get("pairs") as Facet[]; given.delete("pairs"); return yield* pairsOfFacets(facets, cases!, measure!); },
   waits: (prepared) => byColumns(prepared, longerWaitSlices),
   outcomes: (prepared) => byColumns(prepared, outcomeSlices),
   combined: (prepared) => byColumns(prepared, combinedSlices),
@@ -62,10 +69,10 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   rounds: ({ asked: { traces, activities } }) => roundSlices(traces, activities),
 };
 
-function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks }: FindingSettings, cases: LogCases | null): Prepared {
+function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks }: FindingSettings): Prepared {
   // The clock the cases themselves give, where it is the same: what is found by it then answers every question.
-  const own = cases ? given : logClock(traces), clock = sameClock(own, given) ? own : given, schedule = hours && workingSchedule(hours, clock);
-  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks, cases };
+  const own = traces.length ? logClock(traces) : given, clock = sameClock(own, given) ? own : given, schedule = hours && workingSchedule(hours, clock);
+  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks, cases: null, given: new Map() };
 }
 
 /** Reads a log's cases as the page does, and names it as the page does: another tab may have opened another one since. */
@@ -83,13 +90,13 @@ const MARKS = "helped";
 /** What a helper does with each message, one after another; `reply` sends an answer back. */
 export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = read): (asked: unknown) => void {
   let traces: Promise<Trace[] | null> = Promise.resolve(null), turn: Promise<void> = Promise.resolve();
-  const given = new Map<number, FindingSettings>(), tables = new Map<number, LogCases>(), prepared = new Map<number, Prepared>();
+  const given = new Map<number, FindingSettings>(), prepared = new Map<number, Prepared>();
   const ready = (cases: readonly Trace[], settings: number) => {
     const are = given.get(settings)!;
     if (are.endMarks.join("\u0000") !== shownEndMarks().join("\u0000")) setEndMarks(MARKS, are.endMarks);
     picksGiven(are.picks);
     let made = prepared.get(settings);
-    if (!made) prepared.set(settings, made = prepare(cases, are, tables.get(settings) ?? null));
+    if (!made) prepared.set(settings, made = prepare(cases, are));
     return made;
   };
   showEndMarksOf(MARKS);
@@ -102,7 +109,8 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
       if (!await traces) reply({ ask: -1 });
       return;
     }
-    if ("table" in asked) { traces = Promise.resolve([]); tables.set(asked.settings, casesSent(asked.table)); return; }
+    if ("table" in asked) { traces = Promise.resolve([]); ready([], asked.settings).cases = casesSent(asked.table); return; }
+    if ("given" in asked) { traces = Promise.resolve([]); ready([], asked.settings).given.set(asked.job, asked.given); return; }
     const cases = await traces;
     if (!cases && !("are" in asked)) return;
     if ("are" in asked) given.set(asked.settings, asked.are);

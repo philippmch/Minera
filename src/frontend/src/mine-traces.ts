@@ -16,7 +16,8 @@ import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
-import { tellColumnCounts, type ColumnCount } from "./event-codes";
+import { ColumnReader, type ReadColumn } from "./coded-cases";
+import { keepRead, tellColumnCounts, type ColumnCount } from "./event-codes";
 import { helpersAgain, helpersAhead, helpersFor, type HelpedLog } from "./finding-help";
 import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
 import { dataClock } from "./log-clock";
@@ -141,16 +142,16 @@ function keptOnce(texts: AlikeTexts, text: string): string {
   return text;
 }
 
-/** Columns events have, by the names a "columns" line gives them, and their texts; `blank` has them all, for the first events that have. */
-interface Layout { keys: string[]; blank: Record<string, string | null>; texts: AlikeTexts[]; }
+/** Columns events have, by the names a "columns" line gives them, and their texts; `blank` has them all, for the first events that have. `read` (round NR): what numbers their values. */
+interface Layout { keys: string[]; blank: Record<string, string | null>; texts: AlikeTexts[]; read: ReadColumn[] | null; }
 
 /** The columns a line names, or null where it names none that can be read. */
-function layoutsOf(value: unknown, textsOf: (key: string) => AlikeTexts): Layout[] | null {
+function layoutsOf(value: unknown, textsOf: (key: string) => AlikeTexts, reader: ColumnReader | null): Layout[] | null {
   if (!Array.isArray(value)) return null;
   const layouts: Layout[] = [];
   for (const keys of value as unknown[]) {
     if (!Array.isArray(keys) || !keys.length || !keys.every((key) => typeof key === "string")) return null;
-    layouts.push({ keys: keys as string[], blank: Object.fromEntries((keys as string[]).map((key) => [key, null])), texts: (keys as string[]).map(textsOf) });
+    layouts.push({ keys: keys as string[], blank: Object.fromEntries((keys as string[]).map((key) => [key, null])), texts: (keys as string[]).map(textsOf), read: reader && (keys as string[]).map((key) => reader.column(key)) });
   }
   return layouts;
 }
@@ -160,27 +161,32 @@ function layoutsOf(value: unknown, textsOf: (key: string) => AlikeTexts): Layout
  * in the event before. An event with all of them as before shares that one's object: nobody may change it. Each event
  * named its columns and said every value, three quarters of the cases' text.
  */
-function eventAttributes(item: readonly unknown[], { keys, blank, texts }: Layout, before: Record<string, string | null> | undefined): Record<string, string | null> | null {
-  if (before && item.length === 6 && item[5] === keys.length) return before;
+function eventAttributes(item: readonly unknown[], { keys, blank, texts, read }: Layout, before: Record<string, string | null> | undefined): Record<string, string | null> | null {
+  if (before && item.length === 6 && item[5] === keys.length) {
+    if (read) for (let place = 0; place < read.length; place++) read[place].again();
+    return before;
+  }
   const attributes = { ...(before ?? blank) };
   let key = 0;
   for (let at = 5; at < item.length; at++) {
     const value = item[at];
     if (typeof value === "number") {
-      if (!before || !(value > 0) || !Number.isInteger(value)) return null;
+      if (!before || !(value > 0) || !Number.isInteger(value) || key + value > keys.length) return null;
+      if (read) for (let place = key; place < key + value; place++) read[place].again();
       key += value;
-    } else if (key < keys.length && (value === null || typeof value === "string")) { attributes[keys[key]] = value === null ? null : keptOnce(texts[key], value); key++; }
+    } else if (key < keys.length && (value === null || typeof value === "string")) { attributes[keys[key]] = read ? read[key].take(value) : value === null ? null : keptOnce(texts[key], value); key++; }
     else return null;
   }
   return key === keys.length ? attributes : null;
 }
 
 /** One compact case as the views read it, its events' columns by their place in `layouts`; null when it is not one. */
-function compactTrace(value: Record<string, unknown>, activities: number, layouts: readonly Layout[], people: AlikeTexts): Trace | null {
+function compactTrace(value: Record<string, unknown>, activities: number, layouts: readonly Layout[], people: AlikeTexts, reader: ColumnReader | null): Trace | null {
   if (typeof value.case_id !== "string" || !Array.isArray(value.events)) return null;
   if (value.attributes !== undefined && !isAttributeMap(value.attributes)) return null;
   const events: Trace["events"] = new Array(value.events.length);
   let layout: Layout | undefined, before: Record<string, string | null> | undefined;
+  reader?.nextCase();
   for (let index = 0; index < value.events.length; ++index) {
     const item = value.events[index] as unknown;
     if (!Array.isArray(item) || item.length < 2 || item.length === 5) return null;
@@ -188,6 +194,7 @@ function compactTrace(value: Record<string, unknown>, activities: number, layout
     if (typeof activity !== "number" || !Number.isInteger(activity) || activity < 0 || activity >= activities || typeof timestamp !== "string") return null;
     if (resource !== undefined && resource !== null && typeof resource !== "string") return null;
     if (lifecycle !== undefined && lifecycle !== null && typeof lifecycle !== "string") return null;
+    reader?.nextEvent(activity);
     let attributes: Record<string, string | null> | null = null;
     if (item.length > 5) {
       const own = layouts[item[4] as number];
@@ -244,7 +251,16 @@ export class CompactCases {
   private readonly texts = new Map<string, AlikeTexts>();
   private readonly textsOf = (key: string): AlikeTexts => { let texts = this.texts.get(key); if (!texts) this.texts.set(key, texts = { known: new Map() }); return texts; };
 
-  constructor(private readonly activities: number) {}
+  /** Round NR: numbers the events' values as they are read, where it is known how many events there are. */
+  private readonly reader: ColumnReader | null;
+
+  constructor(private readonly activities: number, many?: { events: number; cases: number }) { this.reader = many ? new ColumnReader(many.events, many.cases) : null; }
+
+  /** Keeps what the values were numbered by, with the cases. */
+  keep(): void {
+    const read = this.traces && this.reader?.finish();
+    if (read) keepRead(this.traces!, read);
+  }
 
   /** The next piece of the body. */
   add(piece: string): void {
@@ -297,11 +313,11 @@ export class CompactCases {
     for (const item of items) {
       if (!this.traces) return;
       if (record(item) && item.columns !== undefined) {
-        const layouts = layoutsOf(item.columns, this.textsOf);
+        const layouts = layoutsOf(item.columns, this.textsOf, this.reader);
         if (layouts) this.layouts = layouts; else this.traces = null;
         continue;
       }
-      const trace = record(item) ? compactTrace(item, this.activities, this.layouts, this.people) : null;
+      const trace = record(item) ? compactTrace(item, this.activities, this.layouts, this.people, this.reader) : null;
       if (trace) this.traces.push(trace); else this.traces = null;
     }
   }
@@ -354,8 +370,8 @@ export function casesMustFit(events: number, textPerEvent: number, limit = (perf
 }
 
 /** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. `copy` gets its bytes, too, and null after the last. */
-async function compactCases(body: ReadableStream<Uint8Array>, activities: number, events: number, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void): Promise<CompactCases | string> {
-  const cases = new CompactCases(activities), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
+async function compactCases(body: ReadableStream<Uint8Array>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void): Promise<CompactCases | string> {
+  const { events } = many, cases = new CompactCases(activities, many), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
   let told = events < MANY_EVENTS, text = 0;
   let pieces: string[] = [], length = 0;
   const add = () => { cases.add(pieces.join("")); pieces = []; length = 0; };
@@ -392,7 +408,7 @@ export async function requestTraces(data: Pick<MineraExport, "source_id" | "trac
   const response = given ? new Response(given) : await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal: reading.signal });
   const activities = data.activities.length;
   let value: unknown = null;
-  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, data.event_count ?? 0, signal, copy).catch((cause: unknown) => {
+  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, { events: data.event_count ?? 0, cases: data.trace_count ?? 0 }, signal, copy).catch((cause: unknown) => {
     if (!(cause instanceof CasesTooLarge)) return "";
     reading.abort();
     throw cause;
@@ -432,6 +448,7 @@ export async function requestTraces(data: Pick<MineraExport, "source_id" | "trac
   if (traces.length !== data.trace_count || events !== data.event_count)
     throw new Error("The backend's cases do not belong to this analysis. Open the log again.");
   tellColumnCounts(traces, data.event_attributes);
+  sliced?.keep();
   // The "traces" member is the body's last: keep its text for exact exports.
   const key = text?.indexOf(',"traces":') ?? -1;
   if (text && key >= 0 && text.endsWith("}")) rawTraces.set(traces, text.slice(key + 10, -1));

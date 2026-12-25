@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NN (2026-11-05 to 2026-12-24, cloud container)
+## Review-fix loop, rounds T–NR (2026-11-05 to 2026-12-25, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,58 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NR, the ninetieth usability round: 3 million events have their attribute table and all of "In short" sooner, and
+what the helper threads find is used for files whose times name no zone (big logs/speed/memory line, on LM-C168).
+Frontend only.
+
+In a Chrome nobody watches, main with LM-C167 and the new page, four cores, seconds from picking the file; big is 3,142,882
+events of 14 columns (400,000 cases), claims 943,141, wide 1,043,868 of 24 columns:
+
+| | before | now |
+|---|---|---|
+| big: "Cases by attribute" (one run each) | 38.8 s | 32.5 s |
+| big: all of "In short" (one run each) | 119 s | 89 s |
+| claims: all of "In short" (two runs) | 28.5 and 29.6 s | 22.9 and 24.6 s |
+| claims: "Cases by attribute" | 10.4 and 10.7 s | 10.0 and 9.8 s |
+| wide: all of "In short" (two runs) | 32.1 and 33.2 s | 29.7 and 28.6 s |
+
+Two pairs of runs with LM-C165's code before: big's table 32.9 and 36.0 s to 28.9 and 31.0. The page's memory at its highest is
+about as before (big 3.8 GB).
+
+- **Answers of the helpers thrown away** (`sameClock`, `log-clock.ts`): since LM-C163 a file whose times name no zone has
+  a clock of its own name. The helpers' questions named the clock UTC, so `helped` took the weekdays, queues, growing waits and
+  late cases they had found for those of another clock, and the page found them again: 12 s on big. That is most CSV files.
+  Two clocks are now alike when they show every time alike, as the function says.
+- **Columns numbered while the cases are read** (`coded-cases.ts`): the compact answer of `/api/traces` says for three of four
+  values that it is the one before, so that numbering them costs next to nothing there. A column with too many values is kept as
+  one text a case where each case has one, else read by its name as before (`left`). `attribute-breakdown.ts` counts from
+  these numbers (`ColumnNumbers`): in Node big 13.3 to 7.8 s, claims 3.8 to 2.4, wide 5.9 to 3.8.
+- **A helper counts them above 2 million events**: it is given the numbers and no log (`given` messages in
+  `finding-help.ts`). There are two helpers there now, and they start with the case table right after the table's
+  columns; it came to them with the report before, 30 s later.
+- **Pairs of causes by a helper** (`pairsOfFacets`, `combined-causes.ts`): the page reads what the cases are told apart by, the
+  helper looks for two that go together (5 s on big).
+- **The server's work on the models waits for these helpers** (`Crew.done`), at most 10 s if nobody asks for them: it took all
+  cores while the table was being counted.
+- **LM-C168's column "Case owner" from the numbers too** (`ownerNumbers`): it was counted only where columns are read by their
+  names, so that a log numbered while read would have lost it. Both ways ask `isOwnColumn` whether it is one.
+- Limits of steps (`step-limits.ts`) read the cases in the order of their numbers from arrays that lie in that order.
+
+Same answers: all findings worked out in Node are equal byte for byte with main's on big, claims (in working hours too) and
+wide with LM-C167 (claims and wide with LM-C168 again); Event log, report and Timing of the three say the same on both
+pages with LM-C167. vitest 13,879 of 13,879 on exactly this code, `tsc` clean.
+
+Tests: `usability-nr.test.ts` (columns numbered against read by name on random logs with gaps, two kinds of events and too many
+values; the cases' owners; the helper's columns and pairs; clocks; the models' wait). Harness: `round-nr.tgz` (README.nr; `raww1.sh` lists
+the page's sliced work by time and from when to when, `patchv.py` logs what helpers are asked and what the page does itself).
+
+Leads for NS, biggest first: on big the page's own thread still does `logChangeSlices` (13 s in Node, a third of it
+`timeChangeSlices`), `longerStepSlices` 8, the waits by value 5, the board 3.5, the notices above the Event log (snapshots,
+order, bursts, repeats: 7 together), "through", "outcomes" and "longer" 7; its helpers have nothing to do from 40 s on. Any of
+these that go by the case table and the numbered columns can go to them. How long the steps take needs starts and people as
+numbers, which the case table has. big's models 11 s. Clustering of big 7.5 s on the server. NQ's and NP's other leads are still
+open.
 
 Round NQ, the eighty-ninth usability round: 3 million events get their groups of similar cases (refused before), their
 handover network at once, and "In short" sooner (big logs/speed/memory line, beside LM-C161 to LM-C165). C++ and frontend.

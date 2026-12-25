@@ -14,9 +14,10 @@
 import { comesAfterSlices } from "./comes-after";
 import { pastRound, roundest } from "./number-bands";
 import type { AttributeBreakdown } from "./attribute-breakdown";
+import { caseStarts, readColumns } from "./event-codes";
 import { eventInstants } from "./log-clock";
 import { inChunks, sharedSlices, type Slices } from "./slices";
-import { numberList } from "./number-list";
+import { numberList, numbersOf } from "./number-list";
 import { orderOf, placed, ranks } from "./sorted";
 import type { Trace } from "./types";
 
@@ -61,25 +62,40 @@ interface Found extends StepLimit { parts: number; }
 
 /** Which steps each case goes through, in the order it first came to them, and when; and when each case begins and ends. */
 interface Went { from: Int32Array; did: Int32Array; at: Float64Array; starts: Float64Array; ends: Float64Array; most: number; }
-/** What is read of a column: each case's number, and which steps each case goes through. */
-interface Read { values: Float64Array; from: Int32Array; did: Int32Array; whole: boolean; went: Went; /** Above the last step any of the cases with a number takes. */ most: number; }
+/**
+ * What is read of a column: its cases from the lowest number up, each with its number, the steps it goes through and when it begins.
+ * Round NR: they lie in this order, not looked up in the log's for every step: the processor fetches what comes next ahead of time, which halves what counting them takes on 3.1 million events.
+ */
+interface Read { values: Float64Array; from: Int32Array; did: Uint16Array | Int32Array; starts: Float64Array; whole: boolean; went: Went; /** Each one's place in the log. */ cases: Int32Array; /** Above the last step any of the cases with a number takes. */ most: number; }
+
+/** Round NR: a log's events in rows of numbers: case `c` has those from starts[c] to starts[c + 1], event `e` is of step steps[e] (below `width`) at times[e] (ms, NaN without). */
+export interface EventNumbers { starts: Int32Array; steps: Int32Array; width: number; times: Float64Array; }
+const numbersOfLog = sharedSlices<EventNumbers>();
+export const eventNumberSlices = (traces: readonly Trace[]): Slices<EventNumbers> => numbersOfLog(traces, [], function* () {
+  const starts = caseStarts(traces), known = readColumns(traces), steps = known?.steps ?? new Int32Array(starts[traces.length]), times = new Float64Array(steps.length);
+  let width = known?.width ?? 0;
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+    const { events } = traces[index], own = eventInstants(events), at = starts[index];
+    // A loop: `set` takes longer for the few events of a case.
+    for (let one = 0; one < own.length; one++) times[at + one] = own[one];
+    if (!known) for (let one = 0; one < events.length; one++) { const { activity } = events[one]; steps[at + one] = activity; if (activity >= width) width = activity + 1; }
+  } });
+  return { starts, steps, width, times };
+});
 
 const wentOf = sharedSlices<Went>();
 /** Round NI: read once for all the columns of a log, not for each. */
-const wentSlices = (traces: readonly Trace[]): Slices<Went> => wentOf(traces, [], function* () {
-  const size = traces.length, from = new Int32Array(size + 1), starts = new Float64Array(size), ends = new Float64Array(size), seen: number[] = [];
-  let events = 0, most = 0, next = 0;
-  for (const trace of traces) events += trace.events.length;
-  const did = new Int32Array(events), at = new Float64Array(events);
+const wentSlices = (log: EventNumbers): Slices<Went> => wentOf(log.steps, [], function* () {
+  const { times, steps, width: most } = log, size = log.starts.length - 1, from = new Int32Array(size + 1), starts = new Float64Array(size), ends = new Float64Array(size), seen = new Int32Array(most), did = new Int32Array(steps.length), at = new Float64Array(steps.length);
+  let next = 0;
   yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
-    const own = traces[index].events, times = eventInstants(own);
-    starts[index] = times[0] ?? NaN; ends[index] = times[times.length - 1] ?? NaN;
-    for (let one = 0; one < own.length; one++) {
-      const { activity } = own[one];
-      if (seen[activity] === index) continue;
-      seen[activity] = index;
-      if (activity >= most) most = activity + 1;
-      did[next] = activity; at[next++] = times[one];
+    const first = log.starts[index], end = log.starts[index + 1];
+    starts[index] = first < end ? times[first] : NaN; ends[index] = first < end ? times[end - 1] : NaN;
+    for (let one = first; one < end; one++) {
+      const step = steps[one];
+      if (seen[step] === index + 1) continue;
+      seen[step] = index + 1;
+      did[next] = step; at[next++] = times[one];
     }
     from[index + 1] = next;
   } });
@@ -151,11 +167,11 @@ const BETWEEN = 10;
  * and of another after it.
  */
 function* movedLimits(read: Read, order: Int32Array, asked: readonly number[]): Slices<Found[]> {
-  const cases = order.length, { starts, most } = read.went;
+  const cases = order.length, { starts, went: { most } } = read;
   let first = Infinity, last = -Infinity;
   for (let at = 0; at < cases; at++) { const start = starts[order[at]]; if (start < first) first = start; if (start > last) last = start; }
   if (!(last > first)) return [];
-  const knownTo = yield* knownUntil(read.went, order, asked);
+  const knownTo = yield* knownUntil(read, order, asked);
   // Cases by when they began and by number, all and those through each step.
   const timeOf = (index: number) => Math.min(TIMES - 1, Math.floor((starts[index] - first) / (last - first) * TIMES)), partOf = new Int32Array(cases), cells = TIMES * PARTS, all = asked.map(() => new Float64Array(cells)), known = new Float64Array(cells), held = asked.map(() => new Float64Array(cells)), place = placesOf(asked, most);
   // Cases of one number are in one range.
@@ -231,16 +247,16 @@ const THERE = 0.95;
  * Round LM-C138: until when a case must have begun for the lack of a step to say something. Of the tenders of the last six
  * weeks hardly one had got as far as the committee: they stood on the wrong side of its limit, and it was not found.
  */
-function* knownUntil({ from, did, at: came, starts, ends, most }: Went, order: Int32Array, asked: readonly number[]): Slices<number[]> {
+function* knownUntil({ from, did, starts, cases, went: { from: wentFrom, at: came, ends, most } }: Read, order: Int32Array, asked: readonly number[]): Slices<number[]> {
   const place = placesOf(asked, most), waited = asked.map(numberList);
   let last = -Infinity;
   yield* inChunks(order.length, (start, to) => { for (let at = start; at < to; at++) {
-    const index = order[at];
-    if (ends[index] > last) last = ends[index];
+    const index = order[at], end = ends[cases[index]], shift = wentFrom[cases[index]] - from[index];
+    if (end > last) last = end;
     for (let one = from[index]; one < from[index + 1]; one++) {
       const step = place[did[one]];
       if (step < 0) continue;
-      const after = came[one] - starts[index];
+      const after = came[one + shift] - starts[index];
       if (after >= 0) waited[step].push(after);
     }
   } });
@@ -324,38 +340,47 @@ const WAITS_APART = 0.5;
 /** Each case's first wait for each step, as its place among all the waits for that step (mean 0, standard deviation 1). */
 interface Waited { from: Int32Array; steps: Int32Array; places: Float64Array; most: number; }
 const waitsOf = sharedSlices<Waited>();
-const waitedSlices = (traces: readonly Trace[]): Slices<Waited> => waitsOf(traces, [], function* () {
-  const from = new Int32Array(traces.length + 1), steps: number[] = [], waits: number[] = [], seen: number[] = [], byStep: number[][] = [];
-  yield* inChunks(traces.length, (start, to) => { for (let index = start; index < to; index++) {
-    const { events } = traces[index], at = eventInstants(events);
-    for (let place = 1; place < events.length; place++) {
-      const { activity } = events[place], wait = at[place] - at[place - 1];
-      if (seen[activity] === index || !(wait >= 0)) continue;
-      seen[activity] = index;
-      (byStep[activity] ??= []).push(steps.length);
-      steps.push(activity); waits.push(wait);
+const waitedSlices = ({ starts, steps: stepOf, times, width }: EventNumbers): Slices<Waited> => waitsOf(stepOf, [], function* () {
+  const size = starts.length - 1, from = new Int32Array(size + 1), seen = new Int32Array(width), counts = new Int32Array(width + 1);
+  let steps = new Int32Array(stepOf.length), waits = new Float64Array(stepOf.length), count = 0;
+  yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
+    for (let at = starts[index] + 1; at < starts[index + 1]; at++) {
+      const step = stepOf[at], wait = times[at] - times[at - 1];
+      if (seen[step] === index + 1 || !(wait >= 0)) continue;
+      seen[step] = index + 1;
+      steps[count] = step; waits[count++] = wait; counts[step + 1]++;
     }
-    from[index + 1] = steps.length;
+    from[index + 1] = count;
   } });
-  const places = new Float64Array(steps.length);
-  for (const own of byStep) {
+  steps = steps.slice(0, count); waits = waits.subarray(0, count);
+  // The waits for one step after those for another, and where each came from.
+  let most = 0;
+  for (let step = 0; step < width; step++) { if (counts[step + 1]) most = step + 1; counts[step + 1] += counts[step]; }
+  const next = counts.slice(), of = new Int32Array(count), places = new Float64Array(count);
+  for (let one = 0; one < count; one++) of[next[steps[one]]++] = one;
+  for (let step = 0; step < width; step++) {
     yield;
-    if (!own) continue;
-    const place = ranks(own.map((one) => waits[one])), middle = (own.length - 1) / 2, spread = Math.sqrt(place.reduce((sum, one) => sum + (one - middle) ** 2, 0) / own.length);
-    own.forEach((one, at) => { places[one] = spread > 0 ? (place[at] - middle) / spread : 0; });
+    const own = of.subarray(counts[step], counts[step + 1]);
+    if (!own.length) continue;
+    const place = ranks(numbersOf(Float64Array, own, (one) => waits[one])), middle = (own.length - 1) / 2;
+    let squares = 0;
+    for (let at = 0; at < place.length; at++) squares += (place[at] - middle) ** 2;
+    const spread = Math.sqrt(squares / own.length);
+    for (let at = 0; at < own.length; at++) places[own[at]] = spread > 0 ? (place[at] - middle) / spread : 0;
   }
-  return { from, steps: Int32Array.from(steps), places, most: byStep.length };
+  return { from, steps, places, most };
 });
 
 /** The number at which the time a step is waited for jumps most surely, or null. */
-function* waitJump(traces: readonly Trace[], read: Read, order: Int32Array): Slices<Jump | null> {
-  const { from, steps, places, most: width } = yield* waitedSlices(traces), cuts = cutsOf(read, order), rows = cuts.length + 1;
+function* waitJump(log: EventNumbers, read: Read, order: Int32Array): Slices<Jump | null> {
+  const { from, steps, places, most: width } = yield* waitedSlices(log), cuts = cutsOf(read, order), rows = cuts.length + 1;
   // Of each step, how many waits there are below each of the numbers, and the sum of their places.
   const count = new Float64Array(rows * width), sum = new Float64Array(rows * width), counted = new Float64Array(width), summed = new Float64Array(width);
   let next = 0;
   yield* inChunks(order.length, (start, to) => { for (let at = start; at < to; at++) {
     if (at === cuts[next]) { count.set(counted, next * width); sum.set(summed, next++ * width); }
-    for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { counted[steps[one]]++; summed[steps[one]] += places[one]; }
+    const index = read.cases[order[at]];
+    for (let one = from[index]; one < from[index + 1]; one++) { counted[steps[one]]++; summed[steps[one]] += places[one]; }
   } });
   count.set(counted, cuts.length * width); sum.set(summed, cuts.length * width);
   const between = (of: Float64Array, step: number, low: number, high: number) => (high < 0 ? 0 : of[high * width + step]) - (low < 0 ? 0 : of[low * width + step]);
@@ -369,23 +394,39 @@ function* waitJump(traces: readonly Trace[], read: Read, order: Int32Array): Sli
   return jumpAt(read, order, cuts, at, (at) => sureness(step, at));
 }
 
+/** What the cases of the asked places in the log, from the lowest number up, went through. */
+function* readInOrder(went: Went, cases: Int32Array, values: Float64Array, through: readonly number[]): Slices<Read> {
+  const size = cases.length, from = new Int32Array(size + 1), starts = new Float64Array(size), most = through.reduce((most, count, step) => count ? step + 1 : most, 0);
+  for (let at = 0; at < size; at++) { const index = cases[at]; starts[at] = went.starts[index]; from[at + 1] = from[at] + went.from[index + 1] - went.from[index]; }
+  const did = most <= 65_536 ? new Uint16Array(from[size]) : new Int32Array(from[size]);
+  yield* inChunks(size, (start, to) => { for (let at = start; at < to; at++) for (let one = went.from[cases[at]], next = from[at]; next < from[at + 1]; one++, next++) did[next] = went.did[one]; });
+  return { values, from, did, starts, whole: values.every((value) => Number.isInteger(value)), went, cases, most };
+}
+
 /** The limits of a column with one number a case, the ones that part most cases first; and the number at which the share of another step, or the wait for one, jumps. */
 export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">): Slices<{ limits: StepLimit[]; jump: number | null }> {
-  const went = yield* wentSlices(traces), { from, did } = went, size = traces.length, values = new Float64Array(size).fill(NaN), known: number[] = [], through: number[] = new Array<number>(went.most).fill(0);
+  return yield* numberLimitSlices(yield* eventNumberSlices(traces), (index) => {
+    if (level === "case") return traces[index].attributes?.[key];
+    for (const event of traces[index].events) { const text = event.attributes?.[key]; if (text) return text; }
+    return null;
+  });
+}
+/** Round NR: the same from the log's events as numbers and each case's text. */
+export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) => string | null | undefined): Slices<{ limits: StepLimit[]; jump: number | null }> {
+  const went = yield* wentSlices(log), { from, did } = went, size = log.starts.length - 1, numbers = new Float64Array(size), known = new Int32Array(size), through: number[] = new Array<number>(went.most).fill(0);
+  let cases = 0;
   yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
-    const trace = traces[index];
-    let text = level === "case" ? trace.attributes?.[key] : undefined;
-    if (level === "event") for (const event of trace.events) { text = event.attributes?.[key]; if (text) break; }
-    const value = text ? Number(text) : NaN;
+    const text = textOf(index), value = text ? Number(text) : NaN;
     if (Number.isFinite(value)) {
-      values[index] = value; known.push(index);
+      numbers[cases] = value; known[cases++] = index;
       for (let one = from[index]; one < from[index + 1]; one++) through[did[one]]++;
     }
   } });
-  const cases = known.length, asked = through.flatMap((count, step) => count >= LIMIT_CASES * (1 - WITHOUT) && cases - count >= LIMIT_CASES * (1 - ELSEWHERE) ? [step] : []).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS);
+  const asked = through.flatMap((count, step) => count >= LIMIT_CASES * (1 - WITHOUT) && cases - count >= LIMIT_CASES * (1 - ELSEWHERE) ? [step] : []).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS);
   if (cases < 2 * LIMIT_CASES) return { limits: [], jump: null };
-  const order = orderOf(known.map((index) => values[index])).map((at) => known[at]), read: Read = { values, from, did, whole: known.every((index) => Number.isInteger(values[index])), went, most: through.reduce((most, count, step) => count ? step + 1 : most, 0) };
+  const inLog = orderOf(numbers.subarray(0, cases)), values = Float64Array.from(inLog, (at) => numbers[at]);
   yield;
+  const read = yield* readInOrder(went, inLog.map((at) => known[at]), values, through), order = Int32Array.from(values, (_, at) => at);
   const found = yield* limitsAmong(read, order, asked), left = asked.filter((step) => !found.some((limit) => limit.step === step));
   if (left.length) found.push(...yield* movedLimits(read, order, left));
   found.sort((a, b) => b.parts - a.parts || through[b.step] - through[a.step]);
@@ -393,7 +434,7 @@ export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<
   const limits = found.filter(({ from }) => told.has(from) || told.size < MOST_LIMITS && told.add(from)).map(({ parts: _, ...limit }) => limit);
   // What is taken from a limit on differs at every number near it: a jump is looked for in a column without one.
   if (limits.length) return { limits, jump: null };
-  const share = asked.length ? yield* jumpAmong(read, order, asked) : null, wait = yield* waitJump(traces, read, order);
+  const share = asked.length ? yield* jumpAmong(read, order, asked) : null, wait = yield* waitJump(log, read, order);
   const jump = wait && wait.sure > (share?.sure ?? 0) ? wait : share;
   return { limits, jump: (jump ?? (yield* jumpAfter(read, order, asked)))?.at ?? null };
 }

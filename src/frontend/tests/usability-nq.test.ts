@@ -51,15 +51,16 @@ describe("the helper thread of a very large log", () => {
   it("is started once there is a case table, and is given that and no log", async () => {
     const traces = cases(60), stop = big(traces), wanted = { traces, activities: NAMES, measure: calendarSeconds };
     expect(threads).toHaveLength(0);
-    expect(helpersDone()).toBeNull();
+    // Round NR: they are to come, and waited for.
+    expect(helpersDone()).not.toBeNull();
     // Whoever has no table starts none, and does the work itself.
     expect(askAhead(wanted)).toBe(false);
     expect(threads).toHaveLength(0);
     const table = wholly(logCasesSlices(traces, NAMES));
     expect(askAhead({ ...wanted, cases: table })).toBe(true);
     await Promise.resolve();
-    expect(threads).toHaveLength(1);
-    expect(threads[0].sent.some((message) => "log" in message)).toBe(false);
+    expect(threads).toHaveLength(2);
+    expect(threads.some(({ sent }) => sent.some((message) => "log" in message))).toBe(false);
     const given = threads[0].sent.flatMap((message) => "table" in message ? [message.table as SentCases] : []);
     expect(given).toHaveLength(1);
     expect(given[0].count).toBe(60);
@@ -78,7 +79,7 @@ describe("the helper thread of a very large log", () => {
     const week = await inSlices(weekTimeSlices(table, clock, measure, false, wanted));
     const queues = await inSlices(helped("queues", wanted, mine)), growing = await inSlices(helped("growing", wanted, mine));
     const late = await inSlices(helped("late", wanted, mine)), hands = await inSlices(helped("hands", wanted, mine));
-    expect(asked(threads[0]).sort()).toEqual(["growing", "hands", "late", "queues", "week"]);
+    expect(threads.flatMap(asked).sort()).toEqual(["growing", "hands", "late", "queues", "week"]);
     expect(mine).not.toHaveBeenCalled();
     expect(week).toEqual(wholly(weekTimeSlices(own, clock, measure, false)));
     expect(week.length).toBeGreaterThan(0);
