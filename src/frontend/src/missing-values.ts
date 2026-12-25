@@ -1,0 +1,44 @@
+// The columns some cases have no value in, where the case is told by that from the start: an invoice without an order
+// number, a request without a budget code. Read by the findings of a log (combined-causes.ts, round LM-C161) and, since
+// round LM-C163, by Compare: "What kind of cases they are" listed the values each side has, and of the blocked invoices
+// nobody learned that two thirds came without an order number.
+import { caseValues, saysNothing, type AttributeBreakdown } from "./attribute-breakdown";
+import { inChunks, type Slices } from "./slices";
+import type { Trace } from "./types";
+
+export interface MissingValues {
+  /** The column as the breakdowns name it ("case:PO Number", "event:PO Number"), and its name. */
+  id: string;
+  key: string;
+  /** 1 for each case without a value, and how many they are. */
+  lacks: Uint8Array;
+  lacking: number;
+  /** Other columns the same cases lack. */
+  also: string[];
+}
+
+/** Cases with and without a value a column must have to be told of. */
+const FEWEST = 30;
+
+/** The columns with cases on either side, each set of cases once. "n/a" and the like are no value. */
+export function* missingValueSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[]): Slices<MissingValues[]> {
+  const size = traces.length, found: MissingValues[] = [];
+  for (const entry of columns) {
+    yield;
+    // One that is given everywhere, but for values that say there is none ("n/a"); a number of its own for each case is not listed.
+    if (size - entry.cases < FEWEST && entry.values.length && !entry.values.some(({ value }) => saysNothing(value))) continue;
+    const valueOf = caseValues(traces, entry), lacks = new Uint8Array(size);
+    let lacking = 0, given = 0, first = 0;
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      const value = valueOf(index);
+      if (!value || saysNothing(value)) { lacks[index] = 1; lacking++; continue; }
+      given++;
+      if (entry.level === "case" || traces[index].events[0]?.attributes?.[entry.key]) first++;
+    } });
+    // One that is filled in on the way says how far a case got.
+    if (lacking < FEWEST || given < FEWEST || first < 0.95 * given) continue;
+    const same = found.find((other) => { let differ = 0; for (let index = 0; index < size; index++) if (other.lacks[index] !== lacks[index]) differ++; return differ <= 0.02 * lacking; });
+    if (same) same.also.push(entry.key); else found.push({ id: `${entry.level}:${entry.key}`, key: entry.key, lacks, lacking, also: [] });
+  }
+  return found;
+}

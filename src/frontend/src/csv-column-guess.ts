@@ -517,6 +517,11 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C134: "Last Name" beside "Username" in a list of what students did: one login each, and two may share a name.
     const login = columns.find(column => column.name === guess.resourceColumn), half = columns.find(column => column.name === guess.caseColumn);
     if (login && half && NAME_PART.test(folded(half.name).trim()) && login.distinct > 1 && login.filled === half.filled && within(rows, login.index, half.index)) { guess.caseColumn = login.name; delete guess.resourceColumn; }
+    // Round LM-C163: what an app's users did ("user_id", "event", "ts", "plan", "country") opened as one case a country, of 1,500 events
+    // each. Where one country, or one plan, is all each user ever has, the rows tell of the users.
+    const kindOf = (column: ColumnProfile) => column !== login && column.distinct > 1 && column.distinct <= 20 && !caseNamed(column.name) && !whichCase(column.name) && plain(column) <= 0 && !run(column) && !machine(column);
+    if (login && half && guess.caseColumn === half.name && kindOf(half) && login.distinct >= Math.max(5, 3 * half.distinct) && login.filled >= rows.length * 0.9 && login.distinct * 1.5 <= login.filled &&
+      repeating.some(column => kindOf(column) && column.filled >= rows.length * 0.9 && within(rows, login.index, column.index))) { guess.caseColumn = login.name; delete guess.resourceColumn; }
   }
   // Round LM-C12: a date that stays the same through each case ("Created" beside "Changed" in a ticket export, an
   // order date beside the step times) is the case's, not the events': taken first by its name, it opened every case

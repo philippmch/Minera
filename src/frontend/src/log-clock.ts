@@ -19,9 +19,17 @@ export interface LogClock {
   /** "UTC", "+01:00", or "+01:00/+02:00" (several offsets, least first). */
   readonly label: string;
   readonly utc: boolean;
+  /** Round LM-C163: the file names no time zone: its times are shown as it has them, and nothing is said of UTC. */
+  readonly unnamed?: true;
 }
 
 export const UTC_CLOCK: LogClock = { starts: [], offsets: [], label: "UTC", utc: true };
+export const UNNAMED_CLOCK: LogClock = { starts: [], offsets: [], label: "", utc: true, unnamed: true };
+
+/** The opened logs whose times name no zone (no-zone.ts), by their source: an analysis tells the times as UTC either way. */
+const unnamedSources = new Set<string>();
+export const rememberUnnamedZone = (sourceId: string, unnamed: boolean): void => { if (unnamed) unnamedSources.add(sourceId); else unnamedSources.delete(sourceId); };
+export const zoneUnnamed = (sourceId: string): boolean => unnamedSources.has(sourceId);
 
 const STAMP = /^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d(?::\d\d(?:\.\d+)?)?))?\s*(Z|[+-]\d\d:?\d\d)?$/i;
 
@@ -246,7 +254,11 @@ const summaryClocks = new WeakMap<object, LogClock>();
  * The clock of an analysis: the server's change points when it sent them
  * (no need to load the cases), else the cases at hand, else UTC.
  */
-export function dataClock(data: Pick<MineraExport, "trace_summary" | "traces"> | null | undefined, traces?: readonly Trace[] | null): LogClock {
+export function dataClock(data: Pick<MineraExport, "trace_summary" | "traces" | "source_id"> | null | undefined, traces?: readonly Trace[] | null): LogClock {
+  const clock = offsetClock(data, traces);
+  return clock.utc && data?.source_id && unnamedSources.has(data.source_id) ? UNNAMED_CLOCK : clock;
+}
+function offsetClock(data: Pick<MineraExport, "trace_summary" | "traces"> | null | undefined, traces?: readonly Trace[] | null): LogClock {
   const summary = data?.trace_summary;
   if (summary && typeof summary === "object") {
     let clock = summaryClocks.get(summary);
@@ -321,9 +333,9 @@ export function sentenceTime(clock: LogClock, time: number, dateOnly = false): s
   return clockText(clock, time, "minute") + clockZone(clock, time);
 }
 
-/** The zone after a time: " UTC" or " +01:00" (the offset at that instant). */
+/** The zone after a time: " UTC" or " +01:00" (the offset at that instant); none where the log names none. */
 export function clockZone(clock: LogClock, time: number): string {
-  return clock.utc ? " UTC" : ` ${offsetText(clockOffset(clock, time))}`;
+  return clock.unnamed ? "" : clock.utc ? " UTC" : ` ${offsetText(clockOffset(clock, time))}`;
 }
 
 /** The calendar day an instant falls on in the log's clock: "2010-11-16". */
@@ -340,10 +352,12 @@ export function wallToInstant(clock: LogClock, wall: number): number {
   return time;
 }
 
-/** "UTC" or "log time, +01:00/+02:00", for panel captions and column headers. */
+/** "UTC" or "log time, +01:00/+02:00", for panel captions and column headers; "" where the log names no zone. */
 export function clockCaption(clock: LogClock): string {
-  return clock.utc ? "UTC" : `log time, ${clock.label}`;
+  return clock.unnamed ? "" : clock.utc ? "UTC" : `log time, ${clock.label}`;
 }
+/** The caption behind what it belongs to: "First day (UTC)", "31 days · UTC"; "First day" alone without one. */
+export const withCaption = (text: string, clock: LogClock, dot = false): string => { const caption = clockCaption(clock); return !caption ? text : dot ? `${text} · ${caption}` : `${text} (${caption})`; };
 
 /**
  * A datetime-local value ("2011-03-15T10:04") typed on the log's clock, for a

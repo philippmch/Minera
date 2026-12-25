@@ -9,7 +9,7 @@ import { formatDuration } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { FarDatesLine, useNearDates } from "./FarDatesNote";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { clockCaption, clockDay, clockInputValue, clockText, dataClock, eventInstants, wallInputWithOffset } from "../log-clock";
+import { clockDay, clockInputValue, clockText, dataClock, eventInstants, wallInputWithOffset, withCaption } from "../log-clock";
 import type { TimeFilterMode } from "../api";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 import { type ChartCaseRequest, useOpenCase } from "./CaseLink";
@@ -451,7 +451,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         <h2>Dotted Chart</h2>
         <span className="panel-meta">
           {numberFormat.format(chart.rowCount)} cases ·{" "}
-          {numberFormat.format(dotCount)} events · {relative ? "time since each case started" : clockCaption(clock)}
+          {numberFormat.format(dotCount)} events{relative ? " · time since each case started" : withCaption("", clock, true)}
         </span>
       </div>
       <div className="dotted-controls">

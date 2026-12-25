@@ -2664,7 +2664,7 @@ export function Filters({
             </div>
           )}
           <div className="filters-subhead">Time frame{clock.utc ? "" : ` (${clockCaption(clock)})`}</div>
-          {logStart && logEnd && <TimeFrameSpan start={logStart} end={logEnd} utc={clock.utc} onFrom={setTimeFrom} onTo={setTimeTo} />}
+          {logStart && logEnd && <TimeFrameSpan start={logStart} end={logEnd} utc={clock.utc && !clock.unnamed} onFrom={setTimeFrom} onTo={setTimeTo} />}
           <div className="filters-row">
             <WholePeriodField start={logStart} end={logEnd} from={timeFrom} to={timeTo} onPick={(first, last) => { setTimeFrom(first); setTimeTo(last); }} />
             <label className="filters-field">

@@ -189,6 +189,12 @@ export function likelyPause({ groups, clock }: Comings): number | null {
   return found.filter(({ near }) => near <= least + 0.005).sort((a, b) => far(a.pause) - far(b.pause))[0]?.pause ?? null;
 }
 
+/** Whether whoever comes does (nearly) every step a single time, and several of them. */
+function eachStepOnce({ groups }: Comings): boolean {
+  const events = groups.reduce((sum, { steps }) => sum + steps.length, 0), kinds = groups.reduce((sum, { steps }) => sum + new Set(steps).size, 0);
+  return groups.length >= 5 && events >= 2 * groups.length && events < kinds * 1.1;
+}
+
 /** The rest between two shifts, which few of a time clock's pauses are about as long as: eight hours, twelve where shifts without a break are eight themselves, or four. */
 function shiftPause({ groups }: Comings): number {
   const gaps = groups.flatMap((group) => group.from.slice(1).map((from, i) => (from - group.to[i]) / MINUTE)), near = (pause: number) => gaps.filter((gap) => gap > pause / 1.25 && gap <= pause * 1.25).length;
@@ -235,6 +241,8 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
   const own = roles.caseColumn === of, found = own && punches(rows, roles.activityColumn ? names.indexOf(roles.activityColumn) : -1) ? shiftPause(comings) : own && of !== null && hasAWay(of) ? null : likelyPause(comings);
   // Nothing better than the column guessed; an event's number is worse than the days, though.
   const code = !!computer || roles.caseColumn === undefined || !own && !!roles.activityColumn && namesStep(rows, names.indexOf(roles.caseColumn), names.indexOf(roles.activityColumn));
+  // Round LM-C163: users who each go through every step once ("signup", "email_verified", "subscribed") are the cases: by days "subscribed" stood alone.
+  if (found === null && !own && of !== null && roles.caseColumn === undefined && eachStepOnce(comings)) return { of, pause: undefined, comings, roles: { ...roles, caseColumn: of, resourceColumn: roles.resourceColumn === of ? undefined : roles.resourceColumn } };
   const pause = found ?? (own || !code || casesByPause(comings, EACH_DAY) < 2 ? undefined : EACH_DAY);
   // Round LM-C111: users who each came once are the cases all the same, not the address they came from (Auth0's logs).
   if (pause === undefined && !own && of !== null && roles.caseColumn !== undefined && ADDRESS_NAME.test(plain(roles.caseColumn))) return { of, pause, comings, roles: { ...roles, caseColumn: of, resourceColumn: roles.resourceColumn === of ? undefined : roles.resourceColumn } };

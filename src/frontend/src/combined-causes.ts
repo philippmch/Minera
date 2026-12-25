@@ -18,6 +18,7 @@ import { RUNNING as OPEN } from "./case-target";
 import { errorsAmong } from "./chance";
 import { meansDiffer, sharesApart, type ComparisonText } from "./compare";
 import { clockWall, type LogClock } from "./log-clock";
+import { missingValueSlices } from "./missing-values";
 import { bandWords, belowWords, fromWords, roundest } from "./number-bands";
 import type { LogCases } from "./over-time";
 import { onlyOtherMonths, startPeriods } from "./same-months";
@@ -176,24 +177,7 @@ const idsOf = (which: (index: number) => boolean, size: number): Int32Array => I
 
 /** The columns some cases have no value in, and what those cases come to or wait for more than the others. */
 function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], table: LogCases["table"], read: Read): Slices<CombinedCause[]> {
-  const { size, steps, start, did, over, ways, periods } = read, found: { key: string; lacks: Uint8Array; lacking: number; also: string[] }[] = [];
-  for (const entry of columns) {
-    yield;
-    // One that is given everywhere, but for values that say there is none ("n/a"); a number of its own for each case is not listed.
-    if (size - entry.cases < FEWEST && entry.values.length && !entry.values.some(({ value }) => saysNothing(value))) continue;
-    const valueOf = caseValues(traces, entry), lacks = new Uint8Array(size);
-    let lacking = 0, given = 0, first = 0;
-    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
-      const value = valueOf(index);
-      if (!value || saysNothing(value)) { lacks[index] = 1; lacking++; continue; }
-      given++;
-      if (entry.level === "case" || traces[index].events[0]?.attributes?.[entry.key]) first++;
-    } });
-    // One that is filled in on the way says how far a case got.
-    if (lacking < FEWEST || given < FEWEST || first < 0.95 * given) continue;
-    const same = found.find((other) => { let differ = 0; for (let index = 0; index < size; index++) if (other.lacks[index] !== lacks[index]) differ++; return differ <= 0.02 * lacking; });
-    if (same) same.also.push(entry.key); else found.push({ key: entry.key, lacks, lacking, also: [] });
-  }
+  const { size, steps, start, did, over, ways, periods } = read, found = yield* missingValueSlices(traces, columns);
   interface Told { gap: (typeof found)[0]; weight: number; comes?: CombinedCause["comes"]; waits?: CombinedCause["waits"]; }
   const told: Told[] = [], errors = errorsAmong(Math.max(1, found.length * (steps.length + ways.length))) + SURER;
   for (const gap of found) {

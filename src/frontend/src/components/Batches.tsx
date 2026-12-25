@@ -54,7 +54,7 @@ function instant(value: number, clock: LogClock): string {
  */
 export function batchSpan(start: number, complete: number, clock: LogClock = UTC_CLOCK): string {
   const from = instant(start, clock), to = instant(complete, clock);
-  const end = toDate(complete), zone = end ? clockZone(clock, end.getTime()) : clock.utc ? " UTC" : "";
+  const end = toDate(complete), zone = end ? clockZone(clock, end.getTime()) : clock.utc && !clock.unnamed ? " UTC" : "";
   const startDate = toDate(start), startZone = startDate ? clockZone(clock, startDate.getTime()) : zone;
   if (from === to) return `${from}${zone}`;
   if (startZone !== zone) return `${from}${startZone} – ${to}${zone}`;

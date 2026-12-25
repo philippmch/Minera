@@ -35,6 +35,7 @@ import { breakdownFilters, handoverCaseFilters, resourceCaseFilters, type Breakd
 import { stoppedCasesFiltered } from "./open-cases";
 import { withoutOwnFilters, type CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
+import { fileNamesNoZone } from "./no-zone";
 import { csvNeedsColumnChoice, guessLifecycleColumn, resourceBeside } from "./csv-column-guess";
 import {dateOrderOf, dateOrderText, fileWithDatesTurned} from "./csv-date-order";
 import { withoutPreamble } from "./csv-preamble";
@@ -305,7 +306,7 @@ import {
   ocelResultHasNoObjects,
   type Tab,
 } from "./app-logic";
-import { dataClock, logSpan, type LogClock } from "./log-clock";
+import { dataClock, logSpan, rememberUnnamedZone, type LogClock, zoneUnnamed } from "./log-clock";
 
 /** The choices a file's steps were put together with, as the column picker starts from them. */
 /** How `sampleNotice` begins. */
@@ -1066,12 +1067,13 @@ export default function App() {
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : asPicked ?? picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(asPicked ?? picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
         const made = restored?.made ?? [stepsReadTogether(picked)?.text, rowZonesText(picked), archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), mendedNote(asPicked ?? picked) && mendedText(mendedNote(asPicked ?? picked)!), closingText(closing, !!joined || (workbook?.opened.length ?? 0) > 1), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
-        const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result);
+        const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result), noZone = await fileNamesNoZone(file, options);
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;
         const columns = restored ? null : header ? csvHeaderNames(header, usedDelimiter ?? ",") : analysis ? attributeNames(analysis) : null;
         if (!accepts()) return;
         const chosen = chosenColumns(miningOptions, joinedFileChoice(picked));
+        rememberUnnamedZone(descriptor.source_id, noZone);
         liveSource.current = descriptor.source_id; showPageLog(descriptor.source_id, analysis?.trace_summary?.run_id);
         setLiveSourceId(descriptor.source_id);
         clearSourceCaches();
@@ -1460,6 +1462,8 @@ export default function App() {
         if (result === null || !accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const descriptor = miningSourceDescriptor(original.file, original.sha256, options, result), answer = activeDatasetAnalysis(result);
+        // Round LM-C163: the same file, whatever is kept of it.
+        rememberUnnamedZone(descriptor.source_id, zoneUnnamed(original.source_id));
         // Round NN: filters shown before (undone, or taken off again) show the view of then, with all that is known of its cases.
         leaveView(log, before, data);
         const analysis = answer && !isActiveSourceMining(result) ? viewAgain(log, filters, answer) : answer;

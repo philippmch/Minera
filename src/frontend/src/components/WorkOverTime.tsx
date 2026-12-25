@@ -21,7 +21,7 @@ import { useSliced, useSlicedKept } from "./useSliced";
 import { daysOffWords } from "../work-calendar";
 import { useWorkCalendar } from "../working-hours";
 import type { SheetTable } from "../sheet-export";
-import { clockCaption, dataClock, UTC_CLOCK, wallInputWithOffset, type LogClock } from "../log-clock";
+import { dataClock, UTC_CLOCK, wallInputWithOffset, withCaption, type LogClock } from "../log-clock";
 import type { TimeFilterMode } from "../api";
 
 const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
@@ -32,7 +32,7 @@ export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK,
   const day = (time: number) => new Date(time).toISOString().slice(0, isShortPeriod(work.period) ? 16 : 10).replace("T", " ");
   const quote = (text: string) => /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   const extra = [...(worth ? worthHeaders(worth) : []), ...(split ? splitHeaders(split) : []), ...(split && worth ? splitWorthHeaders(split, worth) : [])].map((header) => `,${quote(header)}`).join("");
-  return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started,cases finished,cases open at the end${extra}\n` +
+  return `${withCaption(`${work.period} starting`, clock)},events,cases in progress,cases started,cases finished,cases open at the end${extra}\n` +
     work.buckets.map((bucket, i) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started},${bucket.finished},${bucket.open - bucket.finished}${[...(worth ? worthCells(worth, i) : []), ...(split ? splitCells(split, i) : []), ...(split && worth ? splitWorthCells(split, worth, i) : [])].map((n) => `,${n}`).join("")}`).join("\n") + "\n";
 }
 
@@ -82,7 +82,7 @@ export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOC
   return {
     name: `Work per ${work.period}`,
     columns: [
-      { header: per }, { header: `${isShortPeriod(work.period) ? "Starts" : "First day"} (${clockCaption(clock)})`, kind: "date" },
+      { header: per }, { header: withCaption(isShortPeriod(work.period) ? "Starts" : "First day", clock), kind: "date" },
       { header: "Events", kind: "count" }, { header: "Cases in progress", kind: "count" },
       { header: "Cases started", kind: "count" }, { header: "Cases finished", kind: "count" },
       // Round LM-C16: the backlog a monthly report quotes: cases still open when the period ends.
@@ -386,7 +386,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
     <section className="panel reveal work-over-time" aria-label="Work over time">
       <div className="panel-head">
         <h2>Work over time</h2>
-        <span className="panel-meta">{periodsText(buckets.length, period)} · {clockCaption(clock)}</span>
+        <span className="panel-meta">{withCaption(periodsText(buckets.length, period), clock, true)}</span>
       </div>
       <div className="work-periods" role="group" aria-label="Period of the bars">
         {WORK_PERIODS.filter((option) => isShortPeriod(option) ? fits(option) : !madeUp || option === "day" || option === "week").map((option) => {

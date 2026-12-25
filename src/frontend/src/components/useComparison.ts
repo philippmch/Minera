@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { amountKey, chosenAmount } from "../case-amounts";
-import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
+import { attributeBreakdownSlices, logDateOnly, tellingColumns } from "../attribute-breakdown";
 import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupingSlices, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { ruleReady, ruleResultSlices, inTables, useCaseRules, type RuleResult } from "../case-rules";
 import { caseTargets, laterCaseSlices, runningCaseSlices, targetResultSlices, useCaseTargets, type TargetResult, type TargetSetting } from "../case-target";
@@ -10,6 +10,7 @@ import { endBoardSlices, withBoard } from "../how-they-end";
 import { groupOverviewSlices, type GroupOverview } from "../group-overview";
 import { clockDay, dataClock, type LogClock } from "../log-clock";
 import { casePeriodSlices } from "../log-parts";
+import { missingValueSlices, type MissingValues } from "../missing-values";
 import { begunCaseSlices, caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { shownLogName } from "../opened-log-file";
@@ -77,6 +78,8 @@ function begunOf(ids: readonly string[], { ids: every, begun }: FlatCases): Uint
  * grouping side by side, and two groups compared. How a time is put in words and the groups by who did the work are the
  * same objects each time for that.
  */
+/** The columns some cases have no value in, whichever groups are picked. */
+const missingIn = sharedSlices<MissingValues[]>();
 const overviewsOf = sharedSlices<{ value: { value: GroupOverview; label: string } | null }>(), comparisonsOf = sharedSlices<Comparison | null>();
 const inHours = new WeakMap<WorkingSchedule, (seconds: number) => string>(), handsOf = new WeakMap<SystemWork, Grouping | null>();
 const inDays = (seconds: number) => seconds === 0 ? "0 days" : dayDuration(seconds);
@@ -221,9 +224,9 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const compared = useSliced(function* () { 
     const held = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults, running };
     if (!table || !sides || !held) return null;
-    const amount = chosenAmount(table.amounts, amountPicks), compare = () => compareSlices(table, sides.sides, measure, held.targets, amount, aside ? null : picked!.grouping.id, held.rules, held.running);
+    const amount = chosenAmount(table.amounts, amountPicks), compare = function* () { return yield* compareSlices(table, sides.sides, measure, held.targets, amount, aside ? null : picked!.grouping.id, held.rules, held.running, aside || !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)))); };
     return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, measure, held.running, ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
-  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id], small);
+  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns], small);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
     ids: () => table.ids.filter((_, index) => sides.sides[index] === 1),

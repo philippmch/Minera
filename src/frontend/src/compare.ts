@@ -18,6 +18,7 @@ import { errorsAmong } from "./chance";
 import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { FlatCases } from "./flat-cases";
+import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
@@ -74,7 +75,11 @@ export interface TimeShare {
 
 /** Round LM-C105: the cases of each group with a column's value (`cases`), of those with any (`of`). */
 export interface KindShare { id: string; label: string; value: string; cases: Pair<number>; of: Pair<number>; notable: boolean;
-  /** Round LM-C133: the steps its cases go through and hardly any other (a crown's impression), told with it instead of once more. */ steps?: readonly number[]; }
+  /** Round LM-C133: the steps its cases go through and hardly any other (a crown's impression), told with it instead of once more. */ steps?: readonly number[];
+  /** Round LM-C163: the cases without a value in the column; `value` says so. */ none?: true; }
+/** How a value that is missing is listed among the values of its column. */
+export const NONE_GIVEN = "(no value)";
+const kindWords = ({ label, value, none }: KindShare) => none ? `no ${label}` : `${label} “${value}”`;
 
 export interface RuleShare { rule: CaseRule; kept: Pair<TargetCount>; notable: boolean; }
 
@@ -225,7 +230,7 @@ export function walkCaseTimes(table: FlatCases, index: number, measure: SpanMeas
 const gapOfKind = ({ cases, of }: Pick<KindShare, "cases" | "of">) => cases[0] / of[0] - cases[1] / of[1];
 
 /** What kind of cases each side has: the share with each value of the columns, but for the one (`by`) the sides are told apart by. */
-function* kindSlices({ columns, ids }: FlatCases, sides: CaseSides, by: string | null): Slices<KindShare[]> {
+function* kindSlices({ columns, ids }: FlatCases, sides: CaseSides, by: string | null, missing: readonly MissingValues[]): Slices<KindShare[]> {
   const found: KindShare[] = [];
   for (const [id, { label, values, of: valueOf, tells }] of columns ?? []) {
     if (!tells || id === by) continue;
@@ -236,6 +241,13 @@ function* kindSlices({ columns, ids }: FlatCases, sides: CaseSides, by: string |
     if (own.length + values.filter(saysNothing).length < 2) continue;
     // Of two values the one says what the other does.
     found.push(...(values.length === 2 && own.length === 2 ? [gapOfKind(own[0]) >= 0 ? own[0] : own[1]] : own));
+  }
+  // Round LM-C163: two thirds of the blocked invoices have no order number, 4% of the others.
+  for (const { id, key, lacks } of missing) {
+    if (id === by) continue;
+    const without = [0, 0], of = [0, 0];
+    yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) { const side = sides[index] - 1; if (side >= 0) { of[side]++; without[side] += lacks[index]; } } });
+    if (of[0] >= FEWEST && of[1] >= FEWEST && without[0] + without[1]) found.push({ id, label: key, value: NONE_GIVEN, cases: [without[0], without[1]], of: [of[0], of[1]], notable: false, none: true });
   }
   const errors = errorsAmong(found.length);
   for (const kind of found) kind.notable = sharesApart(kind.cases[0], kind.of[0], kind.cases[1], kind.of[1], errors);
@@ -264,7 +276,7 @@ function* ownSteps({ columns, ids, offsets, steps, names }: FlatCases, sides: Ca
 /** Paths listed at most. */
 const PATHS = 50;
 
-export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null, by: string | null = null, rules: readonly RuleResult[] = [], running: Uint8Array | null = null): Slices<Comparison | null> {
+export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null, by: string | null = null, rules: readonly RuleResult[] = [], running: Uint8Array | null = null, missing: readonly MissingValues[] = []): Slices<Comparison | null> {
   const kept = targets.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const held = rules.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const { names, offsets, steps, starts } = table, count = names.length;
@@ -366,7 +378,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     .slice(0, PATHS).filter(([, share]) => share[0] + share[1] > 1)
     .map(([path, share]): PathShare => ({ steps: path ? path.split(",").map(Number) : [], cases: share }))
     .sort((a, b) => gapOf(b.cases) - gapOf(a.cases));
-  const kinds = yield* kindSlices(table, sides, by), next = yield* nextStepSlices(table, sides, running), hands = by === "resource" || by === "systems" ? [] : yield* whoDidSlices(table, sides, by !== null && Boolean(table.columns?.has(by)));
+  const kinds = yield* kindSlices(table, sides, by, missing), next = yield* nextStepSlices(table, sides, running), hands = by === "resource" || by === "systems" ? [] : yield* whoDidSlices(table, sides, by !== null && Boolean(table.columns?.has(by)));
   yield* ownSteps(table, sides, kinds, shares);
   const ended = endsOf(last, [open[0], open[1]], [cases[0], cases[1]]), ruled = rules.map(({ rule }, place) => ({ rule, kept: held[place] })).filter(({ kept: [a, b] }) => a.met + a.missed > 0 && b.met + b.missed > 0);
   return {
@@ -498,10 +510,11 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   }
   // Round LM-C133: with the steps only these go through, which need no sentence of their own then.
   const theirs = new Set(kinds.flatMap(({ steps = [] }) => steps)), inOrder = (x: number, y: number) => { const path = compared.paths.find(({ steps }) => steps.includes(x) && steps.includes(y)); return path ? path.steps.indexOf(x) - path.steps.indexOf(y) : 0; };
-  for (const { label, value, cases, of, steps = [] } of kinds) {
+  for (const kind of kinds) {
+    const { cases, of, steps = [] } = kind;
     const all = steps.filter((step) => step !== options.given).sort(inOrder), more = all.length > TOGETHER ? all.length - TOGETHER + 1 : 0, named = (more ? all.slice(0, TOGETHER - 1) : all).map((step) => `“${names[step]}”`);
     const these = named.length ? ` It is these that go through ${more ? `${named.join(", ")} and ${more} more steps` : named.join(", ").replace(/, (“[^“]*”)$/, " and $1")}.` : "";
-    out.push([{ b: share(cases[0], of[0]) }, " of them are cases with ", { b: `${label} “${value}”` }, `, ${share(cases[1], of[1])} of ${others}.${these}`]);
+    out.push([{ b: share(cases[0], of[0]) }, " of them are cases with ", { b: kindWords(kind) }, `, ${share(cases[1], of[1])} of ${others}.${these}`]);
   }
   // Round LM-C136: and in whose hands they are.
   out.push(...whoDidLines(compared.hands, [a.cases, b.cases], names, others, share, kinds.map(({ cases }) => cases), compared.times.filter((time) => time.notable && time.perCase[0] > time.perCase[1]).map(({ to }) => to)));

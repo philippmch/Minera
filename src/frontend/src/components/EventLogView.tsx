@@ -60,7 +60,8 @@ const PAGE_SIZE = 50;
 // Round LM-C38: `wholeMinutes` (every time of the log on the minute, see
 // onTheMinute: an export of "HH:MM" cells) leaves out the seconds: "2024-03-01
 // 13:45", not "2024-03-01 13:45:00".
-export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = false): string {
+// Round LM-C163: `unnamed` (the file names no zone, no-zone.ts): "2024-03-01 13:45" alone.
+export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = false, unnamed = false): string {
   if (!value) return "—";
   const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d)?)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$/.exec(value);
   // Only the date-time separator: "... CET" kept its T and lost its zone (round LM-C4).
@@ -68,7 +69,7 @@ export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = 
   const [, date, time, fraction = "", zone = ""] = match;
   if (dateOnly && /^00:00(?::00)?$/.test(time) && /^(\.0+)?$/.test(fraction)) return date;
   const keptFraction = /^\.0+$/.test(fraction) ? "" : fraction.replace(/0+$/, "");
-  const zoneLabel = zone === "Z" ? " UTC" : zone ? ` ${zone}` : "";
+  const zoneLabel = zone === "Z" ? unnamed ? "" : " UTC" : zone ? ` ${zone}` : "";
   const shownTime = wholeMinutes && !keptFraction ? time.replace(/^(\d\d:\d\d):00$/, "$1") : time;
   return `${date} ${shownTime}${keptFraction}${zoneLabel}`;
 }
@@ -78,8 +79,8 @@ export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = 
  * different minutes ("2025-09-03 13:06:41 → 2025-09-03 15:15:24"; a workbook's times all carry one). The events of an
  * opened case keep theirs.
  */
-export function spanTime(value: string, other: string, dateOnly = false, wholeMinutes = false): string {
-  return formatTimestamp(value.slice(0, 16) === other.slice(0, 16) ? value : value.replace(/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+/, "$1"), dateOnly, wholeMinutes);
+export function spanTime(value: string, other: string, dateOnly = false, wholeMinutes = false, unnamed = false): string {
+  return formatTimestamp(value !== other && value.slice(0, 16) === other.slice(0, 16) ? value : value.replace(/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+/, "$1"), dateOnly, wholeMinutes, unnamed);
 }
 
 /**
@@ -114,6 +115,7 @@ export function CaseRow({
   running,
   dateOnly = false,
   wholeMinutes = false,
+  unnamed = false,
   startSource,
   clock,
   initiallyOpen = false,
@@ -134,6 +136,8 @@ export function CaseRow({
   dateOnly?: boolean;
   /** Round LM-C38: every time of the log is on the minute, so no seconds are shown. */
   wholeMinutes?: boolean;
+  /** The log's times name no zone. */
+  unnamed?: boolean;
   /** Round LM-C39: the log's step starts, from a start column: the case then runs from its first step's start, as in Timing. */
   startSource?: StartSource | null;
   clock?: LogClock;
@@ -169,8 +173,8 @@ export function CaseRow({
         </span>
         {worth && <span className="case-worth" title={worth.label}>{worth.value === null ? "" : amountText(worth.value)}</span>}
         <span className="case-span">
-          {spanTime(first, last, dateOnly, wholeMinutes)}
-          {last && last !== first ? ` → ${spanTime(last, first, dateOnly, wholeMinutes)}` : ""}
+          {spanTime(first, last, dateOnly, wholeMinutes, unnamed)}
+          {last && last !== first ? ` → ${spanTime(last, first, dateOnly, wholeMinutes, unnamed)}` : ""}
         </span>
         {working ? calendar !== undefined && calendar > 0 && duration !== undefined && (
           <span className="case-duration" title={`${spanWords} in working hours (${working.words}); ${formatDuration(calendar)} on the calendar`}>{shortWorking(duration, working.schedule.dayHours)}</span>
@@ -216,7 +220,7 @@ export function CaseRow({
                   <td className="case-event-resource">{event.resource ?? "—"}</td>
                 )}
                 {details && <td className="case-event-attrs">{inWords(Object.entries(event.attributes ?? {}).filter(([key]) => !once.has(key))) || <span className="case-event-none">—</span>}</td>}
-                <td className="case-event-time">{formatTimestamp(event.timestamp, dateOnly, wholeMinutes)}</td>
+                <td className="case-event-time">{formatTimestamp(event.timestamp, dateOnly, wholeMinutes, unnamed)}</td>
                 {trace.events.length > 1 && <td className={i === longest ? "case-event-gap case-event-longest" : "case-event-gap"} title={i === longest ? "The longest pause of this case" : undefined}>{gapWords(gaps?.[i] ?? NaN)}</td>}
               </tr>
             ))}
@@ -876,7 +880,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     });
     return min ? { min, max, dateOnly, wholeMinutes } : null;
   }, [traces, startSource, clock], small);
-  const dateOnly = timeSpan?.dateOnly ?? false, wholeMinutes = timeSpan?.wholeMinutes ?? false;
+  const dateOnly = timeSpan?.dateOnly ?? false, wholeMinutes = timeSpan?.wholeMinutes ?? false, unnamed = clock.unnamed === true;
   const inWords = working ? (seconds: number) => workingDuration(seconds, working.schedule.dayHours) : dateOnly ? dayDuration : longDuration;
 
   return (
@@ -906,7 +910,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
           {numberFormat.format(waiting ? data.trace_count : filtered.length)}
           {(deferredQuery.trim() || pinned) && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} {(waiting ? data.trace_count : deferredQuery.trim() || pinned ? traces.length : filtered.length) === 1 ? "case" : "cases"}
           {timeSpan &&
-            ` · ${spanTime(timeSpan.min, timeSpan.max, dateOnly, wholeMinutes)} — ${spanTime(timeSpan.max, timeSpan.min, dateOnly, wholeMinutes)}`}
+            ` · ${spanTime(timeSpan.min, timeSpan.max, dateOnly, wholeMinutes, unnamed)} — ${spanTime(timeSpan.max, timeSpan.min, dateOnly, wholeMinutes, unnamed)}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
         <input
@@ -988,6 +992,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
             running={runningIds.get(trace.case_id)}
             dateOnly={dateOnly}
             wholeMinutes={wholeMinutes}
+            unnamed={unnamed}
             startSource={startSource}
             clock={clock}
             initiallyOpen={pinned !== null}

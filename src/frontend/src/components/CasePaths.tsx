@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CaseLink } from "./CaseLink";
 import { type IntervalTreeResult } from "../types";
-import { clockCaption, clockZone, UTC_CLOCK, type LogClock } from "../log-clock";
+import { clockZone, UTC_CLOCK, withCaption, type LogClock } from "../log-clock";
 import { downloadQueryBlob } from "../log-query";
 import { casePathTree, initiallyOpen, casePathSummary, casePathCsv, sharePercent, waitingAt, waitingHandOffs, waitingOverTime, waitText, momentText, momentInput, momentFromInput, type PathNode } from "../case-paths";
 
@@ -63,7 +63,7 @@ export function WaitingWork({ result, clock = UTC_CLOCK }: { result: IntervalTre
   const pick = (clientX: number, svg: SVGSVGElement) => { const box = svg.getBoundingClientRect(); const ratio = (clientX - box.left) / box.width * width; const time = curve.min + ((ratio - left) / (width - left - right)) * (curve.max - curve.min); setMoment(Math.min(curve.max, Math.max(curve.min, time))); setPage(0); };
   const shown = waiting.slice(page * 25, page * 25 + 25);
   return <section className="panel waiting-work" aria-label="Waiting work">
-    <div className="panel-head"><h2>Cases waiting between two steps</h2><span className="panel-meta">{momentText(curve.min, clock)} — {momentText(curve.max, clock)} · {clockCaption(clock)}</span></div>
+    <div className="panel-head"><h2>Cases waiting between two steps</h2><span className="panel-meta">{momentText(curve.min, clock)} — {withCaption(momentText(curve.max, clock), clock, true)}</span></div>
     <p className="query-intro">Most cases waited at once: <strong>{curve.peak.open.toLocaleString("en-US")}</strong> on {momentText(curve.peak.time, clock)}{clockZone(clock, curve.peak.time * 1000)}. Click the chart or pick a moment to see which cases were waiting then.</p>
     <svg className="waiting-chart" role="img" aria-label="Cases waiting over time" viewBox={`0 0 ${width} ${height}`} onClick={(event) => pick(event.clientX, event.currentTarget)}>
       <path d={area} className="waiting-area" /><path d={line} className="waiting-line" />
@@ -72,7 +72,7 @@ export function WaitingWork({ result, clock = UTC_CLOCK }: { result: IntervalTre
       <text x={left} y={height - 8} className="waiting-tick">{momentText(curve.min, clock).slice(0, 10)}</text><text x={width - right} y={height - 8} textAnchor="end" className="waiting-tick">{momentText(curve.max, clock).slice(0, 10)}</text>
       <line x1={x(moment)} x2={x(moment)} y1={top} y2={y(0)} className="waiting-moment" />
     </svg>
-    <div className="query-options"><label className="filters-field"><span>Moment ({clockCaption(clock)})</span><input type="datetime-local" value={momentInput(moment, clock)} min={momentInput(curve.min, clock)} max={momentInput(curve.max, clock)} onChange={(event) => { const next = momentFromInput(event.target.value, clock); if (next !== null) { setMoment(next); setPage(0); } }} /></label></div>
+    <div className="query-options"><label className="filters-field"><span>{withCaption("Moment", clock)}</span><input type="datetime-local" value={momentInput(moment, clock)} min={momentInput(curve.min, clock)} max={momentInput(curve.max, clock)} onChange={(event) => { const next = momentFromInput(event.target.value, clock); if (next !== null) { setMoment(next); setPage(0); } }} /></label></div>
     <p role="status"><strong>{waiting.length.toLocaleString("en-US")}</strong> {waiting.length === 1 ? "case was" : "cases were"} waiting on {momentText(moment, clock)}{clockZone(clock, moment * 1000)}{handOffs.length ? `, most of them for ${handOffs[0].to} after ${handOffs[0].from} (${handOffs[0].cases.toLocaleString("en-US")})` : ""}.</p>
     {handOffs.length > 1 && <ul className="waiting-handoffs">{handOffs.slice(0, 6).map((group) => <li key={group.from + "\u0000" + group.to}>{group.from} → {group.to}: {group.cases.toLocaleString("en-US")}</li>)}{handOffs.length > 6 && <li>{handOffs.length - 6} other hand-offs</li>}</ul>}
     {waiting.length > 0 && <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Finished</th><th>Waiting for</th><th>Waiting since</th><th>Waited so far</th><th>Whole wait</th></tr></thead><tbody>{shown.map((item) => <tr key={item.index}><td><CaseLink id={item.interval.case_id} from="the waiting work" /></td><td>{item.interval.source_activity}</td><td>{item.interval.target_activity}</td><td>{momentText(item.interval.start, clock)}</td><td>{waitText(item.waitedSoFar)}</td><td>{waitText(item.totalWait)}</td></tr>)}</tbody></table></div>}

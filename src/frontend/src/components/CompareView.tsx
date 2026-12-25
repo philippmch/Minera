@@ -72,6 +72,8 @@ export function CompareView({ data, filtered, filterWords, wholeId, busy = false
     if (state.flat && wholeId) keepLog({ id: wholeId, name: shownLogName(data.dataset), table: state.flat, clock: state.clock, filtered });
     onOpenOther(files.length > 1 ? combinedStandIn(files) : files[0]);
   };
+  // Round LM-C163: of two groups that are all the cases the other one is "All other cases": offered once, by its name.
+  const theRest = picked && !byLog && !picked.every && picked.grouping.id !== RULES && picked.grouping.groups.length === 2 && picked.grouping.groups.reduce((sum, group) => sum + (group.cases ?? NaN), 0) === traces.length ? picked.grouping.groups.find((group) => group !== picked.a) : undefined;
   const now: CompareChoice = { by: byFilter ? "filter" : picked?.grouping.id ?? null, a: picked?.every ? EVERY : picked?.a.id ?? null, b: picked?.b?.id ?? OTHERS, since: choice.since, same: choice.same };
   // Round LM-C124: a group clicked where all stood side by side, and the way back there.
   const pickFrom = (next: Partial<CompareChoice>) => choose({ ...now, b: OTHERS, back: picked?.grouping.id, ...next });
@@ -97,8 +99,8 @@ export function CompareView({ data, filtered, filterWords, wholeId, busy = false
               <select value={picked.every ? EVERY : picked.a.id} onChange={(event) => choose({ ...now, a: event.target.value, b: picked.grouping.id === RULES ? besideAtFirst(event.target.value) : event.target.value === now.b ? byLog ? picked.a.id : OTHERS : now.b })}>
                 {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : byLog ? "Every log" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length)})</option>}<Options groups={picked.grouping.groups.includes(picked.a) ? picked.grouping.groups : [picked.a, ...picked.grouping.groups]} /></select></label>
             {!picked.every && <label className="filters-field"><span className="filters-label">With</span>
-              <select value={picked.b?.id ?? OTHERS} onChange={(event) => choose({ ...now, b: event.target.value })}>
-                {!byLog && <option value={OTHERS}>All other cases ({count(traces.length - (picked.a.cases ?? 0))})</option>}<Options groups={picked.grouping.groups} leaveOut={picked.a.id} /></select></label>}
+              <select value={theRest ? OTHERS : picked.b?.id ?? OTHERS} onChange={(event) => choose({ ...now, b: event.target.value })}>
+                {!byLog && <option value={OTHERS}>{theRest?.name.short ?? "All other cases"} ({count(traces.length - (picked.a.cases ?? 0))})</option>}{!theRest && <Options groups={picked.grouping.groups} leaveOut={picked.a.id} />}</select></label>}
             {since !== null && <label className="filters-field"><span className="filters-label">{picked?.a.from?.includes("T") ? "Time" : "Day"} that parts them</span>
               <input type={picked?.a.from?.includes("T") ? "datetime-local" : "date"} value={picked?.a.from ?? ""} onChange={(event) => { if (event.target.value) choose({ ...now, since: event.target.value }); }} /></label>}
           </>}
