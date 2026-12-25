@@ -199,7 +199,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errors) || goesWithLimit(column, row, step, share)) continue;
       // How far beyond chance it is; what cases end with, and what they do more often, is told first.
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases * others / (cases + others));
-      own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (Math.min(share, beside) <= NEVER ? 0.5 : 1) });
+      own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
     }
     if ([...decided].some((step) => ends.has(asked[step]))) continue;
     found.push(...own.filter(({ step, row }) => !decided.has(step) && row === (oddOne(column, step, own) ?? row)));
@@ -211,8 +211,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     // That those with the values left do it less often is said with it.
     const line = told.find((other) => other.column === item.column && other.row !== item.row && (other.step === item.step || together(other.step, item.step) === "same"));
     // The side further from the others leads: "in 1,900 – 30,800: 84%, 97% of the others", not "over 257,600: 100%, 94% of the others".
-    if (line && side(line) !== side(item) && apart(item) >= WIDER * apart(line) && !byMonth(item) && stands(item, line)) { told[told.indexOf(line)] = item; more.delete(line); further.delete(line); also.delete(line); continue; }
-    if (line) { const list = more.get(line) ?? []; if (list.length < MORE && line.step === item.step && side(line) === side(item)) more.set(line, [...list, item]); continue; }
+    if (line && side(line) !== side(item) && apart(item) >= WIDER * apart(line) && !byMonth(item) && stands(item, line)) { told[told.indexOf(line)] = item; more.delete(line); further.delete(line); also.delete(line); withAlike(item); continue; }
+    if (line) { const list = more.get(line) ?? []; if (list.length < MORE && !list.some(({ row }) => row === item.row) && line.step === item.step && side(line) === side(item)) more.set(line, [...list, item]); continue; }
     // Round LM-C119: the app's requests are assessed less often, and withdrawn more often.
     const own = told.find((other) => other.column === item.column && other.row === item.row);
     if (own && !further.has(own) && apart(item) >= FURTHER && !together(own.step, item.step) && !byMonth(item) && stands(item, own)) { further.set(own, item); continue; }
@@ -221,7 +221,11 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (told.some((other) => [other, ...more.get(other) ?? []].some(({ column, row }) => column === item.column && row === item.row))) continue;
     const twin = told.find((other) => sameCases(other, item));
     if (twin) { const list = also.get(twin) ?? []; if (list.length < 3 && !list.includes(labelOf(item))) also.set(twin, [...list, labelOf(item)]); continue; }
-    if (!byMonth(item) && stands(item)) told.push(item);
+    if (!byMonth(item) && stands(item)) {
+      told.push(item); withAlike(item);
+      // That those of level 3 are discharged more often is that those of 4 and 5 leave, told after it.
+      for (const other of told.filter((other) => other !== item && other.column === item.column)) if (standsWithout(other, other) === false) { told.splice(told.indexOf(other), 1); more.delete(other); further.delete(other); also.delete(other); }
+    }
     yield;
   }
   // What cases end with leads the line.
@@ -398,6 +402,26 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
 
   function furtherOf({ column, step, held }: Found): OutcomeStandOut["further"] { const twin = twins.get(asked[step]); return { step: asked[step], ...(twin === undefined ? {} : { twin }), held, othersHeld: column.allHeld[step] - held }; }
 
+  /**
+   * Round LM-C173: a value that does it about as often stood among the others: "10% of the cases with Triage level 4 leave
+   * without being seen, 2% of the others", where of level 5 just as many leave, and of levels 1 to 3 nobody does.
+   */
+  function withAlike(item: Found): void { const list = alike(item); if (list.length) more.set(item, list); }
+
+  /** The other values of a finding's column, no ranges, that go through its step at least half as far from the rest as it does, and further than chance has it once the values on its line are not among the rest. */
+  function alike(item: Found): Found[] {
+    const { column, step } = item, own = [item], added: Found[] = [];
+    if (column.entry.values[item.row].band) return added;
+    const free = Array.from(column.cases, (cases, row): Found => ({ column, row, step, cases, held: column.held[row * asked.length + step], weight: 0 })).filter(({ row, cases }) => cases >= FEWEST && !told.some((other) => other.column === column && other.row === row) && !own.some((other) => other.row === row));
+    free.sort((a, b) => side(item) * (b.held / b.cases - a.held / a.cases));
+    for (const other of free) {
+      const line = [...own, ...added, other], rest = column.all - line.reduce((sum, { cases }) => sum + cases, 0), restHeld = column.allHeld[step] - line.reduce((sum, { held }) => sum + held, 0), share = other.held / other.cases, beside = restHeld / rest, gap = item.held / item.cases - beside;
+      if (line.length > MORE + 1 || rest < FEWEST || (share - beside) * Math.sign(gap) < LEFT * Math.abs(gap) || !wide(share, beside) || !sharesApart(other.held, other.cases, restHeld, rest, errors)) break;
+      added.push(other);
+    }
+    return added;
+  }
+
   /** The one value of three or more that goes through a step more, or less, often than all the others, which are alike. */
   function oddOne(column: Column, step: number, own: readonly Found[]): number | null {
     const shares = Array.from(column.cases, (cases, row) => ({ row, share: column.held[row * asked.length + step] / cases, cases })).filter(({ cases }) => cases >= FEWEST).sort((a, b) => a.share - b.share), last = shares.length - 1;
@@ -470,8 +494,10 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
 
   /** Whether the difference is still there among the cases that have none of the values told before it (but for its own line). */
-  function stands({ column, row, step, held, cases }: Found, line?: Found): boolean {
-    const others = told.filter((other) => other !== line);
+  function stands(item: Found, line?: Found): boolean { return standsWithout(item, line) ?? false; }
+  /** The same; null where too few cases are left to say. */
+  function standsWithout({ column, row, step, held, cases }: Found, line?: Found): boolean | null {
+    const others = told.flatMap((other) => other === line ? [] : [other, ...more.get(other) ?? []]);
     if (!others.length) return true;
     const kept = [0, 0], through = [0, 0];
     for (let index = 0; index < size; index++) {
@@ -480,7 +506,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       kept[side]++;
       for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) { through[side]++; break; }
     }
-    if (kept[0] < FEWEST || kept[1] < FEWEST) return false;
+    if (kept[0] < FEWEST || kept[1] < FEWEST) return null;
     const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases), left = through[0] / kept[0] - through[1] / kept[1];
     return left * Math.sign(gap) >= LEFT * Math.abs(gap) && sharesApart(through[0], kept[0], through[1], kept[1]);
   }

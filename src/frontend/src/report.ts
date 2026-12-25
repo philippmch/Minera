@@ -409,8 +409,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0, step, people, work }) => lost >= HOLDS_UP && !(work && people.length === 1 && partlyLonger(null, step, people[0])) && !(queue?.by && queue.step === step && people.some(({ name }) => name === queue.by!.trim().toLowerCase()))), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
   // Round LM-C156: slow in the evenings only is said so.
   const then = slow && slowOnlyThen(holding[0], f.weekTimes ?? []);
-  if (then) tell({ view: "timing", part: WEEK_PART }, weekSentence(then, activityNames, duration));
-  else if (slow) tell({ view: "resources" }, slow);
+  // Round LM-C173: that one recruiter's CVs wait three times as long was only "1 more in the report".
+  const farBehind = slow && holding[0].people[0].typical >= FAR_LONGER * holding[0].others ? { kind: "longer" } as const : {};
+  if (then) tell({ view: "timing", part: WEEK_PART, ...farBehind }, weekSentence(then, activityNames, duration));
+  else if (slow) tell({ view: "resources", ...farBehind }, slow);
   // Round LM-C146: a surgeon whose operations take twice as long holds up no case of a week, but the theatre: held against the time all work.
   const worked = f.stepDurations.reduce((sum, { total }) => sum + total, 0);
   const longWork = slowWorkers(f.stepsLonger ?? []).find(({ when, step, reason }) => !(when && f.weekTimes?.length) && apart(reason) >= FAR_LONGER && (reason.median - reason.othersMedian) * reason.times >= WORK_LOST * worked
@@ -421,7 +423,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     // Round LM-C168: of whoever has their cases from start to end it is said what comes of these.
     && !(f.outcomes ?? []).some(({ row, step, twin }) => [step, twin].includes(then) && sameName(row.value, first.name)));
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
-  const value = mainDifference(withoutLongerParts(f.longer, combined)), [step] = f.byStep;
+  // Round LM-C173: that loans rated 5 take a day and the others a week is that they are refused, told already.
+  const endsSooner = (item: DurationStandOut) => Boolean(board && item.median < item.othersMedian && toldOfEnds(board, { ...item, step: item.step ?? -1 }));
+  const value = mainDifference(withoutLongerParts(f.longer, combined).filter((item) => !endsSooner(item))), [step] = f.byStep;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
   // Round LM-C172: nor is that "cases that start on a Friday take 8.1 days, the others 6.3" told, and not that those with one category take 8.8.
   const whole = f.weekTimes?.[0]?.kind === "case" ? f.weekTimes[0] : undefined, opensWith = (item: DurationStandOut) => apart(item) >= FAR_LONGER || Boolean(whole && Math.abs(item.median - item.othersMedian) >= Math.abs(whole.median[0] - whole.median[1]));
@@ -506,7 +510,7 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const all = summaryItems(f).filter(({ at }) => at !== null), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
   // Round LM-C142: three changes left no room for 92% of the old tools' claims being rejected.
   const beside = besideTheRest(f), plain = kinds("plain"), first = [...kinds("news").slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
-  const here = kinds("here"), below = [...kinds("longer"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT - beside.length);
+  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT - beside.length);
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 

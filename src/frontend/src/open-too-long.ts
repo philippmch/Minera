@@ -23,6 +23,8 @@ const COMMON = 0.2, RARE = 0.1, RARER = 0.2;
 const PASSING = 0.1;
 /** The share of the cases still open then, at least. */
 const LEFT_OPEN = 0.05;
+/** Round LM-C173: where (nearly) all of those settled sooner end so and (nearly) none of those left, the time is the end by another name: a trial that ends after two weeks. */
+const ALL_SOONER = 0.98, NONE_LATER = 0.02;
 /** Steps this near to the clearest are about as clear. */
 const ABOUT = 0.85;
 
@@ -71,6 +73,7 @@ export function* openTooLongSlices({ names, offsets, steps, ends, ids }: FlatCas
       const open = { cases: cases[band + 1], held: ours[band + 1] }, sooner = { cases: cases[0] - open.cases, held: ours[0] - open.held };
       if (open.cases < Math.max(FEWEST, LEFT_OPEN * cases[0]) || sooner.cases < FEWEST) continue;
       const share = open.held / open.cases;
+      if (share <= NONE_LATER && sooner.held >= ALL_SOONER * sooner.cases) { first = null; break; }
       if (share > RARE || share > RARER * ours[0] / cases[0] || !sharesApart(open.held, open.cases, sooner.held, sooner.cases, errors)) continue;
       first ??= { step, end, cut: times[band], open, sooner };
       clearest = Math.max(clearest, Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(sooner.held / sooner.cases))) * Math.sqrt(open.cases * sooner.cases / cases[0]));

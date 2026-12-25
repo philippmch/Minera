@@ -109,9 +109,11 @@ export function CompareView({ data, filtered, filterWords, wholeId, busy = false
         {filtered && !canFilter && <p className="filters-hint">The filters leave out no whole case, or the log was opened with them already set. To compare the cases shown with those left out, clear the filters and set them again.</p>}
         {filtered && !byFilter && !byLog && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
         {filtered && byLog && <p className="filters-hint">The filters apply to this log only: {counted(traces.length)} of it are compared.</p>}
-        <WorkingHoursControl working={working} setWorking={setWorking} schedule={state.schedule} clock={state.clock} />
-        <TargetControl settings={state.targetSettings} onChange={state.setTargets} working={state.schedule !== null} steps={data.activities} columns={state.flat?.columns} table={state.flat ?? undefined} />
-        <AmountSelect amounts={state.flat?.amounts} amount={amount} />
+        <div className="view-settings">
+          <WorkingHoursControl working={working} setWorking={setWorking} schedule={state.schedule} clock={state.clock} />
+          <TargetControl settings={state.targetSettings} onChange={state.setTargets} working={state.schedule !== null} steps={data.activities} columns={state.flat?.columns} table={state.flat ?? undefined} />
+          <AmountSelect amounts={state.flat?.amounts} amount={amount} />
+        </div>
         {(result || overview || onOpenOther) && <div className="query-actions">
           {result && !byFilter && !byLog && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to ${result.names[0].words}, on every view`}
             onClick={() => onFilterCases(result.ids(), true, result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}

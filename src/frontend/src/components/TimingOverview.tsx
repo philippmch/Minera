@@ -220,8 +220,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     return <section className="panel timing-overview"><div className="panel-head"><h2>How long cases take</h2></div><p className="model-empty">This log has no readable timestamps, so there are no durations to show.</p></section>;
   return <section className="panel timing-overview" aria-label="How long cases take">
     <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case (its duration, last step and how it ends)${steps ? ", every step" : ""} and every wait${changes && anyChange(periods, changes) ? ", what changed" : ""}${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
-    {workingControl}
-    {summary && <TargetControl settings={targetSettings} onChange={setTargets} working={schedule !== null} steps={data.activities} columns={cases?.table.columns} table={cases?.table} />}
+    <div className="view-settings">
+      {workingControl}
+      {summary && <TargetControl settings={targetSettings} onChange={setTargets} working={schedule !== null} steps={data.activities} columns={cases?.table.columns} table={cases?.table} />}
+    </div>
     {!summary && <TraceLoadNote load={load} />}
     {!counted && <p className="empty-note" role="status">Counting the {count(traces.length)} cases…</p>}
     {summary && told && <>

@@ -122,12 +122,12 @@ describe("findings that were chance, half the truth or told twice", () => {
     expect(found(visits((age) => age === 62 ? 0.5 : 1, "machine"))).toEqual(["machine “62”"]);
   });
   it("tell once what goes with one of two ends", () => {
-    // Of the most urgent two in five are admitted, of the least urgent hardly any.
+    // Of the two most urgent kinds two in five are admitted, of the least urgent hardly any. Round LM-C173: both are named.
     const names = ["Registered", "Discharged", "Admitted"], ADMITTED = [0.42, 0.4, 0.12, 0.1, 0.02], chance = dealer(3), triage = Uint8Array.from({ length: 4000 }, () => { const one = chance(); return one < 0.03 ? 0 : one < 0.15 ? 1 : one < 0.5 ? 2 : one < 0.8 ? 3 : 4; });
     const { table } = wholly(logCasesSlices(made(4000, (index) => ({ steps: [[0, index], [chance() < ADMITTED[triage[index]] ? 2 : 1, index + 3]] })), names)), running = new Uint8Array(4000);
     const column = { id: "triage", label: "triage", column: true, groups: ADMITTED.map((_, place) => ({ id: String(place), name: { short: String(place), words: `cases with triage “${place + 1}”` }, holds: (index: number) => triage[index] === place })) } as unknown as Grouping;
     const said = endBoardSentences(wholly(endBoardSlices(table, running, endGrouping(table, running)!, [column], UTC_CLOCK, calendarSeconds)), names).map(plainText).filter((line) => line.includes("triage"));
-    expect(said).toEqual([expect.stringMatching(/^\d\d% of the cases with triage “2” end with “Admitted”, \d+% of the others\.$/)]);
+    expect(said).toEqual([expect.stringMatching(/^\d\d% of the cases with triage “2” end with “Admitted”, \d+% of the others; also with “0” \(4\d%\)\.$/)]);
   });
   it("do not take the others for quicker as many of them still run", () => {
     // Refused as quickly as granted, 20 days after they came; of those that came last only the first step is known.

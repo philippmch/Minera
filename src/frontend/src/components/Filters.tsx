@@ -2707,7 +2707,7 @@ export function Filters({
 
           {timeMode === "events" && (timeFrom || timeTo) && <small className="filters-hint">A case that runs over the ends of the window loses its events outside it, and reads shorter than it was. To see cases whole, keep the <button type="button" className="link-button" onClick={() => setTimeMode("traces_starting")}>cases started in it</button>.</small>}
 
-          {(columns.length > 0 || numericListed.length > 0 || conditions.length > 0) && <div className="filters-subhead">Columns</div>}
+          {(columns.length > 0 || numericListed.length > 0 || conditions.length > 0) && <div className="filters-subhead">Cases with certain values</div>}
           <ColumnValueFilter columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }} />
           <ConditionFilterList conditions={conditions} onChange={setConditions} />
           {numericListed.length > 0 && (

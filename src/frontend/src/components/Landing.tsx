@@ -21,6 +21,8 @@ interface LandingProps {
   /** Round LM-C7: another way on from the error (a sample of a log too large for the backend). */
   errorAction?: ReactNode;
   mining: boolean;
+  /** Round LM-C173: what is being opened ("Opening tickets.csv…"). */
+  miningLabel?: string;
   /** Stops the load in progress; shown as a Cancel button while mining. */
   onCancel?: () => void;
   /** The backend's progress on this load's mine (GET /api/mine-progress), while mining. */
@@ -43,7 +45,7 @@ const SAMPLES = [
   { key: "resource", title: "Resource handovers", detail: "Small log with resources", text: "Mine a sample with resource relationships" },
 ] as const;
 
-export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, onCancel, progress, stopping, columnPicker, reopen, earlier = [], onReopenEarlier, onForgetEarlier }: LandingProps) {
+export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, miningLabel = "Mining the event log…", onCancel, progress, stopping, columnPicker, reopen, earlier = [], onReopenEarlier, onForgetEarlier }: LandingProps) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupTools(searchTools(query, EVERYDAY_TOOLS)), [query]);
   const reference = useMemo(() => groupTools(searchTools(query, REFERENCE_TOOLS)), [query]);
@@ -60,8 +62,11 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
   // Round LM-C172: with a file's columns to check, the page is about them: on a laptop the button that opens the log
   // was below the welcome and the drop zone, out of sight.
   const picking = !!columnPicker && !mining && !(stopping && !error);
+  // Round LM-C173: and while a log is read, about that log: the samples and tools stood there greyed out, the line that
+  // says how far it is between them.
+  const alone = picking || mining;
   return (
-    <div className={picking ? "landing picking" : "landing"}>
+    <div className={alone ? "landing picking" : "landing"}>
       <header className="landing-bar reveal">
         <span className="brand">
           <BrandMark className="brand-mark" />
@@ -80,7 +85,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
       </header>
 
       <section className="landing-hero">
-        {!picking && <div className="landing-copy reveal">
+        {!alone && <div className="landing-copy reveal">
           <h1 className="landing-title">Mine your processes locally.</h1>
           <p className="landing-lede">
             Open a CSV, Excel or XES event log, an OCEL file or a Minera export. The native core
@@ -88,13 +93,12 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
           </p>
         </div>}
 
-        <div className="landing-drop-area">
-        <label className={mining ? "landing-drop mining reveal" : "landing-drop reveal"}>
+        {!mining && <div className="landing-drop-area">
+        <label className="landing-drop reveal">
           <input
             ref={dropInput}
             type="file"
             accept={LOG_FILE_ACCEPT}
-            disabled={mining}
             multiple
             onChange={(event) => {
               // Round LM-C9: several exports of one log (a file a month) open as one log.
@@ -106,25 +110,25 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
           />
           <BrandMark className="landing-drop-mark" />
           <span className="landing-drop-title">
-            {mining ? "Mining event log…" : picking ? "Another file? Drop it here, or click to browse" : "Drop an event log here"}
+            {picking ? "Another file? Drop it here, or click to browse" : "Drop an event log here"}
           </span>
           {!picking && <span className="landing-drop-sub">
             or click to browse · CSV, Excel, .ods, Parquet, XES, MXML, JSON, databases (SQLite, .sql dumps), program and web server logs, mailboxes (.mbox) and calendars (.ics), OCEL, or a .zip of them · several exports of one log (a file a month, say) open as one
           </span>}
         </label>
-        {!mining && !picking && (onOpenFolder || onPasteText) && <div className="landing-other-ways">
+        {!picking && (onOpenFolder || onPasteText) && <div className="landing-other-ways">
           {onOpenFolder && <FolderPicker onFolder={onOpenFolder} />}
           {onPasteText && <PasteButton onText={onPasteText} />}
         </div>}
-        </div>
+        </div>}
 
-        {mining && onCancel
-          ? <div className="landing-error landing-status" role="status">Mining the event log… <MiningProgress progress={progress} /><button className="btn-ghost landing-cancel" onClick={onCancel}>Cancel</button></div>
+        {mining
+          ? <div className="landing-error landing-reading" role="status">{miningLabel} <MiningProgress progress={progress} />{onCancel && <button className="btn-ghost landing-cancel" onClick={onCancel}>Cancel</button>}</div>
           : stopping && !error ? <div className="landing-error landing-status" role="status">{STOPPING_TEXT}</div>
           : columnPicker ? <div className="landing-error">{columnPicker}</div>
           : error && <div className="error-banner landing-error" role="alert">{error}{onOpenInInspector && <> <button className="btn-ghost landing-inspect" onClick={onOpenInInspector}>Open in Source inspector</button></>}{errorAction}</div>}
 
-        {(reopen || earlier.length > 0) && !mining && !picking && (
+        {(reopen || earlier.length > 0) && !alone && (
           <div className="landing-reopen reveal" aria-label="Last log">
             <span className="section-label">Pick up where you left off</span>
             {reopen && <div className="landing-reopen-row">
@@ -145,11 +149,11 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
           </div>
         )}
 
-        {!picking && <div className="landing-samples reveal" aria-label="Sample data">
+        {!alone && <div className="landing-samples reveal" aria-label="Sample data">
           <span className="section-label">Or start from a sample</span>
           <div className="landing-sample-grid">
             {SAMPLES.map((sample) => (
-              <button key={sample.key} className="landing-sample" disabled={mining} onClick={loaders[sample.key]}>
+              <button key={sample.key} className="landing-sample" onClick={loaders[sample.key]}>
                 <span className="landing-sample-title">{sample.title}</span>
                 <span className="landing-sample-detail">{sample.detail}</span>
                 <span className="landing-sample-action">{sample.text} →</span>
@@ -159,7 +163,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
         </div>}
       </section>
 
-      {onOpenTool && !picking && (
+      {onOpenTool && !alone && (
         <section className="landing-tools reveal" aria-labelledby="landing-tools-title">
           <div className="landing-tools-head">
             <div>
@@ -189,7 +193,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
         </section>
       )}
 
-      {!picking && <footer className="landing-note">
+      {!alone && <footer className="landing-note">
         CSV logs need a case, an activity and ideally a timestamp column. Common names are recognised
         (<code>case_id</code>, <code>Case ID</code>, <code>case:concept:name</code>, <code>Activity</code>,{" "}
         <code>Timestamp</code>, also in German, Dutch, Spanish and French), as are comma, semicolon and tab

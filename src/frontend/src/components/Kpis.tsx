@@ -1,4 +1,5 @@
 import { useMemo, type CSSProperties } from "react";
+import { longDuration } from "../timing-overview";
 import { type MineraExport, formatDuration, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { reachedStatSlices } from "../open-cases";
@@ -80,9 +81,10 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
   // Round LM-C82: a log whose every case lasts no time (a table without times) has no duration to show, not one of "0s".
   if (duration && duration.count > 0 && duration.max > 0) {
     const before = !filtered ? undefined : reached ? baseline?.reached?.median : fromStarts ? baseline?.startMedian : baseline?.medianDuration;
-    const compared = before !== undefined && formatDuration(before) !== formatDuration(duration.median);
-    items.push([reached ? "median time to the end" : "median case duration", formatDuration(duration.median),
-      compared ? `unfiltered ${formatDuration(before)}` : undefined,
+    const compared = before !== undefined && longDuration(before) !== longDuration(duration.median);
+    // Round LM-C173: in the words of "In short" below it: "7 days", not "7.0d".
+    items.push([reached ? "median time to the end" : "median case duration", longDuration(duration.median),
+      compared ? `unfiltered ${longDuration(before)}` : undefined,
       `Mean ${formatDuration(duration.mean)} · shortest ${formatDuration(duration.min)} · longest ${formatDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${reached ? `cases that get to “${reached.name ?? end}”${reached.left ? `; the ${numberFormat.format(reached.left)} that leave off on the way are not counted` : ""}` : fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${formatDuration(before)}` : ""}`]);
   }
   return (

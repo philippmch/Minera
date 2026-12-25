@@ -23,8 +23,8 @@ describe("round LM-C172: checking a file's columns", () => {
     expect(html).toContain("Another file? Drop it here, or click to browse");
     for (const text of ["Mine your processes locally", "Or start from a sample", "Tools that work without an open log", "Pick up where you left off", "CSV logs need a case"]) expect(html).not.toContain(text);
   });
-  it("is the whole start page again without them, and while a log is read", () => {
-    for (const html of [landing(), landing({ mining: true, columnPicker: "x" })]) for (const text of ["Mine your processes locally", "Or start from a sample", "Tools that work without an open log"]) expect(html).toContain(text);
+  it("is the whole start page again without them", () => {
+    for (const html of [landing()]) for (const text of ["Mine your processes locally", "Or start from a sample", "Tools that work without an open log"]) expect(html).toContain(text);
   });
 });
 

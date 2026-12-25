@@ -483,11 +483,9 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
 }
 .landing-drop:hover { border-color: var(--copper); background: var(--copper-soft); }
 .landing-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.landing-drop.mining { border-color: var(--copper); background: var(--copper-soft); cursor: progress; }
 .landing-drop-mark { width: 30px; height: 30px; fill: var(--copper); margin-bottom: 6px; }
 .landing-drop-mark .brand-mark-core { fill: var(--paper-raised); }
 .landing-drop-title { font-size: 17px; font-weight: 650; }
-.landing-drop.mining .landing-drop-title { color: var(--copper-deep); }
 .landing-drop-sub { font: 11.5px var(--font-mono); color: var(--ink-45); }
 .landing-drop-area { grid-area: drop; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .landing-folder { position: relative; align-self: center; font-size: 13px; color: var(--ink-70); cursor: pointer; }
@@ -504,6 +502,13 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
 .landing.picking .landing-drop { flex-direction: row; justify-content: center; padding: 10px 16px; }
 .landing.picking .landing-drop-mark { width: 16px; height: 16px; margin: 0; }
 .landing.picking .landing-drop-title { font-size: 13.5px; font-weight: 500; color: var(--ink-70); }
+
+/* Round LM-C173: while a log is read the page says so and nothing else. */
+.landing-reading { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 56px 24px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--paper-raised); font-size: 17px; font-weight: 650; text-align: center; overflow-wrap: anywhere; }
+.landing-reading .landing-progress { flex-direction: column; margin: 0; font-size: 13.5px; font-weight: 400; }
+.landing-reading .landing-progress-bar { width: min(320px, 60vw); accent-color: var(--copper); }
+.landing-reading .mine-wait { font-size: 13.5px; font-weight: 400; }
+.landing-reading .landing-cancel { align-self: center; }
 
 .landing-reopen { grid-area: reopen; display: flex; flex-direction: column; gap: 10px; }
 .landing-reopen-row { display: flex; align-items: stretch; gap: 12px; }

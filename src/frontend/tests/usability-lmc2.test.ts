@@ -64,7 +64,7 @@ describe("overview of a filtered log (round LM-C2)", () => {
     expect(html).toContain("of 1,434");
     expect(html).toContain("of 8,577");
     expect(html).toContain("of 7");
-    expect(html).toContain("unfiltered 9.5d");
+    expect(html).toContain("unfiltered 9.5 days");
     expect(html).toContain("10 of the unfiltered log&#x27;s 1,434 cases (&lt;1%)");
     expect(html).toContain("2 of the unfiltered log&#x27;s 3 activities (67%)");
     // An unchanged figure (transitions) says nothing extra.

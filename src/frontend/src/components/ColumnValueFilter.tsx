@@ -33,6 +33,9 @@ export function togglePicked(conditions: AttributeCondition[], key: string, valu
   return next.keep?.length || next.remove?.length ? conditions.map((condition, index) => index === at ? next : condition) : conditions.filter((_, index) => index !== at);
 }
 
+/** As many columns stand side by side to be clicked; more are a list. */
+const SIDE_BY_SIDE = 16;
+
 export function ColumnValueFilter({ columns, conditions, onChange }: { columns: readonly FilterColumn[]; conditions: AttributeCondition[]; onChange: (conditions: AttributeCondition[]) => void }) {
   const held = conditions.find((condition) => !condition.activity && columns.some((column) => column.key === condition.key));
   const [picked, setPicked] = useState<string | null>(null), key = picked ?? held?.key ?? "";
@@ -52,23 +55,28 @@ export function ColumnValueFilter({ columns, conditions, onChange }: { columns: 
   const long = column ? names.length > CHIP_LIMIT || column.distinct > column.values.length : false;
   const shown = visibleChips(names, (name) => chosen.has(name), query, showAll), typed = query.trim();
   const matching = typed ? names.filter((name) => name.toLowerCase().includes(typed.toLowerCase())).length : names.length;
+  const has = (candidate: FilterColumn) => conditions.some((other) => other.key === candidate.key && !other.activity), few = columns.length <= SIDE_BY_SIDE;
   return <>
-    <div className="filters-row">
-      <label className="filters-field">
+    {/* Round LM-C173: behind a list that read "choose a column…" nobody could tell that "Priority High" is picked here. */}
+    {few && <div className="filters-columns" role="group" aria-label="Columns to pick values of">
+      {columns.map((candidate) => <button type="button" key={candidate.key} className={candidate.key === key ? "filters-column open" : "filters-column"} aria-expanded={candidate.key === key} onClick={() => pick(candidate.key === key ? "" : candidate.key)}>{candidate.label}{has(candidate) ? " ✓" : ""}</button>)}
+    </div>}
+    {(!few || column) && <div className="filters-row">
+      {!few && <label className="filters-field">
         <span>Column</span>
         <select value={key} onChange={(event) => pick(event.target.value)}>
           <option value="">choose a column…</option>
-          {columns.map((candidate) => <option key={candidate.key} value={candidate.key}>{candidate.label}{conditions.some((other) => other.key === candidate.key && !other.activity) ? " ✓" : ""}</option>)}
+          {columns.map((candidate) => <option key={candidate.key} value={candidate.key}>{candidate.label}{has(candidate) ? " ✓" : ""}</option>)}
         </select>
-      </label>
+      </label>}
       {column && <label className="filters-field">
-        <span>Cases with the picked values</span>
+        <span>Cases with the values picked below</span>
         <select value={side} onChange={(event) => turn(event.target.value as "keep" | "remove")}>
           <option value="keep">keep only these</option>
           <option value="remove">leave them out</option>
         </select>
       </label>}
-    </div>
+    </div>}
     {column && <div className="filters-activities">
       {long && <input className="filters-chip-search" type="search" value={query} placeholder={`Find among ${column.distinct.toLocaleString("en-US")} values`} aria-label={`Find values of ${column.label}`} onChange={(event) => setQuery(event.target.value)} />}
       <div className="filters-chips" role="group" aria-label={`Values of ${column.label}`}>

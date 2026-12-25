@@ -2914,7 +2914,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .timing-working-hours .working-days-off { flex-basis: 100%; align-items: flex-start; color: var(--ink-muted); font-size: .82rem; }
 .map-working { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; padding: .35rem 1rem 0; }
 .map-working .timing-working-hours { margin: 0; }
-.event-log-working { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; margin: 0 0 .75rem; }
+.event-log-working { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; margin: .6rem 0 .75rem; }
 .event-log-working .timing-working-hours { margin: 0; }
 .event-log-working > .business-hours-note { margin: 0; }
 .timing-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .8rem; margin: .4rem 0 1rem; }
@@ -3328,6 +3328,18 @@ a.btn-ghost { text-decoration: none; }
 .target-control > small { flex-basis: 100%; margin: 0; }
 .target-controls .target-add { justify-self: start; font-size: .86rem; }
 .target-by select, .target-step { max-width: 15rem; }
+/* Round LM-C173: how a view counts, side by side: each took a line of its own, and the figures began below them. What is set to more than one value still has its line. */
+.filters-columns { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.filters-column { border: 0; border-bottom: 2px solid transparent; background: none; padding: 4px 0; font: inherit; font-size: 13.5px; color: var(--copper-deep); cursor: pointer; }
+.filters-column:hover { border-bottom-color: var(--line); }
+.filters-column.open { border-bottom-color: var(--copper); color: var(--ink); font-weight: 600; }
+.view-settings { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.6rem; margin: 0 0 .9rem; font-size: .86rem; }
+.compare-controls .view-settings { margin: 0; }
+.view-settings > .target-controls { display: contents; }
+.view-settings .timing-working-hours { margin: 0; }
+.view-settings .timing-working-hours.on, .view-settings .target-control:has(.target-own, .target-step) { flex-basis: 100%; }
+.view-settings .link-button.target-add { margin: 0; }
+.view-settings .amount-pick { margin: 0; font-size: .86rem; color: inherit; }
 .target-own { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 23rem)); gap: .35rem 2.5rem; padding: .1rem 0 .3rem .9rem; border-left: 2px solid var(--line-soft); }
 .target-own-value { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .target-own-value > span:last-child { display: flex; gap: .4rem; flex: none; }
@@ -3390,7 +3402,6 @@ a.btn-ghost { text-decoration: none; }
 .attribute-breakdown-worth p { margin: 0 0 6px; }
 .amount-pick { font-size: 13px; color: var(--ink-60, var(--ink-45)); }
 .amount-pick select { margin-left: 4px; max-width: min(420px, 70vw); }
-.compare-controls .amount-pick { margin-top: 10px; }
 
 /* Round LM-C95: what the cases are worth, on their rows, over time and by the step they are at. */
 .case-worth { flex: 0 0 auto; min-width: 76px; font-family: var(--font-mono); font-size: 12px; text-align: right; white-space: nowrap; }

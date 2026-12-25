@@ -18,7 +18,7 @@ export function WorkingHoursControl({ working, setWorking, schedule, clock }: {
 }) {
   const calendar = useWorkCalendar(), field = working.on ? businessHoursField(working.text) : null;
   const own = calendar.hours !== null && !sameHours(calendar.hours, working.text) ? calendar.hours : null, words = daysOffWords(calendar.daysOff), days = calendar.daysOff.length;
-  return <div className="timing-working-hours">
+  return <div className={working.on ? "timing-working-hours on" : "timing-working-hours"}>
     <label className="checkbox-field"><input type="checkbox" checked={working.on} onChange={event => setWorking({ ...working, on: event.target.checked, ...(event.target.checked && own && working.text === DEFAULT_WORKING_HOURS ? { text: own } : {}) })} /> Count working hours only</label>
     {working.on && <>
       <input type="text" aria-label="Working hours" value={working.text} placeholder={DEFAULT_WORKING_HOURS} onChange={event => setWorking({ ...working, text: event.target.value })} />

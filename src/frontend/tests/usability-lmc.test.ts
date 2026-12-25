@@ -124,7 +124,7 @@ describe("Exports, filters and the overview (round LM-C)", () => {
       performance: { timed_traces: 3, case_duration: { count: 3, total: 3 * 86400, mean: 86400, median: 2 * 3600, min: 60, max: 3 * 86400 }, edges: [] } } as unknown as MineraExport;
     const html = renderToStaticMarkup(createElement(Kpis, { data }));
     expect(html).toContain("median case duration");
-    expect(html).toContain("2.0h");
+    expect(html).toContain("2 hours");
     expect(html).toContain("longest 3.0d");
     const untimed = { ...data, performance: undefined } as MineraExport;
     expect(renderToStaticMarkup(createElement(Kpis, { data: untimed }))).not.toContain("median case duration");

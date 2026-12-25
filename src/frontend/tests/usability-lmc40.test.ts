@@ -124,14 +124,14 @@ describe("round LM-C40: the overview and the Process map measure cases from thei
       performance: { case_duration: { count: 30, total: 30 * 5.5 * 3600, mean: 5.5 * 3600, median: 5.5 * 3600, min: 3.5 * 3600, max: 7.5 * 3600 } }, traces } as unknown as MineraExport;
     const baseline = kpiBaseline(data);
     const whole = renderToStaticMarkup(createElement(Kpis, { data, baseline, filtered: false }));
-    expect(whole).toContain("7.0h");
+    expect(whole).toContain("7 hours");
     expect(whole).toContain("from each case&#x27;s first step start to its last event");
     expect(baseline.startMedian).toBe(7 * 3600);
     const kept = traces.filter((_, index) => index % 5 === 4);  // 9 h each
     const filtered = { ...data, trace_count: 6, event_count: 12, traces: kept } as unknown as MineraExport;
     const html = renderToStaticMarkup(createElement(Kpis, { data: filtered, baseline, filtered: true }));
     expect(html).toContain("9.0h");
-    expect(html).toContain("unfiltered 7.0h");
+    expect(html).toContain("unfiltered 7 hours");
     expect(html).toContain("6 of the unfiltered log&#x27;s 30 cases");
     expect(html).toContain("of 30");
     // Unfiltered: no comparison line.

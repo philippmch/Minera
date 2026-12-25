@@ -32,6 +32,7 @@ export interface EndRow { name: string; over: number; cases: readonly number[]; 
 export interface EndPeriod extends EndRow { id: string; running: number; /** So many of its cases still run, or (round LM-C124) may go on after all, that the quick ends are too large a part. */ unfinished: boolean; }
 /** The cases with a value of a column, each way to end beside the cases with another value of it: 1 more often, -1 less often, 0 no further apart than chance has it. */
 export interface EndValue extends EndRow { by: string; column: string; id: string; /** "cases with Product “Fibre”". */ words: string; apart: readonly number[]; others: Omit<EndRow, "name">; /** Round LM-C124: a step on the way ("step"), beside the cases that came as far and went on without it, or did it once ("again"). */ way?: "step" | "again"; /** Round LM-C125: and were still open when the step comes. */ waited?: true; }
+export type ToldEnd = readonly [value: number, end: number, also?: readonly number[]];
 export interface EndBoard {
   /** The ways to end, the most common first; `step` null for the few cases that end elsewhere. */
   ends: readonly { id: string; name: string; step: number | null }[];
@@ -43,8 +44,8 @@ export interface EndBoard {
   changes: readonly ShareChange[];
   /** The values with an end more or less often, the clearest first. */
   values: readonly EndValue[];
-  /** Those told in a sentence, as places in `values` and `ends`. */
-  told: readonly (readonly [value: number, end: number])[];
+  /** Those told in a sentence, as places in `values` and `ends`; round LM-C173: and the other values of the column that end so about as often. */
+  told: readonly ToldEnd[];
   /** Round LM-C125: what leads to an end only together, and the time after which hardly any case still comes to the commonest one. */
   together: readonly EndTogether[];
   tooLong: OpenTooLong | null;
@@ -56,6 +57,8 @@ export interface EndBoard {
 const FEW_ENDS = 0.01;
 /** Values in the table, sentences about them, and about one end, at most. */
 const VALUES = 12, TOLD = 4, TOLD_EACH = 2;
+/** Round LM-C173: other values named with one, at most. */
+const ALSO = 2;
 /** Round LM-C124: steps in the table, and sentences about them. */
 const WAYS = 6, WAYS_TOLD = 2;
 /** A value whose cases (nearly) all end one way, where the others (nearly) never do, is another word for the end. */
@@ -204,22 +207,38 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   const strongest = ({ weights }: Found) => Math.max(...weights);
   found.sort((a, b) => strongest(b) - strongest(a));
   let values = 0, ways = 0, toldWays = 0;
-  const kept = found.filter(({ way }) => way ? ways++ < WAYS : values++ < VALUES), told: [number, number][] = [], each = new Array<number>(width).fill(0);
+  const kept = found.filter(({ way }) => way ? ways++ < WAYS : values++ < VALUES), told: [number, number, number[]?][] = [], each = new Array<number>(width).fill(0);
   for (const [value, end] of kept.flatMap(({ weights }, value) => weights.map((weight, end) => ({ value, end, weight }))).filter(({ weight }) => weight > 0).sort((a, b) => b.weight - a.weight).map(({ value, end }) => [value, end] as const)) {
     if (kept[value].way ? toldWays === WAYS_TOLD : told.length - toldWays === TOLD) continue;
     // Once a value, and once a column and end: that the others end so less often follows from it. Beside those of its column,
     // or of this end, that are told another must stand out among the rest: whoever is not moving house is kept as a customer
     // more often, and whoever pays little less often, as all that is cheap is ADSL.
-    if (!kept[value].way && each[end] === TOLD_EACH || told.some(([other, way]) => other === value || (way === end || twoWays && !kept[value].way) && kept[other].by === kept[value].by) || onlyElsewhere(kept[value], end) || kept[value].months(end)) continue;
-    const { by, side } = kept[value], beside = told.filter(([other, way]) => way === end || kept[other].by === by).map(([other]) => kept[other]);
+    if (!kept[value].way && each[end] === TOLD_EACH || told.some(([other, way, also]) => other === value || also?.includes(value) || (way === end || twoWays && !kept[value].way) && kept[other].by === kept[value].by) || onlyElsewhere(kept[value], end) || kept[value].months(end)) continue;
+    const { by, side } = kept[value], beside = told.filter(([other, way]) => way === end || kept[other].by === by).flatMap(([other, , also = []]) => [other, ...also].map((at) => kept[at]));
     if (beside.length) {
       const cases = [0, 0], held = [0, 0];
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const one = side(index); if (one < 0 || beside.some((other) => other.side(index) === 1)) continue; cases[one]++; if (of[index] === end) held[one]++; } });
       const [others, own] = held.map((count, one) => count / cases[one]);
       if (Math.min(...cases) < FEWEST || Math.sign(own - others) !== kept[value].apart[end] || !wide(own, others) || !sharesApart(held[1], cases[1], held[0], cases[0], errors)) continue;
     }
-    told.push([value, end]); if (kept[value].way) toldWays++; else each[end]++;
+    const also = kept[value].way ? [] : alike(value, end);
+    told.push(also.length ? [value, end, also] : [value, end]); if (kept[value].way) toldWays++; else each[end]++;
     yield;
+  }
+  /**
+   * Round LM-C173: the other values of the column that end so about as often, held against the values left: loans rated 5
+   * and those rated 6 are both refused, and the board had "58% with 5 are refused" and "33% with 6 are paid out" as two things.
+   */
+  function alike(value: number, end: number): number[] {
+    const line = [value], { by, apart } = kept[value], sign = apart[end];
+    const left = (of: readonly number[]) => ({ over: kept[value].over + kept[value].others.over - of.reduce((sum, at) => sum + kept[at].over, 0), cases: kept[value].cases[end] + kept[value].others.cases[end] - of.reduce((sum, at) => sum + kept[at].cases[end], 0) });
+    const own = kept.map((other, at) => ({ at, share: other.cases[end] / other.over })).filter(({ at }) => at !== value && kept[at].by === by && !kept[at].way && !told.some(([other]) => other === at)).sort((a, b) => sign * (b.share - a.share));
+    for (const { at, share } of own) {
+      const { over, cases } = left([...line, at]), gap = kept[value].cases[end] / kept[value].over - cases / over;
+      if (line.length > ALSO || over < FEWEST || (share - cases / over) * sign < LEFT * Math.abs(gap) || !wide(share, cases / over) || !sharesApart(kept[at].cases[end], kept[at].over, cases, over, errors)) break;
+      line.push(at);
+    }
+    return line.slice(1);
   }
   // Round LM-C125: a value and a step, or two values, that lead there only together.
   const factors: Factor[] = [
@@ -266,14 +285,20 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   const verb = (step: number | null) => goal === undefined || step === null || step === goal ? "end with" : "leave off after";
   if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, cases, step }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${quoted(name)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${quoted(name)}`]), "."]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
-  for (const [value, end] of told) {
-    const { words, over, cases, others, way } = values[value];
-    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${quoted(ends[end].name)}, ${shareOfCases(others.cases[end], others.over)} of ${way ? besideValue(values[value]) : "the others"}.`]);
+  for (const [value, end, also = []] of told) {
+    const { words, over, cases, way } = values[value], others = withoutAlso(values, value, end, also);
+    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${quoted(ends[end].name)}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.`]);
   }
   for (const item of together) out.push(endTogetherSentence(item, ends[item.end].name, verb(ends[item.end].step)));
   if (tooLong) out.push(openTooLongSentence(tooLong, ends[tooLong.end].name, names));
   // "Over 99% of the cases".
   return out.map((line) => line.filter((run) => run !== "").map((run, at) => at ? run : typeof run === "string" ? upper(run) : { ...run, b: upper(run.b) }));
+}
+
+/** The cases a told value is held against: with another value, but those named beside it. */
+function withoutAlso(values: readonly EndValue[], value: number, end: number, also: readonly number[]): { held: number; over: number } {
+  const { others } = values[value];
+  return { held: others.cases[end] - also.reduce((sum, at) => sum + values[at].cases[end], 0), over: others.over - also.reduce((sum, at) => sum + values[at].over, 0) };
 }
 
 /** Sentences of the report's first part. */
@@ -285,7 +310,7 @@ export const endsInShort = (board: EndBoard, names: readonly string[], goal?: nu
  * 35,000 or more" end with “Decline” says of those "of 50,000 or more" that they go through it: a number's ranges are one matter.
  */
 export const toldOfEnds = ({ ends, values, told, together }: EndBoard, { label, key, step, row }: { label: string; key: string; step: number; row: { band?: unknown } }): boolean =>
-  Boolean(row.band) && told.slice(0, 2).some(([value, end]) => values[value].column === key && ends[end].step === step) || [...told.slice(0, 2).map(([value]) => values[value]), ...together].some(({ words }) => words === `cases with ${label}`);
+  Boolean(row.band) && told.slice(0, 2).some(([value, end]) => values[value].column === key && ends[end].step === step) || [...told.slice(0, 2).flatMap(([value, , also = []]) => [value, ...also].map((at) => values[at])), ...together].some(({ words }) => words === `cases with ${label}`);
 
 /** What the cases of a value or a step are held against. */
 export const besideValue = ({ way, waited }: Pick<EndValue, "way" | "waited">): string => way === "again" ? "those that do it once" : waited ? "those that were open as long without it" : way ? "those that go on without it" : "those with another value";

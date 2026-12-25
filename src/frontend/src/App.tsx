@@ -1423,7 +1423,7 @@ export default function App() {
   const loadResourceSample = () => {
     loadSampleFile("sample-resource-log.csv", "text/csv");
   };
-  const loadSampleFile = (name: string, type: string) => {const {ticket, controller} = beginSourceLoad(); backendFetch(`${import.meta.env.BASE_URL}${name}`, {signal: controller.signal}).then(response => {if (!response.ok) throw new Error("sample not found"); return response.arrayBuffer();}).then(bytes => {if (sourceGate.current.accepts(ticket, controller.signal)) loadFile(new File([bytes], name, {type}));}).catch(cause => {if (sourceGate.current.accepts(ticket, controller.signal)) setError(`Could not load ${name}: ${cause instanceof Error ? cause.message : String(cause)}`);}).finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; setMining(false);}});};
+  const loadSampleFile = (name: string, type: string) => {setMiningLabel("Opening the sample…"); const {ticket, controller} = beginSourceLoad(); backendFetch(`${import.meta.env.BASE_URL}${name}`, {signal: controller.signal}).then(response => {if (!response.ok) throw new Error("sample not found"); return response.arrayBuffer();}).then(bytes => {if (sourceGate.current.accepts(ticket, controller.signal)) loadFile(new File([bytes], name, {type}));}).catch(cause => {if (sourceGate.current.accepts(ticket, controller.signal)) setError(`Could not load ${name}: ${cause instanceof Error ? cause.message : String(cause)}`);}).finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; setMining(false);}});};
 
   // Re-mines the original upload with the given filters and miner settings,
   // keeping the active tab. Always mines from source.file so nothing compounds.
@@ -1454,7 +1454,7 @@ export default function App() {
   const applyFiltersNow = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => {
     if (!source) return;
     const before = appliedFilters ?? {}, log = historyLog;
-    setMiningLabel(`Re-mining ${shownLogName(source.file.name)} with the new settings…`);
+    setMiningLabel(`Applying the new settings to ${shownLogName(source.file.name)}…`);
     // Only the import settings carry over; filters and miner settings come
     // entirely from this request, so Reset ({}) really clears them.
     const original = source, {ticket, controller, cancelsSettled} = beginSourceLoad(), options: MineOptions = {...sourceImportOptions(original.options), ...filters, miningRequestId: ticket.request_id};
@@ -2235,6 +2235,7 @@ export default function App() {
           onOpenInInspector={inspectableFile && error?.endsWith("Choose the columns in Source inspector.") ? () => {const file = inspectableFile; setInspectableFile(null); setError(null); setPendingSourceFile(file); setTool("active-source");} : undefined}
           errorAction={sampleButton}
           mining={mining}
+          miningLabel={miningLabel}
           onCancel={cancelSourceLoad}
           progress={miningProgress}
           stopping={stoppingMine}
