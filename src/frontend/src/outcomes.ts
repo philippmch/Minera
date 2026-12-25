@@ -240,6 +240,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     told[at] = other; further.set(other, item);
     if (also.has(item)) also.set(other, also.get(item)!);
   });
+  // Round LM-C177: "74% with Fach “Medizin” go through “Abgelehnt”, 29% of the others; and 19% go through “Eingeschrieben”, 50%" is one thing: whoever is turned down does not enrol.
+  for (const [item, other] of further) if (ends.has(asked[item.step]) && onlyWithout(item, other)) further.delete(item);
   const parts = yield* whereTheyPart(), within = yield* whereItLies();
   // Round LM-C129: of a step nobody took before April the cases since April say how often: "42% of the cases with Category
   // “Electronics” go through “Quality inspection”" was all of them since then and none before.
@@ -400,6 +402,23 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const next = further.get(item), also = next && of(next.step), nextTwin = next && twins.get(asked[next.step]);
     return { key: entry.key, level: entry.level, row, label: `${entry.key} ${bandWords(row.label)}`, step: asked[step], ...all, ...(twin === undefined ? {} : { twin }),
       ...(next && also && !more.has(item) && Math.abs(gap(also)) >= FURTHER ? { further: { step: asked[next.step], ...(nextTwin === undefined ? {} : { twin: nextTwin }), held: also.held, othersHeld: also.othersHeld } } : {}) };
+  }
+
+  /** Whether the cases with a value come to a step more, or less, often only because they end otherwise: of those of either side that do not come to that end about as many do. */
+  function onlyWithout({ column, row, step: end }: Found, { step, held, cases }: Found): boolean {
+    const kept = [0, 0], through = [0, 0];
+    for (let index = 0; index < size; index++) {
+      if (column.of[index] < 0) continue;
+      let ended = false, does = false;
+      for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === end) ended = true; else if (did[at] === step) does = true;
+      if (ended) continue;
+      const side = column.of[index] === row ? 0 : 1;
+      kept[side]++;
+      if (does) through[side]++;
+    }
+    if (Math.min(...kept) < FEWEST) return false;
+    const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases), left = through[0] / kept[0] - through[1] / kept[1];
+    return left * Math.sign(gap) < LEFT * Math.abs(gap) || !sharesApart(through[0], kept[0], through[1], kept[1]);
   }
 
   /** How far its share is from the others'. */

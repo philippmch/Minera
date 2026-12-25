@@ -16,6 +16,7 @@ import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } f
 import type { SheetTable } from "../sheet-export";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../slices";
 import { otherNumbersWords } from "../numbers-in-order";
+import { endedOtherwiseWords } from "../ended-otherwise";
 import { whereLongerWords } from "../where-longer";
 import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useSliced } from "./useSliced";
@@ -504,6 +505,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 {item.reached ? ", of those that get to the end: typically " : ": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {numbersToo(item.numbers)}
+                {item.ends && <span className="attribute-breakdown-also">{`, ${endedOtherwiseWords(item.ends)}`}</span>}
                 {item.within && <span className="attribute-breakdown-also">{`. ${whereLongerWords(item.within, duration)}`}</span>}
                 {standOutKeep(item, item.step)}
               </li>

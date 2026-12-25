@@ -3,10 +3,11 @@
 // comes of them), and each took half a minute's work on 860,000 events: a report opened from the Event log began it all
 // again.
 
-import { areUsualColumns, durationStandOutSlices, logStartSource, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
+import { areUsualColumns, caseSpan, durationStandOutSlices, logStartSource, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
 import { shownEndMarks } from "./end-marks";
+import { endedOtherwiseSlices } from "./ended-otherwise";
 import { helped, type FindingJob } from "./finding-help";
 import { caseEndingSlices, leftOffIds, runningIds, unfinishedIds } from "./open-cases";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
@@ -42,7 +43,10 @@ const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepSt
 
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
-  () => byHelper("longer", asked, () => durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); })));
+  () => byHelper("longer", asked, function* () {
+    const found = yield* durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); }), source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
+    return yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
+  }));
 
 /** Round LM-C166: how many of the cases with each value of a column get to the end, in a log cases leave off in all along the way (`rowReachSlices`); null elsewhere. */
 export function* reachByValueSlices(asked: FindingsAsked, entry: AttributeBreakdown): Slices<{ end: string; rows: ReadonlyMap<AttributeValueRow, RowReach> } | null> {

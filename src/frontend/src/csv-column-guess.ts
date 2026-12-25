@@ -135,6 +135,12 @@ const LIES_IN = /^(?:inbox|mailbox|posteingang|channel|kanal|queue|warteschlange
 const SUBJECT_HINT = /(^|[^a-z])(deal|opportunity|permit|parcel|patient|applicant|candidate|bewerber|claim|loan|application|request|antrag|anfrage|batch|charge|invoice|rechnung|shipment|sendung|container|incident|complaint|contract|vertrag|lot|booking|visit|admission|vehicle|fahrzeug|kennzeichen|truck|vin|vessel|aircraft|matter|tail[ _-]?num|serial|sn|(?:bag|baggage|luggage|asset)[ _-]?tag|pnr|record[ _-]?locator|[mh]?awb|(?:air[ _-]?)?waybill|consignment)([^a-z]|$)/;
 /** Round LM-C118: and in other languages, where it is the whole name ("Commande", not "Date de commande" or "Motif du retour"). */
 const SUBJECT_ABROAD = /^(?:commande|demande|reclamation|colis|retour|facture|sinistre|contrat|pedido|solicitud|expediente|reclamacion|siniestro|factura|contrato|solicitacao|processo|pratica|ordine|richiesta|reclamo|fattura|contratto|bestellung|reklamation|retoure|schaden|schadensfall|storung|lieferung|probe|meldung|einsatz|projekt|police|darlehen|kredit|buchung|reparatur|project|policy|quote|referral|return|repair|sample|specimen|enquiry|inquiry|proposal|bestelling|aanvraag|melding|klacht|factuur|zlecenie|zamowienie|zgloszenie|wniosek|reklamacja|objednavka|zakazka|arende|bestallning|sag|sak|ordre|bestilling|tilaus|hakemus|siparis|basvuru|sikayet|rendeles|megrendeles|comanda|cerere)$/;
+/**
+ * Round LM-C177: how many of something a case is about ("tickets": 4 beside "refund_id", "Number of guests", "order_count"), for
+ * all that a ticket or a number names cases: small whole numbers. A log of refunds opened as four cases, of one ticket to four.
+ */
+const HOW_MANY = /(^|[^a-z])(?:tickets|orders|cases|sessions|instances|auftrage|falle|akten|vorgange)$|^(?:number|no|nr|num|anzahl|numero|nombre|count)[ _.-]*(?:of|de|der|d)[ _'-]|[a-z][ _-]?count$/;
+const howMany = (rows: readonly string[][], column: ColumnProfile) => HOW_MANY.test(folded(column.name).trim()) && column.distinct <= Math.min(40, column.filled * 0.3) && rows.every(row => /^\d{0,3}(?:\.0+)?$/.test((row[column.index] ?? "").trim()));
 /** An amount, a price or a count tells no case, however many different ones there are. */
 const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|weight|score|rating|duration|age|percent|betrag|preis|kosten|summe|menge|wert|gewicht|dauer|alter|montant|prix|importe|precio|eur|usd|gbp|chf)([^a-z]|$)/;
 /** Whether a column is named for an amount, a price or a count ("Total cost"). */
@@ -521,7 +527,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const state = (column: ColumnProfile) => /(^|[^a-z])(state|status|stage|phase|mode|activity|zustand)$/.test(folded(column.name)) && column.distinct <= 20 && !caseNamed(column.name) ? 3 : 0;
     // Nor is what was measured then; the machine is.
     const states = repeating.some(column => state(column) > 0 && column.together);
-    const measured = (column: ColumnProfile) => !caseNamed(column.name) && column.numbers >= column.filled * 0.9 && rows.filter(row => /^-?\d+[.,]\d+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.5 ? 3 : 0;
+    const measured = (column: ColumnProfile) => howMany(rows, column) || !caseNamed(column.name) && column.numbers >= column.filled * 0.9 && rows.filter(row => /^-?\d+[.,]\d+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.5 ? 3 : 0;
     const machine = (column: ColumnProfile) => states && hinted(column.name, MACHINE_WORD) ? 4 : 0;
     // Round LM-C111: the number of a run under its plain name ("job" 22001 beside "host_name"), not where it ran.
     const run = (column: ColumnProfile) => /^(?:job|run|build|execution|deployment)$/.test(folded(column.name).trim()) && rows.every(row => /^\d*$/.test((row[column.index] ?? "").trim()));

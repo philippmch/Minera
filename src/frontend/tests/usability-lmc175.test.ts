@@ -46,7 +46,7 @@ describe("round LM-C175: words", () => {
     expect(furtherValues({ more: [{ label: "of 1,300 or more", held: 40, cases: 100 }] } as unknown as OutcomeStandOut)).toBe("; also with 1,300 or more (40%)");
   });
   it("leave out the prefix a file gives a column", () => {
-    expect(clusterFeatureLabel("event:org:resource@IAM bot")).toBe("resource is IAM bot");
+    expect(clusterFeatureLabel("event:org:resource@IAM bot")).toBe("resource “IAM bot”");
   });
 });
 

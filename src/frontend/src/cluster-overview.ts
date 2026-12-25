@@ -5,7 +5,7 @@ import type { ProfileClusteringResult, Trace, MineraExport } from "./types";
 
 /** One way a group differs from the other cases. */
 export interface ClusterTrait {
-  /** Readable feature: an activity, "A → B", or "resource is Anne". */
+  /** Readable feature: an activity, "A → B", or "resource “Anne”". */
   label: string;
   /** Share of this group's cases with the feature, 0..1. */
   here: number;
@@ -25,9 +25,10 @@ export interface ClusterSummary {
 
 /**
  * Names a profile feature for people. Activity presence reads as the
- * activity, succession as "A → B", other attributes as "attr is value" and
- * case attributes as "case attr is value". Numeric features (no value part)
- * and missing values ("nan") return null: they do not read as a share.
+ * activity, succession as "A → B", other attributes, of a step or of the
+ * case, as "attr “value”" (round LM-C177: as the filters and findings name
+ * them; "case system is Salesforce" was a third way to say it). Numeric
+ * features (no value part) and missing values ("nan") return null: they do not read as a share.
  */
 export function clusterFeatureLabel(name: string, activityKey = "concept:name"): string | null {
   const activity = `event:${activityKey}@`;
@@ -40,14 +41,14 @@ export function clusterFeatureLabel(name: string, activityKey = "concept:name"):
     const split = pair.indexOf("#");
     return split < 0 ? pair : `${pair.slice(0, split)} → ${pair.slice(split + 1)}`;
   }
-  for (const [prefix, lead] of [["event:", ""], ["trace:", "case "]] as const) {
+  for (const prefix of ["event:", "trace:"]) {
     if (!name.startsWith(prefix)) continue;
     const rest = name.slice(prefix.length), at = rest.indexOf("@");
     if (at <= 0) return null;
     const value = rest.slice(at + 1);
     if (value === "nan" || value === "") return null;
-    // Round LM-C175: "resource is Anne", as the other views call the column, not "org:resource is Anne".
-    return `${lead}${rest.slice(0, at).replace(/^org:/, "")} is ${value}`;
+    // Round LM-C175: "resource", as the other views call the column, not "org:resource".
+    return `${rest.slice(0, at).replace(/^org:/, "")} “${value}”`;
   }
   return null;
 }
@@ -85,7 +86,9 @@ export function summarizeClusters(result: ProfileClusteringResult & { centroids:
       traits.push({ label, here: clamp(here), elsewhere: clamp(elsewhere), gap: here - elsewhere });
     });
     const pick = (sign: 1 | -1) => traits.filter(t => sign * t.gap >= minimumGap)
-      .sort((a, b) => sign * (b.gap - a.gap) || a.label.localeCompare(b.label)).slice(0, limit)
+      .sort((a, b) => sign * (b.gap - a.gap) || a.label.localeCompare(b.label))
+      // An attribute both the case and its steps carry is one thing.
+      .filter(({ label }, at, all) => all.findIndex((other) => other.label === label) === at).slice(0, limit)
       .map(({ label, here, elsewhere }) => ({ label, here, elsewhere }));
     return { index: k, size, share: total ? size / total : 0, more: pick(1), less: pick(-1) };
   });

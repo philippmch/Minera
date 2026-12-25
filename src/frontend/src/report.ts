@@ -30,6 +30,7 @@ import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outco
 import { otherNumbersWords } from "./numbers-in-order";
 import { slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
+import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
@@ -361,7 +362,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const also = outcome && telling.filter((item) => item.key !== outcome.key && item.step !== outcome.step && item.step !== outcome.twin && item.twin !== outcome.step && gap(item) >= FAR_APART), further = also?.[0]?.after ? also[0] : undefined;
   // Round LM-C164: that Cork's deviations end with “Effectiveness checked” is said by their doing it after “Closed”.
   const turned = f.outcomes?.find(({ before }) => before !== undefined), saysEnd = (label: string, end: number | null) => turned !== undefined && label === `cases with ${turned.label}` && [turned.step, turned.before].some((step) => step === end);
-  const every = f.overview?.value.board, all = every && turned ? { ...every, told: every.told.filter(([value, end]) => !saysEnd(every.values[value].words, every.ends[end].step)) } : every, better = [outcome, further].filter((item) => item?.after), board = all && better.length ? { ...all, told: all.told.filter(([value, end]) => !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
+  const every = f.overview?.value.board, all = every && turned ? { ...every, told: every.told.filter(([value, end]) => !saysEnd(every.values[value].words, every.ends[end].step)) } : every,
+    // Round LM-C177: nor that 12% of the cases with Patient “New” end with “No-show”, where it is those of them without a reminder, 27%.
+    ofPair = (item: EndBoard, value: number, end: number) => { const words = item.values[value].words, step = item.ends[end].step; return step !== null && words.startsWith("cases with ") && partly(step, { label: words.slice(11) }); },
+    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length) ? { ...all, told: all.told.filter(([value, end]) => !ofPair(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along));
@@ -430,9 +434,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     // Round LM-C168: of whoever has their cases from start to end it is said what comes of these.
     && !(f.outcomes ?? []).some(({ row, step, twin }) => [step, twin].includes(then) && sameName(row.value, first.name)));
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
-  // Round LM-C173: that loans rated 5 take a day and the others a week is that they are refused, told already.
+  // Round LM-C173: that loans rated 5 take a day and the others a week is that they are refused, told already. Round LM-C177: and one portal's bookings are not quicker, but cancelled.
   const endsSooner = (item: DurationStandOut) => Boolean(board && item.median < item.othersMedian && toldOfEnds(board, { ...item, step: item.step ?? -1 }));
-  const value = mainDifference(withoutLongerParts(f.longer, combined).filter((item) => !endsSooner(item))), [step] = f.byStep;
+  const value = mainDifference(withoutLongerParts(f.longer, combined).filter((item) => !endsSooner(item) && !item.ends)), [step] = f.byStep;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
   // Round LM-C172: nor is that "cases that start on a Friday take 8.1 days, the others 6.3" told, and not that those with one category take 8.8.
   const whole = f.weekTimes?.[0]?.kind === "case" ? f.weekTimes[0] : undefined, opensWith = (item: DurationStandOut) => apart(item) >= FAR_LONGER || Boolean(whole && Math.abs(item.median - item.othersMedian) >= Math.abs(whole.median[0] - whole.median[1]));
@@ -630,11 +634,11 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   add("waits", waits);
   add("rules", ruleBlocks(f));
 
-  const compared = (label: string, median: number, cases: string, others: string, otherCount: number, within?: PlacedTimes, numbers?: Parameters<typeof otherNumbersWords>[0]): ReportText[] =>
-    [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)})${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}.${within ? ` ${whereLongerWords(within, duration)}.` : ""}`];
+  const compared = (label: string, median: number, cases: string, others: string, otherCount: number, within?: PlacedTimes, numbers?: Parameters<typeof otherNumbersWords>[0], ends?: EndedOtherwise): ReportText[] =>
+    [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)})${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}${ends ? `, ${endedOtherwiseWords(ends)}` : ""}.${within ? ` ${whereLongerWords(within, duration)}.` : ""}`];
   const differences: ReportBlock[] = [];
   const cases = [
-    ...withoutLongerParts(f.longer, f.combined ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers)),
+    ...withoutLongerParts(f.longer, f.combined ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers, item.ends)),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
   const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = withoutPairs(f.outcomes ?? [], f.combined ?? []).filter(({ limit }) => !limit);

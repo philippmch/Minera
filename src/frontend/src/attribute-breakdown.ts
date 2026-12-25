@@ -19,6 +19,7 @@ import { columnsByPage, helpedColumns } from "./finding-help";
 import { cleanRenames, lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, roomForTimes, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
+import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
@@ -2297,6 +2298,8 @@ export interface DurationStandOut {
   /** Round LM-C167: compared are only the cases that get to the end, in a log that cases leave off in along the way. */
   reached?: true;
   within?: PlacedTimes;
+  /** Round LM-C177: they only take longer or shorter as more, or fewer, of them end this way (ended-otherwise.ts). */
+  ends?: EndedOtherwise;
 }
 
 /** The q-quantile of a sorted array (the median as `median` reads it). */
@@ -2504,6 +2507,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   }
   yield* leaveOutChance(traces, found, breakdowns, varying, durationsOf);
   yield* leaveOutSteps(traces, found, varying);
+  yield* leaveOutWaits(traces, found, breakdowns, durationsOf, measure);
   if (running && found.some((item) => item.step === null)) yield* leaveOutRunning(traces, found, breakdowns, yield* running(), durationsOf);
   const left = leftOff && found.some((item) => item.step === null) ? yield* leftOff() : null;
   if (left) yield* leaveOutLeavers(traces, found, breakdowns, left, durationsOf);
@@ -2578,6 +2582,54 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
     close();
   }
   return out;
+}
+
+/** Of the cases with a number, the part at least that must have the wait it is. */
+const HAVE_WAIT = 0.3;
+/**
+ * Round LM-C177: leaves out the values of a number that is one of the case's waits: "nights “7”: typically 28.9 days, the
+ * others 21.8" says that a week's stay takes a week. (Round LM-C176 did so for the wait itself.) They must stand out
+ * without that wait, too, and so must the other numbers: a week's stay also costs 500 or more.
+ */
+function* leaveOutWaits(traces: readonly Trace[], found: DurationStandOut[], breakdowns: readonly AttributeBreakdown[], durations: readonly (number | null)[], measure: SpanMeasure): Slices<void> {
+  const numbers = breakdowns.filter((entry) => entry.numeric && (entry.level === "case" || entry.perCase)), of = (item: DurationStandOut) => item.step === null ? numbers.find((entry) => entry.key === item.key && entry.level === item.level) : undefined;
+  if (!found.some(of)) return;
+  // The time from a step to the next one, by the two, the first time a case goes that way.
+  const starts = logStartSource(traces), eachWait = (trace: Trace, into: (way: string, wait: number) => void) => {
+    const seen = new Set<string>();
+    for (let at = 1; at < trace.events.length; at++) {
+      const way = `${trace.events[at - 1].activity}>${trace.events[at].activity}`;
+      if (!seen.has(way)) { seen.add(way); into(way, waitAt(trace, starts, at, false, measure)); }
+    }
+  };
+  const stride = Math.max(1, Math.floor(traces.length / RESTATE_SAMPLE)), waits = new Map<string, { cases: number[]; times: number[] }>();
+  yield* inChunks(Math.ceil(traces.length / stride), (from, to) => { for (let place = from; place < to; place++) eachWait(traces[place * stride], (way, wait) => {
+    if (Number.isNaN(wait)) return;
+    let own = waits.get(way);
+    if (!own) waits.set(way, own = { cases: [], times: [] });
+    own.cases.push(place * stride); own.times.push(wait);
+  }); });
+  for (const entry of numbers) {
+    yield;
+    const valueOf = caseValues(traces, entry), sampled = traces.length / stride;
+    const way = [...waits].find(([, { cases, times }]) => cases.length >= HAVE_WAIT * sampled && restatesSpan(cases.length, (at) => valueOf(cases[at]), (at) => times[at]))?.[0];
+    if (way === undefined) continue;
+    const without = new Float64Array(traces.length).fill(NaN);
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      const took = durations[index];
+      if (took === null) continue;
+      without[index] = took;
+      eachWait(traces[index], (own, wait) => { if (own === way && !Number.isNaN(wait)) without[index] = Math.max(0, took - wait); });
+    } });
+    for (let at = found.length - 1; at >= 0; at--) {
+      const item = found[at], column = of(item);
+      if (!column) continue;
+      const holds = rowTest(item.row), numberOf = caseValues(traces, column), all = numberList(), own = numberList();
+      yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { const took = without[index], value = numberOf(index); if (Number.isNaN(took) || !value) continue; all.push(took); if (holds(value)) own.push(took); } });
+      const sorted = inOrder(all.all()), part = inOrder(own.all()), again = apart(sorted, part) ? compareMedians(sorted, part) : null;
+      if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(item.median - item.othersMedian)) found.splice(at, 1);
+    }
+  }
 }
 
 /** A value of which this share of the cases still runs, and twice that of the others, reads short. */
@@ -2986,10 +3038,10 @@ export function durationStandOutTable(items: readonly DurationStandOut[]): Sheet
       { header: "Value" }, { header: "Cases with it", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" },
       { header: "Other cases", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" }, { header: "Longer or shorter" },
       // Round LM-C21: which cases the value was compared with.
-      { header: "Compared with" }, { header: "Where" },
+      { header: "Compared with" }, { header: "Where" }, ...(items.some(({ ends }) => ends) ? [{ header: "Why" }] : []),
     ],
     rows: withNumbers(items).map((item) => [withAlso(item), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter",
-      `the other cases${item.among ? ` ${item.among}` : ""}${item.reached ? ", of those that get to the end" : ""}`, whereLongerWords(item.within, inHours)]),
+      `the other cases${item.among ? ` ${item.among}` : ""}${item.reached ? ", of those that get to the end" : ""}`, whereLongerWords(item.within, inHours), ...(items.some(({ ends }) => ends) ? [item.ends ? endedOtherwiseWords(item.ends) : ""] : [])]),
   };
 }
 

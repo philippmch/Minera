@@ -62,6 +62,6 @@ describe("what sets a group apart", () => {
       feature_names: ["event:activity@Cancel", "event:concept:name@Cancel", "event:channel@web"],
       centroids: [[1, 1, 1], [0, 0, 0]], diagnostics: {computed: true, converged: true, trace_count: 4, feature_count: 3, cluster_count: 2, iterations: 1, message: ""}};
     const [first] = summarizeClusters(result as never);
-    expect(first.more.map(t => t.label)).toEqual(["Cancel", "channel is web"]);
+    expect(first.more.map(t => t.label)).toEqual(["Cancel", "channel “web”"]);
   });
 });
