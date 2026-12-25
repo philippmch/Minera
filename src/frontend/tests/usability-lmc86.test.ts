@@ -117,6 +117,7 @@ describe("LM-C86: views", () => {
       return { case_id: `L${at}`, attributes: { "Loan amount": amounts[amount], Branch: branch }, events: [{ activity: 0, timestamp: new Date(start).toISOString(), attributes: {} }, { activity: 1, timestamp: new Date(start + hours * 3600_000).toISOString(), attributes: {} }] };
     }) as unknown as Trace[];
     const found = durationStandOuts(traces, attributeBreakdowns(traces), ["Apply", "Pay"]);
-    expect(found.map((item) => [item.key, item.value, item.median > item.othersMedian])).toEqual([["Loan amount", "180000", true], ["Branch", "Hull", true], ["Loan amount", "2000", false]]);
+    // Round LM-C190: both ends on one line, with the amounts between them.
+    expect(found.map((item) => [item.key, item.value, item.median > item.othersMedian, item.numbers?.map(({ label }) => label)])).toEqual([["Loan amount", "180000", true, ["2000", "5000", "12000", "30000"]], ["Branch", "Hull", true, undefined]]);
   });
 });

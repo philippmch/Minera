@@ -35,7 +35,7 @@ import { addCodes, caseStarts, codedColumn, codedEvents, keepCodes, keptCodes, M
 import { DifferentTexts } from "./row-hashes";
 import { ascending, inOrder, ranks } from "./sorted";
 import { standIns, STANDING_TIMES, type Standing } from "./stand-ins";
-import { numbersInOrder, withNumbers, type OtherNumber, type Placed } from "./numbers-in-order";
+import { numbersInOrder, withNumbers, type InColumn, type OtherNumber, type Placed } from "./numbers-in-order";
 import { inHours, whereLongerSlices, whereLongerWords, type PlaceColumn, type PlacedTimes, type TimedFinding } from "./where-longer";
 import { eventStarts, findStartSource, HOLD_COLUMN, SEEN_UNTIL, type StartSource } from "./step-durations";
 
@@ -2640,7 +2640,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const ranges = fromTheNumber(inARow(own, breakdowns, ({ row }) => rowDurations.get(row) ?? new Float64Array(), (item) => bases.get(item) ?? all), breakdowns, (entry, rows) => ascending(rows.flatMap((at) => Array.from(rowDurations.get(entry.values[at]) ?? []))),
     (times, item) => compareMedians(bases.get(item) ?? all, times), (row, times) => rowDurations.set(row, times));
   const lines = toldOnce(numbersInOrder([...ranges, ...yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns)]
-    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`)), limit, (item) => item.step === null)
+    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`), (item) => left || item.step !== null ? null : numbersOfColumn(breakdowns.find((entry) => entry.key === item.key && entry.level === item.level))), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return yield* placed(traces, left ? yield* timesOfReached(traces, lines, breakdowns, left, durationsOf) : lines, breakdowns, (item) => {
     const entry = breakdowns.find((other) => other.key === item.key && other.level === item.level);
@@ -2652,6 +2652,13 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
 
 /** Round LM-C167: a stand-out as numbersInOrder asks for it. */
 const inNumbers = ({ level, key, value, row, median }: { level: string; key: string; value: string; row: AttributeValueRow; median: number }, at: string): Placed => ({ place: `${level}:${key}\u0000${at}`, value, label: row.label, median, ...(row.band ? { from: row.band.min } : {}) });
+
+/** Round LM-C190: every number of a column with few of them, by how long its cases typically take; null for ranges, other values, or numbers of too few cases to say. */
+function numbersOfColumn(entry: AttributeBreakdown | undefined): InColumn[] | null {
+  if (!entry || !entry.numeric || entry.more || entry.list) return null;
+  const rows = entry.values.filter((row) => !saysNothing(row.value));
+  return rows.every((row) => !row.band && !row.period && row.median !== null && row.cases >= DURATION_CASES && Number.isFinite(Number(row.value))) ? rows.map((row) => ({ number: Number(row.value), label: row.label, median: row.median! })) : null;
+}
 
 /** Two ranges beside each other are told as one where their medians lie this close, by the wider of their differences from the others. */
 const ONE_RANGE = 0.25;
@@ -2815,7 +2822,7 @@ function* timesOfReached(traces: readonly Trace[], items: readonly DurationStand
   for (const item of items) {
     const again = item.step === null ? yield* amongReached(traces, item, breakdowns, left, durations) : null;
     if (!again) { if (item.step !== null) told.push(item); continue; }
-    const numbers = item.numbers && (yield* timesOfReached(traces, item.numbers.map(({ of }) => of), breakdowns, left, durations)).map((of) => ({ label: of.row.label, median: of.median, of }));
+    const numbers = item.numbers && (yield* timesOfReached(traces, item.numbers.flatMap(({ of }) => of ? [of] : []), breakdowns, left, durations)).map((of) => ({ label: of.row.label, median: of.median, of }));
     told.push({ ...item, ...again, reached: true, ...(numbers ? { numbers } : {}) });
   }
   return told;

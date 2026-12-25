@@ -131,7 +131,7 @@ export function* logCsvSlices(traces: readonly Trace[], activityNames: readonly 
 /** "receipt.xes" -> "receipt - filtered" when filters were applied, else "receipt"; a converted
  * upload loses both extensions ("receipt.parquet.csv" -> "receipt"). */
 export function exportBaseName(dataset: string, filtered: boolean): string {
-  const known = /\.(?:gz|csv|tsv|txt|log|xes|mxml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|prn|lst|asc|rpt|tab|dat|html?|mht|mhtml|xml|json|jsonocel|xmlocel|sqlite3?|hl7)$/i;
+  const known = /\.(?:gz|csv|tsv|txt|log|xes|mxml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|prn|lst|asc|rpt|tab|dat|html?|mht|mhtml|xml|jsonl?|ndjson|sql|dump|db3?|zip|tar|tgz|7z|ics|mbox|eml|jsonocel|xmlocel|sqlite3?|hl7)$/i;
   let base = dataset.replace(/\.gz$/i, "").replace(/\.[^.]+$/, "");
   while (known.test(base)) base = base.replace(known, "");
   base ||= "log";

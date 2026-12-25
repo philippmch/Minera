@@ -60,6 +60,8 @@ export interface ShareChange {
   within?: { group: CaseGroup; shares: readonly [number, number] };
   /** Round LM-C166: of cases that leave off at a step on the way: the share that gets to its last step, before and since. */
   reach?: { step: number; shares: readonly [number, number] };
+  /** Round LM-C190: the periods are those the cases came to this step in, not those they started in. */
+  reached?: number;
   /** Round LM-C129: the step took the place of `instead`, which hardly a case goes through any more. */
   replaces?: true;
 }
@@ -689,3 +691,6 @@ export function shareChangeCases({ deed, group, since, cases, held }: ShareChang
   const what = deed.kind === "target" ? `that ${more ? "" : "do not "}${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `${more ? "" : "not "}going through ${deed.words}` : deed.kind === "ends" ? `${more ? "" : "not "}ending with ${quoted(deed.step, names)}` : deed.kind === "through" ? `${more ? "going" : "not going"} through ${quoted(deed.step, names)}` : deed.kind === "next" ? `${more ? "" : "not "}going on from ${quoted(deed.after, names)} to ${quoted(deed.step, names)}` : `${more ? "doing" : "not doing"} ${quoted(deed.step, names)} ${againWords(deed)}`;
   return `${of} ${what} ${when}`;
 }
+
+/** What a finding's periods go by: "when they started", "when they came to “Reminder sent”". */
+export const periodsBy = ({ reached }: Pick<ShareChange, "reached">, names: readonly string[]): string => reached === undefined ? "when they started" : `when they came to ${quoted(reached, names)}`;

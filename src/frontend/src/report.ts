@@ -7,6 +7,7 @@
 import { handsTogether, handSteps } from "./who-did";
 import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
+import { roughly } from "./amount-text";
 import { againstWords, amountText, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
 import { targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
@@ -51,7 +52,7 @@ import type { WorkOverTime } from "./work-over-time";
 import { standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
 import { changesInBrief, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
-import { shareChangeSentence, type ShareChange } from "./share-changes";
+import { periodsBy, shareChangeSentence, type ShareChange } from "./share-changes";
 import { valueChangeSentence, valueText, type ValueChange } from "./value-changes";
 import { changePicture, endsPicture, periodsPicture, type ReportPicture } from "./report-pictures";
 
@@ -685,7 +686,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const tied = f.amount && f.tied;
   if (f.waits.length && !even) waits.push(
     { kind: "subheading", text: "Where cases wait longest" },
-    ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${amountText(tied.all)} (${f.amount!.label}); the last column says how much of it waits where.`] }] : []),
+    ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${amountText(roughly(tied.all))} (${f.amount!.label}); the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
       rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
   if (f.spans?.length) waits.push(
@@ -940,7 +941,7 @@ function periodBlocks(f: ReportFindings): ReportBlock[] {
 function changeBlocks({ changes, periods, data, duration }: ReportFindings): ReportBlock[] {
   if (!changes) return [];
   const names = data.activities.map((activity) => activity.name), blocks: ReportBlock[] = [];
-  const shareBlocks = (list: readonly ShareChange[]) => { for (const share of list) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by when they started`) }); };
+  const shareBlocks = (list: readonly ShareChange[]) => { for (const share of list) blocks.push({ kind: "text", text: shareChangeSentence(share, names, duration) }, { kind: "picture", ...changePicture(share.periods.map((row) => ({ name: row.name, value: row.cases ? row.held / row.cases : 0, words: row.cases ? shareCell(row.held, row.cases) : "–", counted: row.usable })), share.at, `Share of the cases that do, by ${periodsBy(share, names)}`) }); };
   shareBlocks(limitMoves(changes));
   for (const part of changes.parts) blocks.push({ kind: "text", text: partChangeSentence(part, duration, names) }, { kind: "picture", ...changePicture(part.periods.map((row) => ({ name: row.name, value: row.mean, words: row.cases ? duration(row.mean) : "–", counted: row.usable })), part.at, `Average duration of the ${part.group.name.words}, by when they started`) });
   const spellBlocks = (list: readonly PassedSpell[]) => { for (const { text, periods: own, figure, what } of list) blocks.push({ kind: "text", text }, { kind: "picture", ...changePicture(own.map((row) => ({ name: row.name, value: row.value, words: figure === "cases" ? count(row.cases) : !row.cases ? "–" : figure === "share" ? shareCell(row.held!, row.cases) : duration(row.value), counted: row.usable })), (at) => own[at].within, what) }); };

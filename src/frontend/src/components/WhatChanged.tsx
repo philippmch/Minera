@@ -43,7 +43,7 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
   const keepPart = (group: CaseGroup) => onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to these cases, on every view, to see where their time goes" onClick={() => onFilterCases(ids.filter((_, index) => group.holds(index)), true, group.name.words)}>Keep only these</button>;
   const shared = (key: string, share: ShareChange) => item(key, shareChangeTold(share, names, duration), <ChangeBars since={share.at} values={share.periods.map((row) => ({ label: `${row.name}: ${shareText(row.held, row.cases)} (${count(row.held)} of ${count(row.cases)} cases${still(row.usable)})`, value: row.cases ? row.held / row.cases : 0, counted: row.usable }))} />,
     <>
-      {!share.group && compare(share.from)}
+      {!share.group && share.reached === undefined && compare(share.from)}
       {onFilterCases && share.behind.length > 0 && share.behind.length < ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${shareChangeCases(share, names)}, on every view`} onClick={() => onFilterCases(Array.from(share.behind, (index) => ids[index]), true, shareChangeCases(share, names))}>{share.behind.length === 1 ? "Keep only that one" : `Keep only those ${count(share.behind.length)}`}</button>}
     </>);
   const spells = (found: readonly PassedSpell[], key: string) => found.map((spell, place) => item(`${key}:${place}`, spell.told, <ChangeBars since={(at) => spell.periods[at].within} values={spell.periods.map((row) => ({ value: row.value, counted: row.usable, label: `${row.name}: ${

@@ -142,7 +142,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
     amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
   }, cases, ended, periods, results, { amounts, measure, ranges: new Set([...columns, ...told.map(({ part }) => part)].filter(ofAmount).map(({ group }) => group)) }), traces, cases, when, periods);
   // Round LM-C138: asked last, of the steps nothing is told of yet.
-  const onward = joinedShares(yield* onwardChangeSlices(cases, columns, when, [...steps, ...order, ...ends]), columns);
+  const onward = joinedShares(yield* onwardChangeSlices(cases, columns, when, [...steps, ...order, ...ends], clock), columns);
   if (onward.length) found.onward = onward;
   if (found.times.length) found.times = yield* apartFromCounts(found.times, cases.table, when);
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));

@@ -9,3 +9,5 @@ export const amountShort = (value: number): string => Math.abs(value) < 10_000 ?
 export const amountShare = (part: number, total: number): number | null => total > 0 && part >= 0 && part <= total * (1 + 1e-9) ? part / total : null;
 /** Rounded for a sheet: adding up leaves 0.30000000000000004. */
 export const amountCell = (value: number): number | null => Number.isNaN(value) ? null : Number(value.toPrecision(12));
+/** Round LM-C190: an average of whole numbers has cents nobody asked for: "187", not "187.49", of the windows on order on an average day. */
+export const roughly = (value: number): number => Math.abs(value) >= 100 ? Math.round(value) : value;
