@@ -61,7 +61,7 @@ describe("what leads to an end only together", () => {
   it("says of whom a step makes the difference, once", () => {
     const lines = told(flat(deal((at) => isNew(at) === 0), 3000), [byStep, customers]).filter((line) => /Discount|Customer/.test(line));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^Of the cases with Customer type “New”, 8\d% of those going through “Discount offered” end with “Order confirmed”, (4|5)\d% of those that go on without it; of all other cases (4|5)\d% and (4|5)\d%\.$/);
+    expect(lines[0]).toMatch(/^Of the cases with Customer type “New”, 8\d% of those going through “Discount offered” end with “Order confirmed”, (4|5)\d% of those that go on without it\. Among all other cases it makes little difference: (4|5)\d% and (4|5)\d%\.$/);
   });
   it("tells of the step by itself where it works for all, and of nothing where it works for none", () => {
     expect(told(flat(deal(() => true), 3000), [byStep, customers])).toEqual([expect.stringMatching(/^\d\d% of the cases going through “Discount offered” end with/)]);

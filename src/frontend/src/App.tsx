@@ -239,6 +239,7 @@ import { fileWithoutLook, HIDDEN, STRUCK } from "./row-looks";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileWithStepLinesTogether } from "./csv-step-lines";
 import { xesWithCaseNames } from "./xes-text";
+import { xesWithStatusSteps } from "./xes-status-steps";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { IdsAgainNotice } from "./components/IdsAgainNotice";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
@@ -854,7 +855,8 @@ export default function App() {
       if (!accepts()) return;
       // Round LM-C92: an XES log's steps told by their start, pauses and end are read as one step each, as a table's are.
       if (!restored && !sampling && !narrowing && !written && !openedPart && !xesActivityAttribute && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
-        const together = await xesWithLivedSteps(file, picked);
+        // Round LM-C189: and events that all have one name, by the state each of them went to.
+        const together = await xesWithStatusSteps(file, picked) ?? await xesWithLivedSteps(file, picked);
         if (!accepts()) return;
         if (together) { asPicked = picked; picked = file = opened = keepLeftOutColumns(file, together); }
       }

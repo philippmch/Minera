@@ -5,6 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
+import { givenAfter } from "./given-late";
 import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
@@ -3484,6 +3485,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     if (all.length < 2 * DURATION_CASES) return;
     if (room.length < cases.length) room = new Float64Array(cases.length);
     for (const [column, entry] of perCase.entries()) {
+      // Round LM-C189: a rating given at the end is no reason for a wait before it.
+      if (givenAfter(traces, entry)?.(step)) continue;
       const counts = countsOf[column], rows = rowsOfCases(traces, entry);
       // Too few cases, or too few others: nothing is said of the value (`apart`).
       const told = (row: number) => comparable(all.length, counts[row]) && !saysNothing(entry.values[row].value);

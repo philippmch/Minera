@@ -4,7 +4,7 @@
 
 import type { SpanMeasure } from "./attribute-breakdown";
 import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
-import { laterCaseSlices, runningCaseSlices, targetResultSlices, type CaseTarget, type TargetResult } from "./case-target";
+import { laterPartSlices, runningCaseSlices, targetResultSlices, type CaseTarget, type TargetResult } from "./case-target";
 import { shownEndMarks } from "./end-marks";
 import { casesOfLogSlices, flatSpan, type FlatCases } from "./flat-cases";
 import { groupOverviewSlices, type GroupOverview } from "./group-overview";
@@ -13,7 +13,7 @@ import { sharedSlices, type Slices } from "./slices";
 import type { Trace } from "./types";
 
 /** The cases shown as arrays, which of them still run, and when the log they are of ends (ms). */
-export interface LogCases { table: FlatCases; running: Uint8Array; end: number; /** Round LM-C124: how likely each goes on after all (`laterCaseSlices`). */ later?: Float32Array; }
+export interface LogCases { table: FlatCases; running: Uint8Array; end: number; /** Round LM-C124: how likely each goes on after all (`laterCaseSlices`). */ later?: Float32Array; /** Round LM-C189: from the step it ended with alone (`laterPartSlices`). */ goOn?: Float32Array; }
 
 /** An end this long after the last case shown is a date that stands for none ("9999-12-31"), not the log's. */
 const FAR_END = 5 * 366 * 86_400_000;
@@ -28,7 +28,7 @@ const logCasesOf = sharedSlices<LogCases>();
 function* readLogCases(traces: readonly Trace[], names: readonly string[], logEnd: number | null): Slices<LogCases> {
   const table = yield* casesOfLogSlices(traces, names), own = flatSpan(table)?.[1] ?? NaN;
   const end = logEnd !== null && logEnd > own && logEnd - own < FAR_END ? logEnd : own;
-  return { table, running: yield* runningCaseSlices(table, end), end, later: yield* laterCaseSlices(table, end) };
+  return { table, running: yield* runningCaseSlices(table, end), end, ...yield* laterPartSlices(table, end) };
 }
 
 export const targetsOfLogSlices = ({ table, running, end }: LogCases, targets: readonly CaseTarget[], measure: SpanMeasure): Slices<TargetResult[]> =>

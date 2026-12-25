@@ -9,7 +9,7 @@ import { caseValues, rowTest, saysNothing, type AttributeBreakdown, type Duratio
 import { RUNNING } from "./case-target";
 import { AN_END, sharesApart } from "./compare";
 import type { LogCases } from "./over-time";
-import { shareText } from "./share-words";
+import { amongCases, shareOfCases } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 
 /** The step a value's cases end with more, or less, often than the others, which is all that their durations differ by. */
@@ -79,4 +79,4 @@ export function* endedOtherwiseSlices(items: readonly DurationStandOut[], breakd
 
 /** "as more of them end with “Cancelled” (29%, 10% of the others)". */
 export const endedOtherwiseWords = ({ name, cases, held, others, othersHeld }: EndedOtherwise): string =>
-  `as ${held * others > othersHeld * cases ? "more" : "fewer"} of them end with “${name}” (${shareText(held, cases)}, ${shareText(othersHeld, others)} of the others)`;
+  `as ${held * others > othersHeld * cases ? "more" : "fewer"} of them end with “${name}” (${amongCases(held, cases)}, ${shareOfCases(othersHeld, others)} of the others)`;

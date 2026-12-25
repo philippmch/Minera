@@ -17,6 +17,8 @@ export interface CaseColumn {
   of: Uint8Array;
   /** The cases shown differ by it, (nearly) all keep one value, and it is not how long they took: a time can be promised by it. */
   tells: boolean;
+  /** Round LM-C189: nearly all cases with a value have it in their last row and not in their first: it came of them ("score", in the row of the rating). */
+  late?: true;
 }
 
 /** By "case:Priority" (a case attribute) or "event:Priority" (a column of the rows), as the breakdowns name them. */
@@ -72,7 +74,7 @@ function saying(column: LeanColumn, says: (value: string | null) => boolean): { 
  */
 export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns> {
   const size = traces.length;
-  interface Found { label: string; values: Map<string, number>; of: Uint8Array; changing: number; }
+  interface Found { label: string; values: Map<string, number>; of: Uint8Array; changing: number; /** Cases with a value, and those that did not have it in their first row. */ cases: number; late: number; }
   const found = new Map<string, Found | null>();
   // Round NK: by the column's name alone: an id put together for every value of every case took a second.
   const byKey = { case: new Map<string, Found | null>(), event: new Map<string, Found | null>() };
@@ -81,7 +83,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     let column = byKey[level].get(key);
     if (column === null) return;
     if (!column) {
-      byKey[level].set(key, column = { label: key, values: new Map(), of: new Uint8Array(size).fill(NO_VALUE), changing: 0 });
+      byKey[level].set(key, column = { label: key, values: new Map(), of: new Uint8Array(size).fill(NO_VALUE), changing: 0, cases: 0, late: 0 });
       found.set(`${level}:${key}`, column);
     }
     let place = column.values.get(value);
@@ -89,7 +91,8 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
       if (column.values.size === MOST_VALUES) { byKey[level].set(key, null); found.set(`${level}:${key}`, null); return; }
       column.values.set(value, place = column.values.size);
     }
-    if (column.of[index] !== NO_VALUE && column.of[index] !== place) column.changing++;
+    if (column.of[index] === NO_VALUE) { column.cases++; if (over && level === "event") column.late++; }
+    else if (column.of[index] !== place) column.changing++;
     if (over || column.of[index] === NO_VALUE) column.of[index] = place;
   };
   const lean = leanLog(traces), rows = lean && endRows(lean);
@@ -119,7 +122,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });
-    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))) });
+    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases ? { late: true as const } : {}) });
   }
   return columns;
 }

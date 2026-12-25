@@ -57,7 +57,7 @@ export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<nu
           if (value.step) continue;
           const here = share(inside.withIt) - share(inside.others), there = share(outside.withIt) - share(outside.others);
           if (Math.abs(here) < APART || Math.abs(there) > ELSEWHERE * Math.abs(here)) continue;
-          found.push({ item: { by: value.by, other: other.by, words: value.groups[at].words, among: other.groups[beside].among, without: other.step?.without ?? "the others of them", end, inside, outside }, errors, pair: [first.by, second.by].join("\u0000"), by: value.by });
+          found.push({ item: { by: value.by, other: other.by, words: value.groups[at].words, among: other.groups[beside].among, without: other.step?.without ?? "the others", end, inside, outside }, errors, pair: [first.by, second.by].join("\u0000"), by: value.by });
         }
       }
     }
@@ -75,10 +75,11 @@ export function* endsTogetherSlices(factors: readonly Factor[], of: ArrayLike<nu
 export const saysAlone = ({ by, other, inside, outside }: EndTogether, factor: string, gap: number): boolean =>
   factor === other || factor === by && Math.abs(inside.others.held / inside.others.cases - outside.others.held / outside.others.cases) < 0.5 * Math.abs(gap);
 
-const gapOf = ({ inside: { withIt, others } }: EndTogether) => withIt.held / withIt.cases - others.held / others.cases;
+const gapOf = ({ inside: { withIt, others } }: Pick<EndTogether, "inside">) => withIt.held / withIt.cases - others.held / others.cases;
 
-/** "Of the cases with Customer type “New customer”, 84% of those going through “Discount offered” end with “Order confirmed”, 54% of those that go on without it; of all other cases 51% and 50%." */
+/** "Of the cases with Customer type “New customer”, 84% of those going through “Discount offered” end with “Order confirmed”, 54% of those that go on without it. Among all other cases it makes little difference: 51% and 50%." (Round LM-C189: ended "…; of all other cases 51% and 50%.", which had to be read twice.) */
 export function endTogetherSentence({ words, among, without, inside, outside }: EndTogether, end: string, verb = "end with"): ComparisonText[] {
   const say = ({ cases, held }: { cases: number; held: number }) => shareText(held, cases);
-  return [`Of the ${words}, `, { b: `${say(inside.withIt)} of those ${among}` }, ` ${verb} “${end}”, ${say(inside.others)} of ${without}; of all other cases ${say(outside.withIt)} and ${say(outside.others)}.`];
+  const elsewhere = Math.abs(gapOf({ inside: outside })) <= 0.05 ? "little" : "less of a";
+  return [`Of the ${words}, `, { b: `${say(inside.withIt)} of those ${among}` }, ` ${verb} “${end}”, ${say(inside.others)} of ${without}. Among all other cases it makes ${elsewhere} difference: ${say(outside.withIt)} and ${say(outside.others)}.`];
 }

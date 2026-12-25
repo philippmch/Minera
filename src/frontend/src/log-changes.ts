@@ -1,6 +1,7 @@
 // Round LM-C103: everything that changed since some day in a log, for Timing and the report: the cases as a whole take
 // longer (over-time.ts), a part of them does (part-changes.ts), they do a step or keep a target more or less often
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
+import { givenWith } from "./given-late";
 import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { busySpellCases, busySpellSlices, busySpellTold, type BusySpell } from "./busy-spells";
@@ -132,7 +133,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (leavers) steps.splice(0, steps.length, ...steps.filter((step) => !ends.some((end) => followsLeaving(step, end, leavers.steps))));
   const kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step. Round LM-C137: of a part's cases as well.
-  for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => sameCases(step.behind, change.behind))) kinds.push(yield* shareTakesSlices(change, cases, ended));
+  for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => sameCases(step.behind, change.behind) || saysWhoseStep(change, step, (at) => { const by = columns.find(({ group }) => change.deed.kind === "of" && group === change.deed.group)?.by ?? ""; return by.startsWith("event:") && givenWith(traces, by.slice(6), at); }))) kinds.push(yield* shareTakesSlices(change, cases, ended));
   const found: LogChanges = yield* withHandsSlices(yield* withOriginsSlices({
     parts: slower, steps, kinds, ...(ends.length ? { ends } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, ended) } : {}), targets: yield* targetChangeSlices(results, columns, when),
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
@@ -282,6 +283,20 @@ function mainPart(periods: GroupOverview | null | undefined, { parts, only, whol
   return parts.find((part) => Math.abs(part.periods.findIndex(({ name }) => name === start) - part.at) <= 1
     && (part.mean[1] - part.mean[0]) * part.cases[1] / change.cases[1] / gap >= MAINLY);
 }
+
+/**
+ * Round LM-C189: "Since Sep 2026 68% of the cases with Reason “Too late” have Network “Ahlen”" is that more of Ahlen's cases are refused, which
+ * is where a reason is given: the step of these very cases has changed, and is told of them. Nor does a reason that comes with the refusal
+ * (`comesWith`) say more: "20% go through “Refused”, 6% before. Most of that comes from more cases with Reason “Too late”".
+ */
+function saysWhoseStep({ deed, group, at, behind }: ShareChange, step: ShareChange, comesWith: (step: number) => boolean): boolean {
+  if (deed.kind !== "of" || Math.abs(at - step.at) > 1) return false;
+  if (!(group && step.group?.name.words === deed.group.name.words) && !(step.deed.kind === "through" && comesWith(step.deed.step))) return false;
+  let both = 0;
+  for (let one = 0, other = 0; one < behind.length && other < step.behind.length;) if (behind[one] === step.behind[other]) { both++; one++; other++; } else if (behind[one] < step.behind[other]) one++; else other++;
+  return both >= MOSTLY_IN * behind.length;
+}
+const MOSTLY_IN = 0.6;
 
 /** Whether two lists of cases, in order, are nearly the same. */
 function sameCases(a: Int32Array, b: Int32Array): boolean {

@@ -16,8 +16,8 @@ import { dayFirstColumn, parseStartTime, startNamed } from "./step-durations";
 const FOLLOWING = 5, JOINED = 0.95;
 /** The share of the cases created before their first move, for a date to be when they were. */
 const BEFORE = 0.95;
-const CREATED = /creat|appl(?:ied|ication)|submi|regist|report|raised|logged|angelegt|erstellt|erfasst|gemeldet|beworben|bewerbung|eingereicht|cr[eé]{2}|d[eé]pos|soumis|creado|creada|criad|creat[oa]|aangemaakt|ingediend|skapad|oprettet|opprettet|utworz|zg[lł]osz/i;
-const NOT_CREATED = /birth|gebur|naiss|nacim|nascim|nascita|updat|modif|chang|clos|end/i;
+export const CREATED = /creat|appl(?:ied|ication)|submi|regist|report|raised|logged|angelegt|erstellt|erfasst|gemeldet|beworben|bewerbung|eingereicht|cr[eé]{2}|d[eé]pos|soumis|creado|creada|criad|creat[oa]|aangemaakt|ingediend|skapad|oprettet|opprettet|utworz|zg[lł]osz/i;
+export const NOT_CREATED = /birth|gebur|naiss|nacim|nascim|nascita|updat|modif|chang|clos|end/i;
 
 interface FirstStages { cases: number; from: string; stage: string; created: string | null; /** Round LM-C188: the cases of one move, which last no time where nothing says when they were created. */ single: number; }
 /** The part of the cases from which on that is said. */

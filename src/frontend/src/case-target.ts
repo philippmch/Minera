@@ -431,16 +431,18 @@ const WENT_ON = 5;
  * days less" was told of a process in which nothing had changed. A case that stopped at a step cases may end with is held
  * against how many of those that stood there long ago went on from it, and how many of those had done so by now.
  */
-export function laterCaseSlices(table: FlatCases, end: number | null = null): Slices<Float32Array> {
+export function* laterCaseSlices(table: FlatCases, end: number | null = null): Slices<Float32Array> { return (yield* laterPartSlices(table, end)).later; }
+/** Round LM-C189: the same with how likely each goes on from the step it ended with alone (`goOn`), without the cases the file does not have. */
+export function laterPartSlices(table: FlatCases, end: number | null = null): Slices<{ later: Float32Array; goOn: Float32Array }> {
   // Round NA: worked out once for the views that ask for it.
   return weighLaterOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => weighLater(table, end));
 }
-const weighLaterOf = sharedSlices<Float32Array>();
+const weighLaterOf = sharedSlices<{ later: Float32Array; goOn: Float32Array }>();
 
-function* weighLater(table: FlatCases, end: number | null = null): Slices<Float32Array> {
-  const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, later = new Float32Array(size), sorted = waits.map((own, step) => usual[step] && ending[step] && own.length >= WENT_ON ? ascending(own) : null);
+function* weighLater(table: FlatCases, end: number | null = null): Slices<{ later: Float32Array; goOn: Float32Array }> {
+  const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, later = new Float32Array(size), goOn = new Float32Array(size), sorted = waits.map((own, step) => usual[step] && ending[step] && own.length >= WENT_ON ? ascending(own) : null);
   yield* missingLonger(table, lastTime, logEnd, later);
-  if (!sorted.some(Boolean)) return later;
+  if (!sorted.some(Boolean)) return { later, goOn };
   yield;
   const settled = new Float64Array(sorted.length), longest = sorted.map((own) => own ? own[Math.min(own.length - 1, Math.floor(OPEN_WAIT_SHARE * own.length))] : NaN);
   for (let index = 0; index < size; index++) if (lastStep[index] >= 0 && logEnd - lastTime[index] > longest[lastStep[index]]) settled[lastStep[index]]++;
@@ -450,9 +452,10 @@ function* weighLater(table: FlatCases, end: number | null = null): Slices<Float3
     let low = 0, high = own.length;
     while (low < high) { const middle = low + high >> 1; if (own[middle] <= waited) low = middle + 1; else high = middle; }
     const share = own.length / (own.length + settled[lastStep[index]]), gone = low / own.length;
-    later[index] = Math.max(later[index], share * (1 - gone) / (1 - share * gone));
+    goOn[index] = share * (1 - gone) / (1 - share * gone);
+    later[index] = Math.max(later[index], goOn[index]);
   }
-  return later;
+  return { later, goOn };
 }
 
 /** Cases started one after another that are looked at together; earlier ones they are held against, at least and at most. */
