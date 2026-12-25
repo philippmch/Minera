@@ -11,6 +11,7 @@
 import { csvRecords, csvHeaderNames } from "./app-logic";
 import { fileRewrittenInPieces } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
+import { cellAt } from "./lean-cases";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -145,7 +146,7 @@ export function* lookCountSlices(traces: readonly Trace[]): Slices<LookCounts> {
   const found = { struck: 0, hidden: 0, events: 0 };
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
-      const { attributes, events } = traces[index], says = (name: string) => attributes?.[name] === YES ? events.length : events.reduce((sum, event) => sum + (event.attributes?.[name] === YES ? 1 : 0), 0);
+      const { attributes, events } = traces[index], says = (name: string) => attributes?.[name] === YES ? events.length : events.reduce((sum, event) => sum + (cellAt(event, name) === YES ? 1 : 0), 0);
       found.events += events.length;
       found.struck += says(STRUCK);
       found.hidden += says(HIDDEN);

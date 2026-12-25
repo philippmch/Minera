@@ -1,4 +1,5 @@
 import { isNear } from "./far-dates";
+import { cellAt } from "./lean-cases";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 import { isMadeUp, madeUpDay, madeUpWeek } from "./made-up-day";
@@ -367,7 +368,7 @@ export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTi
         const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
         const key = by.kind === "step" ? keyOf(activities[event.activity] ?? `Activity ${event.activity}`)
           : by.kind === "resource" ? keyOf(event.resource)
-          : by.kind === "case" ? caseValue : keyOf(event.attributes?.[by.key]);
+          : by.kind === "case" ? caseValue : keyOf(cellAt(event, by.key));
         eventBuckets.push(bucketOf(time));
         eventKeys.push(key);
         seen.add(key);

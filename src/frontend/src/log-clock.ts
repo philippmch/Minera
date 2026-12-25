@@ -9,6 +9,7 @@
 // Logs written in UTC or without offsets keep UTC. XES logs opened in the app
 // keep their offsets too since round LM-C4 (xes_keep_offsets; the reference
 // reads their wall clock and labels it UTC).
+import { openCase } from "./lean-cases";
 import { inChunks, wholly, type Slices } from "./slices";
 import type { MineraExport, Trace } from "./types";
 
@@ -135,6 +136,8 @@ const instantsOf = new WeakMap<readonly unknown[], Float64Array>();
  * the dotted view). A list that has grown since is read again.
  */
 export function eventInstants(events: readonly { readonly timestamp?: string | null }[]): Float64Array {
+  const lean = openCase(events);
+  if (lean) return lean.times();
   const known = instantsOf.get(events);
   if (known && known.length === events.length) return known;
   const instants = roomForTimes(events.length);

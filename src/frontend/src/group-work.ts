@@ -5,6 +5,7 @@
 // work from group A to group B where an event of A is directly followed by one of B (an event without a group breaks
 // the chain, as an event without a resource does for people).
 
+import { cellAt } from "./lean-cases";
 import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
 import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
@@ -65,7 +66,7 @@ export interface GroupWork {
 }
 
 const valueOf = (event: Trace["events"][number], key: string): string | null => {
-  const value = event.attributes?.[key];
+  const value = cellAt(event, key);
   return value === null || value === undefined || value === "" ? null : value;
 };
 

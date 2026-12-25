@@ -87,15 +87,14 @@ describe("helper threads that read along", () => {
     expect(fetched).toHaveBeenCalledTimes(1);
   });
 
-  it("counts the columns first where it is alone, for the page's table", async () => {
+  it("count the columns first, for the page's table", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
     hire();
     const traces = cases(20), stop = new AbortController(), log: HelpedLog = { source_id: "1", run_id: "r", trace_count: 20, event_count: 800_000, names: NAMES };
     const ahead = helpersAhead(log, stop.signal)!;
     helpersFor(traces, log, clocks.logClock(traces), stop.signal);
     await Promise.resolve();
-    expect(threads).toHaveLength(1);
-    expect(asked(threads[0])).toEqual(["columns"]);
+    expect(threads.map(asked)).toEqual([["cases"], ["columns"]]);
     ahead.stop();
     expect(threads[0].over).toBe(true);
   });
@@ -121,10 +120,10 @@ describe("helper threads that read along", () => {
     expect(threads.every(({ over }) => over)).toBe(true);
   });
 
-  it("are none above two million events, as all threads of a page share its 4 GB", () => {
+  it("read the cases of more than two million events as well (round NS)", () => {
     hire();
-    expect(helpersAhead({ source_id: "1", run_id: "r", trace_count: 1, event_count: 2_000_001, names: NAMES }, new AbortController().signal)).toBeNull();
-    expect(threads).toHaveLength(0);
+    expect(helpersAhead({ source_id: "1", run_id: "r", trace_count: 1, event_count: 3_000_000, names: NAMES }, new AbortController().signal)).not.toBeNull();
+    expect(threads.map(({ sent }) => sent[0])).toEqual([expect.objectContaining({ follows: true }), expect.objectContaining({ follows: true })]);
   });
 });
 

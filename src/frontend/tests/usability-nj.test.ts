@@ -128,8 +128,8 @@ describe("helper threads", () => {
     stop.abort();
     return count;
   };
-  it("are two for a big log and one for the largest, as each holds all its cases", () => {
-    expect([100_000, 555_693, 943_141, 1_900_000, 2_500_000].map(started)).toEqual([0, 2, 1, 1, 0]);
+  it("are two for a big log of any size (round NS)", () => {
+    expect([100_000, 555_693, 943_141, 1_900_000, 2_500_000].map(started)).toEqual([0, 2, 2, 2, 2]);
   });
   it("name the log their page shows when they read its cases", async () => {
     const asked: (string | null)[] = [];

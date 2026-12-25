@@ -4,6 +4,7 @@
 // Time"), or start and complete lifecycle events (XES logs such as BPIC
 // 2012). Without start times a log only tells the time between two ends,
 // which mixes the work of the next step into the wait before it.
+import { cellAt, openCase } from "./lean-cases";
 import { roomForTimes } from "./log-clock";
 import { looseTimeText } from "./loose-times";
 import type { MineraExport, Trace } from "./types";
@@ -143,7 +144,7 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
   // Round LM-C106: a column that repeats the event's own time is no start either: every step would have taken nothing.
   let checked = 0, before = 0, took = false;
   outer2: for (const trace of traces) for (const event of trace.events) {
-    const raw = event.attributes?.[best.key];
+    const raw = cellAt(event, best.key);
     if (raw === undefined || raw === null) continue;
     const start = parseStartTime(raw, best.dayFirst), end = parseTime(event.timestamp);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
@@ -212,7 +213,7 @@ export function caseLevelColumn(traces: readonly Trace[], key: string, sampleEve
     let first: string | null = null, count = 0;
     for (const event of trace.events) {
       seen++;
-      const value = event.attributes?.[key];
+      const value = cellAt(event, key);
       if (value === undefined || value === null || value === "") continue;
       if (first === null) first = value;
       else if (value !== first) return false;
@@ -249,13 +250,12 @@ const startsRead = new WeakMap<readonly unknown[], { key: string; dayFirst: bool
  * million times for a report on 860,000 events, and the page stood still for 1.5 s as the log opened.
  */
 export function eventStarts(trace: Trace, { key, dayFirst }: Extract<StartSource, { kind: "column" }>): Float64Array {
-  const { events } = trace, known = startsRead.get(events);
+  const { events } = trace, lean = openCase(events), read = (into: Float64Array) => { for (let index = 0; index < events.length; index++) { const raw = cellAt(events[index], key); into[index] = raw ? parseStartTime(raw, dayFirst) : NaN; } };
+  if (lean) return lean.beginnings(`${key}\u0000${dayFirst}`, read);
+  const known = startsRead.get(events);
   if (known && known.key === key && known.dayFirst === dayFirst && known.starts.length === events.length) return known.starts;
   const starts = roomForTimes(events.length);
-  for (let index = 0; index < events.length; index++) {
-    const raw = events[index].attributes?.[key];
-    starts[index] = raw ? parseStartTime(raw, dayFirst) : NaN;
-  }
+  read(starts);
   startsRead.set(events, { key, dayFirst, starts });
   return starts;
 }
@@ -278,7 +278,7 @@ export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
       if (!Number.isFinite(end)) return;
       const start = starts[index];
       const started = Number.isFinite(start) && start <= end;
-      const held = started ? Number(event.attributes?.[HOLD_COLUMN] || NaN) * 3_600_000 : NaN;
+      const held = started ? Number(cellAt(event, HOLD_COLUMN) || NaN) * 3_600_000 : NaN;
       steps.push({ activity: event.activity, start: started ? start : end, end, event: index, ...(started ? { startEvent: index } : {}), ...(held >= 0 ? { held } : {}) });
     });
   } else {

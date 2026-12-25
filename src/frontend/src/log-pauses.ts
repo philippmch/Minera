@@ -5,6 +5,7 @@
 // XES log not at all, and another pause meant the picker again. The open log's cases tell how many each pause makes.
 import { casesByPause, EACH_DAY, likelyPause, newCaseText, PAUSES, pauseStarts, startText, type Comings } from "./csv-visits";
 import { keepStepsTogether } from "./csv-step-marks";
+import { cellAt } from "./lean-cases";
 import { eventInstants, parseInstant, timestampOffset } from "./log-clock";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { eventStarts, sourceKey, type StartSource } from "./step-durations";
@@ -33,10 +34,10 @@ export function* tracesComings(traces: readonly Trace[], start: StartSource | nu
       // Round NA: the times as they were read for the views before.
       const times = eventInstants(trace.events), starts = start?.kind === "column" ? eventStarts(trace, start) : null;
       for (let index = 0; index < trace.events.length; index++) {
-        const { timestamp, activity, attributes } = trace.events[index], to = times[index];
+        const event = trace.events[index], { timestamp, activity } = event, to = times[index];
         rows++;
         if (Number.isNaN(to)) continue;
-        const zone = (timestampOffset(timestamp) ?? 0) * MINUTE, said = start?.kind === "column" ? attributes?.[start.key] : undefined;
+        const zone = (timestampOffset(timestamp) ?? 0) * MINUTE, said = start?.kind === "column" ? cellAt(event, start.key) : undefined;
         // A start without an offset is on the clock of the end beside it.
         const begun = said ? starts![index] - (timestampOffset(said) === null ? zone : 0) : NaN;
         if ((to + zone) % DAY) clock = true;

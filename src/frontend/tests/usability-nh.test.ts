@@ -123,10 +123,13 @@ describe("what stands out, by helper threads", () => {
     expect(askAhead({ traces: [...traces], activities: NAMES })).toBe(false);
     expect(askAhead({ traces, activities: NAMES, measure: () => 1 })).toBe(false);
     expect(askAhead({ traces, activities: NAMES })).toBe(true);
-    // One for a very large log, whose cases it holds once more; none for a larger one.
+    // Round NS: two for a log of any size, and a third one where the computer can run it beside them.
     threads = [];
     for (const events of [1_500_000, 2_500_000]) helpersFor(orders(), { source_id: "s", run_id: "r", trace_count: 600, event_count: events, names: NAMES }, logClock(traces), new AbortController().signal);
-    expect(threads).toHaveLength(1);
+    expect(threads).toHaveLength(4);
+    threads = [];
+    hire(helper(), { cores: 8 }); open(orders());
+    expect(threads).toHaveLength(3);
   });
 
   it("lets them go with the log, with the next one, and once they are idle", async () => {

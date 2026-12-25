@@ -10,6 +10,8 @@ import { useSyncExternalStore } from "react";
 import { amountText } from "./amount-text";
 export { amountCell, amountShare, amountShort, amountText } from "./amount-text";
 import { restatesDuration } from "./attribute-breakdown";
+import { codedEvents } from "./event-codes";
+import { cellAt } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
@@ -188,7 +190,7 @@ function sameLength(values: ReadonlySet<number>): boolean {
 
 interface Seen { level: "case" | "event"; key: string; filled: number; numbers: number; kind: Kind }
 /** Where an amount stands: a column, or two that are its sides, and how a case's or an event's cells read. */
-interface Source { id: string; level: "case" | "event"; key: string; kind: Kind; words: readonly string[]; read: (cells: Record<string, string | null | undefined>) => number; names?: AmountSides["names"] }
+interface Source { id: string; level: "case" | "event"; key: string; kind: Kind; words: readonly string[]; read: (cells: Record<string, string | null | undefined>) => number; names?: AmountSides["names"]; /** What its column says, and nothing else. */ alone?: true }
 
 const numberIn = (value: string | null | undefined): number => { const text = value?.trim(); return text && NUMBER.test(text) ? Number(text) : NaN; };
 /** "Gross (money in)", "Amount ($, money in)": one pair of brackets. */
@@ -269,14 +271,14 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
   }
   for (const column of numbers) {
     if (paired.has(column)) continue;
-    const { level, key, kind } = column, label = labelOf(key), plain: Source = { id: `${level}:${key}`, level, key, kind, words: wordsOf(key), read: (cells) => numberIn(cells[key]) };
+    const { level, key, kind } = column, label = labelOf(key), plain: Source = { id: `${level}:${key}`, level, key, kind, words: wordsOf(key), read: (cells) => numberIn(cells[key]), alone: true };
     const side = sideFor(key);
     if (!side || level !== "event" || !kind || sampled.some((cells) => numberIn(cells[key]) < 0)) { sources.push(plain); continue; }
-    sources.push({ ...plain, read: (cells) => { const value = numberIn(cells[key]); return value && cells[side.key]?.trim().toLowerCase() === side.pair[1] ? -value : value; },
+    sources.push({ ...plain, alone: undefined, read: (cells) => { const value = numberIn(cells[key]); return value && cells[side.key]?.trim().toLowerCase() === side.pair[1] ? -value : value; },
       names: sideNames(label, side.names[0], side.names[1]) });
   }
   const found: { column: AmountColumn; kind: Kind }[] = [];
-  for (const { id, level, key, kind, words: own, read, names } of sources.sort((a, b) => b.kind - a.kind).slice(0, COLUMNS)) {
+  for (const { id, level, key, kind, words: own, read, names, alone } of sources.sort((a, b) => b.kind - a.kind).slice(0, COLUMNS)) {
     const last = new Float64Array(size).fill(NaN), sums = level === "event" ? new Float64Array(size).fill(NaN) : null;
     const came = new Float64Array(size).fill(NaN), went = new Float64Array(size).fill(NaN), up = new Float64Array(size).fill(NaN), down = new Float64Array(size).fill(NaN);
     // Neighbouring values within a case, those that are the same, those on two sides, and events with one on a step that had one before.
@@ -286,8 +288,9 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     const codes = kind === 0 ? new Map<number, number>() : null;
     let coded = codes !== null;
     const note = (value: number) => { if (values.size < 5000) values.add(value); if (!Number.isInteger(value)) whole = false; cells++; if (value > 0) above++; else if (value < 0) below++; };
+    const eventsOf = eventNumbers(traces, level === "event" && alone ? key : null, read);
     const each = function* (visit: (value: number, index: number, activity: number) => void): Slices<void> {
-      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (const event of traces[index].events) { const value = event.attributes ? read(event.attributes) : NaN; if (!Number.isNaN(value)) visit(value, index, event.activity); } });
+      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) eventsOf(index, (value, activity) => { if (!Number.isNaN(value)) visit(value, index, activity); }); });
     };
     yield* inChunks(size, (from, to) => {
       for (let index = from; index < to; index++) {
@@ -299,18 +302,16 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
         }
         let before = NaN, sum = 0;
         steps.clear();
-        events += trace.events.length;
-        for (const event of trace.events) {
-          const value = event.attributes ? read(event.attributes) : NaN;
-          if (Number.isNaN(value)) continue;
+        events += eventsOf(index, (value, activity) => {
+          if (Number.isNaN(value)) return;
           note(value); sum += value;
-          if (coded) { const own = codes!.get(event.activity); if (own === undefined) codes!.set(event.activity, value); else if (own !== value) coded = false; }
+          if (coded) { const own = codes!.get(activity); if (own === undefined) codes!.set(activity, value); else if (own !== value) coded = false; }
           if (value > 0) { came[index] = (came[index] || 0) + value; up[index] = value; } else if (value < 0) { went[index] = (went[index] || 0) - value; down[index] = -value; }
           if (!Number.isNaN(before)) { pairs++; if (value === before) same++; else if (value * before < 0) flips++; if (value > before) rises++; else if (value < before) falls++; if (value * before > 0 && Math.abs(value - before) <= NEAR * Math.max(Math.abs(value), Math.abs(before))) near++; }
-          if (steps.has(event.activity)) again++; else steps.add(event.activity);
-          all.add(event.activity);
+          if (steps.has(activity)) again++; else steps.add(activity);
+          all.add(activity);
           before = value;
-        }
+        });
         if (!Number.isNaN(before)) { last[index] = before; sums[index] = sum; }
       }
     });
@@ -354,7 +355,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
   for (const { level, key } of money.values()) yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
       const { attributes, events } = traces[index];
-      if (level === "case") { const value = attributes?.[key]?.trim(); if (value) currencies.add(value); } else for (const event of events) { const value = event.attributes?.[key]?.trim(); if (value) currencies.add(value); }
+      if (level === "case") { const value = attributes?.[key]?.trim(); if (value) currencies.add(value); } else for (const event of events) { const value = cellAt(event, key)?.trim(); if (value) currencies.add(value); }
     }
   });
   // Of the amounts, the one that most cases carry: the invoice before the reminder fee.
@@ -362,7 +363,15 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
   return { columns: [...found.map((item) => ({ ...item, cases: carried(item.column) })).sort((a, b) => b.kind - a.kind || b.cases - a.cases), ...differences(found)].map(({ column }) => column), currencies: [...currencies].sort() };
 }
 
-const lastOf = (trace: Trace, key: string) => { for (let at = trace.events.length - 1; at >= 0; at--) { const value = trace.events[at].attributes?.[key]; if (filled(value)) return value; } return null; };
+/** Tells the number each event of a case has, NaN without, with its step, and returns how many events there are. Round NS: in a column whose values were numbered while the cases were read (`key`) each text is read once, and no event is looked at. */
+function eventNumbers(traces: readonly Trace[], key: string | null, read: Source["read"]): (index: number, tell: (value: number, activity: number) => void) => number {
+  const known = key === null ? null : codedEvents(traces, [key]);
+  if (!known) return (index, tell) => { const { events } = traces[index]; for (const event of events) tell(event.attributes ? read(event.attributes) : NaN, event.activity); return events.length; };
+  const { starts, steps } = known, { codes, texts } = known.columns.get(key!)!, numbers = Float64Array.from([null, ...texts], numberIn);
+  return (index, tell) => { for (let at = starts[index]; at < starts[index + 1]; at++) tell(numbers[codes[at]], steps[at]); return starts[index + 1] - starts[index]; };
+}
+
+const lastOf = (trace: Trace, key: string) => { for (let at = trace.events.length - 1; at >= 0; at--) { const value = cellAt(trace.events[at], key); if (filled(value)) return value; } return null; };
 
 /** What each case comes to: one reading of a column, of all its steps or of one. */
 function readingOf(column: AmountColumn, how: AmountHow, step?: string): Float64Array {

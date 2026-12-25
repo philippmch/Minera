@@ -1,14 +1,15 @@
 // Round LM-C103: everything that changed since some day in a log, for Timing and the report: the cases as a whole take
 // longer (over-time.ts), a part of them does (part-changes.ts), they do a step or keep a target more or less often
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
-import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
+import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { busySpellCases, busySpellSlices, busySpellTold, type BusySpell } from "./busy-spells";
 import { calendarSeconds } from "./calendar-seconds";
 import type { CaseGroup } from "./case-groups";
+import { helped, type HelpWanted } from "./finding-help";
 import { leaverSlices, type Leavers } from "./how-far";
 import { originsOf, withOriginsSlices, type Cause } from "./change-origins";
-import { amountCell, amountKey, furtherAmounts, type ChosenAmount } from "./case-amounts";
+import { amountCell, amountKey, chosenAmount, furtherAmounts, type ChosenAmount } from "./case-amounts";
 import { partGroupingSlices } from "./case-groups";
 import { RUNNING, type TargetResult } from "./case-target";
 import { inBrief, inFull, texts, type ComparisonText, type Told } from "./compare";
@@ -56,11 +57,44 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
 
 const NONE: LogChanges = { parts: [], steps: [], targets: [], times: [], amounts: [], kinds: [], whole: [] };
 
-export const logChangeSlices = (traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[] = [], cutAtStart: readonly string[] = [], amount: ChosenAmount | null = null, periods: GroupOverview | null = null, alone: ShareChange | null = null): Slices<LogChanges> =>
+export const logChangeSlices = (traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[] = [], cutAtStart: readonly string[] = [], amount: ChosenAmount | null = null, periods: GroupOverview | null = null, alone: ShareChange | null = null, /** Who else may find it (finding-help.ts). */ wanted?: HelpWanted): Slices<LogChanges> =>
   // Round NA: worked out once for Timing and the report.
   changesOf(cases.table, [traces, cases.running, cases.later, clock, measure, cutAtStart.length ? cutAtStart : 0, periods, alone, ...amountKey(amount), breakdowns.length, ...breakdowns, ...results],
-    () => findLogChanges(traces, cases, breakdowns, clock, measure, results, cutAtStart, amount, periods, alone));
+    () => {
+      const own = () => findLogChanges(traces, cases, breakdowns, clock, measure, results, cutAtStart, amount, periods, alone);
+      // Round NS: by a helper thread, which knows of no targets and no marks, and goes by the usual columns and the amount picked.
+      const usual = wanted && !results.length && !alone && areUsualColumns(traces, breakdowns, measure) && sameAmount(amount, chosenAmount(cases.table.amounts));
+      return usual ? changesByHelper(wanted, own, clock) : own();
+    });
 const changesOf = sharedSlices<LogChanges>();
+const sameAmount = (one: ChosenAmount | null, other: ChosenAmount | null) => { const key = amountKey(other); return amountKey(one).every((part, at) => part === key[at]); };
+
+/** What a helper thread found, or `own`. */
+function* changesByHelper(wanted: HelpWanted, own: () => Slices<LogChanges>, clock: LogClock): Slices<LogChanges> {
+  const found = yield* helped("changes", wanted, own, clock);
+  eachObject(found, (item) => { const { holds } = item; if (holds instanceof Uint8Array) item.holds = (index: number) => (holds[index >> 3] >> (index & 7) & 1) === 1; });
+  return found;
+}
+/** Round NS: the changes as a thread can send them: whether a group holds a case is a bit for each of the `cases` there. */
+export function changesToSend(changes: LogChanges, cases: number): LogChanges {
+  const bitsOf = (holds: (index: number) => boolean) => { const bits = new Uint8Array(cases + 7 >> 3); for (let index = 0; index < cases; index++) if (holds(index)) bits[index >> 3] |= 1 << (index & 7); return bits; };
+  return eachObject(changes, (item) => { if (typeof item.holds === "function") item.holds = bitsOf(item.holds as (index: number) => boolean); }, new Map());
+}
+/** Every plain object within a value, each once; with `copies` those of a copy of it, in which what was one object still is one. */
+function eachObject<T>(value: T, visit: (item: Record<string, unknown>) => void, copies?: Map<object, object>): T {
+  const met = copies ?? new Map<object, object>();
+  const go = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null || ArrayBuffer.isView(value) || value instanceof Map || value instanceof Set) return value;
+    const known = met.get(value);
+    if (known) return known;
+    const item = (copies ? Array.isArray(value) ? [...value as unknown[]] : { ...value } : value) as Record<string, unknown>;
+    met.set(value, item);
+    for (const key of Object.keys(item)) { const own = go(item[key]); if (copies) item[key] = own; }
+    if (!Array.isArray(item)) visit(item);
+    return item;
+  };
+  return go(value) as T;
+}
 
 /** Round LM-C154: a step that got another name midway is no step that went and another that came: read under its new name, as the page offers to. */
 function* underNewNames(cases: LogCases): Slices<LogCases> {

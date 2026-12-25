@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NR (2026-11-05 to 2026-12-25, cloud container)
+## Review-fix loop, rounds T–NS (2026-11-05 to 2026-12-25, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,57 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round NS, the ninety-first usability round: a big log's cases are kept as numbers, so that a log of any size has its helper
+threads and takes less of the browser tab's memory (big logs/speed/memory line, on LM-C170). Frontend only.
+
+In a Chrome nobody watches, main with LM-C168 and the new page, four cores, seconds from picking the file, one run each unless
+said; big is 3,142,882 events of 14 columns, claims 943,141, wide 826,559 of 24 columns:
+
+| | before | now |
+|---|---|---|
+| big: all of "In short" (new: two runs) | 83 s | 54 and 50 s |
+| big: "Cases by attribute" | 32 s | 29 and 26 s |
+| claims: all of "In short" | 22.1 s | 18.1 s |
+| wide: all of "In short" | 21.6 s | 19.7 s |
+| big: objects of the cases once read, a thread | about 2 GB | 0.17 to 0.22 GB, and 0.18 to 0.22 GB of arrays |
+
+The table of claims and wide comes as it did (9.3 and 13.8 s, before 9.3 and 13.2). The highest memory of all the page's
+threads together on big is HIGHER, 5.0 to 5.5 GB instead of 3.6, while the two helpers work (some 30 s): they had no cases
+there before. It is 2.4 GB once they are gone.
+
+- **Cases as numbers** (`lean-cases.ts`): steps, times and the values of columns in typed arrays, texts there are too many of
+  put together 4,096 at a time. `LeanTrace` and `LeanEvent` look like `Trace` and `TraceEvent`, so that every finding is
+  the same function as before. A case's events are made when they are asked for, and only the open case's are held: do not
+  key anything by `trace.events` or an event (`openCase` keeps times and starts by case instead), and do not spread
+  them, as their fields are getters. The page has them from 150,000 events on (`LEAN_EVENTS`), helpers always.
+- **Two helpers for a log of any size**: the way NQ and NR had above 2 million events (a helper given the case table, the
+  columns' numbers, the pairs) is gone: `given`, `table`, `goByTable`, `pairsOfFacets`, `columnsFromNumbers`. From eight cores
+  on there is a third helper. On four it brought nothing (61.5 s against 65.5, all of it from an earlier start); on eight
+  it is not measured, as there was no such computer.
+- **What changed, by a helper** (job `changes`): where no target is set and no system's share changed, which it does not know
+  of. Groups are sent with a bit for each case (`changesToSend`), as a function cannot be. The report asks for it
+  with the other differences, so that the page does whichever nobody has begun.
+- **`cellAt(event, key)`** reads one value without the event's other columns; use it where only one is asked for. The
+  amounts read each different text of a numbered column once. In Node all findings of big took 75 s, now 52 to 55.
+- **How large a log a tab takes** (`casesMemory`): measured in all threads together, after a collection, 490 bytes an event on
+  big and 760 on wide; told as 400 + 3 for each character of an event. By that 5.9 million events of 14 columns fit instead
+  of 4.1. No log of that size was opened: the server would need more memory than this container has.
+
+Same answers: all findings worked out in Node equal main's with LM-C170 on big, claims (in working hours) and wide (the
+report's by content: one field stands after another now); Event log, report and Timing of claims (in working hours too)
+and big say the same on both pages, so do claims' twelve views after a filter and Undo and its CSV, XES, Excel and saved file (but for the time it was saved at).
+vitest 13,903 of 13,903 on exactly this code, `tsc` clean.
+
+Tests: `usability-ns.test.ts` (cases as numbers against objects on random logs, in any order, with too many values, with wrong
+counts; the report by two and three helpers; the groups sent). The tests of NQ and NR for the way that is gone went with
+it. Harness: `round-ns.tgz` (README.ns; `live1.sh` shows what each thread really holds, by collecting its garbage).
+
+Leads for NT, biggest first: on four cores all are busy until the end now, so that only less work brings big's 50 s down: the
+case table and the amounts are worked out by the page and each helper alike (4 to 5 s each), the columns (4), `changes` 8,
+`steps` 5, `week` 5 (twice where `steps` asks for it), the board 3, which only the page does. The helpers' memory while they work.
+Kept views (`kept-views.ts`) hold at most 600,000 events as they were objects: numbers would allow several times as many. big's
+models 11 s, Clustering 7.5 s on the server. NQ's and NP's other leads are still open.
 
 Round NR, the ninetieth usability round: 3 million events have their attribute table and all of "In short" sooner, and
 what the helper threads find is used for files whose times name no zone (big logs/speed/memory line, on LM-C168).

@@ -17,8 +17,10 @@ export const FEWEST_APART = 10_000;
 
 /** One column. */
 export class ReadColumn {
-  private codes: Uint16Array | null = null;
-  private texts: string[] = [];
+  codes: Uint16Array | null = null;
+  texts: string[] = [];
+  /** Round NS: told of the numbers given so far where the values become too many for them (lean-cases.ts). */
+  turned: ((codes: Uint16Array, texts: readonly string[]) => void) | null = null;
   private known = new Map<string, number>();
   private byCase: (string | null)[] | null = null;
   /** The number of its value at the event read last (once it is kept by case: whether there was one). */
@@ -55,6 +57,7 @@ export class ReadColumn {
   /** Too many values to number them: from here on one text a case, if each has had only one so far. */
   private turnByCase(): void {
     const { codes, texts, log } = this, { starts, index, at } = log, byCase: (string | null)[] = [];
+    this.turned?.(codes!, texts);
     this.codes = null; this.known = new Map(); this.texts = [];
     log.room += log.events;
     let events = 0;
@@ -89,7 +92,7 @@ export class ColumnReader {
   at = -1;
   index = -1;
   readonly starts: Int32Array;
-  private readonly steps: Int32Array;
+  readonly steps: Int32Array;
   private readonly columns = new Map<string, ReadColumn>();
   /** The most values a column is numbered by. With more than half the cases' it may be one that is not broken down. */
   readonly most: number;
@@ -104,10 +107,13 @@ export class ColumnReader {
   nextCase(): void { this.starts[++this.index] = this.at + 1; }
   nextEvent(step: number): void { this.steps[++this.at] = step; }
 
+  /** Whether as many events and cases were read as were to come. */
+  get whole(): boolean { return this.at === this.events - 1 && this.index === this.starts.length - 2; }
+
   /** All of them, once every case is read; null where there were others than were to come. */
   finish(): ReadColumns | null {
     const { starts, steps, events } = this;
-    if (this.at !== events - 1 || this.index !== starts.length - 2) return null;
+    if (!this.whole) return null;
     starts[this.index + 1] = events;
     const coded = new Map<string, CodedColumn>(), byCase = new Map<string, CaseTexts>(), left: string[] = [];
     for (const [key, column] of this.columns) if (!column.empty) { const made = column.made(); if (!made) left.push(key); else if ("codes" in made) coded.set(key, made.codes); else byCase.set(key, made.byCase); }

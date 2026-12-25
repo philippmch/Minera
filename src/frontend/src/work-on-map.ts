@@ -3,6 +3,7 @@
 // pick it up. The map lights the steps they did and the paths into and out of them, names how many of each step's
 // events were theirs, and how long work handed to them typically waited for their first step.
 
+import { cellAt } from "./lean-cases";
 import type { Trace } from "./types";
 import { END, START } from "./types";
 import { edgeKey } from "./layout";
@@ -39,7 +40,7 @@ export interface WorkOnMap {
 
 /** The value of `who` on an event (null: none). */
 export function whoOf(event: Trace["events"][number], who: MapWho): string | null {
-  const value = who.kind === "resource" ? event.resource : event.attributes?.[who.key];
+  const value = who.kind === "resource" ? event.resource : cellAt(event, who.key);
   return value === null || value === undefined || value === "" ? null : value;
 }
 

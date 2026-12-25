@@ -17,6 +17,7 @@ import { wasCompactAnalysis } from "./compact-analysis";
 import { loadModels } from "./pending-models";
 import { parseInstant } from "./dotted-chart";
 import { ColumnReader, type ReadColumn } from "./coded-cases";
+import { LeanCases, type LeanLayout } from "./lean-cases";
 import { keepRead, tellColumnCounts, type ColumnCount } from "./event-codes";
 import { helpersAgain, helpersAhead, helpersFor, type HelpedLog } from "./finding-help";
 import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
@@ -142,16 +143,17 @@ function keptOnce(texts: AlikeTexts, text: string): string {
   return text;
 }
 
-/** Columns events have, by the names a "columns" line gives them, and their texts; `blank` has them all, for the first events that have. `read` (round NR): what numbers their values. */
-interface Layout { keys: string[]; blank: Record<string, string | null>; texts: AlikeTexts[]; read: ReadColumn[] | null; }
+/** Columns events have, by the names a "columns" line gives them, and their texts; `blank` has them all, for the first events that have. `read` (round NR): what numbers their values; `lean` (round NS): what keeps them where the cases are no objects. */
+interface Layout { keys: string[]; blank: Record<string, string | null>; texts: AlikeTexts[]; read: ReadColumn[] | null; lean: LeanLayout | null; }
 
 /** The columns a line names, or null where it names none that can be read. */
-function layoutsOf(value: unknown, textsOf: (key: string) => AlikeTexts, reader: ColumnReader | null): Layout[] | null {
+function layoutsOf(value: unknown, textsOf: (key: string) => AlikeTexts, reader: ColumnReader | null, lean: LeanCases | null): Layout[] | null {
   if (!Array.isArray(value)) return null;
   const layouts: Layout[] = [];
   for (const keys of value as unknown[]) {
     if (!Array.isArray(keys) || !keys.length || !keys.every((key) => typeof key === "string")) return null;
-    layouts.push({ keys: keys as string[], blank: Object.fromEntries((keys as string[]).map((key) => [key, null])), texts: (keys as string[]).map(textsOf), read: reader && (keys as string[]).map((key) => reader.column(key)) });
+    const blank = Object.fromEntries((keys as string[]).map((key) => [key, null]));
+    layouts.push({ keys: keys as string[], blank, texts: (keys as string[]).map(textsOf), read: reader && (keys as string[]).map((key) => reader.column(key)), lean: lean?.layout(keys as string[], blank) ?? null });
   }
   return layouts;
 }
@@ -180,11 +182,25 @@ function eventAttributes(item: readonly unknown[], { keys, blank, texts, read }:
   return key === keys.length ? attributes : null;
 }
 
+/** Round NS: the same values, put into the columns of `lean`; whether they could be read. `alike`: whether an event with this layout came before. */
+function eventColumns(item: readonly unknown[], { keys, columns }: LeanLayout, alike: boolean): boolean {
+  let key = 0;
+  for (let at = 5; at < item.length; at++) {
+    const value = item[at];
+    if (typeof value === "number") {
+      if (!alike || !(value > 0) || !Number.isInteger(value) || key + value > keys.length) return false;
+      for (const end = key + value; key < end; key++) columns[key].again();
+    } else if (key < keys.length && (value === null || typeof value === "string")) columns[key++].take(value);
+    else return false;
+  }
+  return key === keys.length;
+}
+
 /** One compact case as the views read it, its events' columns by their place in `layouts`; null when it is not one. */
-function compactTrace(value: Record<string, unknown>, activities: number, layouts: readonly Layout[], people: AlikeTexts, reader: ColumnReader | null): Trace | null {
+function compactTrace(value: Record<string, unknown>, activities: number, layouts: readonly Layout[], people: AlikeTexts, reader: ColumnReader | null, lean: LeanCases | null): Trace | null {
   if (typeof value.case_id !== "string" || !Array.isArray(value.events)) return null;
   if (value.attributes !== undefined && !isAttributeMap(value.attributes)) return null;
-  const events: Trace["events"] = new Array(value.events.length);
+  const events: Trace["events"] = new Array(lean ? 0 : value.events.length);
   let layout: Layout | undefined, before: Record<string, string | null> | undefined;
   reader?.nextCase();
   for (let index = 0; index < value.events.length; ++index) {
@@ -195,6 +211,14 @@ function compactTrace(value: Record<string, unknown>, activities: number, layout
     if (resource !== undefined && resource !== null && typeof resource !== "string") return null;
     if (lifecycle !== undefined && lifecycle !== null && typeof lifecycle !== "string") return null;
     reader?.nextEvent(activity);
+    if (lean) {
+      lean.event(timestamp, parseInstant(timestamp) ?? NaN, resource, lifecycle);
+      const own = item.length > 5 ? layouts[item[4] as number] : undefined;
+      if (item.length > 5 && (!own || !eventColumns(item, own.lean!, own === layout))) return null;
+      if (own) lean.laid(own.lean!, own === layout && item.length === 6 && item[5] === own.keys.length);
+      layout = own;
+      continue;
+    }
     let attributes: Record<string, string | null> | null = null;
     if (item.length > 5) {
       const own = layouts[item[4] as number];
@@ -215,6 +239,7 @@ function compactTrace(value: Record<string, unknown>, activities: number, layout
     }
     events[index] = event;
   }
+  if (lean) return lean.end(value.case_id, value.attributes);
   const trace: Trace = { case_id: value.case_id, events };
   if (value.attributes !== undefined) trace.attributes = value.attributes;
   return trace;
@@ -254,7 +279,22 @@ export class CompactCases {
   /** Round NR: numbers the events' values as they are read, where it is known how many events there are. */
   private readonly reader: ColumnReader | null;
 
-  constructor(private readonly activities: number, many?: { events: number; cases: number }) { this.reader = many ? new ColumnReader(many.events, many.cases) : null; }
+  /** Round NS: keeps the cases as numbers, where they are wanted so. */
+  private readonly lean: LeanCases | null;
+
+  constructor(private readonly activities: number, many?: { events: number; cases: number }, lean = false) {
+    this.reader = many ? new ColumnReader(many.events, many.cases) : null;
+    this.lean = lean && this.reader ? new LeanCases(this.reader) : null;
+  }
+
+  /** How many events have come. */
+  get come(): number { return this.reader ? this.reader.at + 1 : 0; }
+
+  /** The events of all cases; NaN where the numbers the reader was made for are not those that came. */
+  get events(): number {
+    if (this.lean) return this.reader!.whole ? this.reader!.events : NaN;
+    return this.traces!.reduce((sum, trace) => sum + trace.events.length, 0);
+  }
 
   /** Keeps what the values were numbered by, with the cases. */
   keep(): void {
@@ -313,11 +353,11 @@ export class CompactCases {
     for (const item of items) {
       if (!this.traces) return;
       if (record(item) && item.columns !== undefined) {
-        const layouts = layoutsOf(item.columns, this.textsOf, this.reader);
+        const layouts = layoutsOf(item.columns, this.textsOf, this.reader, this.lean);
         if (layouts) this.layouts = layouts; else this.traces = null;
         continue;
       }
-      const trace = record(item) ? compactTrace(item, this.activities, this.layouts, this.people, this.reader) : null;
+      const trace = record(item) ? compactTrace(item, this.activities, this.layouts, this.people, this.reader, this.lean) : null;
       if (trace) this.traces.push(trace); else this.traces = null;
     }
   }
@@ -349,15 +389,18 @@ const MANY_EVENTS = 1_000_000, TOLD_BY_EVENTS = 100_000;
 const CASES_SHARE = 0.9;
 const gigabytes = (bytes: number) => (bytes / 2 ** 30).toFixed(1);
 
+/** Round NS: from so many events on the page keeps the cases as numbers (lean-cases.ts). */
+const LEAN_EVENTS = 150_000;
+
 /** The cases of a log are more than this browser tab can hold. */
 export class CasesTooLarge extends Error {}
 
 /**
- * Round NO: what a big log's cases take in the page at the most, from the text of the first of them. Measured while
- * 4.7 million events of 4 columns (43 characters an event) were read: 500 bytes an event; 3.1 million of 14 (84): 990;
- * 2.2 million of 24 (225): 1,110.
+ * Round NO: what a big log's cases take in the tab at the most, from the text of the first of them. Round NS: as numbers
+ * (lean-cases.ts), with what the page and two helper threads find out about them. Measured: 3.1 million events of 14
+ * columns (84 characters an event): 490 bytes an event, 830,000 of 24 (225): 760; told with some room to spare.
  */
-export const casesMemory = (events: number, textPerEvent: number): number => events * Math.min(1200, 100 + 10 * textPerEvent);
+export const casesMemory = (events: number, textPerEvent: number): number => events * Math.min(1200, 400 + 3 * textPerEvent);
 
 /**
  * Stops the cases of a log that would run the browser tab out of memory, which ends the whole page, analysis and all.
@@ -370,8 +413,8 @@ export function casesMustFit(events: number, textPerEvent: number, limit = (perf
 }
 
 /** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. `copy` gets its bytes, too, and null after the last. */
-async function compactCases(body: ReadableStream<Uint8Array>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void): Promise<CompactCases | string> {
-  const { events } = many, cases = new CompactCases(activities, many), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
+async function compactCases(body: ReadableStream<Uint8Array>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void, lean = false): Promise<CompactCases | string> {
+  const { events } = many, cases = new CompactCases(activities, many, lean), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
   let told = events < MANY_EVENTS, text = 0;
   let pieces: string[] = [], length = 0;
   const add = () => { cases.add(pieces.join("")); pieces = []; length = 0; };
@@ -387,7 +430,7 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
       text += length;
       add();
       if (!told && cases.traces) {
-        const read = cases.traces.reduce((sum, trace) => sum + trace.events.length, 0);
+        const read = cases.come;
         if (read >= TOLD_BY_EVENTS) { told = true; casesMustFit(events, text / read); }
       }
       await turn();
@@ -397,8 +440,8 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
   return cases.end() || cases.head ? cases : cases.rest();
 }
 
-/** GET /api/traces for the source of `data`, checked against its summary. Round NP: `given` is its answer where another thread asked for it, `copy` gets the bytes of a compact one as they come. */
-export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count"> & { event_attributes?: readonly ColumnCount[] }, signal?: AbortSignal, shape: TraceShape = "full", { given, copy }: { given?: ReadableStream<Uint8Array>; copy?: (piece: Uint8Array | null) => void } = {}): Promise<Trace[]> {
+/** GET /api/traces for the source of `data`, checked against its summary. Round NP: `given` is its answer where another thread asked for it, `copy` gets the bytes of a compact one as they come. Round NS: `lean` keeps the cases as numbers (lean-cases.ts). */
+export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count"> & { event_attributes?: readonly ColumnCount[] }, signal?: AbortSignal, shape: TraceShape = "full", { given, copy, lean }: { given?: ReadableStream<Uint8Array>; copy?: (piece: Uint8Array | null) => void; lean?: boolean } = {}): Promise<Trace[]> {
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
   // Ended by the log's end, or here where its cases are too many for the page.
@@ -408,7 +451,7 @@ export async function requestTraces(data: Pick<MineraExport, "source_id" | "trac
   const response = given ? new Response(given) : await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal: reading.signal });
   const activities = data.activities.length;
   let value: unknown = null;
-  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, { events: data.event_count ?? 0, cases: data.trace_count ?? 0 }, signal, copy).catch((cause: unknown) => {
+  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, { events: data.event_count ?? 0, cases: data.trace_count ?? 0 }, signal, copy, lean).catch((cause: unknown) => {
     if (!(cause instanceof CasesTooLarge)) return "";
     reading.abort();
     throw cause;
@@ -429,7 +472,7 @@ export async function requestTraces(data: Pick<MineraExport, "source_id" | "trac
   if (sliced) {
     if (!sliced.fits || !sliced.traces) throw new Error("The backend returned unreadable cases.");
     traces = sliced.traces;
-    for (const trace of traces) events += trace.events.length;
+    events = sliced.events;
   } else if (body.shape === "compact") {
     // Expanded into the views' objects; the text is not kept (only full traces are exported).
     text = null;
@@ -473,7 +516,7 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
   const log: HelpedLog = { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names, counts: data.event_attributes?.map(({ key, events, distinct_values }) => ({ key, events, distinct_values })) };
   // Round NH: helper threads read the cases too, to find out what stands out in them beside the page. Round NP: of what the page reads, as it comes.
   const helpers = shape === "compact" ? helpersAhead(log, controller.signal) : null;
-  current.promise = requestTraces(data, controller.signal, shape, { copy: helpers?.give }).then(async (traces) => {
+  current.promise = requestTraces(data, controller.signal, shape, { copy: helpers?.give, lean: (data.event_count ?? 0) >= LEAN_EVENTS }).then(async (traces) => {
     if (large) await inSlices(warmTraceSlices(traces, names), controller.signal);
     return traces;
   }).then(

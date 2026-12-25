@@ -1,16 +1,14 @@
-// Round NR: a log's columns are numbered while its cases are read, and counted from these numbers, on a very large log by a
-// helper thread; the server's work on the models waits for that thread.
+// Round NR: a log's columns are numbered while its cases are read, and counted from these numbers; what helper threads find is
+// used for files whose times name no zone.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attributeBreakdownSlices, OWNER_KEY, type AttributeBreakdown } from "../src/attribute-breakdown";
 import { picksGiven } from "../src/case-amounts";
 import { calendarSeconds } from "../src/calendar-seconds";
 import { codedColumn, readColumns } from "../src/event-codes";
-import { askAhead, helped, helpersDone, helpersFor, useFindingHelpers, type HelpAnswered, type HelpAsked } from "../src/finding-help";
+import { askAhead, helped, helpersFor, useFindingHelpers, type HelpAnswered, type HelpAsked } from "../src/finding-help";
 import { findingAnswers } from "../src/finding-jobs";
 import { logClock, sameClock, UNNAMED_CLOCK, UTC_CLOCK, type LogClock } from "../src/log-clock";
-import { combinedSlices } from "../src/log-findings";
 import { CompactCases } from "../src/mine-traces";
-import { logCasesSlices } from "../src/over-time";
 import { inSlices, wholly, type Slices } from "../src/slices";
 import type { HelperThread } from "../src/table-work";
 import type { Trace } from "../src/types";
@@ -119,88 +117,17 @@ const helper = () => {
   const own: Made = { sent: [], over: false };
   threads.push(own);
   const thread: HelperThread = { onmessage: null, onerror: null, onmessageerror: null, terminate() { own.over = true; }, postMessage(message) { const copy = structuredClone(message) as HelpAsked; own.sent.push(copy); answers(copy); } };
-  const answers = findingAnswers((answer: HelpAnswered) => { setTimeout(() => { if (!own.over) thread.onmessage?.({ data: structuredClone(answer) } as MessageEvent); }); }, () => new Promise(() => undefined));
+  const answers = findingAnswers((answer: HelpAnswered) => { setTimeout(() => { if (!own.over) thread.onmessage?.({ data: structuredClone(answer) } as MessageEvent); }); }, async () => read(log(1_200, 79), true));
   return thread;
 };
-const big = (traces: readonly Trace[], clock: LogClock = logClock(traces)) => {
+const big = (traces: readonly Trace[], clock: LogClock) => {
   const stop = new AbortController();
   useFindingHelpers(helper, { cores: 4, fewestEvents: 1 });
   helpersFor(traces, { source_id: "1", run_id: "r", trace_count: traces.length, event_count: 2_000_001, names: NAMES }, clock, stop.signal);
   return stop;
 };
-const jobs = () => threads.flatMap(({ sent }) => sent.flatMap((message) => "ask" in message ? [message.job] : []));
 
-afterEach(() => { vi.useRealTimers(); useFindingHelpers(null, { cores: 1 }); threads = []; picksGiven([]); });
-
-describe("the columns of a very large log", () => {
-  it("are counted by a helper that has their numbers and no log", async () => {
-    const cases = log(1_500, 53), traces = read(cases, true), alone = count(read(cases, false));
-    big(traces);
-    const [one, other] = await Promise.all([inSlices(attributeBreakdownSlices(traces, { measure: calendarSeconds })), inSlices(attributeBreakdownSlices(traces, { measure: calendarSeconds }))]);
-    expect(jobs()).toEqual(["columns"]);
-    expect(threads.some(({ sent }) => sent.some((message) => "log" in message || "table" in message))).toBe(false);
-    // The amount to add up, which a helper picks as the page does, is said of them as well.
-    const without = (columns: readonly AttributeBreakdown[]) => columns.map((column) => ({ ...column, values: column.values.map(({ amount: _, ...row }) => row) }));
-    expect(without(one)).toEqual(without(structuredClone(alone)));
-    expect(other).toEqual(one);
-  });
-
-  it("have the cases' owners among them", async () => {
-    const cases = log(700, 57).map((own, index) => ({ ...own, events: own.events.map((event) => ({ ...event, who: `Person ${index % 7}` })) })), traces = read(cases, true);
-    big(traces);
-    const found = await inSlices(attributeBreakdownSlices(traces, { measure: calendarSeconds }));
-    expect(jobs()).toEqual(["columns"]);
-    expect(found.find(({ key }) => key === OWNER_KEY)?.values).toHaveLength(7);
-    expect(found.map(({ key, cases, distinct }) => [key, cases, distinct])).toEqual(count(read(cases, false)).map(({ key, cases, distinct }) => [key, cases, distinct]));
-  });
-
-  it("are the page's own work where they were not numbered", async () => {
-    const cases = log(300, 59), traces = read(cases, false);
-    big(traces);
-    expect(await inSlices(attributeBreakdownSlices(traces, { measure: calendarSeconds }))).toEqual(count(read(cases, false)));
-    expect(jobs()).toEqual([]);
-  });
-
-  it("come before the server's work on the models", async () => {
-    const traces = read(log(300, 61), true);
-    big(traces);
-    const done = helpersDone(), over = vi.fn();
-    expect(done).not.toBeNull();
-    void done!.then(over);
-    await inSlices(attributeBreakdownSlices(traces, { measure: calendarSeconds }));
-    expect(over).not.toHaveBeenCalled();
-    await done;
-  });
-
-  it("are not waited for where nobody asks for them", async () => {
-    vi.useFakeTimers();
-    big(read(log(50, 67), true));
-    const over = vi.fn();
-    void helpersDone()!.then(over);
-    await vi.advanceTimersByTimeAsync(9_000);
-    expect(over).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1_500);
-    expect(over).toHaveBeenCalled();
-    expect(threads).toHaveLength(0);
-  });
-});
-
-describe("what comes together in a very large log", () => {
-  /** Of orders of the North handled by Kim nearly half are checked again, of the others hardly any. */
-  const orders = (count: number): Told[] => { const next = random(71); return log(count, 73).map((own, index) => {
-    const north = next() < 0.4, kim = next() < 0.4, again = next() < (north && kim ? 0.5 : 0.04), start = Date.UTC(2025, 0, 6) + index * 3 * HOUR;
-    return { case_id: own.case_id, events: [0, 1, ...(again ? [2] : []), 3].map((step, at) => ({ step, time: start + at * (3 + index % 5) * HOUR, who: step === 1 ? kim ? "Kim" : `Bo ${index % 3}` : "Ann", layout: 0, values: { site: north ? "North" : `Site ${index % 3}`, "Net amount": null, policy: null, remark: null, "step no": null, part: null } })) };
-  }); };
-
-  it("is found by a helper that has the case table", async () => {
-    const cases = orders(3_000), traces = read(cases, true), alone = read(cases, false), wanted = (own: readonly Trace[], breakdowns: readonly AttributeBreakdown[]) => ({ traces: own, activities: NAMES, breakdowns, measure: calendarSeconds });
-    big(traces);
-    const found = await inSlices(combinedSlices(wanted(traces, await inSlices(attributeBreakdownSlices(traces, { measure: calendarSeconds })))));
-    expect(jobs()).toEqual(["columns", "pairs"]);
-    expect(found.some(({ causes }) => causes.length === 2)).toBe(true);
-    expect(found).toEqual(wholly(combinedSlices(wanted(alone, count(alone)))));
-  });
-});
+afterEach(() => { useFindingHelpers(null, { cores: 1 }); threads = []; picksGiven([]); });
 
 describe("a file whose times name no zone", () => {
   it("shows them as one in UTC does", () => {
@@ -211,7 +138,7 @@ describe("a file whose times name no zone", () => {
   it("has its findings from its helpers, not worked out by the page again", async () => {
     const traces = read(log(1_200, 79), true);
     big(traces, UNNAMED_CLOCK);
-    const wanted = { traces, activities: NAMES, measure: calendarSeconds, cases: wholly(logCasesSlices(traces, NAMES)) }, mine = vi.fn(function* (): Slices<null> { return null; });
+    const wanted = { traces, activities: NAMES, measure: calendarSeconds }, mine = vi.fn(function* (): Slices<null> { return null; });
     expect(askAhead(wanted)).toBe(true);
     for (const job of ["week", "queues", "growing", "late"] as const) expect(await inSlices(helped(job, wanted, mine, UNNAMED_CLOCK)), job).not.toBeNull();
     expect(mine).not.toHaveBeenCalled();

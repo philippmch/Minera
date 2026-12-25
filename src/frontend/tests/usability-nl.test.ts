@@ -120,9 +120,9 @@ describe("a helper thread", () => {
     }, { cores: 4, fewestEvents: 1 });
     const traces = orders(500), wanted = { traces, activities: names, breakdowns: [] };
     helpersFor(traces, { source_id: "s", run_id: "r", trace_count: 500, event_count: 800_000, names }, logClock(traces), new AbortController().signal);
-    // Counted by the page while the one helper of a large log still reads the cases.
-    const columns = inSlices(attributeBreakdownSlices(traces), undefined, 0), steps = inSlices(longerStepSlices(wanted), undefined, 0);
-    await columns;
+    // Counted by the page while the helpers of a large log still read the cases.
+    await inSlices(attributeBreakdownSlices(traces), undefined, 0);
+    const steps = inSlices(longerStepSlices(wanted), undefined, 0);
     begin();
     expect(await steps).toEqual(alone);
     expect(jobs).toContain("steps");

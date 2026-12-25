@@ -12,6 +12,7 @@
 // before it, and the map shows that already). Who did the first step, the
 // columns it carried and the case's own columns are compared the same way.
 
+import { cellAt } from "./lean-cases";
 import type { WeekFinding } from "./week-times";
 import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseStarts, codedColumn } from "./event-codes";
@@ -193,7 +194,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     }
     const resource = event.resource ?? fallback?.resource;
     let person = 0;
-    if (resource && !event.attributes?.["org:resource"]) { person = numberOf.get(resource) ?? 0; if (!person) numberOf.set(resource, person = people.push(resource) - 1); }
+    if (resource && !cellAt(event, "org:resource")) { person = numberOf.get(resource) ?? 0; if (!person) numberOf.set(resource, person = people.push(resource) - 1); }
     who.push(person);
   };
   /**
@@ -248,7 +249,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       const coded = persons && key === "org:resource" ? null : codedColumn(traces, key);
       if (!coded) {
         const lacking = key === "org:resource" ? persons : null;
-        yield* byRange("event", key, (position) => traces[caseOf[position]].events[at[position]].attributes?.[key] || (lacking && people[lacking[position]]));
+        yield* byRange("event", key, (position) => cellAt(traces[caseOf[position]].events[at[position]], key) || (lacking && people[lacking[position]]));
         continue;
       }
       const { codes, texts } = coded;

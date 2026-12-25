@@ -105,10 +105,10 @@ describe("a log whose cases are more than a browser tab holds", () => {
   afterEach(() => { retainTraces(null); vi.unstubAllGlobals(); });
 
   it("is told by the text of its first cases and the memory a tab may use", () => {
-    // 3.1 million events of 14 columns took 990 bytes an event, 4.7 million of 4 columns 500: both fit into 4 GB.
-    expect(() => casesMustFit(3_142_882, 84, 4 * GB)).not.toThrow();
+    // 3.1 million events of 14 columns take 490 bytes an event in all threads of the tab, and 5.5 million of them fit into 4 GB.
+    expect(() => casesMustFit(5_500_000, 84, 4 * GB)).not.toThrow();
     expect(() => casesMustFit(4_715_705, 43, 4 * GB)).not.toThrow();
-    expect(() => casesMustFit(6_000_000, 84, 4 * GB)).toThrow("The 6,000,000 events of this log are too many for one browser tab: their cases would take about 5.3 GB of the 4.0 GB it may use.");
+    expect(() => casesMustFit(6_000_000, 84, 4 * GB)).toThrow("The 6,000,000 events of this log are too many for one browser tab: their cases would take about 3.6 GB of the 4.0 GB it may use.");
     // A browser that does not say what a tab may use tries.
     expect(() => casesMustFit(60_000_000, 84, undefined)).not.toThrow();
     expect(casesMemory(1_000_000, 500)).toBe(1_200_000_000);
