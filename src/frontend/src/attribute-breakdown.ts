@@ -5,7 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
-import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
+import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
@@ -2591,10 +2591,15 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
       consider(key, "event", step, `${key} “${value}” on “${name}”`, value, ascending(durations), stepRow(value, durations.length), base, `with “${name}”`);
     }
   }
+  // Round LM-C186: a case of a single step takes no time, and one side being mostly of those says how far its cases get, not how
+  // long they take: "Referral takes longer: 5.2 days, the others 0 seconds", as most of the others were rejected at once.
+  let none = 0, single = 0;
+  if (all[0] === 0) durationsOf.forEach((took, index) => { if (took === 0) { none++; if (eventsIn(traces[index]) === 1) single++; } });
+  const alone = single > none / 2;
   for (const { item: asked, part, base } of looked) {
     // Round LM-C20: also apart by Mood's median test (case durations gather around whole days too).
     const compared = apartInOrder(base, part, looked.length) ? compareMedians(base, part) : null;
-    if (!compared) continue;
+    if (!compared || alone && (compared.median === 0 || compared.othersMedian === 0)) continue;
     const item: DurationStandOut = { ...asked, ...compared };
     found.push(item); parts.set(item, part); bases.set(item, base);
   }

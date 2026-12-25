@@ -156,6 +156,6 @@ describe("round LM-C93: the report", () => {
     expect(said).toContain("is open longest: typically 2 hours each time, 50% of the time all steps take, but on hold for 75% of it.");
     const without = JSON.stringify(reportSections(findings([step("Review")])));
     expect(without).not.toContain("On hold");
-    expect(without).toContain("takes the most work");
+    expect(without).toContain("Cases spend most time in");
   });
 });

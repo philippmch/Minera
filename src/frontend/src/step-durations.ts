@@ -11,6 +11,7 @@ import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
 import { caseSpan, eventTimes, namedMonthDate } from "./attribute-breakdown";
 import { caseLevelDate, plannedColumnName } from "./csv-column-guess";
+import { followOneAnother } from "./csv-step-spans";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 
@@ -21,6 +22,24 @@ export type StartSource =
 
 // Round LM-C38: "von"/"from" as words ("Datum Von", the start of a step whose end is "Datum Bis").
 export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date))?$|^intime$|arriv|(?:^|[^a-z])ata$|admi(?:t|ssion)|entered|start|begin|beginn|anfang|opened|created|(?:^|[^a-z])create[ _-]?(?:date|time|d?ts?)?$|received|eingang|in[ií]cio|inizio|d[eé]but|aanvang|anmeld|check[ _-]?in(?:[^a-z]|$)|log[ _-]?in(?:[^a-z]|$)|rozpocz|pocz[aą]tek|activat|assigned?[ _-]?(?:on|at|date|time)|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
+/**
+ * Round LM-C186: and as the tables of other countries head the time someone or something came in, or a step began, without
+ * accents: "Aufnahme", "Zugang", "Ankunft", "Entrada", "Arrivée", "Opname", "Indlagt", "Przyjęcie", "Начало", "開始".
+ */
+const START_WORD = new RegExp([
+  String.raw`(?<!\p{L})(?:aufnahme|zugang|ankunft|eintritt|ubernahme|einfahrt|beladen|gestartet|begonnen|start(?:zeit|tid)|entree|arrivee|entrada|chegada|ingreso|llegada|ingresso|arrivo|entrata|opname|binnenkomst|aankomst|gestart|ankomst|indlagt|innlagt|inskriven|inskrivning|borjan|borjade|startad|pabegyndt|przyjecie|przyjazd|wejscie|od|prijem|prijezd|zacatek|zahajeni|alkoi|aloitus|alkaa|saapui|saapumis\p{L}*|kezdes|kezdete|erkezes|felvetel|intrare|inceput|sosire|giris|baslangic|baslama|varis|αρχη|εναρξη|εισοδος|αφιξη|начало|поступил\p{L}*|поступление|приход|прибытие|вход|початок|clocked on|clock on|came in|moved in|picked up|checked in|docked)(?!\p{L})`,
+  "开始|開始|入院|入住|入场|入場|进入|到达|到着|着工|시작|입원|입실|도착|البداية|البدء|الدخول|الوصول|כניסה|התחלה|הגעה"].join("|"), "u");
+const unaccented = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC").toLowerCase().replace(/ı/g, "i");
+const startNames = new Map<string, boolean>();
+/** Whether a column's name says that it holds when something began; whether it does is for its values to say. */
+export function startNamed(name: string): boolean {
+  let known = startNames.get(name);
+  if (known === undefined) {
+    if (startNames.size > 5000) startNames.clear();
+    startNames.set(name, known = START_NAME.test(name) || START_WORD.test(unaccented(name)));
+  }
+  return known;
+}
 const LIFECYCLE_START = /^start$/i;
 const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 
@@ -119,7 +138,7 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
         else if (LIFECYCLE_COMPLETE.test(event.lifecycle)) completes++;
       }
       if (event.attributes) for (const [key, value] of Object.entries(event.attributes)) {
-        if (value === null || value === "" || !START_NAME.test(key)) continue;
+        if (value === null || value === "" || !startNamed(key)) continue;
         let list = candidates.get(key);
         if (!list) candidates.set(key, list = []);
         list.push(value);
@@ -176,7 +195,7 @@ export function sampleStartColumn(names: readonly string[], rows: readonly strin
   const endDayFirst = dayFirstColumn(rows.map((row) => row[at] ?? ""));
   let best: { name: string; score: number } | null = null;
   names.forEach((name, index) => {
-    if (index === at || index === caseIndex || !START_NAME.test(name)) return;
+    if (index === at || index === caseIndex || !startNamed(name)) return;
     const cells = rows.map((row) => (row[index] ?? "").trim());
     const filled = cells.filter(Boolean).length;
     if (!filled) return;
@@ -196,7 +215,8 @@ export function sampleStartColumn(names: readonly string[], rows: readonly strin
     const score = readable + plainest(name) - (plannedColumnName(name) ? 2e9 : 0);
     if (!best || score > best.score) best = { name, score };
   });
-  return (best as { name: string } | null)?.name ?? null;
+  // Round LM-C186: where no name says so, the times do.
+  return (best as { name: string } | null)?.name ?? names.find((name) => name !== timestamp && !startNamed(name) && followOneAnother(names, rows, name, timestamp!, caseColumn)) ?? null;
 }
 
 /**
@@ -205,7 +225,7 @@ export function sampleStartColumn(names: readonly string[], rows: readonly strin
  * column reads `start` as its start.
  */
 export function sampleEndColumn(names: readonly string[], rows: readonly string[][], start: string | undefined, caseColumn?: string): string | null {
-  if (start === undefined || !START_NAME.test(start)) return null;
+  if (start === undefined) return null;
   return names.find((name) => name !== start && name !== caseColumn && sampleStartColumn(names, rows, name, caseColumn) === start) ?? null;
 }
 

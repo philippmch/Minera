@@ -6,7 +6,8 @@
 // all and was left out of the log, though the table says when it happened. It
 // stands at its start here, with how long it took unknown rather than zero.
 import { csvHeaderNames, csvRecords } from "./app-logic";
-import { fileRewrittenInPieces } from "./csv-date-time";
+import { CellRows } from "./csv-cells";
+import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 
 const noted = new WeakMap<File, { steps: number; start: string; end: string }>();
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -22,21 +23,42 @@ export function hasOpenEnds(names: readonly string[], rows: readonly string[][],
  * follow all the others: where one stay ends at the moment the next begins, the file's order may have them the other way round.
  */
 export function withOpenEnds(text: string, delimiter: string, start: string, end: string, open: string[]): string {
-  const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
-  if (!records.length) return text;
-  const header = csvHeaderNames(records[0], delimiter), from = header.indexOf(start), to = header.indexOf(end);
+  const header = csvHeaderNames(csvRecords(text, false, 1)[0] ?? "", delimiter), from = header.indexOf(start), to = header.indexOf(end);
+  if (!header.some(Boolean)) return text;
   if (from < 0 || to < 0) throw new Error(`The file has no "${from < 0 ? start : end}" column.`);
-  const lines = records.flatMap((record, index) => {
-    if (!index) return [record];
-    const values = csvHeaderNames(record, delimiter), begun = (values[from] ?? "").trim();
-    if (!/\d/.test(begun) || (values[to] ?? "").trim()) return [record];
+  // Round LM-C186: only the two cells of each row are looked at, as every log with starts is gone through for them.
+  const rows = new CellRows(text, delimiter, from < to ? [from, to] : [to, from]), [begunAt, overAt] = from < to ? [0, 1] : [1, 0];
+  while (rows.next()) {
+    const begun = (rows.cell(begunAt) ?? "").trim();
+    if (!rows.index || !/\d/.test(begun) || (rows.cell(overAt) ?? "").trim()) { rows.keep(); continue; }
+    const values = csvHeaderNames(rows.record, delimiter);
     while (values.length < header.length) values.push("");
     values[to] = begun;
     values[from] = "";
     open.push(values.map((value) => cell(value, delimiter)).join(delimiter));
-    return [];
+  }
+  return rows.written();
+}
+
+const TAIL = 1 << 16;
+/**
+ * Round LM-C186: whether any row of the file has a start and no end. The steps that still run are the last ones of a
+ * table sorted by time, far below the rows the columns are guessed by: those of a ward's patients who were still there
+ * were left out of the log as rows without a time. So its end is looked at first, then all of it.
+ */
+export async function endsOpen(file: File, delimiter: string, start: string, end: string): Promise<boolean> {
+  const names = csvHeaderNames(csvRecords(await file.slice(0, TAIL).text(), false, 1)[0] ?? "", delimiter);
+  const tail = file.size > 2 * TAIL ? csvRecords((await file.slice(-TAIL).text()).replace(/^[^\n]*\n/, ""), false, Infinity).map((record) => csvHeaderNames(record, delimiter)).filter((row) => row.length === names.length) : [];
+  if (hasOpenEnds(names, tail, start, end)) return true;
+  const from = names.indexOf(start), to = names.indexOf(end);
+  if (from < 0 || to < 0) return false;
+  let found = false;
+  await forEachPieceOf(file, (text) => {
+    const rows = new CellRows(text, delimiter, from < to ? [from, to] : [to, from]), [begunAt, overAt] = from < to ? [0, 1] : [1, 0];
+    while (!found && rows.next()) found = rows.index > 0 && !(rows.cell(overAt) ?? "").trim() && /\d/.test(rows.cell(begunAt) ?? "");
+    return !found;
   });
-  return `${lines.join("\n")}\n`;
+  return found;
 }
 
 /** The file with its open steps at their starts, and what is said of them kept with it. */

@@ -15,7 +15,7 @@ import { fileRewrittenInPieces } from "./csv-date-time";
 import { stepNameOf } from "./csv-milestones";
 import { DURATION_UNIT_WORDS, durationColumn, durationSeconds, withoutUnit, type DurationReading } from "./csv-durations";
 import { columnDayFirst, movedTime } from "./csv-step-duration";
-import { START_NAME } from "./step-durations";
+import { startNamed } from "./step-durations";
 
 /** The picker's Activity choice for "each status column is a step" (never a column's name). */
 export const STATUS_ACTIVITY = "\u0000steps from time in status";
@@ -88,7 +88,7 @@ export function statusTimes(names: readonly string[], rows: readonly string[][])
   for (const name of empty) if (names.indexOf(name) > first && names.indexOf(name) <= last + 1) columns.push({ name, step: true, reading: columns[0].reading, bare: columns[0].bare });
   columns.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
   const starts = dates.filter((name) => !LAST_NAME.test(plain(name)));
-  return { caseColumn, columns, dateColumn: starts.find((name) => START_NAME.test(name)) ?? starts[0] ?? null };
+  return { caseColumn, columns, dateColumn: starts.find((name) => startNamed(name)) ?? starts[0] ?? null };
 }
 
 export interface StatusPlan {

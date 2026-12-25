@@ -12,7 +12,7 @@ import { changeTime } from "./csv-activity-join";
 import { caseLevelDate, looksLikeDate } from "./csv-column-guess";
 import { anyUnixTimeText, fileRewrittenInPieces, forEachPieceOf, unixTimeUnit, writtenTimeColumn } from "./csv-date-time";
 import { DURATION_UNIT_WORDS, durationColumn, durationSeconds, tookName, wallTimeText, writtenZone, type DurationColumn, type DurationReading } from "./csv-durations";
-import { sampleStartColumn, START_NAME } from "./step-durations";
+import { sampleStartColumn, startNamed } from "./step-durations";
 
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
 const END_NAME = /end|complet|finish|stop|closed|done|fertig|abschluss|erledigt|(^|[^a-z])bis([^a-z]|$)/;
@@ -31,7 +31,7 @@ export interface StepDurationColumn extends DurationColumn {
 function timestampSide(names: readonly string[], rows: readonly string[][], timeColumn: string, caseColumn: string | undefined, column: DurationColumn, index: number): TimestampSide {
   const name = plain(timeColumn);
   if (END_NAME.test(name)) return "end";
-  if (START_NAME.test(timeColumn)) return "start";
+  if (startNamed(timeColumn)) return "start";
   const at = names.indexOf(timeColumn), caseAt = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   const reading = { ...column.reading, unit: column.reading.unit ?? "s" as const };
   const cases = new Map<string, Array<{ time: number; took: number }>>();
@@ -113,7 +113,7 @@ export function stepDurationPlan(names: readonly string[], timeColumn: string, c
   return { timeColumn, durationColumn: choice.column, reading: { unit: choice.unit, dayHours: choice.dayHours }, side: choice.side, dayFirst,
     endName: starts ? freeName(names, ["End", "Step end", "Ended"]) : null,
     // "Beginn" or "Start Time" is read as the steps' start by its name; a "Date" or "timestamp" is written again as "Start".
-    startName: starts && START_NAME.test(timeColumn) ? null : freeName(names, ["Start", "Step start", "Started"]) };
+    startName: starts && startNamed(timeColumn) ? null : freeName(names, ["Start", "Step start", "Started"]) };
 }
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;

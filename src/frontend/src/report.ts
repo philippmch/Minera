@@ -229,6 +229,9 @@ export function farDaysText(far: FarDates): string {
 const typical = (f: ReportFindings, times: { median: number; mean: number }) =>
   `typically ${f.duration(times.median)}${times.mean >= 3 * times.median && times.mean > 60 ? `, on average ${f.duration(times.mean)}` : ""}`;
 
+/** So many times the time between the steps the steps themselves take, for a log to be one of stays. */
+const IN_STEPS = 5;
+
 /** Of the values that go with longer or shorter cases, the one that matters to most of the log's time. */
 export function mainDifference(items: readonly DurationStandOut[]): DurationStandOut | undefined {
   const weight = (item: DurationStandOut) => item.cases * Math.abs(item.median - item.othersMedian);
@@ -421,15 +424,20 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (f.repeats && f.repeats.cases > 0) tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count || f.repeats.cases > 0.9 * data.trace_count ? { kind: "minor" } as const : {}) }, [
     { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}).`,
   ]);
+  // Round LM-C186: of patients who go from ward to ward it was told that the half hour between two wards is "18% of all the time
+  // spent waiting", and not where they stay for days: where the steps themselves take nearly all of the time, that is told.
+  const [work] = f.stepDurations, spent = ([first]: readonly { total: number; share: number }[]) => first && first.share > 0 ? first.total / first.share : 0;
+  const inSteps = !!work && !(work.held && work.held >= work.total / 2) && spent(f.stepDurations) >= IN_STEPS * spent(f.waits);
+  if (inSteps) tell({ view: "timing", kind: "wait", part: "How long each step takes" }, ["Cases spend most time in ", { b: `“${work.activity}”` }, `: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take.`]);
   const [wait] = f.waits, onDays = f.weekTimes?.find((item): item is WeekFinding & { kind: "days" } => item.kind === "days" && !item.by && !item.where);
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
-  if (wait && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
+  if (wait && !inSteps && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
-  const [work] = f.stepDurations;
   // Round LM-C93: a step that mostly rests is no work.
-  if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
+  if (inSteps) { /* told above */ }
+  else if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
   else if (work) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
   // Round LM-C157: what holds the cases up there is the others in front of them. Where more come at some hours, those are named with it.
   const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && !when.where && !when.sent && when.to === queue.step;

@@ -5,7 +5,8 @@ import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
 import {caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, plannedColumnName, tellsResults, rowCodes, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
-import {sampleEndColumn, sampleStartColumn} from "../step-durations";
+import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
+import {startTitle} from "../csv-step-spans";
 import {amountsText, readAmounts} from "../csv-amounts";
 import {closingText} from "../csv-closing";
 import {mendedNote, mendedText} from "../csv-mended";
@@ -484,6 +485,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // Round LM-C39: a start written as a full time ("Beginn" beside "Ende", "Start Time" beside "End Time") is tagged too,
   // and a start picked as the timestamp names the end column that would give each step's duration.
   const startColumn = !combined && !stepsFromDates && !stepsFromStatuses ? sampleStartColumn(preview.names, sampleRows, picked.timestampColumn, picked.caseColumn) : null;
+  // Round LM-C186: a start told by its times ("Got it" beside "Passed on") gets a name that says so, by which the log finds it.
+  const startShown = startColumn ? columnNames[startColumn]?.trim() || startColumn : null;
+  const startCalled = startShown && !startNamed(startShown) ? startTitle(startShown, preview.names) : null;
   // Round LM-C90: steps with a start and no end yet stand at their start.
   const openEnds = hasOpenEnds(preview.names, sampleRows, startColumn, picked.timestampColumn);
   const endColumn = !combined && !stepsFromDates && !stepsFromStatuses && !startColumn ? sampleEndColumn(preview.names, sampleRows, picked.timestampColumn, picked.caseColumn) : null;
@@ -506,11 +510,12 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const gathered = !!linesOf && file.size <= MOST_LINE_BYTES && (linesTogether ?? linesOf.sure);
   const asGathered = async (opened: File, options: MineOptions) => gathered ? fileWithStepLinesTogether(opened, preview.delimiter ?? ",", {caseColumn: options.caseColumn ?? picked.caseColumn, activityColumn: options.activityColumn ?? activity, timestampColumn: options.timestampColumn ?? picked.timestampColumn,
     ...(picked.resourceColumn ? {resourceColumn: picked.resourceColumn} : {}), ...(picked.lifecycleColumn ? {lifecycleColumn: picked.lifecycleColumn} : {}), ...(startColumn ?? split?.start?.name ? {startColumn: startColumn ?? split!.start!.name} : {})}, opened) : opened;
-  const asIs = (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !gathered && !(numbered && named);
+  const asIs = (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !gathered && !(numbered && named) && !startCalled;
   const withNames = async (opened: File, options: MineOptions): Promise<PreparedTable> => {
-    if (!numbered || !named) return {file: keepSourceNotes(file, opened), options};
-    const renamed = await fileWithColumnNames(opened, preview.delimiter ?? ",", columnNames);
-    const roles = Object.fromEntries(CSV_PICKER_ROLES.flatMap(role => options[role.key] ? [[role.key, columnNames[options[role.key]!]?.trim() || options[role.key]]] : []));
+    const titles = {...(numbered && named ? columnNames : {}), ...(startCalled ? {[startColumn!]: startCalled} : {})};
+    if (!Object.keys(titles).length) return {file: keepSourceNotes(file, opened), options};
+    const renamed = await fileWithColumnNames(opened, preview.delimiter ?? ",", titles);
+    const roles = Object.fromEntries(CSV_PICKER_ROLES.flatMap(role => options[role.key] ? [[role.key, titles[options[role.key]!]?.trim() || options[role.key]]] : []));
     const read = stepsReadTogether(opened);
     if (read) keepStepsTogether(renamed, read);
     return {file: keepSourceNotes(file, renamed), options: {...options, ...roles}};
@@ -550,7 +555,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     // Round LM-C58: "Choose other columns" goes back to the file as picked, with its fields and the choices made.
     // Round LM-C76: and a date and a time column joined, so the next export with these two is read the same way.
     if (gathered) opened = await asGathered(opened, options);
-    if (gathered || join || took || openEnds || visiting || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
+    if (gathered || join || took || openEnds || startCalled || visiting || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
     return withNames(opened, options);
   };
   // Round MW: a table prepared while the choices stood is opened as it is.

@@ -13,6 +13,8 @@ import {keepText, textPieces} from "./file-text";
 import {nextTurn} from "./slices";
 import {tableJob} from "./table-jobs";
 import {fileRewrittenBy} from "./table-work";
+import {followOneAnother, startTitle} from "./csv-step-spans";
+import {startNamed} from "./step-durations";
 
 // Round LM-C58: SAP tables write a date as eight digits ("20250422", CDHDR's UDATE) and a time as six ("134338", UTIME).
 const COMPACT_DATE = /^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
@@ -123,8 +125,18 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
   const planned = (pair: {date: number; time: number}) => PAIR_PLAN.test(said(pair));
   const facts = pairs.filter(pair => !planned(pair));
   const pool = facts.length ? facts : pairs;
-  const main = pool.find(ends) ?? pool.find(pair => !starts(pair)) ?? pool[0];
-  const begin = !starts(main) ? pool.find(pair => pair !== main && starts(pair) && pair.time !== main.time) : undefined;
+  let main = pool.find(ends) ?? pool.find(pair => !starts(pair)) ?? pool[0];
+  let begin = !starts(main) ? pool.find(pair => pair !== main && starts(pair) && pair.time !== main.time) : undefined;
+  // Round LM-C186: "Arrival Date, Arrival Time, Departure Date, Departure Time", "Aufnahme Datum … Entlassung Uhrzeit": where
+  // the names say too little, the times do.
+  if (!begin && new Set(pool.map(pair => pair.time)).size > 1) {
+    const whole = pool.map(pair => ({pair, name: `${names[pair.date]} ${names[pair.time]}`})), joined = [...names, ...whole.map(({name}) => name)];
+    const cells = rows.map(row => [...names.map((_, index) => row[index] ?? ""), ...whole.map(({pair}) => { const date = (row[pair.date] ?? "").trim(), time = (row[pair.time] ?? "").trim(); return date && time ? joinedDayClock(date, time) : ""; })]);
+    // Whatever the rows follow one another by, a case or the bed they are in, says it: which column is the case is guessed later.
+    const by = names.filter((_, index) => !dates.includes(index) && !times.includes(index) && new Set(rows.map(row => row[index])).size > 1);
+    const span = whole.flatMap(a => whole.map(b => [a, b] as const)).find(([a, b]) => a.pair.time !== b.pair.time && a.pair.date !== b.pair.date && by.some(of => followOneAnother(joined, cells, a.name, b.name, of)));
+    if (span) [begin, main] = [span[0].pair, span[1].pair];
+  }
   const taken = new Set(names);
   const named = (pair: {date: number; time: number}) => {
     const base = pair.date === pair.time ? names[pair.date] : `${names[pair.date]} ${names[pair.time]}`.trim() || "timestamp";
@@ -134,7 +146,10 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
     return name;
   };
   const result: DateTimeColumns = {date: names[main.date], time: names[main.time], name: named(main)};
-  if (begin) result.start = {date: names[begin.date], time: names[begin.time], name: named(begin)};
+  if (begin) {
+    const name = named(begin);
+    result.start = {date: names[begin.date], time: names[begin.time], name: startNamed(name) ? name : startTitle(name, [...names, result.name])};
+  }
   return result;
 }
 

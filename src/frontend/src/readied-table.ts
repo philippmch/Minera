@@ -10,10 +10,12 @@ import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
 import {fileWithDatesRead} from "./csv-date-order";
 import {fileWithTimesRead, timeColumnRewrite} from "./csv-date-time";
 import {fileOldestFirst} from "./csv-newest-first";
+import {endsOpen, fileWithOpenEnds, openEndsText} from "./csv-open-ends";
 import {fileInTieOrder} from "./csv-row-order";
 import {fileWithStepMarks, fileWithStepsTogether, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether} from "./csv-step-marks";
 import {keepLeftOutColumns} from "./opened-log-file";
 import {jsonTableNote} from "./json-table";
+import {sampleStartColumn} from "./step-durations";
 import {fileWithLivedSteps, tellsWholeLives} from "./step-lifecycle";
 
 export interface TableToOpen {
@@ -76,6 +78,10 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
   if (miningOptions) miningOptions = rolesInFile(miningOptions, names, !!jsonTableNote(file));
   const column = options.timestampColumn ?? ["time:timestamp", "timestamp"].find(name => names.includes(name));
   const rows = csvDataRows(sample, file.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter));
+  // Round LM-C186: a step that has started and is not over yet stands at its start, wherever in the file its row is.
+  const begun = column && names.includes(column) && !openEndsText(file) ? sampleStartColumn(names, rows, column, logColumnRoles(names, options).caseColumn) : null;
+  if (column && begun && await endsOpen(file, delimiter, begun, column)) file = keepLeftOutColumns(file, await fileWithOpenEnds(file, delimiter, begun, column));
+  if (!live()) return null;
   const rewrite = column ? timeColumnRewrite(rows, names.indexOf(column)) : null;
   if (column && rewrite) {
     file = keepLeftOutColumns(file, await fileWithTimesRead(file, delimiter, column, rewrite));
