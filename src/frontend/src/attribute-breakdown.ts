@@ -5,7 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
-import { cellAt, LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
+import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount } from "./case-amounts";
@@ -26,7 +26,7 @@ import { fromTheNumber } from "./limit-sides";
 import { bandLabel, bandLimits, bandWords, joinedBandLabel, numberBandsOf, type NumberBand } from "./number-bands";
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
-import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
+import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
 import { FEWEST_APART, type CaseTexts, type ReadColumns } from "./coded-cases";
 import { addCodes, caseStarts, codedColumn, codedEvents, keepCodes, keptCodes, MOST_CODED, MOST_CODES, readColumns, toldCount, type CodedColumn, type ColumnCount, type EventCodes } from "./event-codes";
@@ -657,7 +657,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
     codes: Uint16Array | null;
   };
   // Round NK: the values are looked up once, and what they are grouped into is then counted from their numbers.
-  const coded = activity === undefined && !keys ? traces.reduce((sum, trace) => sum + trace.events.length, 0) : 0;
+  const coded = activity === undefined && !keys ? eventsOf(traces) : 0;
   let room = MOST_CODED;
   const caseColumns = new Map<string, Column>(), eventColumns = new Map<string, Column>();
   const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", lastValue: "", lastTally: null, echo: level === "event", byStep: level === "event" ? new Map() : null, rises: level === "event", lastNumber: NaN, apart: null, codes: level === "event" && coded > 0 && (room -= coded) >= 0 ? new Uint16Array(coded) : null, lookAt: level === "event" && only === undefined && activity === undefined && !lists ? Math.max(FEWEST_APART, Math.floor(traces.length / 2) + 1) : Infinity });
@@ -1786,7 +1786,10 @@ function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequ
  * most events first, to read the column for one step ("which team does
  * Approve").
  */
-export function columnSteps(traces: readonly Trace[], key: string, level: "case" | "event" = "event"): Array<{ activity: number; events: number }> {
+export const columnSteps = (traces: readonly Trace[], key: string, level: "case" | "event" = "event"): Array<{ activity: number; events: number }> => stepsOfColumn(traces, [key, level], () => countColumnSteps(traces, key, level));
+const stepsOfColumn = sharedOnce<object, Array<{ activity: number; events: number }>>();
+
+function countColumnSteps(traces: readonly Trace[], key: string, level: "case" | "event"): Array<{ activity: number; events: number }> {
   const counts = new Map<number, number>();
   for (const trace of traces) for (const event of trace.events) {
     // Round LM-C21: a case attribute (XES trace attribute) is on every step of its case.

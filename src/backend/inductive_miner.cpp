@@ -14,6 +14,7 @@
 #include <exception>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -30,6 +31,7 @@
 #include "minera/token_integer.hpp"
 #include "inductive/semantics.hpp"
 #include "numpy_object_sort.hpp"
+#include "parallel_parts.hpp"
 #include "polars_missing_column.hpp"
 #include "polars_sort.hpp"
 #include "python_scalar.hpp"
@@ -3427,43 +3429,71 @@ std::optional<std::string> inductive_copy_activity_source(const EventLog& event_
   // what it would be set to and every such trace is already in order.
   const bool native_key = options.activity_key == "concept:name" || options.activity_key == "activity";
   decltype(&event_log.traces.front().events.front().activity_source_key) source = nullptr;
-  for (const auto& trace : event_log.traces) {
+  for (const auto& trace : event_log.traces)
+    if (!trace.events.empty()) {
+      source = &trace.events.front().activity_source_key;
+      break;
+    }
+  const auto stays = [&](const Trace& trace) {
     for (const auto& event : trace.events) {
       if (event.case_id != trace.case_id || event.case_id_state != trace.case_id_state ||
           event.case_id_source_key != trace.case_id_source_key)
-        return std::nullopt;
-      if (!source) source = &event.activity_source_key;
-      else if (*source != event.activity_source_key) return std::nullopt;
+        return false;
+      if (*source != event.activity_source_key) return false;
       if (native_key) {
-        if (!event.has_activity()) return std::nullopt;
+        if (!event.has_activity()) return false;
         if (event.activity_state == FirstClassAttributeState::kNull ? !event.activity.empty()
                                                                      : event.activity_state != FirstClassAttributeState::kPresent)
-          return std::nullopt;
+          return false;
       } else {
         const auto activity = selected_event_activity(event, trace, options.activity_key);
         if (!activity || event.activity != activity->value ||
             event.activity_state != (activity->is_null ? FirstClassAttributeState::kNull : FirstClassAttributeState::kPresent) ||
             !(event.activity_attribute == activity->attribute))
-          return std::nullopt;
+          return false;
       }
     }
-    if (!options.sort_events_by_timestamp || trace.events.empty()) continue;
-    bool timed = true;
-    for (const auto& event : trace.events) timed = timed && !event.timestamp.empty();
-    if (!timed) continue;
+    if (!options.sort_events_by_timestamp || trace.events.empty()) return true;
+    for (const auto& event : trace.events)
+      if (event.timestamp.empty()) return true;
     // order_events_by_time on instants that all parse: by instant, then
     // input order; a stable sort leaves an ordered trace as it is.
     std::optional<double> previous;
     std::size_t previous_order = 0;
     for (const auto& event : trace.events) {
       const auto instant = parse_timestamp(event.timestamp);
-      if (!instant) return std::nullopt;
+      if (!instant) return false;
       if (previous && (*instant < *previous || (*instant == *previous && event.input_order < previous_order)))
-        return std::nullopt;
+        return false;
       previous = instant;
       previous_order = event.input_order;
     }
-  }
+    return true;
+  };
+  // Round NU: the cases are looked at on several threads (3.1 million events:
+  // half a second on one). The first case that does not stay, or raises, is
+  // the one that decides, as in one pass.
+  std::atomic<std::size_t> decided{event_log.traces.size()};
+  std::exception_ptr raised;
+  std::mutex deciding;
+  detail::in_parallel_parts(event_log.traces.size(), 4096, [&](std::size_t first, std::size_t last) {
+    for (std::size_t t = first; t < last && t < decided.load(std::memory_order_relaxed); ++t) {
+      std::exception_ptr error;
+      try {
+        if (stays(event_log.traces[t])) continue;
+      } catch (...) {
+        error = std::current_exception();
+      }
+      const std::lock_guard<std::mutex> lock(deciding);
+      if (t < decided) {
+        decided = t;
+        raised = error;
+      }
+      return;
+    }
+  });
+  if (raised) std::rethrow_exception(raised);
+  if (decided < event_log.traces.size()) return std::nullopt;
   return source ? std::string(std::string_view(*source)) : options.activity_key;
 }
 
@@ -3480,11 +3510,36 @@ std::optional<std::string> detail::inductive_event_log_activity_source(const Eve
   if (!source || *source == options.activity_key) return source;
   if (source->empty() || options.activity_key != "concept:name") return std::nullopt;
   // An attribute of either name would be read in place of the activity.
-  for (const auto& trace : event_log.traces)
-    for (const auto& event : trace.events)
-      for (const auto& attribute : event.attributes)
-        for (const std::string_view name : {std::string_view("concept:name"), std::string_view(*source)})
-          if (attribute.key == name || attribute.first_class_source_key == name) return std::nullopt;
+  // Round NU: on several threads, and a cell the event before has at the same
+  // place is not looked at again (3.1 million events: 0.4 s before).
+  std::atomic<bool> named{false};
+  detail::in_parallel_parts(event_log.traces.size(), 4096, [&](std::size_t first, std::size_t last) {
+    struct Place {
+      const SharedCell* cell = nullptr;
+      CompactString key, source_key;
+    };
+    std::vector<Place> places;
+    for (std::size_t t = first; t < last && !named.load(std::memory_order_relaxed); ++t)
+      for (const auto& event : event_log.traces[t].events) {
+        std::size_t at = 0;
+        for (const auto& cell : event.attributes.cells()) {
+          if (at == places.size()) places.emplace_back();
+          auto& place = places[at++];
+          if (place.cell && cell.shares(*place.cell)) continue;
+          const bool known = place.cell && cell->key == place.key && cell->first_class_source_key == place.source_key;
+          place.cell = &cell;
+          if (known) continue;
+          place.key = cell->key;
+          place.source_key = cell->first_class_source_key;
+          for (const std::string_view name : {std::string_view("concept:name"), std::string_view(*source)})
+            if (cell->key == name || cell->first_class_source_key == name) {
+              named = true;
+              return;
+            }
+        }
+      }
+  });
+  if (named) return std::nullopt;
   return source;
 }
 

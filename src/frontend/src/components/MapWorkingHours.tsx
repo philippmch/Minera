@@ -12,6 +12,7 @@ import type { MapWorking } from "./ProcessMap";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
+import { eventsOf } from "../lean-cases";
 
 /**
  * Round LM-C9: the Process map's performance view in working hours. The
@@ -36,7 +37,7 @@ export function useMapWorking(data: MineraExport | null, hidden: ReadonlySet<num
   }, [named, traces]);
   const measure = counted?.measure ?? (starts ? calendarSeconds : null);
   // Round LM-C70: on a big log in slices, the calendar's times shown until they are ready.
-  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
   const waits = useSliced(() => !measure ? known(null) : starts ? startPathWaitSlices(traces, starts, measure, hidden) : pathWaitSlices(traces, measure, hidden), [traces, measure, starts, hidden], small);
   // Round LM-C13: every path's working wait for the paths table (the map's own leave out hidden activities).
   const allWaits = useSliced(() => !measure ? known(null) : !hidden?.size ? known(waits) : starts ? startPathWaitSlices(traces, starts, measure) : pathWaitSlices(traces, measure), [traces, measure, starts, hidden, waits], small);

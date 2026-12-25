@@ -6,7 +6,7 @@
 // so the page now shows the very same ones again.
 
 import { moveNativeResponse } from "./native-response";
-import { loadedTraces, showTracesAgain, traceLoad } from "./mine-traces";
+import { LEAN_EVENTS, loadedTraces, showTracesAgain, traceLoad } from "./mine-traces";
 import { askModelsAgain } from "./pending-models";
 import { SLICED_EVENTS } from "./slices";
 import type { MineraExport, Trace } from "./types";
@@ -14,10 +14,13 @@ import type { MineraExport, Trace } from "./types";
 interface KeptView { filters: string; data: MineraExport; traces: Trace[]; }
 
 /**
- * Events the filtered views kept may hold together: 0.5 to 1.2 KB each with what was found out about them. The log as
+ * Events the filtered views kept may hold together. Round NU: a big log's cases are numbers since round NS
+ * (lean-cases.ts), much smaller than they were: a filter that keeps 800,000 events is one to come back to as well. Those of
+ * a smaller view are objects, 0.5 to 1.2 KB an event with what was found out about them, and count for more. The log as
  * opened is kept whatever its size: its cases stay with its counts by value anyway, for its filtered views.
  */
-const MOST_EVENTS = 600_000;
+const MOST_EVENTS = 1_500_000, AS_OBJECTS = 2.5;
+const sizeOf = ({ data: { event_count: events } }: KeptView) => events >= LEAN_EVENTS ? events : AS_OBJECTS * events;
 
 let of: string | null = null;
 let views: readonly KeptView[] = [];
@@ -40,7 +43,7 @@ export function leaveView(log: string, filters: object, data: MineraExport | nul
   if (!traces.length) return;
   let events = 0;
   views = [{ filters: key, data, traces }, ...views.filter((view) => view.filters !== key)]
-    .filter((view) => view.filters === OPENED || (events += view.data.event_count) <= MOST_EVENTS);
+    .filter((view) => view.filters === OPENED || (events += sizeOf(view)) <= MOST_EVENTS);
 }
 
 /** Forgets them all: another log is open, or none. */

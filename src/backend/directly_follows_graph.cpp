@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
+
+#include "parallel_parts.hpp"
 
 namespace minera {
 namespace {
@@ -163,58 +167,103 @@ void DirectlyFollowsGraph::add_edge(std::size_t source, std::size_t target) {
   ++edges_[it->second].count;
 }
 
-void DirectlyFollowsGraph::add_variant(std::vector<std::string> activities) {
-  auto [it, inserted] = variant_ids_.emplace(variant_key(activities),
-                                            variants_.size());
-  if (inserted) {
-    variants_.push_back(TraceVariant{std::move(activities), 0});
-  }
-  ++variants_[it->second].count;
-}
-
 DirectlyFollowsGraph discover_directly_follows_graph(const EventLog& event_log) {
-  DirectlyFollowsGraph graph;
-
-  for (const auto& trace : event_log.traces) {
-    if (trace.events.empty()) {
-      continue;
-    }
-
+  // Round NU: the cases are counted in parts on several threads. Everything a
+  // graph lists is in the order of its first appearance, so adding the parts'
+  // lists up one after the other gives the order of one pass.
+  constexpr std::size_t kCasesPerPart = 8192;
+  const auto count_part = [&](DirectlyFollowsGraph& graph, std::size_t first, std::size_t last) {
+    std::unordered_map<std::string_view, std::size_t> known;  // names lie in the log
+    // A case's steps as the bytes of their numbers, and the variant they are:
+    // the names are put together only for a variant not seen before.
+    std::unordered_map<std::string, std::size_t> known_variants;
     std::vector<std::size_t> activity_ids;
-    std::vector<std::string> variant;
-    activity_ids.reserve(trace.events.size());
-    variant.reserve(trace.events.size());
+    std::string sequence;
+    for (std::size_t t = first; t < last; ++t) {
+      const auto& trace = event_log.traces[t];
+      if (trace.events.empty()) continue;
 
-    for (const auto& event : trace.events) {
-      const auto activity_id = graph.intern_activity(event.activity);
-      ++graph.activity_counts_[activity_id];
-      activity_ids.push_back(activity_id);
-      variant.push_back(event.activity);
-    }
-
-    ++graph.start_activity_counts_[activity_ids.front()];
-    ++graph.end_activity_counts_[activity_ids.back()];
-    graph.add_variant(std::move(variant));
-
-    for (std::size_t i = 1; i < activity_ids.size(); ++i) {
-      graph.add_edge(activity_ids[i - 1], activity_ids[i]);
-    }
-
-    // Rework: each activity that occurs more than once in this case counts
-    // the case once. Sorting groups equal ids into runs to scan.
-    std::sort(activity_ids.begin(), activity_ids.end());
-    for (std::size_t i = 0; i < activity_ids.size();) {
-      std::size_t j = i + 1;
-      while (j < activity_ids.size() && activity_ids[j] == activity_ids[i]) {
-        ++j;
+      activity_ids.clear();
+      sequence.clear();
+      for (const auto& event : trace.events) {
+        const auto [found, inserted] = known.try_emplace(event.activity, graph.activities_.size());
+        if (inserted) graph.intern_activity(event.activity);
+        const auto activity_id = found->second;
+        ++graph.activity_counts_[activity_id];
+        activity_ids.push_back(activity_id);
+        for (std::size_t rest = activity_id, byte = 0; byte < 4; ++byte, rest >>= 8U)
+          sequence.push_back(static_cast<char>(static_cast<unsigned char>(rest & 0xFFU)));
       }
-      if (j - i > 1) {
-        ++graph.rework_case_counts_[activity_ids[i]];
+
+      ++graph.start_activity_counts_[activity_ids.front()];
+      ++graph.end_activity_counts_[activity_ids.back()];
+      const auto [variant, new_variant] = known_variants.try_emplace(sequence, graph.variants_.size());
+      if (new_variant) {
+        std::vector<std::string> names;
+        names.reserve(trace.events.size());
+        for (const auto& event : trace.events) names.push_back(event.activity);
+        graph.variants_.push_back(TraceVariant{std::move(names), 0});
       }
-      i = j;
+      ++graph.variants_[variant->second].count;
+
+      for (std::size_t i = 1; i < activity_ids.size(); ++i) {
+        graph.add_edge(activity_ids[i - 1], activity_ids[i]);
+      }
+
+      // Rework: each activity that occurs more than once in this case counts
+      // the case once. Sorting groups equal ids into runs to scan.
+      std::sort(activity_ids.begin(), activity_ids.end());
+      for (std::size_t i = 0; i < activity_ids.size();) {
+        std::size_t j = i + 1;
+        while (j < activity_ids.size() && activity_ids[j] == activity_ids[i]) {
+          ++j;
+        }
+        if (j - i > 1) {
+          ++graph.rework_case_counts_[activity_ids[i]];
+        }
+        i = j;
+      }
     }
+  };
+
+  const std::size_t cases = event_log.traces.size();
+  const std::size_t parts = std::clamp<std::size_t>(cases / kCasesPerPart, 1, 4);
+  std::vector<DirectlyFollowsGraph> counted(parts);
+  detail::in_parallel_parts(parts, 1, [&](std::size_t first, std::size_t last) {
+    for (std::size_t part = first; part < last; ++part)
+      count_part(counted[part], cases * part / parts, cases * (part + 1) / parts);
+  });
+
+  DirectlyFollowsGraph graph = std::move(counted.front());
+  graph.variant_ids_.reserve(graph.variants_.size());
+  for (std::size_t v = 0; v < graph.variants_.size(); ++v)
+    graph.variant_ids_.emplace(variant_key(graph.variants_[v].activities), v);
+  for (std::size_t part = 1; part < parts; ++part) {
+    auto& added = counted[part];
+    std::vector<std::size_t> ids;
+    ids.reserve(added.activities_.size());
+    for (std::size_t a = 0; a < added.activities_.size(); ++a) {
+      const auto id = graph.intern_activity(added.activities_[a]);
+      ids.push_back(id);
+      graph.activity_counts_[id] += added.activity_counts_[a];
+      graph.start_activity_counts_[id] += added.start_activity_counts_[a];
+      graph.end_activity_counts_[id] += added.end_activity_counts_[a];
+      graph.rework_case_counts_[id] += added.rework_case_counts_[a];
+    }
+    for (const auto& edge : added.edges_) {
+      const auto source = ids[edge.source], target = ids[edge.target];
+      const auto [found, inserted] = graph.edge_ids_.emplace(edge_key(source, target), graph.edges_.size());
+      if (inserted) graph.edges_.push_back(DirectlyFollowsEdge{source, target, 0});
+      graph.edges_[found->second].count += edge.count;
+    }
+    for (auto& variant : added.variants_) {
+      const auto [found, inserted] =
+          graph.variant_ids_.emplace(variant_key(variant.activities), graph.variants_.size());
+      if (inserted) graph.variants_.push_back(TraceVariant{std::move(variant.activities), 0});
+      graph.variants_[found->second].count += variant.count;
+    }
+    added = {};
   }
-
   return graph;
 }
 

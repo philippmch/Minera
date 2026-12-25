@@ -10,7 +10,7 @@ import { caseDurationWithStartSlices, caseSteps, parseStartTime, START_NAME, typ
 import { calendarSeconds, type Measure } from "./timing-overview";
 import type { DurationStats, Trace } from "./types";
 import { durationStats, statsOfPaths } from "./working-hours";
-import { inChunks, wholly, type Slices } from "./slices";
+import { hiddenKey, inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { edgeKey } from "./layout";
 
 const calendar = new WeakMap<readonly Trace[], DurationStats | null>();
@@ -103,7 +103,11 @@ export function mayHaveStartColumn(keys: Iterable<string>): boolean {
 export const startPathWaits = (traces: readonly Trace[], source: ColumnSource, measure: Measure = calendarSeconds, hidden?: ReadonlySet<number>): Map<string, DurationStats> => wholly(startPathWaitSlices(traces, source, measure, hidden));
 
 /** Round LM-C70: startPathWaits in slices, for a big log. */
-export function* startPathWaitSlices(traces: readonly Trace[], source: ColumnSource, measure: Measure = calendarSeconds, hidden?: ReadonlySet<number>): Slices<Map<string, DurationStats>> {
+export const startPathWaitSlices = (traces: readonly Trace[], source: ColumnSource, measure: Measure = calendarSeconds, hidden?: ReadonlySet<number>): Slices<Map<string, DurationStats>> =>
+  pathWaitsOf(traces, [source, measure, hiddenKey(hidden)], () => readStartPathWaits(traces, source, measure, hidden));
+const pathWaitsOf = sharedSlices<Map<string, DurationStats>>();
+
+function* readStartPathWaits(traces: readonly Trace[], source: ColumnSource, measure: Measure, hidden?: ReadonlySet<number>): Slices<Map<string, DurationStats>> {
   const values = new Map<string, number[]>();
   yield* inChunks(traces.length, (from, to) => {
     for (let place = from; place < to; place++) {

@@ -7,6 +7,7 @@
 // are said now, with the columns that would make a log one click away.
 import { caseNamed, looksLikeDate, personNamed, stepNamed } from "./csv-column-guess";
 import type { Trace } from "./types";
+import { eventsIn, eventsOf } from "./lean-cases";
 
 export interface WrongColumn {
   role: "case" | "step";
@@ -49,9 +50,9 @@ const plainIds = (column: Column) => { const values = first(column); return valu
 
 /** What is wrong with the columns an unfiltered log was read by; null where nothing is. */
 export function wrongColumn(traces: readonly Trace[], steps: number): WrongColumn | null {
-  const cases = traces.length, all = traces.reduce((sum, trace) => sum + trace.events.length, 0);
+  const cases = traces.length, all = eventsOf(traces);
   if (all < FEW) return null;
-  if (cases >= FEW && traces.filter((trace) => trace.events.length > 1).length <= SEVERAL * cases) {
+  if (cases >= FEW && traces.filter((trace) => eventsIn(trace) > 1).length <= SEVERAL * cases) {
     const { columns, events } = columnsOf(traces);
     const better = columns.filter((column) => {
       const { groups, filled } = column;

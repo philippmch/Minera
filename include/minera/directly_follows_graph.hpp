@@ -89,7 +89,6 @@ class DirectlyFollowsGraph {
 
   std::size_t intern_activity(const std::string& activity);
   void add_edge(std::size_t source, std::size_t target);
-  void add_variant(std::vector<std::string> activities);
 
   std::vector<std::string> activities_;
   std::unordered_map<std::string, std::size_t> activity_ids_;

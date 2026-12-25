@@ -105,15 +105,30 @@ describe("a view shown before", () => {
       const view = await answer("2", { count: CASES / 2 });
       await loadTraces(view);
       // As large as they say they are.
-      view.event_count = 250_000;
+      view.event_count = 600_000;
       leaveView("log", { minCases: at }, view);
       views.push(view);
     }
-    const like = async () => Object.assign(await answer("9", { count: CASES / 2 }), { event_count: 250_000 });
+    const like = async () => Object.assign(await answer("9", { count: CASES / 2 }), { event_count: 600_000 });
     expect(viewAgain("log", { minCases: 0 }, await like())).not.toBe(views[0]);
     expect(viewAgain("log", { minCases: 1 }, await like())).toBe(views[1]);
     expect(viewAgain("log", { minCases: 2 }, await like())).toBe(views[2]);
     expect(viewAgain("log", {}, await answer("10"))).toBe(whole);
+  });
+
+  it("keeps fewer of the smaller views, whose cases are objects", async () => {
+    const { whole } = await filtered();
+    leaveView("log", {}, whole);
+    const views: MineraExport[] = [], like = async () => Object.assign(await answer("9", { count: CASES / 2 }), { event_count: 100_000 });
+    for (let at = 0; at < 7; at++) {
+      const view = await answer("2", { count: CASES / 2 });
+      await loadTraces(view);
+      view.event_count = 100_000;
+      leaveView("log", { minCases: at }, view);
+      views.push(view);
+    }
+    expect(viewAgain("log", { minCases: 0 }, await like())).not.toBe(views[0]);
+    expect(viewAgain("log", { minCases: 1 }, await like())).toBe(views[1]);
   });
 
   it("starts helper threads again only for what they have not answered", async () => {

@@ -30,6 +30,7 @@ import { TableExport } from "./TableExport";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import { cutName } from "../display-label";
+import { eventsOf } from "../lean-cases";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const share = (part: number, whole: number) => {
@@ -117,7 +118,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
 }) {
   const measure = working?.schedule.measure;
   // Round LM-C50: the columns Work over time splits by (2 to 60 values, not dates), as "level\u0000key".
-  const events = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0), [traces]);
+  const events = useMemo(() => eventsOf(traces), [traces]);
   const small = events < SLICED_EVENTS;
   const colorColumns = useSliced(() => onShowOverTime ? dottedColorColumnSlices(traces) : known(null), [traces, onShowOverTime !== undefined], small, true);
   const overTimeColumns = useMemo(() => colorColumns && new Set(colorColumns.flatMap((column) => column.by.kind === "case" || column.by.kind === "event" ? [`${column.by.kind}\u0000${column.by.key}`] : column.by.kind === "resource" ? [`event\u0000${OWNER_KEY}`] : [])), [colorColumns]);

@@ -327,6 +327,7 @@ using socket_t = int;
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <thread>
 #include <unordered_map>
@@ -5324,26 +5325,10 @@ private:
   }
 
   size_t buf_find(const std::string &s) const {
-    auto c = s.front();
-
-    size_t off = buf_spos_;
-    while (off < buf_epos_) {
-      auto pos = off;
-      while (true) {
-        if (pos == buf_epos_) { return buf_size(); }
-        if (buf_[pos] == c) { break; }
-        pos++;
-      }
-
-      auto remaining_size = buf_epos_ - pos;
-      if (s.size() > remaining_size) { return buf_size(); }
-
-      if (start_with(buf_, pos, buf_epos_, s)) { return pos - buf_spos_; }
-
-      off = pos + 1;
-    }
-
-    return buf_size();
+    // The library's search instead of a loop over the bytes: an upload of
+    // hundreds of megabytes is looked through for its boundary.
+    const auto pos = std::string_view(buf_).substr(0, buf_epos_).find(s, buf_spos_);
+    return pos == std::string_view::npos ? buf_size() : pos - buf_spos_;
   }
 
   void buf_append(const char *data, size_t n) {
@@ -5358,9 +5343,7 @@ private:
 
     if (remaining_size + n > buf_.size()) { buf_.resize(remaining_size + n); }
 
-    for (size_t i = 0; i < n; i++) {
-      buf_[buf_epos_ + i] = data[i];
-    }
+    if (n > 0) { std::memcpy(&buf_[buf_epos_], data, n); }
     buf_epos_ += n;
   }
 

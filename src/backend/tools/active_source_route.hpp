@@ -358,9 +358,10 @@ std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legac
                              const minera::MineParams& params) {
 #if defined(__GLIBCXX__) && defined(__x86_64__)
   // Every read control is part of the key: a field added to either options
-  // struct changes its size here, and belongs in the key below.
+  // struct changes its size here, and belongs in the key below (`input_text`
+  // and `cancelled` change nothing that is read).
   static_assert(sizeof(minera::XesImportOptions) == 376, "add the new XES read control to import_reuse_key");
-  static_assert(sizeof(minera::CsvImportOptions) == 200, "add the new CSV read control to import_reuse_key");
+  static_assert(sizeof(minera::CsvImportOptions) == 208, "add the new CSV read control to import_reuse_key");
 #endif
   std::string key;
   const auto add = [&](std::string_view part) {
@@ -464,9 +465,23 @@ minera::ActiveEventSource prepare_active_event_source(
         [&](std::string_view key) {return active_source_supplied(request, key);});
   bool fell_back = false;
   const auto import = [&] {
-    minera::ActiveSourceFile file{dataset, format == "table" ? "table" : xes ? "xes" : "csv", bytes};
+    // Round NU: the source keeps the file's bytes; a large file's are copied
+    // while it is read.
+    std::future<std::string> copied;
+    if (constexpr std::size_t kCopiedBeside = std::size_t{16} << 20; bytes.size() >= kCopiedBeside) {
+      try {
+        copied = std::async(std::launch::async, [&bytes] { return bytes; });
+      } catch (const std::system_error&) {  // no thread to be had
+      }
+    }
+    minera::ActiveSourceFile file{dataset, format == "table" ? "table" : xes ? "xes" : "csv",
+                                  copied.valid() ? std::string() : bytes};
+    const auto whole_file = [&]() -> minera::ActiveSourceFile&& {
+      if (copied.valid()) file.bytes = copied.get();
+      return std::move(file);
+    };
     if (format == "table")
-      return minera::ActiveEventSource::from_table(minera::parse_event_table_json(bytes), std::move(file), selectors, kind);
+      return minera::ActiveEventSource::from_table(minera::parse_event_table_json(bytes), whole_file(), selectors, kind);
     SourceReadStream input(bytes);
     // The read-cancel hook also reaches the work after the last slice: the
     // XES parse, the CSV importer's grouping and the source build poll it.
@@ -484,21 +499,22 @@ minera::ActiveEventSource prepare_active_event_source(
       // traces that share a name apart; the frame's columns type its objects.
       if (xes_legacy_log && kind == minera::EventDataKind::kEventLog) {
         imported.dataframe_columns = std::make_shared<minera::DataFrameColumns>(minera::xes_dataframe_columns(imported));
-        return minera::ActiveEventSource::from_log(std::move(imported), std::move(file), selectors, kind);
+        return minera::ActiveEventSource::from_log(std::move(imported), whole_file(), selectors, kind);
       }
-      return minera::ActiveEventSource::from_xes_frame(std::move(imported), std::move(file), selectors, kind, cancelled);
+      return minera::ActiveEventSource::from_xes_frame(std::move(imported), whole_file(), selectors, kind, cancelled);
     }
     try {
       auto csv_options = params.csv;
       csv_options.cancelled = cancelled;
       csv_options.share_cells = true;
+      csv_options.input_text = &bytes;
       auto data = minera::import_csv_event_data(input, csv_options);
       check_source_read_cancelled();
       bind_imported_csv_source_selectors(data, params.csv, literal, selectors);
       if (kind != minera::EventDataKind::kEventLog || !literal.empty())
         overlay_active_source_selectors(params, selectors,
             [&](std::string_view key) {return active_source_supplied(request, key);}, &data.table.columns);
-      return minera::ActiveEventSource::from_csv(std::move(data), std::move(file), selectors, kind, cancelled);
+      return minera::ActiveEventSource::from_csv(std::move(data), whole_file(), selectors, kind, cancelled);
     } catch (const minera::OperationCancelled&) {
       throw;  // a canceled read is not retried as a legacy log
     } catch (const std::exception& error) {

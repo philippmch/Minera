@@ -51,6 +51,7 @@ import { amountText } from "../case-amounts";
 import { standingSlices, standingTable, tiedUpSlices } from "../case-worth";
 import { useChosenAmount } from "./AmountSelect";
 import { StandingCases } from "./StandingCases";
+import { eventsOf } from "../lean-cases";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep[] = [];
@@ -93,7 +94,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const startSource = useMemo(() => findStartSource(traces), [traces]);
   // Round LM-C34: worked out after the page shows on a big log (0.24 s on a million events), as on the Event log.
   // Round LM-C70: so is everything read from every case here: Timing held the page still for 1.1 s on 150,000 of them.
-  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
   const counted = useSliced(() => startSource?.kind === "column" ? caseDurationWithStartSlices(traces, startSource, measure) : caseDurationSlices(traces, measure), [traces, startSource, measure], small);
   const durations = counted ?? NO_DURATIONS;
   const steps = useSliced(() => startSource ? stepTimingSlices(data, traces, startSource, 8, measure) : known(null), [data, traces, startSource, measure], small);
@@ -180,7 +181,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const allWaitSlices = () => steps ? stepTimingSlices(data, traces, steps.source, Infinity, measure) : schedule ? traceWaitSlices(data, traces, measure, Infinity) : known(waitingSteps(data, Infinity));
   const allWaits = () => { const found = wholly<StepTiming | WaitingStep[]>(allWaitSlices()); return Array.isArray(found) ? found : found.waits; };
   // Round LM-C30: the workbook's step and wait sheets say what their first rows depend on, as Why? does here.
-  const whyRows = traces.reduce((sum, trace) => sum + trace.events.length, 0) > WHY_LARGE_LOG ? 3 : 10;
+  const whyRows = eventsOf(traces) > WHY_LARGE_LOG ? 3 : 10;
   // As Why? says it: the row names the step or path, so a value is said without it.
   const whyText = (reasons: PathWaitReason[]) => reasons.length
     ? reasons.map((reason) => `${reason.kind === "step" ? reason.label.replace(/^after/u, "After") : reason.short}${reason.also?.length ? ` (also ${reason.also.join(", ")})` : ""}: typically ${shown(reason.median)} (${count(reason.times)} times), otherwise ${shown(reason.othersMedian)}`).join("; ")

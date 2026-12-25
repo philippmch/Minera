@@ -23,6 +23,7 @@ import type { MineraExport, Trace } from "../types";
 import { useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { useAmountPicks } from "./AmountSelect";
 import { useSliced } from "./useSliced";
+import { eventsOf } from "../lean-cases";
 
 export interface ComparisonState {
   clock: LogClock;
@@ -118,7 +119,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
   const measure: Measure = schedule?.measure ?? calendarSeconds;
   const duration = durationWords(schedule, dateOnly);
-  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
   const whole = filtered && ready ? wholeFlatCases(wholeId) : null;
   const rest = useMemo(() => whole ? filterSides(whole, traces) : null, [whole, traces]);
   const byFilter = rest !== null && (choice.by === "filter" || choice.by === null);

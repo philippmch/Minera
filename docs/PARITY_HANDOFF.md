@@ -17502,6 +17502,65 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round NU, the ninety-third usability round: a log of 3 million events is on the screen in 8 seconds instead of 12, its first cases in 9 instead
+of 17, and Undo and Redo show it again with all that was found out (big logs/speed/memory line, on LM-C176). C++ and frontend.
+
+In a Chrome nobody watches, main with LM-C175 and this round on it, four cores, seconds; big is 3,142,882 events of 14
+columns (431 MB), claims has 943,141. Two runs each of big's opening, one after the other in turns:
+
+| | before | now |
+|---|---|---|
+| big: the overview, from picking the file | 11.9 and 11.9 | 8.5 and 8.2 |
+| big: the first cases | 17.1 and 17.2 | 9.3 and 8.9 |
+| big: the first lines of "In short" | 18.3 and 18.2 | 15.2 and 14.7 |
+| big: "Cases by attribute" | 21.2 and 22.1 | 18.7 and 18.4 |
+| big: all of "In short" | 40.0 and 41.4 | 38.0 and 38.1 |
+| big: all of "In short" back after Undo of a filter | 8.1 | 3.2 to 4.0 |
+| big: the same after Redo of the filter (814,026 events) | 15.7 | 4.9 to 5.2 |
+| the server's answer alone: big | 8.8 to 11.0 | 5.3 to 6.0 |
+| the server's answer alone: claims | 2.3 to 2.5 | 1.7 |
+| the server's highest memory: big | 6.1 GB | 5.6 GB |
+
+"Before" of Undo and Redo is this round's server with the page of before. The page's highest memory is as it was (3.5 to 3.7 GB,
+with single runs of up to 4.0).
+
+**The server**, all of it in parts on up to four threads, with the lists put together in the order of one pass:
+
+- The estimate of what a log will need (`mine_size_estimate.hpp`, out of `mine_limits.hpp`) reads the file in parts and
+  counts the distinct cases in the same scan.
+- The CSV reader reads the text where the request has it (`CsvImportOptions::input_text`) instead of a copy; the active source's own
+  copy of the file is made beside it. Times that are all kept as written are not gone through again; the kept rows and
+  their cases are told in parts.
+- The directly-follows graph, whether the log's own steps can be used by the Inductive miner, the summary of the times and the
+  source's representatives are worked out in parts. Counts by value skip a cell the event before shares.
+- `httplib.h`: an upload is looked through for its boundary with the library's search.
+
+**The page**:
+
+- The first 20 cases of a big log are shown as soon as they have come (`firstCases` in `mine-traces.ts`, `useCasesComing`), under
+  the keys the final rows have, with a percentage beside "Loading ... cases".
+- The file's SHA-256 is worked out in a helper thread from 16 MB on (`file-hash.ts`), and the mine ahead no longer waits for it.
+- `sharedOnce` in `slices.ts` is `sharedSlices` for what a view works out at once: the log's span, its columns, which steps a column
+  is written on, spellings of case ids. `eventsOf(traces)` in place of adding up `trace.events.length`, which makes every event.
+  With them an Undo finds nothing out twice.
+- `kept-views.ts` keeps filtered views of 1.5 million events together (600,000 before); smaller views, whose cases are
+  objects, count 2.5 times.
+
+Same answers: `/api/mine` and `/api/traces` of big, claims, wide and two logs with everything wrong in them (270,151 rows with
+quoted line breaks, times missing, unreadable or in several offsets, ids with blanks, rows out of order; nine ways to
+ask) equal byte for byte; 2,673 recorded answers unchanged. Event log, report and Timing say the same on both pages (claims, wide, big), as
+do twelve views of claims after a filter and Undo; CSV, XES, Excel and the saved analysis of claims are the same files,
+and so are CSV and XES of big (10 and 22 s to come).
+vitest 14,013 of 14,013 and ctest 902 of 902 on exactly this code, `tsc` clean.
+
+Tests: `minera_review_nu_tests` (reads on 1, 2, 3 and 7 threads, lent text against a stream, the graph against one pass, the scan in
+parts), `usability-nu.test.ts`. Harness: `round-nu.tgz` (README.nu; `cmpapi.sh`, `nasty.sh` for the server, `undob.sh` for Undo).
+
+Leads for NV, biggest first: from the overview to all cases big still takes 10 s, most of it reading the cases; then `changes` as
+before (NT's leads below stand). After a filter the server reads the upload again from its kept rows (2.2 s on big), of which counting
+the values of a column that is different on every row is the largest part, on one thread. The first "Keep" on big takes 6 s to its
+table and 15 s to all of "In short". Models 11 s and Clustering 7.5 s are still open.
+
 Round NT, the ninety-second usability round: 3 million events have all of "In short" sooner, in a third less of the browser's
 memory (big logs/speed/memory line, on LM-C172). Frontend only.
 

@@ -101,6 +101,23 @@ export function traceLoad(data: MineraExport): TraceLoad {
 /** The cases of `data` while they are on their way, else null. */
 export const comingTraces = (data: MineraExport): Promise<void> | null => { const summary = lazySummary(data); return summary && entry?.summary === summary && entry.state.status === "loading" ? entry.promise : null; };
 
+/** Round NU: what has come of a big log's cases while they load: how many, and the first of them to show at once. */
+export interface CasesComing { cases: number; first: readonly Trace[]; }
+/** The cases shown of a log whose others are still on their way. */
+const FIRST_CASES = 20;
+/** Milliseconds between two tellings of how far the loading is. */
+const TOLD_EVERY = 400;
+let coming: CasesComing | null = null;
+const comingListeners = new Set<() => void>();
+const subscribeComing = (listener: () => void) => { comingListeners.add(listener); return () => { comingListeners.delete(listener); }; };
+function tellComing(next: CasesComing | null): void {
+  if (coming === next) return;
+  coming = next;
+  for (const listener of comingListeners) listener();
+}
+/** What has come of the cases being loaded, if anything is known of it. Apart from their state, so that only what shows it draws again. */
+export const useCasesComing = (): CasesComing | null => useSyncExternalStore(subscribeComing, () => coming, () => coming);
+
 /** The loaded traces, or an empty list while they are not (yet) known. */
 export function loadedTraces(load: TraceLoad): Trace[] {
   return load.status === "ready" ? load.traces : NO_TRACES;
@@ -392,7 +409,7 @@ const CASES_SHARE = 0.9;
 const gigabytes = (bytes: number) => (bytes / 2 ** 30).toFixed(1);
 
 /** Round NS: from so many events on the page keeps the cases as numbers (lean-cases.ts). */
-const LEAN_EVENTS = 150_000;
+export const LEAN_EVENTS = 150_000;
 
 /** The cases of a log are more than this browser tab can hold. */
 export class CasesTooLarge extends Error {}
@@ -414,12 +431,30 @@ export function casesMustFit(events: number, textPerEvent: number, limit = (perf
   throw new CasesTooLarge(`The ${events.toLocaleString("en-US")} events of this log are too many for one browser tab: their cases would take about ${gigabytes(needed)} GB of the ${gigabytes(limit)} GB it may use. Keep a part of the log with a filter, such as a time frame, to see its cases. The process map, the models and the figures here are of the whole log.`);
 }
 
+/** The first cases of a compact answer, from the start of its text. */
+function firstCases(text: string, activities: number): readonly Trace[] {
+  let end = text.indexOf(COMPACT_CASES);
+  for (let line = 0; line <= FIRST_CASES + 1 && end >= 0; line++) end = text.indexOf(",\n{", end + 1);
+  const cases = new CompactCases(activities);
+  cases.add(end < 0 ? text : text.slice(0, end + 3));
+  return cases.traces?.slice(0, FIRST_CASES) ?? [];
+}
+
 /** The cases of a compact answer, read as it arrives with the page answering between its pieces; in another layout its whole text. `copy` gets its bytes, too, and null after the last. */
-async function compactCases(body: ReadableStream<Uint8Array>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void, lean = false): Promise<CompactCases | string> {
+async function compactCases(body: ReadableStream<Uint8Array>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void, lean = false, tell?: (coming: CasesComing) => void): Promise<CompactCases | string> {
   const { events } = many, cases = new CompactCases(activities, many, lean), decoder = new TextDecoder(), next = bytesOf(body), turn = turnTaker(signal);
   let told = events < MANY_EVENTS, text = 0;
   let pieces: string[] = [], length = 0;
-  const add = () => { cases.add(pieces.join("")); pieces = []; length = 0; };
+  let first: readonly Trace[] | null = null, last = 0;
+  const add = () => {
+    const piece = pieces.join("");
+    // The first cases are read apart, as objects of their own: those kept as numbers can be read once all have come.
+    if (tell && !first) first = firstCases(piece, activities);
+    cases.add(piece);
+    pieces = [];
+    length = 0;
+    if (tell && first && cases.traces && performance.now() - last >= TOLD_EVERY) { last = performance.now(); tell({ cases: cases.traces.length, first }); }
+  };
   for (;;) {
     const value = await next(), done = value === null;
     signal?.throwIfAborted();
@@ -442,8 +477,8 @@ async function compactCases(body: ReadableStream<Uint8Array>, activities: number
   return cases.end() || cases.head ? cases : cases.rest();
 }
 
-/** GET /api/traces for the source of `data`, checked against its summary. Round NP: `given` is its answer where another thread asked for it, `copy` gets the bytes of a compact one as they come. Round NS: `lean` keeps the cases as numbers (lean-cases.ts). */
-export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count"> & { event_attributes?: readonly ColumnCount[] }, signal?: AbortSignal, shape: TraceShape = "full", { given, copy, lean }: { given?: ReadableStream<Uint8Array>; copy?: (piece: Uint8Array | null) => void; lean?: boolean } = {}): Promise<Trace[]> {
+/** GET /api/traces for the source of `data`, checked against its summary. Round NP: `given` is its answer where another thread asked for it, `copy` gets the bytes of a compact one as they come. Round NS: `lean` keeps the cases as numbers (lean-cases.ts). Round NU: `tell` hears how far a compact answer is. */
+export async function requestTraces(data: Pick<MineraExport, "source_id" | "trace_summary" | "activities" | "trace_count" | "event_count"> & { event_attributes?: readonly ColumnCount[] }, signal?: AbortSignal, shape: TraceShape = "full", { given, copy, lean, tell }: { given?: ReadableStream<Uint8Array>; copy?: (piece: Uint8Array | null) => void; lean?: boolean; tell?: (coming: CasesComing) => void } = {}): Promise<Trace[]> {
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
   // Ended by the log's end, or here where its cases are too many for the page.
@@ -453,7 +488,7 @@ export async function requestTraces(data: Pick<MineraExport, "source_id" | "trac
   const response = given ? new Response(given) : await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal: reading.signal });
   const activities = data.activities.length;
   let value: unknown = null;
-  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, { events: data.event_count ?? 0, cases: data.trace_count ?? 0 }, signal, copy, lean).catch((cause: unknown) => {
+  const read = response.ok && shape === "compact" && response.body ? await compactCases(response.body, activities, { events: data.event_count ?? 0, cases: data.trace_count ?? 0 }, signal, copy, lean, tell).catch((cause: unknown) => {
     if (!(cause instanceof CasesTooLarge)) return "";
     reading.abort();
     throw cause;
@@ -513,12 +548,13 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
   const controller = new AbortController();
   const current: Entry = { summary, sourceId: data.source_id!, state: LOADING, controller, promise: Promise.resolve() };
   entry = current;
+  tellComing(null);
   // Round LM-C70: a big log's times, clock and search index are read before the views draw, the page answering meanwhile.
   const names = data.activities.map((activity) => activity.name), large = (data.event_count ?? 0) >= SLICED_EVENTS;
   const log: HelpedLog = { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names, counts: data.event_attributes?.map(({ key, events, distinct_values }) => ({ key, events, distinct_values })) };
   // Round NH: helper threads read the cases too, to find out what stands out in them beside the page. Round NP: of what the page reads, as it comes.
   const helpers = shape === "compact" ? helpersAhead(log, controller.signal) : null;
-  current.promise = requestTraces(data, controller.signal, shape, { copy: helpers?.give, lean: (data.event_count ?? 0) >= LEAN_EVENTS }).then(async (traces) => {
+  current.promise = requestTraces(data, controller.signal, shape, { copy: helpers?.give, lean: (data.event_count ?? 0) >= LEAN_EVENTS, tell: large ? (told) => { if (entry === current) tellComing(told); } : undefined }).then(async (traces) => {
     if (large) await inSlices(warmTraceSlices(traces, names), controller.signal);
     return traces;
   }).then(
@@ -527,6 +563,7 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
       if (shape === "compact") helpersFor(traces, log, dataClock(data, traces), controller.signal);
       current.state = { status: "ready", traces };
       emit();
+      tellComing(null);
       // Stopped with the log; whoever asks sooner works them out then.
       if (large) warmLater(traces, names, controller.signal);
     },
@@ -536,6 +573,7 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
       current.state = { status: "error", error: cause instanceof Error ? cause.message : String(cause), ...(cause instanceof CasesTooLarge ? { tooLarge: true as const } : {}) };
       current.controller = null;
       emit();
+      tellComing(null);
     });
   emit();
   return current.promise;
@@ -553,6 +591,7 @@ export function showTracesAgain(data: MineraExport, traces: Trace[]): void {
   entry?.controller?.abort();
   const controller = new AbortController();
   entry = { summary, sourceId: data.source_id!, state: { status: "ready", traces }, controller, promise: Promise.resolve() };
+  tellComing(null);
   helpersAgain(traces, { source_id: data.source_id!, run_id: summary.run_id! }, controller.signal);
   warmLater(traces, data.activities.map((activity) => activity.name), controller.signal);
   emit();
@@ -567,6 +606,7 @@ export function retainTraces(data: MineraExport | null): void {
   if (!entry || (data && lazySummary(data) === entry.summary)) return;
   entry.controller?.abort();
   entry = null;
+  tellComing(null);
   emit();
 }
 

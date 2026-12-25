@@ -2,6 +2,9 @@ import { useMemo } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { wrongColumn } from "../wrong-columns";
+import { sharedOnce } from "../slices";
+
+const wrongOf = sharedOnce<object, ReturnType<typeof wrongColumn>>();
 
 /** Round LM-C80: every case has one event, or nearly every event is a step of its own: another column holds the cases (or steps). */
 export function WrongColumnsNotice({ data, columns, onRead, onChoose }: {
@@ -11,7 +14,7 @@ export function WrongColumnsNotice({ data, columns, onRead, onChoose }: {
   onRead: (role: "case" | "step", column: string) => void; onChoose: () => void;
 }) {
   const traces = loadedTraces(useTraces(data, true));
-  const found = useMemo(() => wrongColumn(traces, data.activities.length), [traces, data]);
+  const found = useMemo(() => wrongOf(traces, [data.activities.length], () => wrongColumn(traces, data.activities.length)), [traces, data]);
   if (!found) return null;
   const better = found.better.filter((name) => columns.includes(name));
   return (

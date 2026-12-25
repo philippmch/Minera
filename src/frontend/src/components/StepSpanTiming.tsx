@@ -10,6 +10,7 @@ import { readCaseTableChoice } from "./EventLogView";
 import { stepSpansTable, type StepSpan } from "../step-spans";
 import { TableExport } from "./TableExport";
 import type { MapFilterRequest } from "./ProcessMap";
+import { eventsOf } from "../lean-cases";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const SPANS_SHOWN = 8;
@@ -128,7 +129,7 @@ export function StepSpanFigures({ traces, activities, from, to, measure, working
   /** The map's card: the bands with cases only. */
   compact?: boolean;
 }) {
-  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
   const counted = useSliced(() => stepSpanSlices(traces, activities, from, to, measure), [traces, activities, from, to, measure], small), result = counted ?? NOT_COUNTED;
   const summary = useMemo(() => summarizeDurations(result.durations), [result]);
   const buckets = useMemo(() => {

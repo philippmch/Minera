@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { useHashHelper } from "./file-hash";
 import { useFindingHelpers } from "./finding-help";
 import { installScrollableFocus } from "./scrollable-focus";
 import { usePackHelper } from "./pack";
@@ -18,6 +19,7 @@ useFindingHelpers(typeof Worker === "undefined" ? null : () => new Worker(new UR
   { cores: navigator.hardwareConcurrency ?? 1, memory: (navigator as Navigator & { deviceMemory?: number }).deviceMemory });
 usePackHelper(typeof Worker === "undefined" || (navigator.hardwareConcurrency ?? 1) < 2 ? null : () => new Worker(new URL("./pack-worker.ts", import.meta.url), { type: "module" }));
 useWorkbookHelper(typeof Worker === "undefined" || (navigator.hardwareConcurrency ?? 1) < 2 ? null : () => new Worker(new URL("./workbook-worker.ts", import.meta.url), { type: "module" }));
+useHashHelper(typeof Worker === "undefined" || (navigator.hardwareConcurrency ?? 1) < 2 ? null : () => new Worker(new URL("./hash-worker.ts", import.meta.url), { type: "module" }));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

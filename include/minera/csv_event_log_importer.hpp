@@ -40,6 +40,10 @@ struct CsvImportOptions {
   // same; only NativeAttributeValue::scalar_identity can tell, which some
   // workbench answers list, so it is asked for.
   bool share_cells = false;
+  // The whole text the input stream reads from, where the caller holds it: the
+  // rows are then read in place instead of from a copy (round NU). It must
+  // stay as it is until the import returns.
+  const std::string* input_text = nullptr;
   // Polled while the import parses rows and groups them into cases (every
   // few thousand rows); once it answers true the import throws
   // OperationCancelled. Unset: never cancels, and the result is unchanged.

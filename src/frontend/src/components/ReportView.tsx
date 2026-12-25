@@ -18,6 +18,7 @@ import { FarDatesNote } from "./FarDatesNote";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { useReportFindings } from "./useReportFindings";
+import { eventsOf } from "../lean-cases";
 
 /** The sections left out. Round LM-C76: kept in the browser, for every log: next month's report holds what this one does. */
 const LEFT_OUT_KEY = "minera.reportLeftOut";
@@ -99,7 +100,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     writeStored(LEFT_OUT_KEY, [...leftOut].join(","));
     setOff(new Set(leftOut));
   };
-  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
   // The map with the steps that can be read on a page, or (asked for) as the Process map view shows it.
   const [viewMap, setViewMap] = useState(false);
   const fitted = useMemo(() => data.activities.length > 0 ? pageMap(data) : null, [data, fonts]);

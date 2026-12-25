@@ -175,6 +175,24 @@ export function sharedSlices<T>(): (log: object, by: readonly unknown[], make: (
   };
 }
 
+/**
+ * Round NU: the same for what a view works out at once while it renders: an Undo shows cases that were on the screen a
+ * moment ago, and going through 3 million events a dozen times kept them from it for a second.
+ */
+export function sharedOnce<K extends object, T>(): (of: K, by: readonly unknown[], make: () => T) => T {
+  const known = new WeakMap<K, { by: readonly unknown[]; value: T }[]>();
+  return (of, by, make) => {
+    const all = known.get(of) ?? [], same = all.find((other) => other.by.length === by.length && other.by.every((item, index) => Object.is(item, by[index])));
+    if (same) return same.value;
+    const value = make();
+    known.set(of, [{ by, value }, ...all].slice(0, SHARED_ANSWERS));
+    return value;
+  };
+}
+
+/** The activities a map leaves off, to tell one answer from another (`by`). */
+export const hiddenKey = (hidden?: ReadonlySet<number>): string => [...hidden ?? []].sort((a, b) => a - b).join();
+
 /** An answer known at once, as sliced work. */
 // eslint-disable-next-line require-yield
 export function* known<T>(value: T): Slices<T> { return value; }

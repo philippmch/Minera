@@ -12,7 +12,7 @@ import { caseDateSlices, joinDates, type CaseDates } from "./case-dates";
 import { farDateSlices } from "./far-dates";
 import { eventsIn, leanLog, type LeanCases } from "./lean-cases";
 import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
-import { inChunks, sharedSlices, type Slices } from "./slices";
+import { inChunks, sharedOnce, sharedSlices, type Slices } from "./slices";
 import { caseSteps, findStartSource, logStarts, type StartSource } from "./step-durations";
 import type { Trace } from "./types";
 
@@ -275,7 +275,10 @@ export function* togetherSlices(logs: readonly { table: FlatCases; clock: LogClo
 }
 
 /** The first and last time in a table (ms), or null without any. */
-export function flatSpan(table: FlatCases): readonly [number, number] | null {
+export const flatSpan = (table: FlatCases): readonly [number, number] | null => spanOf(table, [], () => readSpan(table));
+const spanOf = sharedOnce<FlatCases, readonly [number, number] | null>();
+
+function readSpan(table: FlatCases): readonly [number, number] | null {
   let first = Infinity, last = -Infinity;
   for (const time of table.ends) { if (time < first) first = time; if (time > last) last = time; }
   if (table.starts) for (const time of table.starts) if (time < first) first = time;

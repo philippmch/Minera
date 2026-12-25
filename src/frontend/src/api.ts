@@ -2095,7 +2095,8 @@ export async function startMineAhead(original: File, options: MineOptions): Prom
   const {signal} = entry.controller;
   try {
     const file = await uploadableFile(original, packedFrom(original.name), signal);
-    await Promise.all([entry.key, waitForCanceledMine(signal, MINE_BUSY_WAIT_MS)]);
+    entry.key.catch(() => undefined);
+    await waitForCanceledMine(signal, MINE_BUSY_WAIT_MS);
     const form = new FormData();
     form.append("log", file, file.name);
     for (const [name, value] of mineFields(file.name, {...options, miningRequestId: entry.id})) form.append(name, value);

@@ -1,3 +1,4 @@
+import {fileHash} from "./file-hash";
 import {errorAnswer} from "./broken-files";
 import {expandCompactAnalysis} from "./compact-analysis";
 import {cloneExactFilterFiles,exactFilterMatchesWireFilename} from "./exact-filter-controls";
@@ -124,7 +125,6 @@ export function miningSourceHash(file: File): Promise<string> {
   }
   return hash;
 }
-async function fileHash(file: File): Promise<string> {return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("");}
 /** Decode literal UTF/WTF-8 labels without File.text() replacing lone surrogates. */
 export function activeMiningSourceText(input: ArrayBuffer | Uint8Array): string {const bytes = input instanceof Uint8Array ? input : new Uint8Array(input); let text = ""; for (let index = 0; index < bytes.length;) {const lead = bytes[index++]; let code: number, count: number; if (lead < 0x80) {code = lead; count = 0;} else if (lead >= 0xc2 && lead <= 0xdf) {code = lead & 0x1f; count = 1;} else if (lead >= 0xe0 && lead <= 0xef) {code = lead & 0x0f; count = 2;} else if (lead >= 0xf0 && lead <= 0xf4) {code = lead & 0x07; count = 3;} else throw new Error("The JSON source contains invalid UTF/WTF-8 bytes."); for (let tail = 0; tail < count; ++tail) {const byte = bytes[index++]; if (byte === undefined || byte < 0x80 || byte > 0xbf) throw new Error("The JSON source contains invalid UTF/WTF-8 bytes."); code = code << 6 | byte & 0x3f;} if (count === 1 && code < 0x80 || count === 2 && code < 0x800 || count === 3 && (code < 0x10000 || code > 0x10ffff)) throw new Error("The JSON source contains invalid UTF/WTF-8 bytes."); text += String.fromCodePoint(code);} return text;}
 export interface MiningRequestTicket {generation: number; request_id: string;}

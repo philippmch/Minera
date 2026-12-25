@@ -2,11 +2,15 @@ import { useMemo } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { idSpellings, type IdSpellings } from "../csv-id-spellings";
+import { eventsIn } from "../lean-cases";
+import { sharedOnce } from "../slices";
+
+const spellingsOf = sharedOnce<object, IdSpellings | null>();
 
 /** Round LM-C79: "ORD-1000" and "ord-1000 " are one order; as two cases, one starts in the middle and one ends early. */
 export function IdSpellingsNotice({ data, onApply }: { data: MineraExport; onApply: (spellings: IdSpellings) => void }) {
   const traces = loadedTraces(useTraces(data, true));
-  const found = useMemo(() => idSpellings(traces.map((trace) => trace.case_id), traces.map((trace) => trace.events.length)), [traces]);
+  const found = useMemo(() => spellingsOf(traces, [], () => idSpellings(traces.map((trace) => trace.case_id), traces.map(eventsIn))), [traces]);
   if (!found) return null;
   const [kept, other] = found.example;
   return (

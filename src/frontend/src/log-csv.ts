@@ -10,6 +10,7 @@ import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { logStartSource } from "./attribute-breakdown";
 import { logClock, logClockSlices, severalZones, timeLike, timestampOffset } from "./log-clock";
 import { parseStartTime } from "./step-durations";
+import { eventsOf } from "./lean-cases";
 
 /**
  * Round LM-C39: the column a log's step starts are read from (see
@@ -228,6 +229,6 @@ export function* logSheetSlices(traces: readonly Trace[], activityNames: readonl
       }
     }
   }
-  const size = traces.reduce((sum, trace) => sum + trace.events.length, 0);
+  const size = eventsOf(traces);
   return { name: "Events", columns: header.map((name, i) => ({ header: name, kind: i === 2 || (start !== null && name === start.key) ? "date" as const : "text" as const })), rows: { [Symbol.iterator]: rows }, size };
 }

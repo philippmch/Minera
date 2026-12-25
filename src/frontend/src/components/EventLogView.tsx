@@ -5,7 +5,7 @@ import type { StartSource } from "../step-durations";
 import { type CSSProperties, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { readStored, writeStored } from "../storage";
 import { csvBlob, csvBlobInTurns, downloadBlob } from "../download";
-import { caseSearchIndex } from "../app-logic";
+import { caseRowEntries, caseSearchIndex } from "../app-logic";
 import { columnValues, findCases, latestWall, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
 import type { FilterOptions, TimeFilterMode } from "../api";
 import { farDateSlices } from "../far-dates";
@@ -15,14 +15,14 @@ import { amountFigures, amountHeader, amountReading, amountsOfLogSlices, amountT
 import { useChosenAmount } from "./AmountSelect";
 import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { gapsBefore, sameThroughout } from "../case-events";
-import { loadedTraces, useTraces } from "../mine-traces";
+import { loadedTraces, useCasesComing, useTraces } from "../mine-traces";
 import { clockDay, dataClock, logClock, sentenceTime, severalZones, timeLike, type LogClock } from "../log-clock";
 import { caseSpanSlices, dayWords } from "../case-groups";
 import { carriedOverSlices } from "../carried-over";
 import { calendarSeconds } from "../calendar-seconds";
 import { casesOfLogSlices } from "../flat-cases";
 import { caseEndingSlices, mostStop } from "../open-cases";
-import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from "../slices";
+import { inChunks, inSlices, known, sharedOnce, sharedSlices, SLICED_EVENTS, SlicesStopped, wholly, type Slices } from "../slices";
 import { useSliced } from "./useSliced";
 import { xesStartRewrite } from "../xes-starts";
 import { FarDatesNote } from "./FarDatesNote";
@@ -50,6 +50,7 @@ import {
   fetchDfg,
   fetchXes,
 } from "../api";
+import { eventsOf } from "../lean-cases";
 
 const PAGE_SIZE = 50;
 
@@ -98,6 +99,43 @@ export function atMidnight(value: string): boolean {
 export function onTheMinute(value: string): boolean {
   if (value.length === 10) return /^\d{4}-\d\d-\d\d$/.test(value);
   return /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::00(?:\.0+)?)?(?:Z|[+-]\d\d:?\d\d)?$/.test(value);
+}
+
+/** Round NU: which columns the cases have at all, looked up once for the same cases. */
+const columnsShown = (traces: readonly Trace[]) => shownOf(traces, [], () => {
+  const has = (test: (event: Trace["events"][number]) => unknown) => traces.some((trace) => trace.events.some(test));
+  return { showResource: has((event) => event.resource), showLifecycle: has((event) => event.lifecycle), showAttributes: has((event) => event.attributes) };
+});
+const shownOf = sharedOnce<object, { showResource: boolean; showLifecycle: boolean; showAttributes: boolean }>(), latestOf = sharedOnce<object, number | undefined>();
+
+/** The first and the last time of the log as written, and whether all of its times are days alone, or whole minutes. */
+interface LogTimes { min: string; max: string; dateOnly: boolean; wholeMinutes: boolean; }
+const logTimesSlices = (traces: readonly Trace[], startSource: StartSource | null, clock: LogClock): Slices<LogTimes | null> => logTimesOf(traces, [startSource, clock], () => readLogTimes(traces, startSource, clock));
+const logTimesOf = sharedSlices<LogTimes | null>();
+
+function* readLogTimes(traces: readonly Trace[], startSource: StartSource | null, clock: LogClock): Slices<LogTimes | null> {
+  let min = "", max = "", first = Infinity, last = -Infinity, dateOnly = true, wholeMinutes = true;
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const at = eventTimes(traces[index]);
+      let events: Trace["events"] | null = null;
+      for (let position = 0; position < at.length; position++) {
+        const time = at[position];
+        // Round NU: a time's text is only asked for where it tells something new.
+        if (Number.isNaN(time) || !(wholeMinutes || time < first || time > last)) continue;
+        const text = (events ??= traces[index].events)[position].timestamp;
+        if (!text) continue;
+        if (dateOnly && !atMidnight(text)) dateOnly = false;
+        if (wholeMinutes && !dateOnly && !onTheMinute(text)) wholeMinutes = false;
+        if (time < first) { first = time; min = text; }
+        if (time > last) { last = time; max = text; }
+      }
+      // Round LM-C39: the log begins with its first step's start when a start column gives one.
+      const started = startSource?.kind === "column" ? caseSpan(traces[index], startSource) : null;
+      if (started && started.first < first && min) { first = started.first; min = timeLike(first, min, clock); }
+    }
+  });
+  return min ? { min, max, dateOnly, wholeMinutes } : null;
 }
 
 /** Round MU: the squares of a case's strip; it is a third of the row at most and clips what does not fit (20 cases of 13,000 events drew 273,000). */
@@ -323,7 +361,7 @@ function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
   useEffect(() => () => stop.current?.abort(), []);
   const save = (blob: Blob) => { downloadBlob(blob, `${exportBaseName(dataset, filtered)}.csv`); rememberDownload(dataset, traces, names); };
   const download = () => {
-    if (traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS) return save(csvBlob(wholly(logCsvSlices(traces, activities, undefined, names))));
+    if (eventsOf(traces) < SLICED_EVENTS) return save(csvBlob(wholly(logCsvSlices(traces, activities, undefined, names))));
     const controller = new AbortController();
     stop.current = controller;
     setProgress(0);
@@ -766,19 +804,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   }, [pinned]);
 
   // Show the resource and attribute columns only when the log carries them.
-  const showResource = useMemo(
-    () => traces.some((trace) => trace.events.some((event) => event.resource)),
-    [traces],
-  );
-  const showLifecycle = useMemo(
-    () => traces.some((trace) => trace.events.some((event) => event.lifecycle)),
-    [traces],
-  );
-  const showAttributes = useMemo(
-    () =>
-      traces.some((trace) => trace.events.some((event) => event.attributes)),
-    [traces],
-  );
+  const { showResource, showLifecycle, showAttributes } = useMemo(() => columnsShown(traces), [traces]);
 
   // Sorted and indexed once; the search runs on a deferred copy of the query so typing stays quick on big logs.
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
@@ -798,7 +824,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   const queryColumns = useMemo(() => queryColumnNames(traces, columnNames), [traces, columnNames]);
   const valuesOf = useMemo(() => columnValues(traces, activityNames), [traces, activityNames]);
   // Round LM-C57: "Started: February" reads the last February the log reached.
-  const latest = useMemo(() => latestWall(traces, clock, startSource), [traces, clock, startSource]);
+  const latest = useMemo(() => latestOf(traces, [clock, startSource], () => latestWall(traces, clock, startSource)), [traces, clock, startSource]);
   const parsedQuery = useMemo(() => parseCaseQuery(deferredQuery, queryColumns, valuesOf, { latest }), [deferredQuery, queryColumns, valuesOf, latest]);
   const found = useMemo(() => findCases(index, parsedQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock }),
     [index, parsedQuery, activityNames, startSource, working, clock]);
@@ -814,7 +840,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     return { keep: phrase(searchFilterFor(true)), leave: phrase(searchFilterFor(false)) };
   }, [onApplyFilters, deferredQuery, load.status, appliedFilters, searchFilterFor]);
   // Round LM-C95: what each case is worth, on its row, to sort by and in the table (the amount Cases by attribute adds up).
-  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
   const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces, activityNames) : known(null), [load.status, traces, activityNames], small), amount = useChosenAmount(amounts);
   const amountValues = amount?.values ?? null;
   const worths = useMemo(() => amountValues && new Map<unknown, number>(traces.map((trace, place) => [trace, amountValues[place]])), [amountValues, traces]);
@@ -831,7 +857,6 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   const foundWorth = useMemo(() => worths && deferredQuery.trim() ? amountFigures(found.map((row) => worths.get(row.trace) ?? NaN)) : null, [worths, found, deferredQuery]);
   const pinnedRows = useMemo(() => pinned ? index.filter((row) => row.trace.case_id === pinned.id) : null, [pinned, index]);
   const filtered = pinnedRows ?? ordered;
-  const nameOf = useCaseName(), nameWidth = filtered.slice(0, limit).reduce((most, { trace }) => Math.min(28, Math.max(most, nameOf(trace.case_id).length)), 11);
   // Round LM-C23: the cases the log's time frame cuts short (still running at its end, already running at its start).
   // Round LM-C24: and the cases that stop early, at a step most cases go on from, long before the end.
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
@@ -861,27 +886,22 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   // "2011-01-01 09:00 -05:00" beside "2011-01-01T12:00Z", sorted apart from
   // their instants).
   // Round LM-C33: read off each case's times as Cases by attribute reads them (parsed once), in slices on a big log.
-  const timeSpan = useSliced(function* () {
-    let min = "", max = "", first = Infinity, last = -Infinity, dateOnly = true, wholeMinutes = true;
-    yield* inChunks(traces.length, (from, to) => {
-      for (let index = from; index < to; index++) {
-        const events = traces[index].events, at = eventTimes(traces[index]);
-        for (let position = 0; position < events.length; position++) {
-          const time = at[position];
-          if (Number.isNaN(time) || !events[position].timestamp) continue;
-          if (dateOnly && !atMidnight(events[position].timestamp)) dateOnly = false;
-          if (wholeMinutes && !dateOnly && !onTheMinute(events[position].timestamp)) wholeMinutes = false;
-          if (time < first) { first = time; min = events[position].timestamp; }
-          if (time > last) { last = time; max = events[position].timestamp; }
-        }
-        // Round LM-C39: the log begins with its first step's start when a start column gives one.
-        const started = startSource?.kind === "column" ? caseSpan(traces[index], startSource) : null;
-        if (started && started.first < first && min) { first = started.first; min = timeLike(first, min, clock); }
-      }
-    });
-    return min ? { min, max, dateOnly, wholeMinutes } : null;
-  }, [traces, startSource, clock], small);
+  const timeSpan = useSliced(() => logTimesSlices(traces, startSource, clock), [traces, startSource, clock], small);
   const dateOnly = timeSpan?.dateOnly ?? false, wholeMinutes = timeSpan?.wholeMinutes ?? false, unnamed = clock.unnamed === true;
+  // Round NU: the first cases of a big log are shown while the others are on their way.
+  const coming = useCasesComing(), first = load.status === "loading" && !pinned && !query.trim() ? coming?.first : undefined;
+  const ahead = useMemo(() => {
+    if (!first?.length) return null;
+    const own = dataClock(data, first), schedule = workingSchedule(workingSetting, own), parsed = parseBusinessHours(workingSetting.text);
+    const times = first.flatMap((trace) => trace.events.map((event) => event.timestamp)).filter((time) => !!time), has = (test: (event: Trace["events"][number]) => unknown) => first.some((trace) => trace.events.some(test));
+    return {
+      rows: caseRowEntries(first, ""), clock: own, startSource: logStartSource(first),
+      working: schedule && !("error" in parsed) ? { schedule, words: businessHoursText(parsed.slots) } : undefined,
+      dateOnly: times.length > 0 && times.every(atMidnight), wholeMinutes: times.every(onTheMinute), unnamed: own.unnamed === true,
+      showResource: has((event) => event.resource), showLifecycle: has((event) => event.lifecycle), showAttributes: has((event) => event.attributes),
+    };
+  }, [first, data, workingSetting]);
+  const nameOf = useCaseName(), nameWidth = (ahead?.rows ?? filtered.slice(0, limit)).reduce((most, { trace }) => Math.min(28, Math.max(most, nameOf(trace.case_id).length)), 11);
   const inWords = working ? (seconds: number) => workingDuration(seconds, working.schedule.dayHours) : dateOnly ? dayDuration : longDuration;
 
   return (
@@ -981,7 +1001,11 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
         </div>
       )}
       <ol className="case-list" style={{ "--case-id-width": `${nameWidth}ch` } as CSSProperties}>
-        {filtered.slice(0, limit).map(({ key, trace }) => (
+        {/* With the keys the rows have afterwards, so that a case opened here stays open. */}
+        {ahead ? ahead.rows.map(({ key, trace }) => (
+          <CaseRow key={key} trace={trace} data={data} showResource={ahead.showResource} showLifecycle={ahead.showLifecycle} showAttributes={ahead.showAttributes} working={ahead.working}
+            dateOnly={ahead.dateOnly} wholeMinutes={ahead.wholeMinutes} unnamed={ahead.unnamed} startSource={ahead.startSource} clock={ahead.clock} />
+        )) : filtered.slice(0, limit).map(({ key, trace }) => (
           <CaseRow
             key={key}
             trace={trace}

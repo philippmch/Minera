@@ -10,7 +10,7 @@ import { STOPPED } from "./case-target";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
 import { hours, type SheetTable } from "./sheet-export";
-import { inChunks, sharedSlices, type Slices } from "./slices";
+import { hiddenKey, inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
 import { END, START, type Trace } from "./types";
 import type { WorkOverTime, WorkSplit } from "./work-over-time";
@@ -153,7 +153,11 @@ function* addTiedUp(table: FlatCases, amount: ChosenAmount | null): Slices<TiedU
 export interface MapWorth { edges: ReadonlyMap<string, number>; nodes: ReadonlyMap<number, number>; total: number; }
 
 /** `hidden`: activities the map leaves off, its paths running through them. */
-export function* mapWorthSlices(traces: readonly Trace[], values: Float64Array, hidden?: ReadonlySet<number>): Slices<MapWorth> {
+export const mapWorthSlices = (traces: readonly Trace[], values: Float64Array, hidden?: ReadonlySet<number>): Slices<MapWorth> =>
+  mapWorthOf(traces, [values, hiddenKey(hidden)], () => addMapWorth(traces, values, hidden));
+const mapWorthOf = sharedSlices<MapWorth>();
+
+function* addMapWorth(traces: readonly Trace[], values: Float64Array, hidden?: ReadonlySet<number>): Slices<MapWorth> {
   const edges = new Map<string, number>(), nodes = new Map<number, number>(), key = new Map<number, string>();
   let total = 0, most = 0;
   for (const trace of traces) for (const event of trace.events) if (event.activity > most) most = event.activity;

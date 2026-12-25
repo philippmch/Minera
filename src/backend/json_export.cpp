@@ -2582,6 +2582,10 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
       struct Place {
         KeyEntry* key = nullptr;
         std::size_t value = kNoCountedValue;
+        // Round NU: the cell of the event before, and whether it is counted
+        // here: the events of a case mostly share the very same one.
+        const SharedCell* cell = nullptr;
+        bool counted = false;
       };
       detail::KeyPlaces<KeyEntry*> known;
       const auto entry_of = [&](const std::string& key) -> KeyEntry* {
@@ -2595,9 +2599,19 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
       for (const auto& trace : log.traces) {
         for (const auto& event : trace.events) {
           std::size_t at = 0;
-          for (const auto& attribute : event.attributes) {
+          for (const auto& cell : event.attributes.cells()) {
             if (at == places.size()) places.emplace_back();
             auto& place = places[at];
+            if (place.cell && cell.shares(*place.cell)) {
+              ++at;
+              if (!place.counted) continue;
+              ++place.key->second.carriers;
+              place.key->second.value_counts.count(place.value);
+              continue;
+            }
+            place.cell = &cell;
+            place.counted = false;
+            const auto& attribute = *cell;
             // A key only null cells carry is not listed.
             if (attribute.is_null) {
               ++at;
@@ -2605,12 +2619,13 @@ void write_event_attribute_stats(std::ostream& out, const EventLog& log) {
             }
             auto* key = known.at(at++, attribute.key, entry_of);
             if (!key) continue;
-            if (key != place.key) place = {key, kNoCountedValue};
+            if (key != place.key) place = {key, kNoCountedValue, &cell};
             auto& stats = key->second;
             ++stats.carriers;
             if (place.value == kNoCountedValue || attribute.value != stats.value_counts.entries()[place.value].text)
               place.value = stats.value_counts.at(attribute.value);
             stats.value_counts.count(place.value);
+            place.counted = true;
           }
         }
       }
@@ -4986,6 +5001,9 @@ void write_analysis_traces(std::ostream& out, const EventLog& log,
   out << "  ]";
 }
 
+// Cases worth a thread of their own where a summary goes through a log.
+constexpr std::size_t kSummaryCasesPerPart = 4096;
+
 // Round LM-C3: the offsets a log's times are written in, as change points
 // ("clock": [[null, 120], [1288486800, 60], ...], seconds and minutes east of
 // UTC), so the client shows every derived time (the Timeline, batches, the
@@ -5012,22 +5030,32 @@ bool has_nonzero_offset(std::string_view text) {
   return false;
 }
 
-void write_trace_summary_clock(std::ostream& out, const EventLog& log) {
-  bool any = false;
-  for (const auto& trace : log.traces) {
-    for (const auto& event : trace.events)
-      if (has_nonzero_offset(event.timestamp)) { any = true; break; }
-    if (any) break;
+// `offsets`: whether some time carries a non-zero offset.
+void write_trace_summary_clock(std::ostream& out, const EventLog& log, bool offsets) {
+  if (!offsets) return;
+  // Round NU: the times are read on several threads.
+  using Sample = std::pair<std::int64_t, std::int32_t>;
+  std::map<std::size_t, std::vector<Sample>> parts;  // by their first case
+  std::mutex adding;
+  detail::in_parallel_parts(log.traces.size(), kSummaryCasesPerPart, [&](std::size_t begin, std::size_t end) {
+    std::vector<Sample> own;
+    for (std::size_t t = begin; t < end; ++t)
+      for (const auto& event : log.traces[t].events) {
+        if (event.timestamp.empty()) continue;
+        const auto parsed = parse_timestamp_exact(event.timestamp);
+        if (parsed && parsed->timezone_aware) own.emplace_back(parsed->seconds, parsed->offset_minutes);
+      }
+    std::sort(own.begin(), own.end());
+    const std::lock_guard<std::mutex> lock(adding);
+    parts.emplace(begin, std::move(own));
+  });
+  std::vector<Sample> samples;
+  for (auto& [begin, own] : parts) {
+    const auto sorted = static_cast<std::ptrdiff_t>(samples.size());
+    samples.insert(samples.end(), own.begin(), own.end());
+    std::inplace_merge(samples.begin(), samples.begin() + sorted, samples.end());
+    own = {};
   }
-  if (!any) return;
-  std::vector<std::pair<std::int64_t, std::int32_t>> samples;
-  for (const auto& trace : log.traces)
-    for (const auto& event : trace.events) {
-      if (event.timestamp.empty()) continue;
-      const auto parsed = parse_timestamp_exact(event.timestamp);
-      if (parsed && parsed->timezone_aware) samples.emplace_back(parsed->seconds, parsed->offset_minutes);
-    }
-  std::sort(samples.begin(), samples.end());
   std::vector<std::pair<std::int64_t, std::int32_t>> runs;
   for (const auto& sample : samples)
     if (runs.empty() || runs.back().second != sample.second) runs.push_back(sample);
@@ -5055,35 +5083,61 @@ void write_trace_summary_clock(std::ostream& out, const EventLog& log) {
 // chart rows) and the distinct lifecycle transitions in first-seen order.
 // `untimed` is the asking thread's active_csv_untimed_rows_scope().
 void write_analysis_trace_summary(std::ostream& out, const EventLog& log, const CsvUntimedRowsScope* untimed) {
-  std::size_t max_length = 0, timestamped = 0, events = 0;
-  std::vector<std::string> lifecycles;
-  std::unordered_set<std::string> seen;
-  // Round LM-C4: the first and last instant (not the least and greatest
-  // text: "+01:00" and "+02:00" times sort apart from their instants).
-  double first = std::numeric_limits<double>::infinity(), last = -first;
-  for (const auto& trace : log.traces) {
-    max_length = std::max(max_length, trace.events.size());
-    events += trace.events.size();
-    bool timed = false;
-    for (const auto& event : trace.events) {
-      // A case counts when one of its timestamps parses by the server's
-      // rules (parse_timestamp); the client plots what Date.parse reads and
-      // hides the dotted chart when nothing parses once the cases load.
-      if (!event.timestamp.empty()) {
-        if (const auto instant = parse_timestamp(event.timestamp)) {
-          timed = true;
-          first = std::min(first, *instant);
-          last = std::max(last, *instant);
+  // Round NU: counted on several threads (3.1 million events: 0.25 s on one).
+  struct Part {
+    std::size_t max_length = 0, timestamped = 0, events = 0;
+    std::vector<std::string> lifecycles;
+    // Round LM-C4: the first and last instant (not the least and greatest
+    // text: "+01:00" and "+02:00" times sort apart from their instants).
+    double first = std::numeric_limits<double>::infinity(), last = -std::numeric_limits<double>::infinity();
+    bool offsets = false;
+  };
+  std::map<std::size_t, Part> parts;  // by their first case
+  std::mutex adding;
+  detail::in_parallel_parts(log.traces.size(), kSummaryCasesPerPart, [&](std::size_t begin, std::size_t end) {
+    Part part;
+    std::unordered_set<std::string> seen;
+    for (std::size_t t = begin; t < end; ++t) {
+      const auto& trace = log.traces[t];
+      part.max_length = std::max(part.max_length, trace.events.size());
+      part.events += trace.events.size();
+      bool timed = false;
+      for (const auto& event : trace.events) {
+        // A case counts when one of its timestamps parses by the server's
+        // rules (parse_timestamp); the client plots what Date.parse reads and
+        // hides the dotted chart when nothing parses once the cases load.
+        if (!event.timestamp.empty()) {
+          if (const auto instant = parse_timestamp(event.timestamp)) {
+            timed = true;
+            part.first = std::min(part.first, *instant);
+            part.last = std::max(part.last, *instant);
+          }
+          part.offsets = part.offsets || has_nonzero_offset(event.timestamp);
         }
+        if (!event.lifecycle.empty() &&
+            effective_first_class_state(event.lifecycle_state, event.lifecycle) !=
+                FirstClassAttributeState::kMissing &&
+            seen.insert(event.lifecycle).second)
+          part.lifecycles.push_back(event.lifecycle);
       }
-      if (!event.lifecycle.empty() &&
-          effective_first_class_state(event.lifecycle_state, event.lifecycle) !=
-              FirstClassAttributeState::kMissing &&
-          seen.insert(event.lifecycle).second)
-        lifecycles.push_back(event.lifecycle);
+      if (timed) ++part.timestamped;
     }
-    if (timed) ++timestamped;
+    const std::lock_guard<std::mutex> lock(adding);
+    parts.emplace(begin, std::move(part));
+  });
+  Part all;
+  std::unordered_set<std::string> known;
+  for (auto& [begin, part] : parts) {
+    all.max_length = std::max(all.max_length, part.max_length);
+    all.timestamped += part.timestamped;
+    all.events += part.events;
+    all.first = std::min(all.first, part.first);
+    all.last = std::max(all.last, part.last);
+    all.offsets = all.offsets || part.offsets;
+    for (auto& lifecycle : part.lifecycles)
+      if (known.insert(lifecycle).second) all.lifecycles.push_back(std::move(lifecycle));
   }
+  const auto& [max_length, timestamped, events, lifecycles, first, last, offsets] = all;
   out << "{\"traces\": \"on_demand\", \"trace_count\": " << log.traces.size()
       << ", \"event_count\": " << events
       << ", \"max_trace_length\": " << max_length
@@ -5100,7 +5154,7 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log, const 
     const auto milliseconds = [](double seconds) { return std::llround(seconds * 1000.0); };
     out << ", \"span_ms\": [" << milliseconds(first) << ", " << milliseconds(last) << ']';
   }
-  write_trace_summary_clock(out, log);
+  write_trace_summary_clock(out, log, offsets);
   // Round LM-C5: the rows the CSV import left out for their time, when the
   // app's open asked to hear of them (csv_untimed_rows.hpp).
   if (untimed && (untimed->rows().missing || untimed->rows().unreadable)) {

@@ -3045,7 +3045,17 @@ CsvEventData import_csv_event_data_impl(
   // of Road Traffic Fines' reading, most of it the first touch of fresh
   // memory. The rows keep file order, and the first row in that order that
   // fails is the one whose error is thrown, as when they were built in turn.
-  std::string record_text = rest_of(input);
+  // Round NU: a caller that holds the whole text lends it, so that a file of
+  // hundreds of megabytes is not copied to be read.
+  std::string owned_text;
+  std::string_view record_text;
+  if (const std::streamoff at = options.input_text ? std::streamoff(input.tellg()) : std::streamoff(-1);
+      at >= 0 && static_cast<std::size_t>(at) <= options.input_text->size()) {
+    record_text = std::string_view(*options.input_text).substr(static_cast<std::size_t>(at));
+  } else {
+    owned_text = rest_of(input);
+    record_text = owned_text;
+  }
   std::vector<std::pair<std::size_t, std::size_t>> record_spans;
   std::vector<std::size_t> record_lines;
   CsvRecords records(record_text, options.delimiter);
@@ -3068,7 +3078,7 @@ CsvEventData import_csv_event_data_impl(
   }
   const std::size_t record_count = record_lines.size();
   const auto record_view = [&](std::size_t record) {
-    return std::string_view(record_text).substr(record_spans[record].first, record_spans[record].second);
+    return record_text.substr(record_spans[record].first, record_spans[record].second);
   };
   // The first data row fixes the expected field count (see above).
   if (reference_batch && record_count > 0) {
@@ -3101,6 +3111,7 @@ CsvEventData import_csv_event_data_impl(
     CsvFields row;
     std::vector<char> padded_na;
     std::vector<ColumnFacts> facts;
+    bool other_times = false;  // a time that is not kept as it is written
   };
   std::vector<PartScratch> scratch(row_threads);
   // The first-class columns have places of their own: one column may be read
@@ -3115,7 +3126,7 @@ CsvEventData import_csv_event_data_impl(
   const auto build_row = [&](std::size_t record, std::size_t part) {
     const std::size_t line_number = record_lines[record];
     const auto line = record_view(record);
-    auto& [read, padded_na, facts] = scratch[part];
+    auto& [read, padded_na, facts, other_times] = scratch[part];
     read.read(line, options.delimiter, options.trim_fields && !trim_after_read);
     auto& fields = read.fields;
     const auto cell_at = [&](std::size_t index) {
@@ -3198,6 +3209,7 @@ CsvEventData import_csv_event_data_impl(
     row.blank_timestamp = blank_timestamp;
     row.padded_timestamp = padded_timestamp;
     row.plain_timestamp = !padded_timestamp && plain_iso_time(timestamp);
+    if (!row.plain_timestamp) other_times = true;
     for (const auto index : case_attribute_indices) {
       // The batch import keeps blank cells too: the reference takes a case
       // attribute from one row only, which may be blank (missing).
@@ -3335,11 +3347,14 @@ CsvEventData import_csv_event_data_impl(
   run_rows_in_order(record_count, row_threads, build_row, poll);
   repeated = {};
   // The facts of all rows, part after part.
+  const bool plain_times = std::none_of(scratch.begin(), scratch.end(),
+                                        [](const PartScratch& part) { return part.other_times; });
   auto column_facts = std::move(scratch.front().facts);
   for (std::size_t t = 1; t < scratch.size(); ++t)
     for (std::size_t index = 0; index < column_facts.size(); ++index) column_facts[index].join(scratch[t].facts[index]);
   scratch = {};
-  record_text = std::string();
+  record_text = {};
+  owned_text = std::string();
   record_spans = {};
   record_lines = {};
 
@@ -3911,7 +3926,7 @@ CsvEventData import_csv_event_data_impl(
   // European numeric dates: the whole column day-first when only day-first
   // cells disambiguate it (see g_day_first_dates).
   bool day_first_column = false;
-  if (timestamp_index) {
+  if (timestamp_index && !plain_times) {
     bool day_only = false, month_only = false;
     pending.every([&](const PendingRow& row, std::size_t) {
       if (row.plain_timestamp) return true;
@@ -3925,7 +3940,9 @@ CsvEventData import_csv_event_data_impl(
     day_first_column = day_only && !month_only;
   }
   const ScopedDayFirstDates day_first_dates(day_first_column);
-  if (reference_batch && timestamp_index) {
+  if (reference_batch && timestamp_index && plain_times) {
+    drop_untimed_rows = pending.size() > 0;
+  } else if (reference_batch && timestamp_index) {
     pending.every([&](const PendingRow& row, std::size_t) {
       poll();
       if (row.plain_timestamp) {
@@ -3968,7 +3985,7 @@ CsvEventData import_csv_event_data_impl(
     bool outside = false;
   };
   std::vector<ReadTimestamp> read_timestamps;
-  if (timestamp_index) {
+  if (timestamp_index && !plain_times) {
     // Whether read_csv keeps the column as text is decided once, here, when
     // a cell needs it (parse_timestamp reads it on every thread).
     bool all_plain = true;
@@ -4004,65 +4021,111 @@ CsvEventData import_csv_event_data_impl(
   // Round NE: the kept rows and the case of each are told first, in file
   // order; then the events and table rows are put in their places on several
   // threads, each case whole on one of them.
-  constexpr auto kNoRow = std::numeric_limits<std::size_t>::max();
-  std::vector<std::size_t> kept, kept_case, case_ends;
-  kept.reserve(pending.size());
-  kept_case.reserve(pending.size());
-  {
+  // Round NU: each part of the rows tells its own, which are put together in
+  // order.
+  struct KeptRows {
+    std::vector<std::size_t> rows;         // the kept ones
+    std::vector<std::size_t> case_places;  // of each, its case among `cases`
+    std::vector<std::string_view> cases;   // in order of their first rows
+    std::vector<std::size_t> case_counts;
+    std::size_t parsed = 0;
+    bool nanoseconds = false;
+    std::optional<std::pair<std::size_t, std::string>> first_outside, first_bad;
+    CsvUntimedRows untimed;
+  };
+  std::vector<KeptRows> kept_parts(pending.threads());
+  const auto part_begin = [&](std::size_t t) { return pending.begin_of(t); };
+  run_parts(pending.threads(), part_begin, [&](std::size_t t, std::size_t begin, std::size_t end) {
+    auto& part = kept_parts[t];
+    part.rows.reserve(end - begin);
+    part.case_places.reserve(end - begin);
+    // The cancel hook is asked on the calling thread only.
+    CancellationCheck part_poll(options.cancelled, kCancelled, 4096);
     // The names lie in the rows and the typed texts, which stay in place
     // until the events are moved.
-    std::unordered_map<std::string_view, std::size_t> cases;
-    std::string_view last_name;
-    std::size_t last_case = kNoRow;
-    pending.every([&](const PendingRow& row, std::size_t at) {
-      poll();
+    std::unordered_map<std::string_view, std::size_t> places;
+    std::size_t last_place = 0;
+    for (std::size_t at = begin; at < end; ++at) {
+      if (t == 0) part_poll();
+      const auto& row = pending[at];
       const auto* case_id = case_of(row);
       const auto* activity = activity_of(row);
       if (!row_kept(row)) {
         // A row with a case and an activity left out for its empty or NA time.
-        if (untimed_record && case_id && activity) ++untimed_record->missing;
+        if (case_id && activity) ++part.untimed.missing;
         // Round LM-C84: or for its empty case or activity, unless it is a blank line.
-        else if (untimed_record && case_id) ++untimed_record->without_activity;
-        else if (untimed_record && (activity || (timestamp_index && !row.blank_timestamp && !row.event.timestamp.empty())))
-          ++untimed_record->without_case;
-        return true;
+        else if (case_id) ++part.untimed.without_activity;
+        else if (activity || (timestamp_index && !row.blank_timestamp && !row.event.timestamp.empty()))
+          ++part.untimed.without_case;
+        continue;
       }
       if (timestamp_index && row.plain_timestamp) {
-        ++parsed_timestamps;
+        ++part.parsed;
       } else if (timestamp_index && !is_reference_na_token(row.event.timestamp)) {
         // Decided per column after the scan; see apply below.
         const auto& timestamp = row.event.timestamp;
         const auto& read = read_timestamps[at];
         if (read.parsed) {
-          nanosecond_column = nanosecond_column || read.parsed->nanosecond_fraction;
-          if (!first_outside_nanoseconds && read.outside)
-            first_outside_nanoseconds = std::make_pair(row.line_number, timestamp);
-          ++parsed_timestamps;
+          part.nanoseconds = part.nanoseconds || read.parsed->nanosecond_fraction;
+          if (!part.first_outside && read.outside) part.first_outside = std::make_pair(row.line_number, timestamp);
+          ++part.parsed;
         } else if (drop_unreadable && drop_untimed_rows) {
           // Round LM-C5: the column holds dates; this row's time is text they
           // cannot read, so the row is left out (and named) instead of the file.
-          if (untimed_record) {
-            if (untimed_record->unreadable++ == 0) {
-              untimed_record->example = timestamp;
-              untimed_record->example_row = row.line_number;
-            }
+          if (part.untimed.unreadable++ == 0) {
+            part.untimed.example = timestamp;
+            part.untimed.example_row = row.line_number;
           }
-          return true;
-        } else if (!first_bad_timestamp) {
-          first_bad_timestamp = std::make_pair(row.line_number, timestamp);
+          continue;
+        } else if (!part.first_bad) {
+          part.first_bad = std::make_pair(row.line_number, timestamp);
         }
       }
-      if (last_case == kNoRow || last_name != *case_id) {
-        last_name = *case_id;
-        last_case = cases.try_emplace(last_name, case_ends.size()).first->second;
-        if (last_case == case_ends.size()) case_ends.push_back(0);
+      if (part.cases.empty() || part.cases[last_place] != *case_id) {
+        last_place = places.try_emplace(*case_id, part.cases.size()).first->second;
+        if (last_place == part.cases.size()) {
+          part.cases.push_back(*case_id);
+          part.case_counts.push_back(0);
+        }
       }
-      ++case_ends[last_case];
-      kept.push_back(at);
-      kept_case.push_back(last_case);
-      return true;
-    });
+      ++part.case_counts[last_place];
+      part.rows.push_back(at);
+      part.case_places.push_back(last_place);
+    }
+  });
+  // How many kept rows come before each part's, and the case of each of its
+  // cases.
+  std::vector<std::size_t> kept_before(kept_parts.size() + 1), case_ends;
+  std::vector<std::vector<std::size_t>> part_cases(kept_parts.size());
+  {
+    std::unordered_map<std::string_view, std::size_t> cases;
+    for (std::size_t t = 0; t < kept_parts.size(); ++t) {
+      auto& part = kept_parts[t];
+      kept_before[t + 1] = kept_before[t] + part.rows.size();
+      parsed_timestamps += part.parsed;
+      nanosecond_column = nanosecond_column || part.nanoseconds;
+      if (!first_outside_nanoseconds) first_outside_nanoseconds = std::move(part.first_outside);
+      if (!first_bad_timestamp) first_bad_timestamp = std::move(part.first_bad);
+      if (untimed_record) {
+        untimed_record->missing += part.untimed.missing;
+        untimed_record->without_activity += part.untimed.without_activity;
+        untimed_record->without_case += part.untimed.without_case;
+        if (untimed_record->unreadable == 0 && part.untimed.unreadable > 0) {
+          untimed_record->example = std::move(part.untimed.example);
+          untimed_record->example_row = part.untimed.example_row;
+        }
+        untimed_record->unreadable += part.untimed.unreadable;
+      }
+      part_cases[t].reserve(part.cases.size());
+      for (std::size_t c = 0; c < part.cases.size(); ++c) {
+        const auto found = cases.try_emplace(part.cases[c], case_ends.size()).first->second;
+        if (found == case_ends.size()) case_ends.push_back(0);
+        case_ends[found] += part.case_counts[c];
+        part_cases[t].push_back(found);
+      }
+    }
   }
+  const std::size_t kept_count = kept_before.back();
   between_passes();
 
   // A column the reference converts (every non-NA cell parses) is stored in
@@ -4189,13 +4252,26 @@ CsvEventData import_csv_event_data_impl(
   };
 
   // The kept rows of each case in file order: case c's end at case_ends[c].
-  std::vector<std::size_t> case_rows(kept.size());
+  std::vector<std::size_t> kept(kept_count), case_rows(kept_count);
   {
     std::size_t end = 0;
     for (auto& count : case_ends) count = std::exchange(end, end + count);
-    for (std::size_t order = 0; order < kept.size(); ++order) case_rows[case_ends[kept_case[order]]++] = order;
+    // Where each part's rows of each of its cases begin.
+    for (std::size_t t = 0; t < kept_parts.size(); ++t)
+      for (std::size_t c = 0; c < part_cases[t].size(); ++c)
+        part_cases[t][c] = std::exchange(case_ends[part_cases[t][c]],
+                                         case_ends[part_cases[t][c]] + kept_parts[t].case_counts[c]);
+    run_parts(kept_parts.size(), [](std::size_t t) { return t; }, [&](std::size_t t, std::size_t, std::size_t) {
+      auto part = std::move(kept_parts[t]);
+      for (std::size_t i = 0; i < part.rows.size(); ++i) {
+        const auto order = kept_before[t] + i;
+        kept[order] = part.rows[i];
+        case_rows[part_cases[t][part.case_places[i]]++] = order;
+      }
+    });
   }
-  kept_case = {};
+  kept_parts = {};
+  part_cases = {};
   const auto case_begin = [&](std::size_t c) { return c == 0 ? std::size_t{0} : case_ends[c - 1]; };
   log.traces.resize(case_ends.size());
   if (preserve_table) table.rows.resize(kept.size());
@@ -4262,15 +4338,14 @@ CsvEventData import_csv_event_data_impl(
   if (reference_batch) {
     // Sorted by place, then each case moved once (round LY: a Trace is
     // large to move, and the sort moved each about log2(cases) times).
-    std::vector<std::size_t> order(log.traces.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t left, std::size_t right) {
-      return log.traces[left].case_id < log.traces[right].case_id;
-    });
+    std::vector<std::pair<std::string_view, std::size_t>> order;
+    order.reserve(log.traces.size());
+    for (std::size_t at = 0; at < log.traces.size(); ++at) order.emplace_back(log.traces[at].case_id, at);
     if (!std::is_sorted(order.begin(), order.end())) {
+      std::sort(order.begin(), order.end());  // a case id is there once
       std::vector<Trace> sorted;
       sorted.reserve(order.size());
-      for (const auto index : order) sorted.push_back(std::move(log.traces[index]));
+      for (const auto& [name, at] : order) sorted.push_back(std::move(log.traces[at]));
       log.traces = std::move(sorted);
     }
   }
@@ -4284,17 +4359,27 @@ CsvEventData import_csv_event_data_impl(
       }
     // format_dataframe's "@@index" and "@@case_index": each kept row's place
     // in the sorted frame and its case's place (observed black-box).
-    std::size_t rows = 0;
-    for (const auto& trace : log.traces)
-      for (const auto& event : trace.events) rows = std::max(rows, event.input_order + 1);
-    frame_columns->row_index.assign(rows, 0);
-    frame_columns->case_index.assign(rows, 0);
-    std::int64_t position = 0;
-    for (std::size_t trace_index = 0; trace_index < log.traces.size(); ++trace_index)
-      for (const auto& event : log.traces[trace_index].events) {
-        frame_columns->row_index[event.input_order] = position++;
-        frame_columns->case_index[event.input_order] = static_cast<std::int64_t>(trace_index);
+    frame_columns->row_index.assign(kept_count, 0);
+    frame_columns->case_index.assign(kept_count, 0);
+    std::vector<std::size_t> events_before(log.traces.size() + 1);
+    for (std::size_t c = 0; c < log.traces.size(); ++c)
+      events_before[c + 1] = events_before[c] + log.traces[c].events.size();
+    // Each part takes the cases of about as many events.
+    const std::size_t index_threads = read_threads(kept_count, 65536);
+    const auto first_trace_of = [&](std::size_t t) {
+      if (t == index_threads) return log.traces.size();
+      return static_cast<std::size_t>(std::lower_bound(events_before.begin(), events_before.end(),
+                                                       kept_count / index_threads * t) - events_before.begin());
+    };
+    run_parts(index_threads, first_trace_of, [&](std::size_t, std::size_t first, std::size_t last) {
+      for (std::size_t c = first; c < last; ++c) {
+        auto position = static_cast<std::int64_t>(events_before[c]);
+        for (const auto& event : log.traces[c].events) {
+          frame_columns->row_index[event.input_order] = position++;
+          frame_columns->case_index[event.input_order] = static_cast<std::int64_t>(c);
+        }
       }
+    });
     log.dataframe_columns = std::move(frame_columns);
   }
 

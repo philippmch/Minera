@@ -1059,7 +1059,9 @@ export default function App() {
         options.miningRequestId = ticket.request_id;
         // Only a load that reaches POST /api/mine has progress to poll (not OCEL discovery).
         if (accepts()) setMiningRequestId(ticket.request_id);
-        const sha256 = await miningSourceHash(file);
+        // Round NU: worked out while the log is read; what goes wrong with it is told where it is waited for.
+        const hash = miningSourceHash(file);
+        void Promise.allSettled([hash]);
         await cancelsSettled;
         if (!accepts()) return;
         posted = {file, options};
@@ -1070,6 +1072,8 @@ export default function App() {
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : asPicked ?? picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(asPicked ?? picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
         const made = restored?.made ?? [stepsReadTogether(picked)?.text, rowZonesText(picked), archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), mendedNote(asPicked ?? picked) && mendedText(mendedNote(asPicked ?? picked)!), closingText(closing, !!joined || (workbook?.opened.length ?? 0) > 1), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
+        const sha256 = await hash;
+        if (!accepts()) return;
         const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result), noZone = await fileNamesNoZone(file, options);
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;

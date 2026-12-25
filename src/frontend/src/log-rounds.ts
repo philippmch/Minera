@@ -16,6 +16,7 @@ import { dayFirstColumn, parseStartTime } from "./step-durations";
 import type { Trace } from "./types";
 import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
 import { xmlEscape } from "./xes-starts";
+import { eventsOf } from "./lean-cases";
 
 const MINUTE = 60_000;
 
@@ -39,7 +40,7 @@ function* runsOf(traces: readonly Trace[], made: boolean): Slices<Run[]> {
     const of = withoutBeginning(trace.case_id), list = by.get(of);
     if (list) list.push(trace); else by.set(of, [trace]);
   }
-  const lists = [...by.values()], events = traces.reduce((sum, trace) => sum + trace.events.length, 0);
+  const lists = [...by.values()], events = eventsOf(traces);
   // Round NP: of 400,000 cases of eight steps each a list was made of the steps and one of the times, 3 s of work, to find that they are too short.
   if (tooFew(events, made ? lists.filter((list) => list.some((trace) => trace.events.length)).length : traces.reduce((sum, trace) => sum + Number(trace.events.length > 0), 0))) return [];
   yield* inChunks(made ? lists.length : traces.length, (from, to) => { for (let index = from; index < to; index++) {

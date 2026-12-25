@@ -1483,14 +1483,19 @@ ActiveEventSource ActiveEventSource::from_csv(CsvEventData data, ActiveSourceFil
   original->table = std::move(data.table);
   original->log = std::move(data.log);
   CancellationCheck poll(cancelled, kSourceBuildCancelled, 1024);
-  for (const auto& trace : original->log->traces) {
-    poll();
-    std::vector<std::optional<std::size_t>> rows;
-    for (const auto& event : trace.events)
-      rows.push_back(event.input_order < original->table->rows.size()
-                         ? std::optional<std::size_t>(event.input_order) : std::nullopt);
-    original->representatives.push_back(std::move(rows));
-  }
+  poll();
+  // Round NU: on several threads (3.1 million events: 0.25 s on one).
+  original->representatives.resize(original->log->traces.size());
+  in_parallel_parts(original->log->traces.size(), [&](std::size_t first, std::size_t last) {
+    for (std::size_t t = first; t < last; ++t) {
+      auto& rows = original->representatives[t];
+      const auto& events = original->log->traces[t].events;
+      rows.reserve(events.size());
+      for (const auto& event : events)
+        rows.push_back(event.input_order < original->table->rows.size()
+                           ? std::optional<std::size_t>(event.input_order) : std::nullopt);
+    }
+  });
   retain_native_rows(*original, cancelled);
   auto state = std::make_shared<State>();
   state->original = original;

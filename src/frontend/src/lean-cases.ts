@@ -360,6 +360,14 @@ export function doerIn(traces: readonly Trace[]): (index: number, event: number)
 }
 export const eventsIn = (trace: Trace): number => trace instanceof LeanTrace ? trace.size : trace.events.length;
 
+const sizes = new WeakMap<readonly Trace[], number>();
+/** Round NU: how many events the cases have, added up once: every view asks for it. */
+export function eventsOf(traces: readonly Trace[]): number {
+  let all = sizes.get(traces);
+  if (all === undefined) { all = 0; for (const trace of traces) all += eventsIn(trace); sizes.set(traces, all); }
+  return all;
+}
+
 const logs = new WeakMap<object, LeanCases>();
 /** Round NT: all cases of a log are read: what goes through every event of it can do so by the numbers. */
 export function keepLean(traces: readonly Trace[], log: LeanCases): void { logs.set(traces, log); }

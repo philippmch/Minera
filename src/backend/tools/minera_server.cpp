@@ -92,6 +92,7 @@
 #include "../root_cause_trace_key.hpp"
 #include "../temporal_conformance_detail.hpp"
 #include "../ocel_analysis_preview.hpp"
+#include "../parallel_parts.hpp"
 #include "../polars_sort.hpp"
 #include "../pandas_diagnostics_frame.hpp"
 #include "minera/dataframe_validation.hpp"
