@@ -399,6 +399,12 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     const timer = setTimeout(() => {aheadStarted.current = next.choices; next.start();}, AHEAD_AFTER_MS);
     return () => clearTimeout(timer);
   });
+  // Round LM-C172: Enter opens the log once its columns are shown; it opened the file dialog again, where the focus was.
+  const openButton = useRef<HTMLButtonElement>(null), shown = asked && !!preview;
+  useEffect(() => {
+    const at = document.activeElement;
+    if (shown && (!at || at === document.body || at.matches('.landing-drop input[type="file"]'))) openButton.current?.focus({preventScroll: true});
+  }, [shown]);
   if (!isDelimitedTextName(file.name) || !preview || preview.names.length < 2) return null;
   // Round LM-C59: each date column picked read as a step (the date of each step its time).
   const stepsFromDates = !!milestones && picked.activityColumn === MILESTONE_ACTIVITY;
@@ -601,7 +607,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {repeated.length > 0 && <p className="filters-hint">{repeatedColumnsText(repeated)}</p>}
     {skippedLines.length > 0 && <p className="filters-hint">{skippedLines.length === 1 ? "The line" : `The ${skippedLines.length} lines`} above the header {skippedLines.length === 1 ? "was" : "were"} left out: {skippedLines.map(line => `“${skippedText(line)}”`).join(", ")}.</p>}
     {closing.length > 0 && <p className="filters-hint">{closingText(closing)}</p>}
-    <div className="query-options">
+    <div className="query-options csv-picker-roles">
       {CSV_PICKER_ROLES.map(role => <Fragment key={role.key}><label className="filters-field"><span>{role.label}</span>
         <select value={picked[role.key] ?? ""} onChange={event => picks(role.key, event.target.value || undefined)}>
           <option value="">{role.required ? "Choose a column" : "None"}</option>
@@ -677,7 +683,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {preview.rows.length > 0 && <div className="table-scroll"><table className="csv-picker-preview"><thead><tr>{preview.names.map((name, index) => {const role = roleOf(name); return <th key={index}>{numbered ? <input className="csv-column-name" aria-label={`Name of ${name}`} placeholder={name} value={columnNames[name] ?? ""} onChange={event => setColumnNames(current => ({...current, [name]: event.target.value}))} /> : name}{role ? <em> · {role.label}</em> : stepsFromDates && stepColumns.includes(name) ? <em> · {unitOf(name)?.start ? `${unitOf(name)!.start === name ? "Start" : "End"} of ${unitOf(name)!.name}` : "Step"}</em> : Object.values(usedBy).includes(name) ? <em> · Resource of {units.filter(unit => usedBy[unit.column] === name).map(unit => unit.name).join(", ")}</em> : join && name === join.second ? <em> · {join.only !== undefined ? "Activity (new value)" : "Activity (joined)"}</em> : stepsFromStatuses && statusColumns.includes(name) ? <em> · Step</em> : took?.column === name ? <em> · Step duration</em> : startOf(name) && <em> · Step start</em>}</th>;})}</tr></thead>
       <tbody>{preview.rows.map((row, index) => <tr key={index}>{preview.names.map((_, column) => <td key={column} title={(row[column] ?? "").length > 30 ? row[column] : undefined}>{row[column] ?? ""}</td>)}</tr>)}</tbody></table></div>}
     <div className="query-actions">
-      <button className="btn-open" disabled={disabled || bare || "missing" in outcome || !!namesProblem} onClick={() => void open()}>Open log with these columns</button>
+      <button ref={openButton} className="btn-open" disabled={disabled || bare || "missing" in outcome || !!namesProblem} onClick={() => void open()}>Open log with these columns</button>
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
       {"missing" in outcome && <span role="status">{outcome.missing}</span>}
       {!stepsFromDates && !stepsFromStatuses && !join && picked.activityColumn && measures(sampleRows, preview.names.indexOf(picked.activityColumn), picked.activityColumn) && <span role="alert">“{picked.activityColumn}” holds measurements, and each different number would become a step of its own. Choose the column that says what happened; a table without one holds no process to show.</span>}

@@ -219,6 +219,8 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
   margin: 0 -16px;
   padding: 0 16px 24px;
   scrollbar-width: thin;
+  /* Round LM-C172: the list fades out where it goes on. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
 }
 
 .sidebar-nav { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
@@ -293,6 +295,20 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
 .mobile-bar { display: none; }
 .sidebar-veil { display: none; }
 
+/* Round LM-C172: on a laptop's short window half of the views were below the edge of the list. */
+@media (max-height: 860px) {
+  .sidebar { gap: 10px; padding-top: 14px; }
+  .sidebar-dataset { padding: 8px 10px; gap: 1px; }
+  .sidebar-dataset > .sidebar-label { display: none; }
+  .sidebar-open { margin-top: 6px; padding-block: 6px; }
+  .sidebar-search { padding-block: 5px; }
+  .sidebar-nav { gap: 8px; }
+  .sidebar-group { gap: 0; }
+  .sidebar-group > .sidebar-label { padding-bottom: 1px; }
+  .sidebar-item { padding-block: 3.5px; }
+  .sidebar-foot { padding: 6px 0 8px; }
+}
+
 /* ---- page header ---- */
 
 .page-header {
@@ -312,6 +328,7 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
   line-height: 1.15;
 }
 .page-summary { margin: 6px 0 0; max-width: 72ch; color: var(--ink-70); font-size: 14.5px; }
+@media (max-height: 860px) { .page-header { padding: 14px 0 12px; } .page-summary { margin-top: 3px; } }
 .page-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
 /* The parts of a long view, in sight as it is scrolled. */
 .page-sections { position: sticky; top: 0; z-index: 30; background: var(--paper); border-bottom: 1px solid var(--line); }
@@ -482,6 +499,11 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
 .landing-paste .link-button { margin: 0; font-size: inherit; color: var(--copper-deep); }
 .landing-folder-hint { color: var(--ink-45); }
 .landing-error { grid-area: error; margin: 0; }
+/* Round LM-C172: a file's columns take the page, with the drop zone as one line below them. */
+.landing.picking .landing-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: "error" "drop"; gap: 20px; padding-top: 20px; }
+.landing.picking .landing-drop { flex-direction: row; justify-content: center; padding: 10px 16px; }
+.landing.picking .landing-drop-mark { width: 16px; height: 16px; margin: 0; }
+.landing.picking .landing-drop-title { font-size: 13.5px; font-weight: 500; color: var(--ink-70); }
 
 .landing-reopen { grid-area: reopen; display: flex; flex-direction: column; gap: 10px; }
 .landing-reopen-row { display: flex; align-items: stretch; gap: 12px; }

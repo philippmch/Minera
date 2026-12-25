@@ -5,7 +5,7 @@
 // new log, a re-mine, or the display fonts arriving) gets a new ModelLayouts,
 // which drops every layout of the previous one.
 
-import { computeLayout, type GraphLayout } from "./layout";
+import { computeLayout, GAP_Y, type GraphLayout } from "./layout";
 import { activitiesAtDetail, withPaths } from "./process-map-detail";
 import { computePetriLayout, type PetriLayout } from "./petri-layout";
 import { computeTreeLayout, type TreeLayout } from "./tree-layout";
@@ -37,7 +37,26 @@ export interface LayoutBuilders {
   net: (net: PetriNetModel, data: MineraExport) => PetriLayout;
 }
 
-const BUILDERS: LayoutBuilders = { processMap: computeLayout, tree: computeTreeLayout, net: computePetriLayout };
+/** Between two rows of a map drawn closer, room for one path's number (`GAP_Y` of layout.ts otherwise). */
+const CLOSE_GAP = 36;
+/** The scale up to which a map opens whole (readableViewBox), and how much of the window is the map's (.map-wrap in styles.css), without the line below it. */
+const OPENS_WHOLE = 1.35, mapRoom = (): number => typeof window === "undefined" || !window.innerHeight ? Infinity : (Math.min(0.78 * window.innerHeight, 760) - 26) * OPENS_WHOLE;
+
+/**
+ * Round LM-C172: a map a little too long for the window is drawn in closer rows, as close as it takes to open with all
+ * its steps: on a laptop a process of eight steps opened on its first four, the end of it out of sight.
+ */
+export function mapInRoom(data: MineraExport, hidden?: ReadonlySet<number>, room = mapRoom(), build: typeof computeLayout = computeLayout): GraphLayout {
+  const wide = build(data, hidden);
+  // Closer rows save less than half of the height.
+  if (wide.fit.h <= room || wide.fit.h > 2 * room) return wide;
+  const close = build(data, hidden, CLOSE_GAP);
+  if (close.fit.h > room) return wide;
+  const rows = (wide.fit.h - close.fit.h) / (GAP_Y - CLOSE_GAP), gap = Math.floor(CLOSE_GAP + (room - close.fit.h) / rows);
+  return gap > CLOSE_GAP ? build(data, hidden, gap) : close;
+}
+
+const BUILDERS: LayoutBuilders = { processMap: (data, hidden) => mapInRoom(data, hidden), tree: computeTreeLayout, net: computePetriLayout };
 
 function netModel(data: MineraExport, net: ModelNet): PetriNetModel | null {
   switch (net) {

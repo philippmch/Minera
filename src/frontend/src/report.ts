@@ -296,6 +296,8 @@ const HOLDS_UP = 0.02;
 const WORK_LOST = 0.03;
 /** Round LM-C141: how many times as long the cases with a value take as the others for the log to open with it. */
 const FAR_LONGER = 1.5;
+/** Round LM-C172: and for it to be told there where there is room. */
+const NOTABLY_LONGER = 1.25;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
 /** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
@@ -421,14 +423,16 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (next) tell({ view: "resources" }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
   const value = mainDifference(withoutLongerParts(f.longer, combined)), [step] = f.byStep;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
-  if (value) tell(apart(value) >= FAR_LONGER && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: "longer" } : null, [
+  // Round LM-C172: nor is that "cases that start on a Friday take 8.1 days, the others 6.3" told, and not that those with one category take 8.8.
+  const whole = f.weekTimes?.[0]?.kind === "case" ? f.weekTimes[0] : undefined, opensWith = (item: DurationStandOut) => apart(item) >= FAR_LONGER || Boolean(whole && Math.abs(item.median - item.othersMedian) >= Math.abs(whole.median[0] - whole.median[1]));
+  if (value) tell((opensWith(value) || apart(value) >= NOTABLY_LONGER) && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opensWith(value) ? "longer" : "here" } : null, [
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}`,
   ]);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
   // Round LM-C168: nor that the loans of one advisor wait longer for an offer, right after that the offers wait longer for that advisor.
   const waitsUntold = slow && holding[0].people.length === 1 ? f.waitingLonger.filter(({ step, direction, neighbour, value: whose }) => !((direction === "before" ? step : neighbour) === holding[0].step && sameName(whose, holding[0].people[0].name))) : f.waitingLonger;
   const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
-  const held = longestHeld({ ...f, waitingLonger: waitsApart }), told = (item: WaitStandOut | undefined) => item && value && apart(value) >= FAR_LONGER && (value.label === item.label || Boolean(value.within));
+  const held = longestHeld({ ...f, waitingLonger: waitsApart }), told = (item: WaitStandOut | undefined) => item && value && opensWith(value) && (value.label === item.label || Boolean(value.within));
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
   const alsoHeld = held && longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== held.key && (item.step !== held.step || item.direction !== held.direction) && item.step !== (held.neighbour ?? -1)) });
   for (const [at, item] of [held, alsoHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [

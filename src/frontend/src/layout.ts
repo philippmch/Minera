@@ -79,7 +79,7 @@ interface Point {
 const NODE_H = 46;
 const TERMINAL_H = 24;
 const GAP_X = 42;
-const GAP_Y = 86;
+export const GAP_Y = 86;
 /** Waypoints of paths that skip layers: ids at and below this, and their width in a row. */
 const WAYPOINT_BASE = -1000;
 const WAYPOINT_W = 10;
