@@ -8,7 +8,7 @@ import { handsTogether, handSteps } from "./who-did";
 import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
 import { againstWords, amountText, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
-import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
+import { targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
 import { ruleWords, type RuleResult } from "./case-rules";
 import { lateSentences, type LateWhy } from "./target-late";
@@ -449,7 +449,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "here") => { const [share, others] = outcomeShares(item); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}.${item.within ? ` ${whereWords(item)}` : ""}`]); };
   // Round LM-C166: that fewer phones with the long form come to the price is that more of them leave off at the step before.
   const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
-  for (const item of combined.filter((pair) => !leftSooner(pair))) tell({ view: "log", kind: !item.comes || farApart(item.comes) ? "plain" : "here" }, causeSentence(item, activityNames, duration));
+  // Round LM-C175: that inspections of cars below 150,000 km need no parts is how the process is laid out, and stood first of all.
+  const goesWithout = ({ comes }: CombinedCause) => comes !== undefined && comes.held <= GOES_WITHOUT * comes.cases && !endsThere(data, comes.step);
+  for (const item of combined.filter((pair) => !leftSooner(pair))) tell({ view: "log", kind: !item.comes || farApart(item.comes) && !goesWithout(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration));
   const known = (item: OutcomeStandOut) => Boolean(board && toldOfEnds(board, item));
   if (outcome && !known(outcome) && gap(outcome) >= 0.1) tellOutcome(outcome, gap(outcome) >= FAR_APART ? "plain" : "here");
   const second = also?.find((item) => !known(item));
@@ -482,6 +484,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
 
+/** The part of the cases at most that comes to a step such cases go without. */
+const GOES_WITHOUT = 0.02;
 /** Findings the Event log opens with. */
 const MOST_IN_SHORT = 6, MOST_NEWS = 3;
 /** Round LM-C171: of what goes with one kind of cases before how the process goes and where it waits. */
@@ -510,9 +514,12 @@ function besideTheRest({ comparison, duration, filters }: ReportFindings): Summa
  * take far longer, and whose go another way: before the last of the news where that is far more of them, else where there is room. `more`: findings only the report has.
  */
 export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number } {
-  const all = summaryItems(f).filter(({ at }) => at !== null), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
+  const beside = besideTheRest(f), written = ({ text }: SummaryItem) => text.map((run) => typeof run === "string" ? run : run.b).join("");
+  // Round LM-C175: "80% of them finish by their Due date, 94% of the cases the filters leave out" and right below "80% of the cases finish by their Due date; 34 are late".
+  const held = (f.targets ?? []).map(({ target }) => ` ${targetDoes(target)} ${targetGoal(target)}`).filter((goal) => beside.some((item) => written(item).includes(goal)));
+  const all = summaryItems(f).filter((item) => item.at !== null && !(item.at.kind === "held" && held.some((goal) => written(item).includes(goal)))), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
   // Round LM-C142: three changes left no room for 92% of the old tools' claims being rejected.
-  const beside = besideTheRest(f), plain = kinds("plain"), first = [...kinds("news").slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
+  const plain = kinds("plain"), first = [...kinds("news").slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
   const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT - beside.length);
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }

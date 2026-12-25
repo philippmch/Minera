@@ -787,6 +787,36 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
   });
 }
 
+/** Whether a column holds the step before on (nearly) every event, a value of its own for each, read on some 2,000 cases. */
+function saysStepBefore(traces: readonly Trace[], key: string): boolean {
+  const every = Math.max(1, Math.floor(traces.length / RESTATE_SAMPLE)), before = new Map<string, Map<number, number>>();
+  let read = 0;
+  for (let index = 0; index < traces.length; index += every) {
+    const { events } = traces[index];
+    for (let at = 1; at < events.length; at++) {
+      const value = cellAt(events[at], key)?.trim(), step = events[at - 1].activity;
+      if (!value) continue;
+      let steps = before.get(value);
+      if (!steps) before.set(value, steps = new Map());
+      steps.set(step, (steps.get(step) ?? 0) + 1);
+      read++;
+    }
+    // A column of people or departments is known for none by its first cases.
+    if (read >= 200 && !oneEach(before, read)) return false;
+  }
+  return read >= RESTATE_CASES && before.size > 1 && oneEach(before, read);
+}
+/** Whether nearly all events have the value their step before mostly comes with, another for each step. */
+function oneEach(before: ReadonlyMap<string, ReadonlyMap<number, number>>, read: number): boolean {
+  const taken = new Set<number>();
+  let same = 0;
+  for (const steps of before.values()) {
+    const [step, times] = [...steps].reduce((most, own) => own[1] > most[1] ? own : most);
+    if (!taken.has(step)) { taken.add(step); same += times; }
+  }
+  return same >= RESTATE * read;
+}
+
 interface BreakingDown extends BreakdownOptions, Pick<ColumnNumbers, "spans" | "durations"> { /** Cases. */ size: number; traces: readonly Trace[]; starts: Int32Array | null; numbers: EventNumbers | null; }
 
 /** The columns' values put in rows, bands and periods, with how long their cases take. */
@@ -853,6 +883,9 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   // Round LM-C69: a step's code and a row's number say again which step it is: every case that goes through has them.
   const known = new Set(columns.flatMap(({ key, level, ofStep }) => level === "event" && ofStep ? [key] : [])), columnOf = new Map(columns.map((column) => [`${column.level}:${column.key}`, column]));
   for (const entry of result) if (entry.level === "event" && (known.has(entry.key) || entry.key === SEEN_UNTIL)) entry.restates = "step";
+  // Round LM-C175: nor does the step before, as a change's "Status From" has it: that cases with "Waiting for material" there on "In progress"
+  // take longer is that they went through it.
+  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
   // Round LM-C92: a step's time on hold is part of how long its case took.
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index]))) entry.restates = "duration";
@@ -1416,7 +1449,7 @@ function dateStartWall(text: string, dayFirst: boolean): number | null {
 }
 
 /** Words of a column's name that say it is a deadline ("Due date", "Requested delivery", "SLA"). */
-const DEADLINE_NAME = /(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close|decide|answer|approve|review|submit|return|pay|fix|send|act|arrive|use|sell)[ _-]?by(?:[^a-z]|$)/;
+const DEADLINE_NAME = /(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close|decide|answer|approve|review|submit|return|pay|fix|send|act|arrive|use|sell)[ _-]?(?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:must|to)[ _-]be[ _-][a-z]+[ _-](?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:(?:zu )?(?:erledigen|liefern|entscheiden|beantworten|bearbeiten|spatestens)[ _-]bis|bis[ _-]spatestens|avant[ _-]le|antes[ _-]del?|entro[ _-]il)(?:[^a-z]|$)/;
 /** Words of the end of a case, which a start word beside them does not make a start ("Order delivery date"). */
 const END_NAME = /deliver|ship|dispatch|clos|(?:^|[^a-z])end|complet|finish|resolv|(?:^|[^a-z])pa(?:y|id)|liefer|versand/;
 /** Words that say it is when the case began ("order_date", "Created", "Received on", "Posting date"). */

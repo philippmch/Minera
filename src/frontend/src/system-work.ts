@@ -309,6 +309,7 @@ function* timesApart({ offsets, ends, starts, ids }: FlatCases, touched: Int32Ar
 
 const count = (value: number) => value.toLocaleString("en-US");
 const list = (names: readonly string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const shareWords = (share: number) => share <= 0 ? "none" : shareText(share, 1);
 /** Systems named in a sentence at most. */
 const NAMED = 3;
@@ -343,8 +344,8 @@ export function waitSentence(work: SystemWork, outsiders: readonly string[]): Co
 /** What there is to say of the systems' share of the work, a sentence each. */
 export function systemSentences(work: SystemWork, systems: readonly string[], names: readonly string[], duration: (seconds: number) => string, outsiders: readonly string[] = []): ComparisonText[][] {
   const done = work.system + work.people + work.outside + work.nobody, out: ComparisonText[][] = [], short = (all: readonly string[]) => list(all.length > NAMED ? [...all.slice(0, NAMED - 1), `${all.length - NAMED + 1} more`] : all), said = handWords(work);
-  if (work.system) out.push([{ b: `${shareText(work.system, done)} of the steps` }, ` are done by ${systems.length ? `${systems.length === 1 ? "a system" : "systems"}: ${short(systems)}` : "systems, all of them steps that name nobody"}.`]);
-  if (work.outside) out.push([{ b: `${shareText(work.outside, done)} of the steps` }, ` are done by people outside: ${short(outsiders)}.`]);
+  if (work.system) out.push([{ b: `${upper(shareText(work.system, done))} of the steps` }, ` are done by ${systems.length ? `${systems.length === 1 ? "a system" : "systems"}: ${short(systems)}` : "systems, all of them steps that name nobody"}.`]);
+  if (work.outside) out.push([{ b: `${upper(shareText(work.outside, done))} of the steps` }, ` are done by people outside: ${short(outsiders)}.`]);
   const line = withoutPersonSentence(work, duration);
   if (line) out.push(line);
   if (work.change) out.push([`${work.change.since} `, { b: shareWords(work.change.shares[1]) }, ` of the cases do, ${shareWords(work.change.shares[0])} before.`]);

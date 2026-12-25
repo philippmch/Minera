@@ -347,12 +347,15 @@ const wide = (share: number, others: number) => share - others >= 0.05 && share 
 
 const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.flatMap((part, at) => at ? [at === parts.length - 1 ? " and " : ", ", ...part] : part);
 
-/** "After “Repair” comes “Failed again” more often where Marek (28% of the times) does it than where the others do (6%)." */
+/** "After “Repair” by Marek (28% of the times), “Failed again” comes next more often than after the others (6%)." */
 export function handsNextSentence({ less, later, step, then, people, others }: HandsNext, resources: readonly string[], names: readonly string[]): ComparisonText[] {
   const shown = people.slice(0, NAMED), more = people.length - shown.length, spelled = (name: string) => resources.find((resource) => resource.trim().toLowerCase() === name) ?? name;
-  const again = step === then;
-  return [...(again ? [`“${names[step]}” `, { b: later ? "is done again later" : "is done again right away" }] : [`After “${names[step]}” `, { b: `“${names[then]}” comes ${later ? "later" : "next"}` }]), ` ${less ? "less" : "more"} often ${again ? "after" : "where it is done by"} `, ...listed([
+  const again = step === then, often = `${less ? "less" : "more"} often`, the = `the others (${shareText(others.times, others.of)}).`;
+  const doers = listed([
     ...shown.map(({ name, times, of }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${shareText(times, of)}${at ? "" : " of the times"})`]),
     ...(more ? [[`${more} more`]] : []),
-  ]), ` than ${again ? "after" : "by"} the others (${shareText(others.times, others.of)}).`];
+  ]);
+  // Round LM-C175: "After “Test drive” “Rework” comes next more often where it is done by Wolff" left open what of the two is done by Wolff.
+  return again ? [`“${names[step]}” `, { b: later ? "is done again later" : "is done again right away" }, ` ${often} after `, ...doers, ` than after ${the}`]
+    : [`After “${names[step]}” by `, ...doers, `, `, { b: `“${names[then]}” comes ${later ? "later" : "next"}` }, ` ${often} than after ${the}`];
 }

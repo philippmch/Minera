@@ -19,6 +19,10 @@ export type Route =
 const TOOL_IDS = new Set<string>(TOOLS.map((tool) => tool.id));
 const VIEW_IDS = new Set<string>(VIEWS.map((view) => view.id));
 
+const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+/** Round LM-C175: a view by its name on the page too: "#/view/process-map", "#/view/map" and "#/view/timeline" are typed or kept as notes. */
+const VIEW_NAMES = new Map<string, Tab>([...VIEWS.map((view): [string, Tab] => [slug(view.title), view.id]), ["map", "dfg"], ["models", "model"], ["overview", "log"], ["cases", "log"]]);
+
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, "").replace(/^\/+/, "").replace(/\/+$/, "");
   const [kind, raw, ...rest] = path.split("/");
@@ -27,6 +31,8 @@ export function parseRoute(hash: string): Route {
   try { id = decodeURIComponent(raw ?? ""); } catch { return { kind: "home" }; }
   if (kind === "tool" && TOOL_IDS.has(id)) return { kind: "tool", id: id as ToolId };
   if (kind === "view" && VIEW_IDS.has(id)) return { kind: "view", id: id as Tab };
+  const named = kind === "view" ? VIEW_NAMES.get(slug(id)) : undefined;
+  if (named) return { kind: "view", id: named };
   if (kind === "workspace" && raw === undefined) return { kind: "workspace" };
   return { kind: "home" };
 }
@@ -48,6 +54,9 @@ export function routeFor(state: { tool: ToolId | null; view: Tab | null; hasLog:
   if (state.hasLog || state.hasOtherData) return { kind: "workspace" };
   return { kind: "home" };
 }
+
+/** Round LM-C175: an address that names a page there is none of ("#/view/nope"), which is no wish to go to the start page. */
+export const unknownRoute = (hash: string): boolean => parseRoute(hash).kind === "home" && /[^#/]/.test(hash);
 
 /** The tool a fresh page load opens; view and workspace routes need data, which a reload does not keep. */
 export function initialToolFromHash(hash: string): ToolId | null {

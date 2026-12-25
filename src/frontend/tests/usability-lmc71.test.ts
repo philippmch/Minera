@@ -45,7 +45,7 @@ describe("round LM-C71: why cases are late", () => {
     expect(why).toMatchObject({ late: 30, met: 90, often: { label: "Region", value: "South", late: 30, of: 30, lateOthers: 0, others: 90 }, waiting: null, given: null });
     expect(text[0]).toBe("Late most often: cases with Region “South”, 100% of them; 0% of the others.");
     expect(text[1]).toMatch(/^The late ones take .* longer on average: .*“Closed”/);
-    expect(text.slice(2)).toEqual(["50% of the late ones go through “Escalated”, 0% of those in time."]);
+    expect(text.slice(2)).toEqual(["50% of the late ones go through “Escalated”, none of those in time."]);
   });
 
   it("counts only the time up to the step the target is for", () => {

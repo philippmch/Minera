@@ -12,7 +12,7 @@ import { errorsAmong } from "./chance";
 import { MET, MISSED, OPEN, type CaseTarget, type TargetResult } from "./case-target";
 import { compareSlices, gapWords, sharesApart, timeWords, type ComparisonText } from "./compare";
 import type { FlatCases } from "./flat-cases";
-import { shareText } from "./share-words";
+import { shareOrAll, shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 
 /** Cases on both sides before anything is said of what tells them apart. */
@@ -179,7 +179,7 @@ export function lateSentences(why: LateWhy, target: CaseTarget, duration: (secon
     out.push([...line.filter((run) => run !== ""), "."]);
   }
   if (given) out.push(["They were ", { b: "given less time" }, `: typically ${duration(given.late)} from their start to the ${target.due!.label}, those in time ${duration(given.met)}.`]);
-  for (const step of why.steps) out.push([{ b: shareText(step.late, why.late) }, ` of the late ones ${step.again ? "do" : "go through"} `, { b: name(step.step) }, `${step.again ? " more than once" : ""}, ${shareText(step.met, why.met)} of those in time.`]);
+  for (const step of why.steps) out.push([{ b: shareOrAll(step.late, why.late, true) }, ` of the late ones ${step.again ? "do" : "go through"} `, { b: name(step.step) }, `${step.again ? " more than once" : ""}, ${shareOrAll(step.met, why.met)} of those in time.`]);
   if (waiting) out.push([{ b: count(waiting.cases) }, ` of the late ones ${waiting.cases === 1 ? "is" : "are"} not there yet${waiting.at ? `, ${waiting.at === waiting.cases ? "" : "most often "}waiting after ${name(waiting.step)}${waiting.at === waiting.cases ? "" : ` (${count(waiting.at)})`}` : ""}.`]);
   return out;
 }

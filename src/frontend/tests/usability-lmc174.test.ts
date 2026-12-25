@@ -97,7 +97,7 @@ describe("round LM-C174: what is no reason", () => {
     const traces = Array.from({ length: 300 }, (_, at) => ({ case_id: `F-${at}`, attributes: {}, events: (at % 3 ? [[0, 0], [1, 2 + chance(at, 1)], [5, 4]] : [[0, 0], [1, 3], [2, 5], [3, 8], [4, 16 + 4 * chance(at, 2)]]).map(([activity, day]) => ({ activity, timestamp: iso(START + at * HOUR + day * DAY) })) })) as unknown as Trace[];
     const cases = wholly(logCasesSlices(traces, names)), [result] = wholly(targetsOfLogSlices(cases, caseTargets([{ amount: "10", unit: "days" }], null), calendarSeconds));
     const lines = lateSentences(wholly(lateWhySlices(cases.table, result, calendarSeconds))!, result.target, longDuration).map(words);
-    expect(lines.filter((line) => /late ones go through “Contract/.test(line))).toEqual(["100% of the late ones go through “Contract drawn up”, 0% of those in time."]);
+    expect(lines.filter((line) => /late ones go through “Contract/.test(line))).toEqual(["All of the late ones go through “Contract drawn up”, none of those in time."]);
   });
 
   it("a wait that is far longer is told where there is room for it", () => {

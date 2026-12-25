@@ -85,6 +85,8 @@ const ALWAYS = 0.98, NEVER = 0.02;
 const RUNNING = 0.1;
 /** What must be left of a difference without the cases of those told before it. */
 const LEFT = 0.5;
+/** Round LM-C175: values of a column at most that says what kind a case is, cases with other amounts a kind needs to be held against, the part of a range's cases that must be of such kinds, and what is left of a difference that is theirs. */
+const KINDS = 20, SAME_KIND = 5, BESIDE_KIND = 0.6, LEFT_KIND = 0.4;
 /** Further values named on a line. */
 const MORE = 3;
 /** The other values are alike when their shares lie within this part of the way to the odd one's. */
@@ -221,7 +223,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (told.some((other) => [other, ...more.get(other) ?? []].some(({ column, row }) => column === item.column && row === item.row))) continue;
     const twin = told.find((other) => sameCases(other, item));
     if (twin) { const list = also.get(twin) ?? []; if (list.length < 3 && !list.includes(labelOf(item))) also.set(twin, [...list, labelOf(item)]); continue; }
-    if (!byMonth(item) && stands(item)) {
+    if (!byMonth(item) && stands(item) && !byItsKind(item)) {
       told.push(item); withAlike(item);
       // That those of level 3 are discharged more often is that those of 4 and 5 leave, told after it.
       for (const other of told.filter((other) => other !== item && other.column === item.column)) if (standsWithout(other, other) === false) { told.splice(told.indexOf(other), 1); more.delete(other); further.delete(other); also.delete(other); }
@@ -495,6 +497,28 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
 
   /** Whether the difference is still there among the cases that have none of the values told before it (but for its own line). */
   function stands(item: Found, line?: Found): boolean { return standsWithout(item, line) ?? false; }
+  /**
+   * Round LM-C175: whether a range of a number comes to a step more or less often only for the kind of cases it holds: that 73%
+   * of the jobs with an invoice of 500 to 1,300 are repairs, 14% of the others, is that repairs cost more than inspections.
+   * Among the cases of one kind, by a column that parts them at the step itself, there is then little left of it.
+   */
+  function byItsKind({ column, row, step, held, cases }: Found): boolean {
+    if (!column.entry.values[row].band) return false;
+    const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases);
+    return read.some((kind) => {
+      if (kind === column || kind.entry.values.some(({ band }) => band) || kind.entry.values.length > KINDS || !found.some((other) => other.column === kind && other.step === step)) return false;
+      const cells = Array.from({ length: kind.cases.length + 1 }, () => [0, 0, 0, 0]);
+      for (let index = 0; index < size; index++) {
+        if (column.of[index] < 0 || kind.of[index] < 0) continue;
+        const cell = cells[kind.of[index]], side = Number(column.of[index] === row);
+        cell[side]++;
+        for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) { cell[2 + side]++; break; }
+      }
+      const both = cells.filter(([others, own]) => others >= SAME_KIND && own > 0), weighed = both.reduce((sum, [others, own]) => sum + own * others / (own + others), 0);
+      if (both.reduce((sum, [, own]) => sum + own, 0) < BESIDE_KIND * cases) return false;
+      return both.reduce((sum, [others, own, theirs, ours]) => sum + (ours / own - theirs / others) * own * others / (own + others), 0) / weighed * Math.sign(gap) < LEFT_KIND * Math.abs(gap);
+    });
+  }
   /** The same; null where too few cases are left to say. */
   function standsWithout({ column, row, step, held, cases }: Found, line?: Found): boolean | null {
     const others = told.flatMap((other) => other === line ? [] : [other, ...more.get(other) ?? []]);
@@ -516,7 +540,7 @@ const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: 
 export const labelOf = (item: { column: { entry: AttributeBreakdown }; row: number }) => `${item.column.entry.key} ${valueOf(item)}`;
 
 /** "; also with “Enterprise” (66%) and “Public” (61%)", or nothing. */
-export const furtherValues = ({ more = [] }: OutcomeStandOut): string => more.map(({ label, held, cases }, at) => `${at === 0 ? `; also ${label.startsWith("in ") ? "" : "with "}` : at === more.length - 1 ? " and " : ", "}${label} (${shareText(held, cases)})`).join("");
+export const furtherValues = ({ more = [] }: OutcomeStandOut): string => more.map(({ label, held, cases }, at) => `${at === 0 ? `; also ${label.startsWith("in ") ? "" : "with "}` : at === more.length - 1 ? " and " : ", "}${label.replace(/^of /, "")} (${shareText(held, cases)})`).join("");
 
 /** The error of a difference of two shares, squared; a share of none or all is as unsure as one case would make it. */
 const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => [[held, cases], [othersHeld, others]].reduce((sum, [does, of]) => { const share = (does + 0.5) / (of + 1); return sum + share * (1 - share) / of; }, 0);

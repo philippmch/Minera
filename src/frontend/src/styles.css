@@ -2906,6 +2906,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .cluster-trait-label { font-weight: 600; overflow-wrap: anywhere; }
 .cluster-trait-share { opacity: .7; font-size: .76rem; }
 .model-comparison { margin-top: 1.4rem; border-top: 1px solid var(--line-soft); padding-top: 1rem; display: grid; gap: .6rem; }
+.miner-step > .model-comparison:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
 .model-comparison-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; }
 .model-comparison-head h3 { margin: 0; font-size: 1rem; }
 .model-comparison-table tr.best td { font-weight: 600; }
@@ -2935,7 +2936,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .timing-buckets:has(.timing-bucket-keep) .timing-bucket { grid-template-columns: 9.5rem 1fr 4.5rem 3.5rem; }
 .timing-bucket-keep { padding: .05rem .4rem; font-size: .75rem; }
 .case-duration-working input { min-width: 14rem; }
-.timing-overview .query-intro, .work-over-time .query-intro { margin-inline: 0; }
+.clustering-workspace > .query-intro, .model-comparison .query-intro, .timing-overview .query-intro, .work-over-time .query-intro { margin-inline: 0; }
 .timing-overview h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
 .timing-slowest { margin-top: .8rem; }
 .timing-slowest > summary { cursor: pointer; font-weight: 600; }
@@ -3463,6 +3464,23 @@ a.btn-ghost { text-decoration: none; }
   .case-events-table td.case-event-resource { grid-area: 2 / 2; overflow-wrap: anywhere; }
   .case-events-table td.case-event-time { grid-area: 2 / 3; }
   .case-events-table td.case-event-lifecycle, .case-events-table td.case-event-attrs { grid-column: 2 / -1; }
+}
+/* Round LM-C175: on a phone each resource is a block with its figures named, instead of a row that goes on beyond the screen; the heads that sort stand above. */
+@media (max-width: 600px) {
+  .resource-table, .resource-table tbody { display: block; }
+  .resource-table thead { display: block; }
+  .resource-table thead tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-bottom: 6px; }
+  .resource-table thead th { display: none; }
+  .resource-table thead th:has(.resource-sort) { display: block; padding: 0; border: 0; }
+  .resource-table tbody tr { display: flex; flex-wrap: wrap; gap: 3px 16px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+  .resource-table tbody td, .resource-table tbody td:first-child { display: block; min-width: 0; padding: 0; border: 0; text-align: left; }
+  .resource-table tbody td:first-child, .resource-table tbody .resource-steps, .resource-table tbody .attribute-breakdown-actions, .resource-table .timing-rename-row td { flex: 1 0 100%; max-width: 100%; }
+  .resource-table tbody td:first-child { font-weight: 600; overflow-wrap: anywhere; }
+  .resource-table td[data-label]::before { content: attr(data-label) " "; font-family: var(--font-ui); color: var(--ink-70); }
+  .resource-table .resource-wait { display: inline; margin: 0; }
+  .resource-table .resource-wait::before { content: ", "; }
+  .resource-table .resource-wait::after { content: " each time"; font-family: var(--font-ui); color: var(--ink-70); }
+  .resource-table tbody .bar-col { display: none; }
 }
 /* Round LM-C123: how many cases end how. */
 .end-share { white-space: nowrap; }

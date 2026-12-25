@@ -97,7 +97,7 @@ describe("what comes next by who did a step", () => {
   it("says whose repairs fail again", () => {
     const lines = said(repairs((who) => who === "Marek" ? 0.3 : 0.06, (_, any) => any < 0.5 ? "Lift" : "Crane"));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^After “Repaired” “Failed again” comes next more often where it is done by Marek \((2[6-9]|3[0-4])% of the times\) than by the others \([4-8]%\)\.$/);
+    expect(lines[0]).toMatch(/^After “Repaired” by Marek \((2[6-9]|3[0-4])% of the times\), “Failed again” comes next more often than after the others \([4-8]%\)\.$/);
   });
   it("says nothing of who gets the harder ones, nor of chance", () => {
     expect(said(repairs((_, kind) => kind === "Crane" ? 0.35 : 0.05, (who, any) => any < (who === "Marek" ? 0.8 : 0.1) ? "Crane" : "Lift"))).toEqual([]);

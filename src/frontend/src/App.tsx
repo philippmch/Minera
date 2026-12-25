@@ -96,7 +96,7 @@ import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { PageSections } from "./components/PageSections";
 import { Advanced, PageHeader } from "./components/ui";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
-import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash } from "./routing";
+import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash, unknownRoute } from "./routing";
 import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, readLogCases, saveLastLog, saveLogCases, saveLastLogState, savedAgo, tabLogId, UNKEPT_LOG, type LastLog, type LastLogFile } from "./last-log";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -1892,16 +1892,20 @@ export default function App() {
     if (routeSynced.current) window.history.pushState(null, "", url); else window.history.replaceState(window.history.state, "", url);
     routeSynced.current = true;
   }, [routeTarget]);
-  const routeState = useRef({ hasOpenData, hasLog: Boolean(data), views: views.map((item) => item.id) });
-  routeState.current = { hasOpenData, hasLog: Boolean(data), views: views.map((item) => item.id) };
+  const routeState = useRef({ hasOpenData, hasLog: Boolean(data), views: views.map((item) => item.id), target: routeTarget });
+  routeState.current = { hasOpenData, hasLog: Boolean(data), views: views.map((item) => item.id), target: routeTarget };
   useEffect(() => {
     const onRoute = () => {
       const route = parseRoute(window.location.hash), current = routeState.current;
+      // "#/view/map" is shown as the address of the Process map.
+      if (route.kind !== "home" && !sameHash(window.location.hash, routeHash(route))) window.history.replaceState(window.history.state, "", routeHash(route));
       // Any route change answers a pending "close the open data?" question; only the start page asks it again.
       setPaletteOpen(false); setSidebarOpen(false); setExportOpen(false); setConfirmHome(false);
       if (route.kind === "tool") { setTool(route.id); return; }
       if (route.kind === "view" && current.hasLog) { setTool(null); setOwnedExactInspection(false); if (current.views.includes(route.id)) setTab(route.id); return; }
       if (route.kind === "workspace" && current.hasOpenData) { setTool(null); return; }
+      // Round LM-C175: an address of no page leaves things as they are and gets the shown page's address back; it asked whether to close the open log.
+      if (current.hasOpenData && unknownRoute(window.location.hash)) { window.history.replaceState(window.history.state, "", current.target || window.location.pathname + window.location.search); return; }
       // The start page (or a view link without data): leaving open data asks first.
       if (current.hasOpenData) { setConfirmHome(true); return; }
       setTool(null);

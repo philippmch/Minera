@@ -14,7 +14,7 @@ describe("groups of similar cases", () => {
     expect(clusterFeatureLabel("event:concept:name@T02 Check")).toBe("T02 Check");
     expect(clusterFeatureLabel("succession:concept:name@A#B")).toBe("A → B");
     expect(clusterFeatureLabel("succession:concept:name@UNDEFINED")).toBe("Only one step in the case");
-    expect(clusterFeatureLabel("event:org:group@Group 4")).toBe("org:group is Group 4");
+    expect(clusterFeatureLabel("event:org:group@Group 4")).toBe("group is Group 4");
     expect(clusterFeatureLabel("trace:department@General")).toBe("case department is General");
     expect(clusterFeatureLabel("event:owner@a@b.com")).toBe("owner is a@b.com");
     expect(clusterFeatureLabel("trace:group@nan")).toBeNull();

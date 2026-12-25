@@ -46,7 +46,8 @@ export function clusterFeatureLabel(name: string, activityKey = "concept:name"):
     if (at <= 0) return null;
     const value = rest.slice(at + 1);
     if (value === "nan" || value === "") return null;
-    return `${lead}${rest.slice(0, at)} is ${value}`;
+    // Round LM-C175: "resource is Anne", as the other views call the column, not "org:resource is Anne".
+    return `${lead}${rest.slice(0, at).replace(/^org:/, "")} is ${value}`;
   }
   return null;
 }

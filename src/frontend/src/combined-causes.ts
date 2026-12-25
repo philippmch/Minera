@@ -31,7 +31,7 @@ import { againCauseSlices } from "./done-again";
 import { bandWords, belowWords, fromWords, roundest } from "./number-bands";
 import type { LogCases } from "./over-time";
 import { onlyOtherMonths, startPeriods } from "./same-months";
-import { shareOfCases, shareText } from "./share-words";
+import { shareOfCases } from "./share-words";
 import { hours as hoursCell, type SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
 import { inOrder } from "./sorted";
@@ -644,7 +644,7 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
   const others = (at: 0 | 1) => `the others ${plain(causeRuns(causes[at]!, names, false))}`;
   if (comes) {
     const { step, twin, again, cases, held, alone } = comes;
-    return [{ b: shareText(held, cases) }, " of the cases ", ...runs, `${also} ${again ? `do “${names[step]}” more than once` : `go through ${twinWords(names, step, twin)}`}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
+    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also} ${again ? `do “${names[step]}” more than once` : `go through ${twinWords(names, step, twin)}`}${alone ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
   }
   const { from, to, median, othersMedian, alone } = waits!;
   if (to !== null && from === null) {

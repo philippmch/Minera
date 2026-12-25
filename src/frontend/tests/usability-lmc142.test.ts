@@ -109,7 +109,7 @@ describe("whose approval is followed by a failure later on", () => {
     return wholly(handsNextSlices(table, running, new Set())).map((item) => plainText(handsNextSentence(item, WHO, NAMES)));
   };
   it("is told, though other steps lie between", () => {
-    expect(said((who) => who === "R. Voss" ? 0.25 : 0.05)).toEqual([expect.stringMatching(/^After “Approved” “Rolled back” comes later more often where it is done by R\. Voss \(2\d% of the times\) than by the others \([4-7]%\)\.$/)]);
+    expect(said((who) => who === "R. Voss" ? 0.25 : 0.05)).toEqual([expect.stringMatching(/^After “Approved” by R\. Voss \(2\d% of the times\), “Rolled back” comes later more often than after the others \([4-7]%\)\.$/)]);
   });
   it("not where they fail alike, or because one approves the risky ones", () => {
     for (let seed = 0; seed < 8; seed++) {

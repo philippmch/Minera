@@ -213,9 +213,11 @@ export function caseTarget(setting: TargetSetting, schedule: DayHours, id = "0")
 export const caseTargets = (settings: readonly TargetSetting[], schedule: DayHours): CaseTarget[] =>
   settings.map((setting, index) => caseTarget(setting, schedule, String(index))).filter((target): target is CaseTarget => target !== null);
 
+/** Round LM-C175: a date called "Decide before" or "Reply by" in quotes: "by their “Decide before”". */
+const dueName = (label: string) => /(?:^|\W)(?:by|before|until|till|bis|le|del?)$/i.test(label) ? `“${label}”` : label;
 /** What a case does ("finish", "get from “Open” to “Reply”", "get to “Ship”"), and in what time ("within the target of 5 days", "by their Due date"). */
 export const targetDoes = ({ span, due }: CaseTarget) => span ? `get from “${span[0]}” to “${span[1]}”` : due?.step ? `get to “${due.step}”` : "finish";
-export const targetGoal = ({ by, due, words }: CaseTarget) => due ? `by their ${/\bby$/i.test(due.label) ? `“${due.label}”` : due.label}` : by ? `within the target for their ${by.label} (${words})` : `within the target of ${words}`;
+export const targetGoal = ({ by, due, words }: CaseTarget) => due ? `by their ${dueName(due.label)}` : by ? `within the target for their ${by.label} (${words})` : `within the target of ${words}`;
 /** In a line: "within 5 days", "“Open” to “Reply” within 4 hours", "in time by Priority", "“Ship” by Due date"; and as a column heads it. */
 export function targetInLine({ span, by, due, words }: CaseTarget): string {
   if (due) return `${due.step ? `“${due.step}” ` : ""}by ${due.label}`;
@@ -224,12 +226,12 @@ export function targetInLine({ span, by, due, words }: CaseTarget): string {
 }
 export function targetHead(target: CaseTarget): string { const line = targetInLine(target); return line.charAt(0).toUpperCase() + line.slice(1); }
 /** As a column of the cases that miss it is headed, and one of the share that keeps it. */
-export const targetLateHead = (target: CaseTarget) => target.due ? target.due.step ? `“${target.due.step}” after ${target.due.label}` : `After ${target.due.label}`
+export const targetLateHead = (target: CaseTarget) => target.due ? target.due.step ? `“${target.due.step}” after ${dueName(target.due.label)}` : `After ${dueName(target.due.label)}`
   : target.by ? `${target.span ? `“${target.span[0]}” to “${target.span[1]}” late` : "Late"} by ${target.by.label}` : target.span ? `Late: ${targetHead(target)}` : `Over ${target.words}`;
 export const targetShareHead = (target: CaseTarget) => `Share ${targetInLine(target)}`;
 /** What it holds ("The whole case", "“Open” to “Reply”", "“Ship”"), and to what ("5 days", "by Priority", "by Due date"), as a table lists it. */
 export const targetHolds = ({ span, due }: CaseTarget) => span ? `“${span[0]}” to “${span[1]}”` : due?.step ? `“${due.step}”` : "The whole case";
-export const targetLimit = ({ by, due, words }: CaseTarget) => by ? `by ${by.label}` : due ? `by ${due.label}` : words;
+export const targetLimit = ({ by, due, words }: CaseTarget) => by ? `by ${by.label}` : due ? `by ${dueName(due.label)}` : words;
 /** The cases that keep it or miss it, in words. */
 export function targetCasesWords({ span, by, due, words }: CaseTarget, met: boolean): string {
   if (due) return `cases that ${met ? "keep" : "miss"} their ${due.label}${due.step ? ` with “${due.step}”` : ""}`;

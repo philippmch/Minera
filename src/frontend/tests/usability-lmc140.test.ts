@@ -157,7 +157,7 @@ describe("after whom a step comes next", () => {
     const [told, ...more] = next(cases(() => ({}), ({ index, chance }) => [[0, 0, "Desk"], [1, 1, WHO[index % 3]], [chance() < (index % 3 === 1 ? 0.4 : 0.7) ? 2 : 3, 1, "Desk"]]), NAMES);
     expect(more).toEqual([]);
     expect(told).toMatchObject({ step: 1, then: 2, less: true, people: [{ name: "dr. okafor", of: 400 }], others: { of: 800 } });
-    expect(plainText(handsNextSentence(told, WHO, NAMES))).toMatch(/^After “Reviewed” “Approved” comes next less often where it is done by Dr\. Okafor \(\d\d% of the times\) than by the others \(\d\d%\)\.$/);
+    expect(plainText(handsNextSentence(told, WHO, NAMES))).toMatch(/^After “Reviewed” by Dr\. Okafor \(\d\d% of the times\), “Approved” comes next less often than after the others \(\d\d%\)\.$/);
   });
   const FOOD = ["Ordered", "Food ready", "Courier there", "Picked up"];
   it("says nothing where the other step only came before it already", () => {

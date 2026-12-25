@@ -80,7 +80,7 @@ describe("who does the work", () => {
   const log = wholly(logCasesSlices(bot, NAMES)), people = ["Desk", "Assist Bot", "Ann", "Ben", "Cleo", "Customer"];
   it("tells of a robot whose work comes back", () => {
     const found = wholly(handsNextSlices(log.table, log.running, new Set(["assist bot"]), new Set(["assist bot"])));
-    expect(found.map((item) => plainText(handsNextSentence(item, people, NAMES)))).toEqual([expect.stringMatching(/^After “Resolved” “Reopened” comes next more often where it is done by Assist Bot \(2\d% of the times\) than by the others \(\d%\)\.$/)]);
+    expect(found.map((item) => plainText(handsNextSentence(item, people, NAMES)))).toEqual([expect.stringMatching(/^After “Resolved” by Assist Bot \(2\d% of the times\), “Reopened” comes next more often than after the others \(\d%\)\.$/)]);
     // As one from outside it is not held against the staff.
     expect(wholly(handsNextSlices(log.table, log.running, new Set(["assist bot"])))).toEqual([]);
   });

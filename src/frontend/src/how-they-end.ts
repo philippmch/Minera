@@ -209,7 +209,12 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   found.sort((a, b) => strongest(b) - strongest(a));
   let values = 0, ways = 0, toldWays = 0;
   const kept = found.filter(({ way }) => way ? ways++ < WAYS : values++ < VALUES), told: [number, number, number[]?][] = [], each = new Array<number>(width).fill(0);
-  for (const [value, end] of kept.flatMap(({ weights }, value) => weights.map((weight, end) => ({ value, end, weight }))).filter(({ weight }) => weight > 0).sort((a, b) => b.weight - a.weight).map(({ value, end }) => [value, end] as const)) {
+  // Round LM-C175: "All of the cases with system “Salesforce” end with “Access granted”, 82% of the others; also with “VPN”" is
+  // about those with SAP, 18% of which are rejected: where some end the other way, they are told, not those of whom nothing is to tell.
+  const candidates = kept.flatMap(({ weights }, value) => weights.map((weight, end) => ({ value, end, weight }))).filter(({ weight }) => weight > 0).sort((a, b) => b.weight - a.weight);
+  const nothingElse = ({ value, end }: { value: number; end: number }) => twoWays && !kept[value].way &&
+    (kept[value].cases[end] === kept[value].over && candidates.some((other) => other.end !== end && kept[other.value].by === kept[value].by) || !kept[value].cases[end] && candidates.some((other) => other.end === end && kept[other.value].by === kept[value].by && kept[other.value].apart[end] > 0));
+  for (const { value, end } of candidates.filter((item) => !nothingElse(item))) {
     if (kept[value].way ? toldWays === WAYS_TOLD : told.length - toldWays === TOLD) continue;
     // Once a value, and once a column and end: that the others end so less often follows from it. Beside those of its column,
     // or of this end, that are told another must stand out among the rest: whoever is not moving house is kept as a customer
