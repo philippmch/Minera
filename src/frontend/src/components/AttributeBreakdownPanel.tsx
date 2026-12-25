@@ -10,7 +10,7 @@ import {
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { askAhead } from "../finding-help";
-import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, type CombinedCause } from "../combined-causes";
+import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import type { SheetTable } from "../sheet-export";
@@ -193,7 +193,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   }, [asked], false);
   const longer = useMemo(() => slower && withoutLongerParts(slower.items, slower.combined ?? []), [slower]);
   const byStep = slower?.steps ?? null;
-  const outcomes = slower?.outcomes ?? null, combined = slower?.combined ? withoutSaidAfter(slower.combined, outcomes ?? []) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
+  const outcomes = slower?.outcomes ?? null, combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(slower.combined, outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   const allWaits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);

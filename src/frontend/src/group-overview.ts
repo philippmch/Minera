@@ -147,6 +147,8 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   // The last place stands for every case, in a group or not.
   const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), coming = new Float64Array(every + 1), kept = Array.from({ length: every + 1 }, () => targets.map(({ ended }): TargetCount => ({ met: 0, missed: 0, ...(ended ? { ended } : {}) }))), ruled = Array.from({ length: every + 1 }, () => rules.map(() => ({ met: 0, missed: 0 }))); let overlap = false;
   const durations: number[][] = Array.from({ length: every + 1 }, () => []), endedWith = Array.from({ length: held.byEnd ? 0 : every + 1 }, () => new Int32Array(count)), over = new Int32Array(every + 1);
+  // Each case's time, for groups that share cases (see `besideThose`).
+  const spans = new Float64Array(size).fill(NaN);
   interface Entry { from: number | null; to: number; sum: Float64Array; squares: Float64Array; inCase: number; lastCase: number; part: TimePart; }
   const walk = yield* partedTimesWalk(table, measure);
   const entries = new Map<number, Entry>(), touched: Entry[] = [], own: number[] = [];
@@ -171,7 +173,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
         else if (endedWith.length && table.offsets[index + 1] > table.offsets[index]) { over[group]++; endedWith[group][table.steps[table.offsets[index + 1] - 1]]++; }
         for (let place = 0; place < targets.length; place++) { const did = targets[place].met[index]; if (did === MET) kept[group][place].met++; else if (did === MISSED) kept[group][place].missed++; }
         for (let place = 0; place < rules.length; place++) { const did = rules[place].met[index]; if (did === MET) ruled[group][place].met++; else if (did === MISSED) ruled[group][place].missed++; }
-        if (!Number.isNaN(seconds)) durations[group].push(seconds);
+        if (!Number.isNaN(seconds)) { durations[group].push(seconds); spans[index] = seconds; }
         for (const entry of touched) { entry.sum[group] += entry.inCase; entry.squares[group] += entry.inCase * entry.inCase; }
       }
       touched.length = 0;
@@ -231,12 +233,32 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   let left = { cases: finishedTimed, sum: finished(sums), squares: finished(squares) };
   const change = inOrder && !overlap ? findChange(shown, rows, { timed, sums, squares }, ranked) : null, turned = change ? shown.findIndex((group) => group.id === rows[change.row].id) : -1;
   const waiting = new Set([...shown.keys()].filter((group) => !unfinished[group]));
+  // Round LM-C193: groups that share cases (tags) are looked at among the cases in none of those told before: "software takes
+  // 20 hours less" was only that few of its cases hold "laptop", the tag that takes longer.
+  const told: CaseGroup[] = [];
+  let beside: { timed: Float64Array; sums: Float64Array; squares: Float64Array } | null = null;
+  function* besideThose(): Slices<void> {
+    const own = { timed: new Float64Array(every), sums: new Float64Array(every), squares: new Float64Array(every) };
+    left = { cases: 0, sum: 0, squares: 0 };
+    yield* inChunks(size, (lower, upper) => {
+      for (let index = lower; index < upper; index++) {
+        const seconds = spans[index];
+        if (Number.isNaN(seconds) || told.some((group) => group.holds(index))) continue;
+        left.cases++; left.sum += seconds; left.squares += seconds * seconds;
+        for (const group of waiting) if (shown[group].holds(index)) { own.timed[group]++; own.sums[group] += seconds; own.squares[group] += seconds * seconds; }
+      }
+    });
+    beside = own;
+  }
   while (standOut.length < STAND_OUTS) {
     let best = -1, most = 0;
     for (const group of waiting) {
-      const others = left.cases - timed[group];
-      if (!meansDiffer(sums[group], squares[group], timed[group], left.sum - sums[group], left.squares - squares[group], others, errors)) continue;
-      const gap = sums[group] / timed[group] - (left.sum - sums[group]) / others, weight = Math.abs(gap) < 60 ? 0 : gap * gap * timed[group] * others / left.cases;
+      const own: { timed: ArrayLike<number>; sums: ArrayLike<number>; squares: ArrayLike<number> } = beside ?? { timed, sums, squares };
+      const mine = own.timed[group], sum = own.sums[group], others = left.cases - mine;
+      if (!meansDiffer(sum, own.squares[group], mine, left.sum - sum, left.squares - own.squares[group], others, errors)) continue;
+      const gap = sum / mine - (left.sum - sum) / others, weight = Math.abs(gap) < 60 ? 0 : gap * gap * mine * others / left.cases;
+      // Told is how it compares with all other cases, so that has to go the same way.
+      if (beside && !(rows.find((row) => row.id === shown[group].id)!.gap * gap > 0)) continue;
       // Once a change is told, a month that is slow or quick like the others on its side of it is no news.
       if (change && Math.sign(gap) === Math.sign(change.mean[1] - change.mean[0]) * (group < turned ? -1 : 1)) continue;
       if (weight > most) { best = group; most = weight; }
@@ -245,7 +267,8 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     standOut.push(shown[best].id);
     waiting.delete(best);
     // A case in several groups cannot be taken out of the rest from sums alone.
-    if (!overlap) left = { cases: left.cases - timed[best], sum: left.sum - sums[best], squares: left.squares - squares[best] };
+    if (overlap && !inOrder) { told.push(shown[best]); if (standOut.length < STAND_OUTS) yield* besideThose(); }
+    else if (!overlap) left = { cases: left.cases - timed[best], sum: left.sum - sums[best], squares: left.squares - squares[best] };
   }
   const { median, mean, p90 } = figures[every];
   // Round LM-C165: phones "take 6.7 hours less" where only more of them leave off before the long waits.

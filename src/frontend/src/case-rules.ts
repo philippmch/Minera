@@ -17,6 +17,7 @@ import type { FlatCases } from "./flat-cases";
 import { firstCell } from "./lean-cases";
 import { numbersOf } from "./number-list";
 import { inChunks, type Slices } from "./slices";
+import { listParts, listSeparator } from "./attribute-breakdown";
 import { readStored, writeStored } from "./storage";
 import type { Trace } from "./types";
 
@@ -28,16 +29,22 @@ export type RuleKind = "before" | "has" | "after" | "people" | "never" | "once" 
 export const RULE_KINDS: readonly RuleKind[] = ["before", "has", "after", "people", "never", "once", "unlike"];
 export const TWO_STEPS: ReadonlySet<RuleKind> = new Set(["before", "after", "people", "never"]);
 
-/** Which cases a rule is for: those with `value` in a column ("case:Site", "event:Amount"), or an amount from it on or below it. */
-export type RuleTest = "is" | "not" | "from" | "below";
-export interface RuleWhen { column: string; test: RuleTest; value: string; }
+/**
+ * Which cases a rule is for: those with `value` in a column ("case:Site", "event:Amount"), or an amount from it on or below it.
+ * Round LM-C193: or, of a column of lists ("laptop; access"), those that hold it among others or lack it; `list` is what stands between two.
+ */
+export type RuleTest = "is" | "not" | "from" | "below" | "holds" | "lacks";
+export interface RuleWhen { column: string; test: RuleTest; value: string; list?: string; }
 
 /** A rule as set; one with a step, a column or a value still to be picked is not in effect. */
 export interface CaseRule { kind: RuleKind; a: string; b: string; columns?: readonly string[]; when?: RuleWhen; }
 
 export const MOST_RULES = 20;
 const MOST_COLUMNS = 4;
-const TESTS: readonly RuleTest[] = ["is", "not", "from", "below"];
+const TESTS: readonly RuleTest[] = ["is", "not", "from", "below", "holds", "lacks"];
+/** The tests an amount is given for; the others name a value. */
+export const byAmount = (test: RuleTest): boolean => test === "from" || test === "below";
+export const byItem = (test: RuleTest): boolean => test === "holds" || test === "lacks";
 
 /** A number as typed ("10000", "10,000", "2.5"), NaN for anything else. */
 export function ruleNumber(text: string): number {
@@ -45,7 +52,7 @@ export function ruleNumber(text: string): number {
   return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : NaN;
 }
 
-const whenReady = (when: RuleWhen | undefined) => !when || when.column !== "" && when.value !== "" && (when.test === "is" || when.test === "not" || !Number.isNaN(ruleNumber(when.value)));
+const whenReady = (when: RuleWhen | undefined) => !when || when.column !== "" && when.value !== "" && (byItem(when.test) ? !!when.list : !byAmount(when.test) || !Number.isNaN(ruleNumber(when.value)));
 export const ruleReady = ({ kind, a, b, columns, when }: CaseRule): boolean =>
   whenReady(when) && (kind === "unlike" ? (columns?.length ?? 0) > 0 : a !== "" && (!TWO_STEPS.has(kind) || b !== "" && (a !== b || kind === "after")));
 export const sameRule = (x: CaseRule, y: CaseRule): boolean => ruleKey(x) === ruleKey(y);
@@ -59,7 +66,7 @@ export function readRules(value: unknown): CaseRule[] {
     const { kind, a, b, columns, when } = rule;
     const names = Array.isArray(columns) ? columns.filter((name): name is string => typeof name === "string").slice(0, MOST_COLUMNS) : [];
     return [{ kind: kind!, a: typeof a === "string" ? a : "", b: typeof b === "string" ? b : "", ...(kind === "unlike" ? { columns: names } : {}),
-      ...(when && typeof when.column === "string" && typeof when.value === "string" && TESTS.includes(when.test) ? { when: { column: when.column, test: when.test, value: when.value } } : {}) }];
+      ...(when && typeof when.column === "string" && typeof when.value === "string" && TESTS.includes(when.test) ? { when: { column: when.column, test: when.test, value: when.value, ...(typeof when.list === "string" ? { list: when.list } : {}) } } : {}) }];
   }).slice(0, MOST_RULES);
 }
 
@@ -106,7 +113,7 @@ const numberWords = (text: string) => ruleNumber(text).toLocaleString("en-US", {
 /** "where Site is “Lyon”", "where Amount is 10,000 or more". */
 export function whenWords({ column, test, value }: RuleWhen): string {
   const name = columnLabel(column);
-  return test === "from" ? `where ${name} is ${numberWords(value)} or more` : test === "below" ? `where ${name} is below ${numberWords(value)}` : `where ${name} is ${test === "not" ? "not " : ""}“${value}”`;
+  return byItem(test) ? `where ${name} ${test === "holds" ? "holds" : "does not hold"} “${value}”` : test === "from" ? `where ${name} is ${numberWords(value)} or more` : test === "below" ? `where ${name} is below ${numberWords(value)}` : `where ${name} is ${test === "not" ? "not " : ""}“${value}”`;
 }
 
 /** The rule in words: "“Paid” only after “Approved”, where Amount is 10,000 or more". */
@@ -152,6 +159,16 @@ export function caseText(trace: Trace, id: string): string {
   return firstCell(trace, key)?.trim() ?? "";
 }
 
+/** Round LM-C193: the items of a column whose values are lists, the most frequent first, and what stands between two; null of any other column. */
+export function listedItems(traces: readonly Trace[], id: string): { list: string; items: string[] } | null {
+  const texts = new Map<string, number>(), items = new Map<string, number>();
+  for (const trace of traces) { const text = caseText(trace, id); if (text) texts.set(text, (texts.get(text) ?? 0) + 1); }
+  const list = listSeparator([...texts]);
+  if (list === null) return null;
+  for (const [text, cases] of texts) for (const item of listParts(text, list)) items.set(item, (items.get(item) ?? 0) + cases);
+  return { list, items: [...items].sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1)).map(([item]) => item) };
+}
+
 /** For which cases a rule is; null for all of them. Without the traces (a log kept as a table), by the columns the table has. */
 function* whenSlices(when: RuleWhen | undefined, traces: readonly Trace[] | null, table: FlatCases): Slices<Uint8Array | null> {
   if (!when) return null;
@@ -160,6 +177,11 @@ function* whenSlices(when: RuleWhen | undefined, traces: readonly Trace[] | null
   if (test === "from" || test === "below") {
     const bound = ruleNumber(value), amount = table.amounts?.columns.find((item) => item.id === column), numbers = amount && amountValues(amount, { how: "last" });
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const own = numbers ? numbers[index] : ruleNumber(known ? valueIn(known, index) : text(index)); holds[index] = test === "from" ? Number(own >= bound) : Number(own < bound); } });
+    return holds;
+  }
+  if (byItem(test)) {
+    const read = new Map<string, boolean>(), among = (own: string) => { let has = read.get(own); if (has === undefined) read.set(own, has = listParts(own, when.list!).includes(value)); return has; };
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const own = known ? valueIn(known, index) : text(index); holds[index] = Number(own !== "" && among(own) === (test === "holds")); } });
     return holds;
   }
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {

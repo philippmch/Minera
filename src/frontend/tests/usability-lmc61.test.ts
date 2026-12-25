@@ -78,7 +78,8 @@ describe("round LM-C61: a column of lists by item", () => {
     const entries = attributeBreakdowns(traces);
     const found = durationStandOuts(traces, entries, ["A", "B"]);
     expect(found.map((item) => item.label)).toContain("Labels holding “urgent”");
-    expect(waitStandOuts(traces, entries, ["A", "B"]).some((item) => item.key === "Labels")).toBe(false);
+    // Round LM-C193: and the step they wait longer for, item by item.
+    expect(waitStandOuts(traces, entries, ["A", "B"]).filter((item) => item.key === "Labels").every((item) => item.row.item !== undefined)).toBe(true);
     const whole = wholeLogCounts(traces, entries);
     const row = entries[0].values.find((item) => item.value === "urgent")!;
     expect(wholeCases(whole, entries[0], row)).toBe(60);

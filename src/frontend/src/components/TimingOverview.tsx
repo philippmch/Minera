@@ -295,8 +295,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   </section>;
 }
 
+// Round LM-C193: "start_timestamp" is what an opened log's starts are called where the file names no column of its own (two rows a step, XES).
 function startText(source: StartSource): string {
-  return source.kind === "lifecycle" ? "its start and complete events" : `the ${source.key} column`;
+  return source.kind === "lifecycle" ? "its start and complete events" : source.key === "start_timestamp" ? "the times its steps start" : `the ${source.key} column`;
 }
 
 function busyText(share: number, held: number): string {

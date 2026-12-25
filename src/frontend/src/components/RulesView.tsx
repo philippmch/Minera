@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { amountText, type ChosenAmount } from "../case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, brokenSentences, ruleColumns, ruleTables, smallShare } from "../broken-rules";
-import { brokenWords, MOST_RULES, RULE_KINDS, ruleKey, ruleReady, ruleResultSlices, ruleWords, sameRule, TWO_STEPS, useCaseRules, type CaseRule, type RuleKind, type RuleResult, type RuleTest } from "../case-rules";
+import { brokenWords, byAmount, byItem, listedItems, MOST_RULES, RULE_KINDS, ruleKey, ruleReady, ruleResultSlices, ruleWords, sameRule, TWO_STEPS, useCaseRules, type CaseRule, type RuleKind, type RuleResult, type RuleTest } from "../case-rules";
 import { caseTargets, columnLabel, countTarget, OPEN, useCaseTargets } from "../case-target";
 import { targetSentence } from "../group-overview";
 import { useWorkingHours, workingSchedule } from "../working-hours";
@@ -36,7 +36,7 @@ const KIND_WORDS: Record<RuleKind, string> = {
   after: "A step after another", never: "Never both of two steps", once: "A step at most once",
 };
 const KIND_ORDER: readonly RuleKind[] = ["before", "people", "unlike", "has", "after", "never", "once"];
-const TEST_WORDS: Record<RuleTest, string> = { is: "is", not: "is not", from: "is at least", below: "is below" };
+const TEST_WORDS: Record<RuleTest, string> = { is: "is", not: "is not", from: "is at least", below: "is below", holds: "holds", lacks: "does not hold" };
 const NEW_RULE: CaseRule = { kind: "before", a: "", b: "" };
 
 type Runs = readonly (string | { b: string })[];
@@ -192,7 +192,12 @@ function RuleEditor({ rule, edits, traces, table, running, cut, names, small, kn
   const columnSelect = (value: string, place: number, label: string) => <select key={place} aria-label={label} className="target-step" value={value} onChange={(event) => onChange({ ...rule, columns: event.target.value ? [...picked.slice(0, place), event.target.value, ...picked.slice(place + 1)] : picked.filter((_, at) => at !== place) })}>
     <option value="">{place ? "nothing else" : "pick a column"}</option>{value && <option value={value}>{columnLabel(value)}</option>}{left.map(({ id, label: name }) => <option key={id} value={id}>{name}</option>)}</select>;
   const { when } = rule, known20 = when && table.columns?.get(when.column), numbers = when && (table.amounts?.columns.some((column) => column.id === when.column) ?? false);
-  const pickWhen = (column: string) => { const { when: _when, ...rest } = rule, few = table.columns?.get(column), number = table.amounts?.columns.some((item) => item.id === column); onChange(column ? { ...rest, when: { column, test: number && !(few && few.values.length < 5) ? "from" : "is", value: "" } } : rest); };
+  const pickWhen = (column: string) => { const { when: _when, ...rest } = rule, few = table.columns?.get(column), number = table.amounts?.columns.some((item) => item.id === column), lists = column && !number ? listedItems(traces, column) : null;
+    onChange(column ? { ...rest, when: lists ? { column, test: "holds", value: "", list: lists.list } : { column, test: number && !(few && few.values.length < 5) ? "from" : "is", value: "" } } : rest); };
+  // Round LM-C193: "Labels is laptop" is only those with no other label: of lists one item is asked for.
+  const listed = useMemo(() => when ? listedItems(traces, when.column) : null, [traces, when?.column]);
+  const testWith = (test: RuleTest) => { const { list: _list, ...own } = when!; onChange({ ...rule, when: { ...own, test, ...(byItem(test) ? { list: when!.list ?? listed?.list } : {}) } }); };
+  const offered = when && byItem(when.test) ? listed?.items ?? [] : when && !byAmount(when.test) ? known20?.values : undefined;
   const missed = preview?.kept.missed ?? 0, all = missed + (preview?.kept.met ?? 0);
   return <form className="rule-editor" aria-label={edits ? "Change the rule" : "Add a rule"} onSubmit={(event) => { event.preventDefault(); if (complete && !twice) onDone(rule); }}>
     <div className="timing-working-hours">
@@ -211,12 +216,12 @@ function RuleEditor({ rule, edits, traces, table, running, cut, names, small, kn
       {columns.length > 0 && <label>for{" "}<select aria-label="Which cases the rule is for" className="target-step" value={when?.column ?? ""} onChange={(event) => pickWhen(event.target.value)}>
         <option value="">all cases</option><optgroup label="Only the cases whose">{when && !columns.some(({ id }) => id === when.column) && <option value={when.column}>{columnLabel(when.column)}</option>}{columns.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</optgroup></select></label>}
       {when && <>
-        <select aria-label={`How ${columnLabel(when.column)} is compared`} value={when.test} onChange={(event) => onChange({ ...rule, when: { ...when, test: event.target.value as RuleTest } })}>
-          {(["is", "not", ...(numbers || when.test === "from" || when.test === "below" ? ["from", "below"] as const : [])] as const).map((test) => <option key={test} value={test}>{TEST_WORDS[test]}</option>)}</select>
-        {known20 && (when.test === "is" || when.test === "not")
+        <select aria-label={`How ${columnLabel(when.column)} is compared`} value={when.test} onChange={(event) => testWith(event.target.value as RuleTest)}>
+          {([...(listed || byItem(when.test) ? ["holds", "lacks"] as const : []), "is", "not", ...(numbers || byAmount(when.test) ? ["from", "below"] as const : [])] as const).map((test) => <option key={test} value={test}>{TEST_WORDS[test]}</option>)}</select>
+        {offered
           ? <select aria-label={`Value of ${columnLabel(when.column)}`} className="target-step" value={when.value} onChange={(event) => onChange({ ...rule, when: { ...when, value: event.target.value } })}>
-            <option value="">pick a value</option>{when.value && !known20.values.includes(when.value) && <option value={when.value}>{when.value} (not among these cases)</option>}{known20.values.map((value) => <option key={value} value={value}>{value}</option>)}</select>
-          : <input type="text" className="target-amount" aria-label={`Value of ${columnLabel(when.column)}`} inputMode={when.test === "from" || when.test === "below" ? "decimal" : undefined} value={when.value} placeholder={when.test === "from" || when.test === "below" ? "such as 10000" : "value"} onChange={(event) => onChange({ ...rule, when: { ...when, value: event.target.value } })} />}
+            <option value="">pick a value</option>{when.value && !offered.includes(when.value) && <option value={when.value}>{when.value} (not among these cases)</option>}{offered.map((value) => <option key={value} value={value}>{value}</option>)}</select>
+          : <input type="text" className="target-amount" aria-label={`Value of ${columnLabel(when.column)}`} inputMode={byAmount(when.test) ? "decimal" : undefined} value={when.value} placeholder={byAmount(when.test) ? "such as 10000" : "value"} onChange={(event) => onChange({ ...rule, when: { ...when, value: event.target.value } })} />}
       </>}
       <button type="submit" className="btn-ghost" disabled={!complete || twice}>{edits ? "Change it" : "Add"}</button>
       {edits && <button type="button" className="link-button" onClick={onCancel}>Leave it as it is</button>}

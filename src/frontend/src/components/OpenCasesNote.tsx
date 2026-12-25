@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
-import { howFarTable, mostStop, STOPPED_CASES_TEXT, worstDropOff, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
+import { howFarTable, likelyEnd, mostStop, STOPPED_CASES_TEXT, worstDropOff, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { durationCell, longDuration } from "../timing-overview";
 import { numberFormat } from "../types";
 import { FoldingNote } from "./FoldingNote";
@@ -192,14 +192,19 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
     );
   }
   const early = <strong>{count} case{one ? "" : "s"} ({percent}) stop{one ? "s" : ""} early</strong>;
+  const over = likelyEnd(stopped);
+  const leave = (className: string) => onFilter && <button type="button" className={className} disabled={busy} onClick={() => onFilter(stopped.ids, false, text)}
+    title={`Leave out the ${count} ${text}; the filter shows among the others and can be removed`}>
+    Leave {one ? "it" : "them"} out
+  </button>;
   return (
     <FoldingNote open={unfolded} className="open-cases-note stopped-cases-note reveal" label="Cases that stop early"
-      short={<>{early}<WithoutThem one={one} typical={changes ? [shown(stopped.allMedian), shown(stopped.othersMedian)] : null} /></>}
+      short={over ? <><strong>{numberFormat.format(over.cases)} cases ({Math.round(100 * over.cases / Math.max(1, stopped.total))}%) end with “{cutName(over.name)}”</strong>, from which most go on. Are they finished?</> : <>{early}<WithoutThem one={one} typical={changes ? [shown(stopped.allMedian), shown(stopped.othersMedian)] : null} /></>}
       actions={<>
-        {onFilter && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)}
-          title={`Leave out the ${count} ${text}; the filter shows among the others and can be removed`}>
-          Leave {one ? "it" : "them"} out
-        </button>}
+        {over ? <>
+          <button type="button" className="lifecycle-steps-action end-mark" onClick={() => markEnd(over.name)} title={`Counts cases that end with “${over.name}” as finished everywhere. You can take it back here`}>Yes, finished</button>
+          {leave("btn-ghost")}
+        </> : leave("lifecycle-steps-action")}
         <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
       </>}
       further={<>
@@ -207,7 +212,7 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
           title={`Keep only the ${count} ${text}, to see where and why they stop`}>
           Keep only {one ? "it" : "these"}
         </button>}
-        {end}
+        {!over && end}
       </>}>
         {early}:{" "}
         {one ? "it ends" : "they end"} at a step most cases go on from, long before the log ends:{" "}

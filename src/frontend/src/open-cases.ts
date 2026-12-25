@@ -107,6 +107,16 @@ export interface StoppedCases {
   along?: DropOff[];
 }
 
+/** Round LM-C193: of the cases that stop early the part at one step, and of those that come to it the part that ends there, for the step to be a likely end. */
+const AT_ONE_STEP = 0.8, OFTEN_LAST = 0.25;
+/**
+ * Round LM-C193: the one step where (nearly) all cases that stop early stop, and which is the last of a good part of those that come to it:
+ * deliveries end with "Delivered", and six in ten are rated afterwards. Whether they are finished is asked then, before they are left out.
+ */
+export function likelyEnd({ ids, steps: [first] }: Pick<StoppedCases, "ids" | "steps">): CutStep | null {
+  return first !== undefined && first.cases >= AT_ONE_STEP * ids.length && first.cases >= OFTEN_LAST * (first.cases + first.goOn) ? first : null;
+}
+
 /** Round LM-C164: how many cases come to a step of the usual way, and those that go no further. */
 export interface DropOff { activity: number; name: string; came: number; ids: string[]; }
 

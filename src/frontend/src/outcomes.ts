@@ -22,7 +22,7 @@ import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
 import { limitRow } from "./limit-sides";
 import { forOneSide, limitText, movedWords, MOVING, type StepLimit } from "./step-limits";
-import { requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
+import { itemColumns, requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
@@ -81,8 +81,6 @@ export interface OutcomeShares { cases: number; held: number; others: number; ot
 
 /** Cases a value and a step need, and steps and columns read at most. */
 const FEWEST = 30, HOLDERS = 20, MOST_STEPS = 200, MOST_COLUMNS = 60;
-/** Round LM-C192: items of the log's lists looked at, the most frequent of each first. */
-const MOST_ITEMS = 12;
 /** Round LM-C179: of the cases that come to a step, the share with one value from which on that value tells them no longer apart. */
 const NEARLY_ALL = 0.9;
 /** Round LM-C179: and how much sooner the way fewer take from there is told than the one most do: that quotes from 200 on are refused, not that those below are accepted. Round LM-C182: so is it of all cases: that leasehold sales fall through, not that freehold ones are completed. */
@@ -140,8 +138,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !saysOutcome(entry.key)).slice(0, MOST_COLUMNS);
   // Round LM-C192: 28% of the tickets with the tag "refund" are reopened, 7% of the others, was said nowhere: a case has several tags, so
   // each of a list's items is a column of its own, whose others are all that do not hold it, also those with no tag at all.
-  for (const entry of tellingColumns(breakdowns)) if ((entry.level === "case" || entry.perCase) && entry.list && !saysOutcome(entry.key))
-    columns.push(...entry.values.filter((row) => row.item && row.cases >= fewest && size - row.cases >= fewest).slice(0, Math.max(0, MOST_ITEMS - columns.filter(({ list }) => list).length)).map((row) => ({ ...entry, values: [row] })));
+  columns.push(...itemColumns(tellingColumns(breakdowns).filter(({ key }) => !saysOutcome(key)), size, fewest));
   if (!asked.length || !columns.length) return [];
 
   // Which of the asked steps each finished case goes through, one after another.
@@ -230,6 +227,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (!decidedEnds.length) decides.set(column, decided);
     found.push(...own.filter((item) => !decidedEnds.length || amongSameEnds(item, decidedEnds)).filter(({ step, row }) => !decided.has(step) && row === (oddOne(column, step, own) ?? row)));
   }
+  for (const item of found.filter((item) => item.column.entry.list && besideItsList(item))) found.splice(found.indexOf(item), 1);
   found.sort((a, b) => b.weight - a.weight);
   const further = new Map<Found, Found>(), told: Found[] = [], also = new Map<Found, string[]>(), more = new Map<Found, Found[]>(), side = (item: Found) => Math.sign(item.held * (item.column.all - item.cases) - (item.column.allHeld[item.step] - item.held) * item.cases);
   for (const item of found) {
@@ -511,6 +509,20 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const does = new Uint8Array(size);
     for (let index = 0; index < size; index++) for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) does[index] = 1;
     return does;
+  }
+
+  /**
+   * Round LM-C193: whether an item of a list goes with a step only as it is held more, or less, often together with another one: laptops are
+   * ordered, so requests with "printer" go through "Hardware ordered" less often, as they hold "laptop" less often. Asked of the item whose
+   * cases go through the step most differently, among the cases without it.
+   */
+  function besideItsList({ column, step, held, cases }: Found): boolean {
+    const gapOf = (one: Column) => one.held[step] / one.cases[0] - (one.allHeld[step] - one.held[step]) / (one.all - one.cases[0]);
+    const lead = read.filter(({ entry, cases: own, all }) => entry.list && entry.key === column.entry.key && entry.level === column.entry.level && own[0] >= fewest && all - own[0] >= fewest).reduce((most, one) => Math.abs(gapOf(one)) > Math.abs(gapOf(most)) ? one : most, column);
+    if (lead === column) return false;
+    const does = goThrough(step), left = [0, 0], through = [0, 0], gap = held / cases - (column.allHeld[step] - held) / (column.all - cases);
+    for (let index = 0; index < size; index++) if (column.of[index] >= 0 && lead.of[index] !== 0) { const side = Number(column.of[index] !== 0); left[side]++; through[side] += does[index]; }
+    return Math.min(...left) >= holders && (through[0] / left[0] - through[1] / left[1]) * Math.sign(gap) < LEFT * Math.abs(gap);
   }
 
   function byMonth({ column, row, step }: Found): boolean { return onlyOtherMonths(goThrough(step), column.of.map((own) => own < 0 ? -1 : Number(own === row)), months); }
