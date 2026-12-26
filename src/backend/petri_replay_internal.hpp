@@ -52,6 +52,21 @@ class ScopedEnabledSearchBudget {
   std::size_t previous_;
 };
 
+// Round OE: the precision's searches take the answer of an earlier one that
+// went the same way (EnabledSearchMemo). Off on the current thread while
+// alive (tests compare the two).
+bool enabled_search_memo_enabled() noexcept;
+class ScopedEnabledSearchMemo {
+ public:
+  explicit ScopedEnabledSearchMemo(bool enabled) noexcept;
+  ~ScopedEnabledSearchMemo();
+  ScopedEnabledSearchMemo(const ScopedEnabledSearchMemo&) = delete;
+  ScopedEnabledSearchMemo& operator=(const ScopedEnabledSearchMemo&) = delete;
+
+ private:
+  bool previous_;
+};
+
 // Round MD: forward token replay of many traces (check_conformance's
 // variants, the decorations' firings) walks their shared prefixes once. Off
 // on the current thread while alive (tests compare the walk with replaying

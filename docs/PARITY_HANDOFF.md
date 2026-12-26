@@ -17502,6 +17502,41 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OE, the hundred-third usability round: Conformance on a log of long cases, each its own path, a quarter to a half sooner
+(big logs/speed/memory line, on LM-C202). C++ only.
+
+Every view was opened on four big logs (tickets, clicks, claims, a hospital's stays). Nearly all are there within 2 to 3 seconds; the longest wait by far was Conformance on the hospital's log, "Working out the models…" for 28 seconds.
+Its cases take some 46 steps in an order hardly any other case has, so little of what earlier rounds share between cases applies.
+
+OD's server and the new one, four cores, nothing else running, one run each, budget of a 16 GB machine, seconds:
+
+| the hospital's log of | 100,000 events | 300,000 | 1,160,674 |
+|---|---|---|---|
+| Conformance opened with the log, in Chrome | 2.6 -> 1.3 | - | 28.5 -> 22.5 |
+| the models' request alone | 3.0 -> 1.95 | 5.1 -> 3.9 | 28.7 -> 21.6 |
+| the server's highest memory | 1,236 -> 572 MB | 1,848 -> 1,324 MB | 2,982 -> 2,820 MB |
+
+With room for all checks side by side (a 14 GB budget) the largest takes 16.6 s instead of 20.2, in 4.2 GB.
+
+**How.** Two parts of the checks were most of it.
+- *Token precision* asks at every marking a prefix reaches which steps are "eventually enabled", by the reference's search (its order matters, so plain reachability is not the answer). The heuristics net has 873,233 such markings and 6 different answers.
+  The search now stops once no waiting entry can lead to a step still open (`hopes_for`, `hopeful` in `conformance.cpp`): 188 firings a search instead of 580.
+  And it takes the answer of an earlier search that went the same way (`EnabledSearchMemo`, `enabled_search_memo.hpp`): the same transitions that can fire, joined in the same way, and the same tokens where they take them, or more tokens on places that never ran empty. The memo turns itself off where fewer than one search in eight finds an answer.
+- *Can the model finish* (`final_marking_reachability`) looked at 200,000 markings before the marking equation said that no run leads to the end. It now looks at 4,096, then asks the equation, then goes on as before. This was the last 1 to 2 s of a log of 100,000 events, on one core, and most of its memory.
+
+A search that silent transitions feed without end gave up at its bound before; where no open step is left to come it now has its answer ("enabled transition diagnostic search exceeded limit" is gone there). Two pins of `test_review_mq.cpp` changed for that, nothing else.
+
+Same answers: the lists of enabled steps on 20,000 random nets, one by one, wherever OD had an answer (1,645 nets gave up before, 1,188 now); the verdict on 10,226 random nets; whole `/api/mine` answers on 340 random logs of long cases; the models of clicks, tickets, claims, purchases and the hospital's log, byte for byte.
+ctest: 910 of 911 on the precision's change, the one being the two pins above; after the change of the verdict the 416 tests near it on the final code, all passed; the replay of 2,673 responses unchanged. No frontend file changed, so vitest was not run.
+
+Tests: `test_review_oe.cpp` (enabled steps on 4,000 random nets with and without the memo, the memo's own rules, the verdict against a plain search).
+`test_core.cpp`'s cancel comes after 10 polls instead of 50, as that search now ends sooner.
+Harness: `round-oe.tgz` (README.oe; `oe_mod.py` times the models alone, `oe_perf.py` with `oe_tl.py` says what is at work in each slice of time, `oe_eq.py` compares two servers on random logs of long cases, `rf.cpp` and `per.cpp` compare two libraries on random nets).
+
+Leads for OF, biggest first: what is left of the hospital's 22 s is the replay itself (`forward_event`, `forward_place_paths`), the decorations' second search for cases that do not fit (`extended_arc_firing_sequences`), and cores that wait: such a log is planned at 6.75 KiB an event and columns beside, a little over the budget of a 16 GB machine, though it needs
+4.1, so its checks run two at a time; `check_footprints` of a heuristics net is one core for 1.4 s and the last thing on 100,000 events; clicks' models take 7.5 s (transition system, Declare, log skeleton); Resources on the hospital's log stops the page for 0.8 s when a person is named as a system.
+OD's leads stand: a rename on big has all of "In short" worked out anew (25 s), groups of a log opened from XES go by a new XES, Clustering's groups on big after 8 s, "activity and lifecycle" on every step, PRIPEL's release.
+
 Round OD, the hundred-second usability round: the cases of a group or of a query open in half the time, as rows of the table they come from
 (big logs/speed/memory line, on LM-C199). C++ and frontend.
 

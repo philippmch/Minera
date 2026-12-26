@@ -3585,7 +3585,7 @@ void final_marking_reachability_reduces_block_structured_nets() {
   }
   assert(minera::final_marking_reachability(pumped) == FinalMarkingReachability::kUnreachable);
   std::size_t polls = 0;
-  const auto cancel_after = [&polls] { return ++polls > 50; };
+  const auto cancel_after = [&polls] { return ++polls > 10; };  // polled every 256 markings
   bool cancelled = false;
   try {
     (void)minera::final_marking_reachability(pumped, cancel_after);

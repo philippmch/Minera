@@ -3,6 +3,7 @@
 #include "minera/cancellation.hpp"
 #include "minera/token_replay_error.hpp"
 #include "alignment_variant_search.hpp"
+#include "enabled_search_memo.hpp"
 #include "evaluation_internal.hpp"
 #include "log_reads.hpp"
 #include "petri_replay_internal.hpp"
@@ -1303,6 +1304,20 @@ class Replayer {
     std::vector<std::uint32_t> flat_waitless;                 // positions that wait for no place
     std::vector<std::vector<std::uint32_t>> flat_enables;     // by position; empty for a visible one
     bool flat_plain = false;  // no negative weight, and no two transitions of one name and label
+    bool flat_unit = false;   // and every arc takes or gives one token, a place's arcs into a transition being one
+    // For the sets of open steps met last: what leads to one of them
+    // (hopes_for).
+    struct Hopes {
+      std::vector<std::uint64_t> open;     // a bit per position
+      std::vector<std::uint32_t> steps;    // those positions
+      std::vector<std::uint32_t> silent;   // silent positions that may bring a token on, the first ones first
+      std::vector<std::uint32_t> places;   // where such a token may lie
+      std::vector<char> matters;           // by place
+    };
+    std::deque<Hopes> hopes;
+    // What earlier searches found, for those that go the same way; shared by
+    // the threads of one walk.
+    std::shared_ptr<detail::EnabledSearchMemo> memo;
   };
 
   [[nodiscard]] ForwardEnabledPlan forward_enabled_plan(const TokenReplayOptions& options) const {
@@ -2390,6 +2405,23 @@ class Replayer {
             return std::all_of(transition->inputs.begin(), transition->inputs.end(), unsigned_weight) &&
                    std::all_of(transition->outputs.begin(), transition->outputs.end(), unsigned_weight);
           });
+      plan.flat_unit = plan.flat_plain &&
+          std::all_of(plan.flat.begin(), plan.flat.end(), [](const FlatTransition* transition) {
+            if (transition->never) return true;
+            const auto& inputs = transition->inputs;
+            if (!transition->inhibitors.empty() || !transition->resets.empty() ||
+                transition->checks.size() != inputs.size())
+              return false;
+            for (const auto& [place, weight] : inputs)
+              if (weight != 1 || std::count_if(inputs.begin(), inputs.end(), [&, at = place](const auto& arc) {
+                                   return arc.first == at;
+                                 }) != 1 ||
+                  std::find(transition->checks.begin(), transition->checks.end(),
+                            std::pair{place, std::int64_t{1}}) == transition->checks.end())
+                return false;
+            return std::all_of(transition->outputs.begin(), transition->outputs.end(),
+                               [](const auto& arc) { return arc.second == 1; });
+          });
       const std::size_t words = plan.empty_enabled.size();
       plan.flat_single.assign(places, 1);
       plan.flat_single_readers.assign(places * words, 0);
@@ -2483,6 +2515,7 @@ class Replayer {
     ahead.clear();
     s.most.assign(words, 0);
     s.least.assign(words, 0);
+    s.fireable.assign(words, 0);
     bool plain = plan.flat_plain;
     const auto fill = [&](std::uint32_t place) {
       if (filled[place]) return;
@@ -2490,6 +2523,7 @@ class Replayer {
       ahead.push_back(place);
     };
     const auto fires = [&](std::uint32_t position) {
+      s.fireable[position / 64] |= std::uint64_t{1} << (position % 64);
       if (!plan.flat_silent[position]) s.most[position / 64] |= std::uint64_t{1} << (position % 64);
       else for (const auto place : plan.flat_fills[position]) fill(place);
     };
@@ -2520,6 +2554,126 @@ class Replayer {
         sure[other / 64] |= mask;
         ahead.push_back(other);
       }
+    }
+    return true;
+  }
+
+  // Round OE: which silent transitions and places have a part in bringing
+  // about one of the `open` visible ones: walked back from their inputs.
+  static const ForwardEnabledPlan::Hopes& hopes_for(ForwardEnabledPlan& plan, const std::vector<std::uint64_t>& open) {
+    for (const auto& known : plan.hopes)
+      if (known.open == open) return known;
+    typename ForwardEnabledPlan::Hopes hopes;
+    hopes.open = open;
+    hopes.matters.assign(plan.flat_places, 0);
+    const auto need = [&](std::uint32_t position) {
+      for (const auto& input : plan.flat[position]->inputs)
+        if (!hopes.matters[input.first]) {
+          hopes.matters[input.first] = 1;
+          hopes.places.push_back(input.first);
+        }
+    };
+    for (std::size_t word = 0; word < open.size(); ++word)
+      for (auto bits = open[word]; bits != 0; bits &= bits - 1) {
+        hopes.steps.push_back(static_cast<std::uint32_t>(word * 64 + static_cast<std::size_t>(std::countr_zero(bits))));
+        need(hopes.steps.back());
+      }
+    std::vector<char> taken(plan.flat.size(), 0);
+    for (bool more = true; more;) {
+      more = false;
+      for (std::uint32_t position = 0; position < plan.flat.size(); ++position) {
+        if (taken[position] || !plan.flat_silent[position] || plan.flat[position]->never ||
+            std::none_of(plan.flat[position]->outputs.begin(), plan.flat[position]->outputs.end(),
+                         [&](const auto& output) { return hopes.matters[output.first] != 0; }))
+          continue;
+        taken[position] = 1;
+        hopes.silent.push_back(position);
+        need(position);
+        more = true;
+      }
+    }
+    std::reverse(hopes.silent.begin(), hopes.silent.end());
+    if (plan.hopes.size() == 8) plan.hopes.pop_front();
+    plan.hopes.push_back(std::move(hopes));
+    return plan.hopes.back();
+  }
+
+  // Whether an open step may still come about from this marking, were every
+  // token to stay where it was (as `most` in bound_visible).
+  template <class Cell>
+  bool hopeful(const ForwardEnabledPlan& plan, const ForwardEnabledPlan::Hopes& hopes, const Cell* row) const {
+    auto& filled = flat_enabled_scratch_.filled;  // of the places that matter
+    for (const auto place : hopes.places) filled[place] = row[place] > 0 ? 1 : 0;
+    const auto enabled = [&](std::uint32_t position) {
+      const auto& inputs = plan.flat[position]->inputs;
+      return std::all_of(inputs.begin(), inputs.end(), [&](const auto& input) { return filled[input.first] != 0; });
+    };
+    for (bool more = true; more;) {
+      if (std::any_of(hopes.steps.begin(), hopes.steps.end(), enabled)) return true;
+      more = false;
+      for (const auto position : hopes.silent) {
+        const auto& outputs = plan.flat[position]->outputs;
+        if (std::all_of(outputs.begin(), outputs.end(), [&](const auto& output) {
+              return !hopes.matters[output.first] || filled[output.first] != 0;
+            }) || !enabled(position))
+          continue;
+        for (const auto& output : outputs) filled[output.first] = 1;
+        more = true;
+      }
+    }
+    return false;
+  }
+
+  // What the search about to start goes by (EnabledSearchMemo): the tracked
+  // transitions that can fire at all, in their order, with their places by
+  // number of first mention (the `shape`), and the counts of the places they
+  // take tokens from. Visible ones are those still open, `course_open`. False
+  // where there are more of those than an answer has bits.
+  template <class Cell>
+  bool course_of(const ForwardEnabledPlan& plan, const Cell* row) const {
+    auto& s = flat_enabled_scratch_;
+    s.course.clear();
+    s.course_open.clear();
+    s.course_id.assign(plan.flat_places, 0);
+    s.course_reads.assign(plan.flat_places, 0);
+    for (std::size_t word = 0; word < s.tracked.size(); ++word)
+      for (auto bits = s.fireable[word] & s.tracked[word]; bits != 0; bits &= bits - 1) {
+        const auto position = static_cast<std::uint32_t>(word * 64 + static_cast<std::size_t>(std::countr_zero(bits)));
+        s.course.push_back(position);
+        if (!plan.flat_silent[position]) s.course_open.push_back(position);
+        for (const auto& input : plan.flat[position]->inputs) s.course_reads[input.first] = 1;
+      }
+    if (s.course_open.size() > 64) return false;
+    s.course_places.clear();
+    s.shape.clear();
+    s.counts.clear();
+    std::uint32_t numbers = 0;
+    const auto put = [&](std::uint32_t value) {
+      s.shape.push_back(static_cast<char>(value & 0xff));
+      s.shape.push_back(static_cast<char>((value >> 8) & 0xff));
+      s.shape.push_back(static_cast<char>((value >> 16) & 0xff));
+    };
+    const auto put_place = [&](std::uint32_t place) {
+      auto& id = s.course_id[place];
+      if (id == 0) {
+        id = ++numbers;
+        if (s.course_reads[place]) {
+          s.course_places.push_back(place);
+          s.counts.push_back(static_cast<char>(row[place]));
+        }
+      }
+      put(id * 2 + (s.course_reads[place] ? 1 : 0));
+    };
+    if (plan.flat_places >= std::size_t{1} << 22) return false;
+    for (const auto position : s.course) {
+      const auto& transition = *plan.flat[position];
+      // What a visible one gives does not matter: the search does not fire it.
+      const bool silent = plan.flat_silent[position] != 0;
+      put(static_cast<std::uint32_t>(transition.inputs.size()) * 2 + (silent ? 1 : 0));
+      for (const auto& input : transition.inputs) put_place(input.first);
+      if (!silent) continue;
+      put(static_cast<std::uint32_t>(transition.outputs.size()));
+      for (const auto& output : transition.outputs) put_place(output.first);
     }
     return true;
   }
@@ -2721,6 +2875,14 @@ class Replayer {
     // position -1 before the first entry.
     std::size_t head_batch = 0;
     std::ptrdiff_t head_position = -1;
+    // Round OE: a marking no open step can come about from any more leads to
+    // none that one can. Every later marking comes from one that a waiting
+    // entry acts on, so once these are all without hope the search has found
+    // what it will (the heuristics net of a hospital's log: 188 firings
+    // instead of 580 a search).
+    const typename ForwardEnabledPlan::Hopes* hopes = nullptr;
+    auto& hope = s.hope;        // by marking id
+    auto& hoping = s.hoping;    // positions whose newest marking has hope
     std::size_t pushed = 0;  // FIFO entries appended so far
     // Appends the batch of marking `id`: the reference's discover().
     const auto discover = [&](std::uint32_t id) {
@@ -2758,6 +2920,9 @@ class Replayer {
       if ((batches - 1) % 64 == 0) live_any[(batches - 1) / 64] = 0;
       const std::uint64_t* enabled = enabled_rows.data() + std::size_t(id) * words;
       std::copy_n(enabled, words, batch_rows.data() + (batches - 1) * words);
+      if (hopes)
+        for (std::size_t word = 0; word < words; ++word)
+          hoping[word] = hope[id] ? hoping[word] | enabled[word] : hoping[word] & ~enabled[word];
       for (std::size_t word = 0; word < words; ++word) {
         const std::uint64_t fresh = enabled[word] & ~dirty[word];
         if (fresh == 0) continue;
@@ -2824,10 +2989,38 @@ class Replayer {
       for (std::size_t word = 0; word < words; ++word)
         count += static_cast<std::size_t>(std::popcount(enabled_rows[word] &= tracked[word]));
       enabled_count[0] = static_cast<std::uint32_t>(count);
+      if (bounded) {
+        auto& wanted = s.wanted;
+        wanted.resize(words);
+        for (std::size_t word = 0; word < words; ++word) wanted[word] = most[word] & ~chosen[word];
+        hopes = &hopes_for(plan, wanted);
+        hope.assign(1, 1);  // the steps are open because they may come about
+        hoping.assign(words, 0);
+      }
       discover(0);
     }
+    // A search of the same course was done before, or this one is kept.
+    bool keeps = false;
+    if constexpr (sizeof(Cell) == 1) {
+      if (plan.memo && plan.flat_unit && bounded && !plan.selection_ordered && plan.memo->worthwhile() &&
+          course_of(plan, pool.data())) {
+        if (const auto answer = plan.memo->find(s.shape, s.counts, s.capped)) {
+          for (std::size_t i = 0; i < s.course_open.size(); ++i)
+            if ((*answer >> i) & 1) chosen[s.course_open[i] / 64] |= std::uint64_t{1} << (s.course_open[i] % 64);
+          open = 0;
+        } else {
+          keeps = true;
+          s.course_lowest.assign(pool.data(), pool.data() + places);
+        }
+      }
+    }
+    const auto any_hope = [&] {
+      for (std::size_t word = 0; word < words; ++word)
+        if (hoping[word] & dirty[word]) return true;
+      return false;
+    };
     std::size_t expanded = 0;
-    while (open != 0) {
+    while (open != 0 && (!hopes || any_hope())) {
       // The next live entry in FIFO order: later in the head's batch, or the
       // first in the next batch with a live row.
       std::size_t position = 0;
@@ -2891,6 +3084,10 @@ class Replayer {
       std::uint64_t h = hashes[id];
       for (const auto place : touched_places[position])
         h += flat_mix(place, row[place]) - flat_mix(place, parent[place]);
+      if constexpr (sizeof(Cell) == 1)
+        if (keeps)
+          for (const auto& input : flat[position]->inputs)
+            s.course_lowest[input.first] = std::min(s.course_lowest[input.first], row[input.first]);
       const auto [reached, added] = intern_next(h);
       if (added) {
         // Only transitions reading a touched place can change enabledness.
@@ -2930,8 +3127,27 @@ class Replayer {
           }
         }
         enabled_count[reached] = static_cast<std::uint32_t>(count);
+        if (hopes) {
+          bool holds_hope = hope[id] != 0;
+          if (holds_hope)
+            for (const auto& input : flat[position]->inputs)
+              if (hopes->matters[input.first] && row[input.first] <= 0) {
+                holds_hope = hopeful(plan, *hopes, row);
+                break;
+              }
+          if (hope.size() <= reached) hope.resize(std::size_t(reached) + 1);
+          hope[reached] = holds_hope ? 1 : 0;
+        }
       }
       discover(reached);
+    }
+    if (keeps) {
+      s.lowest.clear();
+      for (const auto place : s.course_places) s.lowest.push_back(static_cast<char>(s.course_lowest[place]));
+      std::uint64_t answer = 0;
+      for (std::size_t i = 0; i < s.course_open.size(); ++i)
+        answer |= ((chosen[s.course_open[i] / 64] >> (s.course_open[i] % 64)) & 1) << i;
+      plan.memo->keep(s.shape, s.counts, s.lowest, answer);
     }
     if (!plan.selection_ordered) {
       // With the sure ones, which the search did not keep track of.
@@ -3465,6 +3681,15 @@ class Replayer {
     std::vector<std::uint32_t> batch_marking, enabled_count, table, grown;
     std::vector<std::size_t> table_used;  // slots of `table` holding a row id
     std::vector<std::uint64_t> most, least, sure, chosen, tracked;
+    std::vector<std::uint64_t> hoping, wanted;
+    std::vector<char> hope;
+    std::vector<std::uint64_t> fireable;  // the positions that can fire once every token stays where it was
+    // The search's key in the plan's memo: see course_of.
+    std::string shape, counts, lowest, capped;
+    std::vector<std::uint32_t> course, course_places, course_open;
+    std::vector<std::uint32_t> course_id;     // by place: one more than its number, or 0
+    std::vector<char> course_reads;           // by place
+    std::vector<std::int8_t> course_lowest;   // by place
     std::vector<std::uint32_t> waiting, ahead;
     std::vector<char> filled;
   };
@@ -4977,11 +5202,29 @@ class Aligner {
     // different steps, sound by construction, showed "Alignments
     // unavailable". A smaller net is searched first, as before, and planned
     // only once that search has stopped at its budget.
+    // Round OE: where only the verdict is asked for, the program comes once the
+    // search has looked at a few thousand markings. A run it finds shows that
+    // the final marking is reachable; where it has no solution at all, no run
+    // leads there, which pruned_model_run found out only after the search's
+    // whole budget (the heuristics net of a hospital's log: 2.4 s for 200,000
+    // markings, the last thing an open of 100,000 events waited for).
     const bool large = initial_.size() != 0 &&
                        net_.transitions().size() > kLimitedCells / initial_.size();
-    auto cost = large ? planned_model_run() : std::nullopt;
+    std::optional<std::uint64_t> cost;
+    bool planned = large, no_run = false;
+    if (reachability_only && !large) {
+      constexpr std::size_t kFirstLook = 4096;
+      auto first_look = options;
+      first_look.max_states = std::min(kFirstLook, options.max_states == 0 ? kAlignSearchCap : options.max_states);
+      cost = shortest_model_run(first_look, deadline, preflight_exhausted);
+      if (!cost && !preflight_exhausted) return;
+      planned = !cost && !(options.cancelled && options.cancelled());
+      preflight_exhausted = false;
+    }
+    if (planned) cost = planned_model_run(&no_run);
+    if (no_run && reachability_only) return;
     if (!cost) cost = shortest_model_run(options, deadline, preflight_exhausted);
-    if (!cost && preflight_exhausted && !large && !(options.cancelled && options.cancelled())) {
+    if (!cost && preflight_exhausted && !planned && !(options.cancelled && options.cancelled())) {
       cost = planned_model_run();
       if (cost) preflight_exhausted = false;
     }
@@ -6841,8 +7084,9 @@ class Aligner {
   // run's cost from below, so when its firings can be put in an order the net
   // allows, that run is a cheapest one. nullopt when they cannot be (nothing
   // is known then), when the solution is not of whole firings, or when the
-  // program is too large.
-  [[nodiscard]] std::optional<std::uint64_t> planned_model_run() const {
+  // program is too large. `infeasible` is set when the program has no
+  // solution: then no run leads to the final marking.
+  [[nodiscard]] std::optional<std::uint64_t> planned_model_run(bool* infeasible = nullptr) const {
     const std::size_t tcount = net_.transitions().size();
     const std::size_t places = initial_.size();
     // The program has a column for each transition and each place: the Alpha
@@ -6868,6 +7112,7 @@ class Aligner {
     for (std::size_t p = 0; p < places; ++p) b[p] = double(final_[p]) - double(initial_[p]);
     std::uint64_t work_left = kProgramWork;
     const auto lp = solve_lp_sparse(a, std::move(b), c, nullptr, &work_left);
+    if (infeasible) *infeasible = !lp.aborted && !lp.feasible;
     if (lp.aborted || !lp.feasible) return std::nullopt;
     std::vector<std::pair<std::size_t, std::uint64_t>> plan;
     for (std::size_t t = 0; t < tcount; ++t) {
@@ -8173,6 +8418,19 @@ detail::ScopedReplayPrefixWalk::ScopedReplayPrefixWalk(bool enabled) noexcept
 }
 
 detail::ScopedReplayPrefixWalk::~ScopedReplayPrefixWalk() { g_replay_prefix_walk = previous_; }
+
+namespace {
+thread_local bool g_enabled_search_memo = true;
+}  // namespace
+
+bool detail::enabled_search_memo_enabled() noexcept { return g_enabled_search_memo; }
+
+detail::ScopedEnabledSearchMemo::ScopedEnabledSearchMemo(bool enabled) noexcept
+    : previous_(g_enabled_search_memo) {
+  g_enabled_search_memo = enabled;
+}
+
+detail::ScopedEnabledSearchMemo::~ScopedEnabledSearchMemo() { g_enabled_search_memo = previous_; }
 
 std::vector<std::size_t> detail::initial_enabled_token_activities(
     const PetriNet& net, const TokenReplayOptions& options) {
@@ -10178,6 +10436,7 @@ void detail::forward_token_prefix_walk_impl(
   std::atomic<std::size_t> next_search{0};
   std::atomic<std::size_t> first_failed{kNone};
   std::atomic<bool> stop_searches{false};
+  const auto memo = detail::enabled_search_memo_enabled() ? std::make_shared<detail::EnabledSearchMemo>() : nullptr;
   std::mutex wait_mutex;
   std::condition_variable wake;
   // Searches marking `id`, keeping its list or its failure. A helper's
@@ -10192,6 +10451,7 @@ void detail::forward_token_prefix_walk_impl(
     };
     try {
       pool.decode(id, reading);
+      if (plan) plan->memo = memo;  // from the second search on: the first one makes the plan
       auto list = searcher.enabled_transition_ids(reading.marking, options, std::nullopt, &plan,
                                                   reading.last ? &reading.marked : nullptr);
       const std::lock_guard<std::mutex> lock(lists_mutex);
