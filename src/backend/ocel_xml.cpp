@@ -326,8 +326,9 @@ const std::string* exact_attr(const Node& n, std::string_view key) {
 // order, dropped ones too), naming the value as written (`KeyError: 'x1'`,
 // `KeyError: ''`) or None for an element without a value (a nested list
 // too).
-void append_reference_omap(const Node& event, std::string_view event_id,
-                           const std::unordered_map<std::string, std::string>& types, Ocel& log) {
+// `types` answers whether an object is listed (count).
+template <class Types>
+void append_reference_omap(const Node& event, std::string_view event_id, const Types& types, Ocel& log) {
   std::unordered_map<std::string, std::size_t> listed;
   for (const auto& omap : event.children) {
     if (const auto* key = exact_attr(omap, "key"); key == nullptr || *key != "omap") continue;
@@ -608,8 +609,8 @@ struct XmlFrameOverride {
 // "ocel:timestamp" overrides that events-frame column while the relations
 // frame keeps the event's own (observed black-box), which a native OCEL
 // cannot hold: such a file is refused (declared).
-void read_reference_event(const Node& en, Ocel& log, bool reject_lists,
-                          const std::unordered_map<std::string, std::string>& types,
+template <class Types>
+void read_reference_event(const Node& en, Ocel& log, bool reject_lists, const Types& types,
                           std::vector<OcelXmlTime>& times,
                           std::vector<XmlFrameOverride>& overrides) {
   std::string id, activity;
@@ -1273,6 +1274,131 @@ void read_section_in_parts(std::string_view xml, bool events, const StandardTabl
   }
 }
 
+// Round OK: the same for a large OCEL 1.0 file of the reference's shape (ids, activities, types and times as keyed
+// children). `log` gets its events and objects, `times` and `change_keys` what parse_classic answers.
+struct ClassicRows {
+  Ocel log;
+  std::vector<OcelXmlTime> times;
+  std::vector<std::string> change_keys;
+};
+
+// What stands between the first `<name>` from `from` on and the last `</name>`.
+std::optional<std::string_view> whole_section(std::string_view xml, std::string_view name, std::size_t from) {
+  const std::string opening = "<" + std::string(name) + ">", closing = "</" + std::string(name) + ">";
+  const auto begin = xml.find(opening, from);
+  if (begin == std::string_view::npos) return std::nullopt;
+  const auto end = xml.rfind(closing);
+  if (end == std::string_view::npos || end < begin + opening.size()) return std::nullopt;
+  return xml.substr(begin + opening.size(), end - begin - opening.size());
+}
+
+std::vector<ClassicRows> read_classic_in_parts(std::string_view xml, bool events, const ocel_ids::PlaceTable& known,
+                                               bool reject_lists) {
+  struct Known {
+    const ocel_ids::PlaceTable& ids;
+    [[nodiscard]] std::size_t count(const std::string& id) const { return ids.contains(id) ? 1 : 0; }
+  };
+  const std::string_view tag = events ? "<event>" : "<object>";
+  std::vector<std::size_t> starts{0};
+  for (auto at = kLargeXmlPart; at < xml.size(); at = starts.back() + kLargeXmlPart) {
+    const auto next = xml.find(tag, at);
+    if (next == std::string_view::npos) break;
+    starts.push_back(next);
+  }
+  starts.push_back(xml.size());
+  std::vector<ClassicRows> parts(starts.size() - 1);
+  detail::in_parallel_tasks(parts.size(), xml.size(), kLargeXmlPart, [&](std::size_t i) {
+    auto& part = parts[i];
+    std::unordered_map<std::string, std::string> types;
+    std::vector<HeldColumnChange> held;
+    std::vector<XmlFrameOverride> overrides;
+    std::vector<std::string_view> keys;
+    each_element(xml.substr(starts[i], starts[i + 1] - starts[i]), [&](const Node& element) {
+      if (element.name != tag.substr(1, tag.size() - 2) || !element.attrs.empty())
+        throw NotReadInParts("another element");
+      // Each key once: of a repeated one parse_classic reads every value, though one counts.
+      keys.clear();
+      bool named = false;
+      for (const auto& c : element.children) {
+        const auto* key = exact_attr(c, "key");
+        if (key == nullptr || std::find(keys.begin(), keys.end(), *key) != keys.end())
+          throw NotReadInParts("the element's keys");
+        keys.push_back(*key);
+        named = named || (*key == "id" && !reference_name(c).empty());
+      }
+      if (!named) throw NotReadInParts("no id");
+      if (events) read_reference_event(element, part.log, reject_lists, Known{known}, part.times, overrides);
+      else read_reference_object(element, part.log, reject_lists, types, held, part.change_keys);
+      if (!held.empty() || !overrides.empty()) throw NotReadInParts("a frame column");
+    });
+  });
+  return parts;
+}
+
+std::optional<ClassicRows> parse_large_classic(std::string_view xml, bool reject_lists) {
+  try {
+    // The section that begins first, then the other one; another element of their names is found where the parts are
+    // read. What stands around the two is little, and says nothing this reader keeps.
+    const auto head = xml.substr(0, xml.find("<events>"));
+    const bool events_first = head.find("<objects>") == std::string_view::npos;
+    const auto opened = whole_section(xml, events_first ? "events" : "objects", 0);
+    if (!opened) return std::nullopt;
+    const auto& first = *opened;
+    const auto followed = whole_section(xml, events_first ? "objects" : "events",
+                                        static_cast<std::size_t>(first.data() - xml.data()) + first.size());
+    if (!followed) return std::nullopt;
+    const auto& second = *followed;
+    const auto& events = events_first ? first : second;
+    const auto& objects = events_first ? second : first;
+    const auto at = [&](const char* place) { return static_cast<std::size_t>(place - xml.data()); };
+    std::string around(xml.substr(0, at(first.data())));
+    around += xml.substr(at(first.data()) + first.size(), at(second.data()) - at(first.data()) - first.size());
+    around += xml.substr(at(second.data()) + second.size());
+    const auto root = parse_tree(around);
+    if (attr(root, "ocelVersion") != nullptr) return std::nullopt;
+    if (children(root, "events").size() != 1 || children(root, "objects").size() != 1) return std::nullopt;
+    for (const auto& section : root.children)
+      if (section.name != "global" && section.name != "events" && section.name != "objects") return std::nullopt;
+
+    ClassicRows all;
+    const auto append = [&](std::vector<ClassicRows>& parts) {
+      const auto move_rows = [](auto& rows, auto& more) {
+        rows.insert(rows.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+        std::remove_reference_t<decltype(more)>().swap(more);
+      };
+      std::size_t listed_objects = 0, listed_events = 0, relations = 0;
+      for (const auto& part : parts) {
+        listed_objects += part.log.objects.size();
+        listed_events += part.log.events.size();
+        relations += part.log.relations.size();
+      }
+      all.log.objects.reserve(all.log.objects.size() + listed_objects);
+      all.log.events.reserve(all.log.events.size() + listed_events);
+      all.log.relations.reserve(all.log.relations.size() + relations);
+      for (auto& part : parts) {
+        move_rows(all.log.objects, part.log.objects);
+        move_rows(all.log.events, part.log.events);
+        move_rows(all.log.relations, part.log.relations);
+        move_rows(all.log.object_changes, part.log.object_changes);
+        move_rows(all.times, part.times);
+        move_rows(all.change_keys, part.change_keys);
+        for (auto& [type, schema] : part.log.object_type_attributes) all.log.object_type_attributes[type].merge(schema);
+        for (auto& [type, schema] : part.log.event_type_attributes) all.log.event_type_attributes[type].merge(schema);
+      }
+    };
+    auto read_objects = read_classic_in_parts(objects, false, ocel_ids::PlaceTable(), reject_lists);
+    append(read_objects);
+    ocel_ids::PlaceTable known(all.log.objects.size());
+    for (const auto& object : all.log.objects) known.add(object.id);
+    if (known.size() != all.log.objects.size()) return std::nullopt;  // an object listed twice
+    auto read_events = read_classic_in_parts(events, true, known, reject_lists);
+    append(read_events);
+    return all;
+  } catch (const std::exception&) {
+    return std::nullopt;  // the other way tells what is wrong
+  }
+}
+
 std::optional<Ocel> parse_large_standard(std::string_view xml, bool reject_lists) {
   StandardTables tables;
   StandardRows rows;
@@ -1495,7 +1621,9 @@ Ocel parse_ocel_xml(std::string_view xml, const OcelXmlImportOptions& options) {
   if (xml.size() > options.max_bytes) throw std::invalid_argument("OCEL XML file exceeds the " + ocel_limit_text(options.max_bytes) + " OCEL limit");
   Ocel log;
   auto large = xml.size() >= kLargeXml ? parse_large_standard(xml, options.reject_unsupported) : std::nullopt;
-  const Node root = large ? Node{} : parse_tree(xml);
+  auto large_classic =
+      !large && xml.size() >= kLargeXml ? parse_large_classic(xml, options.reject_unsupported) : std::nullopt;
+  const Node root = large || large_classic ? Node{} : parse_tree(xml);
   const bool standard = large || child(root, "object-types") != nullptr || child(root, "event-types") != nullptr || attr(root, "ocelVersion") != nullptr;
   std::vector<OcelXmlTime> classic_times;
   std::vector<HeldColumnChange> held_changes;
@@ -1504,7 +1632,13 @@ Ocel parse_ocel_xml(std::string_view xml, const OcelXmlImportOptions& options) {
   else if (standard) log = parse_standard(root, options.reject_unsupported);
   else {
     std::vector<std::string> change_keys;
-    classic_times = parse_classic(root, log, options.reject_unsupported, held_changes, overrides, change_keys);
+    if (large_classic) {
+      log = std::move(large_classic->log);
+      classic_times = std::move(large_classic->times);
+      change_keys = std::move(large_classic->change_keys);
+    } else {
+      classic_times = parse_classic(root, log, options.reject_unsupported, held_changes, overrides, change_keys);
+    }
     mark_classic_xml_texts(log);
     hint_classic_xml_change_frame(log, change_keys);
   }

@@ -75,10 +75,11 @@ struct OcpnPlayoutOptions {
   double start = 1767225600.0;
   double case_interval = 60.0;
   double event_interval = 1.0;
-  // Round OJ: how long the causal net's reference playout may search for every
-  // sequence. Past it, it returns the first ones it has reached
-  // (OcpnPlayoutResult::partial_sequences) or, without any, throws. Zero keeps
-  // its own limit, past which it always throws.
+  // Round OJ: how long the reference playout may search for every sequence.
+  // Past it, it returns the first ones it has reached
+  // (OcpnPlayoutResult::partial_sequences). Without any, the causal net's
+  // throws and the Petri net's (round OK) returns an empty log. Zero keeps
+  // their own limit, past which they always throw.
   double within_seconds = 0.0;
 };
 
@@ -109,6 +110,8 @@ struct OcpnPlayoutResult {
   bool trace_exists = false;
   // How many sequences the log holds where these are only the first ones.
   std::size_t partial_sequences = 0;
+  // How many runs were drawn at random because the search found none (sample_runs).
+  std::size_t sampled_runs = 0;
 };
 
 // Enumerates bounded traces of each object-type workflow net and combines the
@@ -119,6 +122,18 @@ struct OcpnPlayoutResult {
 
 [[nodiscard]] OcpnPlayoutResult ocpn_extensive_playout_result(
     const OcpnGraph& graph, const OcpnPlayoutOptions& options = {});
+
+// Round OK: up to `runs` runs drawn at random (fewer once they have 10,000
+// events; sampled_runs says how many), for models whose complete sequences
+// are out of reach (a log of six object types already has none, or more than
+// can be searched). In every run one object of each type ("<type>_<run>")
+// follows a random run through its own type's net, and objects whose next step
+// is the same activity take it together, in one event: an activity waits while
+// another type of the run still has it ahead. A type that repeats its steps
+// (customers, employees) takes part in the others' events instead. Uses seed,
+// start, case_interval and event_interval of the options.
+[[nodiscard]] OcpnPlayoutResult ocpn_sampled_playout_result(
+    const OcpnGraph& graph, const OcpnPlayoutOptions& options, std::size_t runs);
 
 // Throws when options carry controls that only the native bindings use
 // (event_binding = kReference takes max_bindings_per_activity, max_traces,

@@ -710,12 +710,13 @@ OcelEdgeAssociations associations_of_edges(const Ocel& log, const OcelEdgeAssoci
     }
     *list_sizes = ocel_preview::list_sizes_json(result, sizes);
   }
+  const auto listed = ocel_preview::listed_of(metrics.size());
   ocdfg_index::Tasks writing;
   for (auto* metric : metrics) {
     auto& own = lists[edge_at.at(metric)];
     writing.add(cut ? 0 : own.all.size(), [&, metric] {
       const auto fill = [&](auto& list, const auto& numbers, const auto& entry) {
-        const auto count = cut ? std::min(numbers.size(), ocel_preview::kListed) : numbers.size();
+        const auto count = cut ? std::min(numbers.size(), listed) : numbers.size();
         list.reserve(count);
         for (std::size_t i = 0; i < count; ++i) list.push_back(entry(numbers[i]));
       };
@@ -729,7 +730,7 @@ OcelEdgeAssociations associations_of_edges(const Ocel& log, const OcelEdgeAssoci
       own = Lists{};
       if (!cut) return;
       for (auto* list : {&metric->performance, &metric->performance_event_couples, &metric->performance_total_objects})
-        if (list->size() > ocel_preview::kListed) list->resize(ocel_preview::kListed);
+        if (list->size() > listed) list->resize(listed);
     });
   }
   writing.run();

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import causal from "./fixtures/ocel-execution-causal_net.json";
-import ocpn from "./fixtures/ocel-execution-ocpn.json";
 import { defaultOcelPlayout, requestExecutionPlayout } from "../src/ocel-execution";
 import { defaultOcelIo, requestOcelIo } from "../src/ocel-io";
 import { FLATTENED_WHOLE_CHARACTERS, flattenedXesTables, ocelPreparedCsv, ocelPreparationSummary, requestOcelPreparation, type OcelPreparedTable } from "../src/ocel-preparation";
@@ -94,14 +93,10 @@ describe("round OJ: simulating a causal net", () => {
   const file = new File(['{"events":[],"objects":[]}'], "orders.json", { type: "application/json" });
   const answer = (value: unknown) => vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(value)));
 
-  it("asks for the runs found within ten seconds, a Petri net as before", async () => {
+  it("asks for the runs found within ten seconds", async () => {
     const form = defaultOcelPlayout();
-    let fetch = answer(ocpn);
-    vi.stubGlobal("fetch", fetch);
-    await requestExecutionPlayout(file, form);
-    expect(fetch.mock.calls[0][0]).not.toContain("within_seconds");
     form.model = "causal_net";
-    fetch = answer({ ...causal, partial_sequences: 100 });
+    const fetch = answer({ ...causal, partial_sequences: 100 });
     vi.stubGlobal("fetch", fetch);
     const run = await requestExecutionPlayout(file, form);
     expect(fetch.mock.calls[0][0]).toContain("within_seconds=10");

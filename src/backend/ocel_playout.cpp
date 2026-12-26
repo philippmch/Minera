@@ -8,7 +8,9 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <optional>
 #include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -962,6 +964,8 @@ constexpr std::size_t kReferenceOcpnPlayoutEvents = 2'000'000;
 // (kReferenceCausalPlayoutSeconds), so that a search that finds traces
 // slowly cannot hold the server either (declared with EQ1-3).
 constexpr double kReferenceOcpnPlayoutSeconds = 120.0;
+// Round OK: a search that may end early (within_seconds) also ends here.
+constexpr std::size_t kPartialOcpnPlayoutEvents = 100'000;
 
 OcpnPlayoutResult reference_mode_playout(const OcpnGraph& graph,
                                          const OcpnPlayoutOptions& options) {
@@ -973,6 +977,9 @@ OcpnPlayoutResult reference_mode_playout(const OcpnGraph& graph,
   reference.max_bindings_per_activity = options.max_bindings_per_activity;
   reference.objects_unique_per_trace = options.objects_unique_per_trace;
   reference.time_limit_seconds = kReferenceOcpnPlayoutSeconds;
+  if (!options.exists_trace && options.within_seconds > 0 &&
+      options.within_seconds < kReferenceOcpnPlayoutSeconds)
+    reference.partial_after_seconds = options.within_seconds;
   OcpnPlayoutResult result;
   result.exists_trace_requested = options.exists_trace;
   result.return_sequences_requested = options.return_sequences;
@@ -992,9 +999,14 @@ OcpnPlayoutResult reference_mode_playout(const OcpnGraph& graph,
   OcpnReferenceOcelWriter writer(object_types, options.objects_unique_per_trace);
   std::size_t index = 0;
   std::size_t events = 0;
+  bool partial = false, full = false;
   reference_ocpn_extensive_visit(graph, reference, [&](const OcpnReferenceTrace& found) {
     for (const auto& step : found)
       if (step.activity) ++events;
+    if (reference.partial_after_seconds > 0 && index != 0 && events > kPartialOcpnPlayoutEvents) {
+      full = true;
+      return false;
+    }
     if (events > kReferenceOcpnPlayoutEvents)
       throw std::runtime_error("OCPN playout would produce more than " +
                                std::to_string(kReferenceOcpnPlayoutEvents) +
@@ -1022,7 +1034,8 @@ OcpnPlayoutResult reference_mode_playout(const OcpnGraph& graph,
     }
     ++index;
     return options.max_traces == 0 || index < options.max_traces;
-  });
+  }, &partial);
+  if (partial || full) result.partial_sequences = index;
   result.trace_exists = index != 0;
   result.log = writer.take();
   return result;
@@ -1086,6 +1099,108 @@ OcpnPlayoutResult ocpn_extensive_playout_result(
   return result;
 }
 
+OcpnPlayoutResult ocpn_sampled_playout_result(const OcpnGraph& graph,
+                                              const OcpnPlayoutOptions& options,
+                                              std::size_t runs) {
+  // A type that repeats one step (an employee) could go on for long.
+  constexpr std::size_t kMostSteps = 200;
+  constexpr std::size_t kEnoughEvents = 10'000;
+  std::vector<std::string> names;  // activities, by number
+  std::map<std::string, std::size_t> numbers;
+  struct Kind {
+    const std::string* type = nullptr;
+    std::vector<std::vector<std::size_t>> runs;  // activity numbers
+    // A type that does the same steps again and again (a customer, an
+    // employee) has no course of its own: it takes part wherever its net has
+    // the activity instead of adding events that no other object is in.
+    bool follows = false;
+    std::vector<bool> takes;  // by activity, where it follows
+  };
+  std::vector<Kind> kinds;
+  for (const auto& [type, net] : graph.petri_nets) {
+    validate_net(net, type);
+    PlayoutOptions one;
+    one.traces = runs;
+    one.max_steps = kMostSteps;
+    one.seed = derived_seed(options.seed, type, "", "sampled-runs");
+    Kind kind{&type, std::vector<std::vector<std::size_t>>(runs), false, {}};
+    const auto drawn = playout(net, one);
+    std::size_t steps = 0, different = 0;
+    for (std::size_t run = 0; run < drawn.traces.size() && run < runs; ++run) {
+      for (const auto& event : drawn.traces[run].events) {
+        const auto [entry, added] = numbers.emplace(event.activity, names.size());
+        if (added) names.push_back(event.activity);
+        kind.runs[run].push_back(entry->second);
+      }
+      steps += kind.runs[run].size();
+      different += std::set<std::size_t>(kind.runs[run].begin(), kind.runs[run].end()).size();
+    }
+    kind.follows = steps > 2 * different;
+    kinds.push_back(std::move(kind));
+  }
+  if (std::all_of(kinds.begin(), kinds.end(), [](const Kind& kind) { return kind.follows; }))
+    for (auto& kind : kinds) kind.follows = false;
+  for (auto& kind : kinds) {
+    if (!kind.follows) continue;
+    for (auto& steps : kind.runs) steps.clear();
+    kind.takes.resize(names.size());
+    for (const auto& activity : graph.petri_nets.at(*kind.type).activities())
+      if (const auto entry = numbers.find(activity); entry != numbers.end()) kind.takes[entry->second] = true;
+  }
+
+  OcpnPlayoutResult result;
+  std::vector<std::vector<std::size_t>> ahead(kinds.size());  // steps left, by type and activity
+  std::vector<std::size_t> at(kinds.size());
+  std::size_t made = 0;
+  for (std::size_t run = 0; run < runs && result.log.events.size() < kEnoughEvents; ++run, ++made) {
+    std::vector<std::string> ids;
+    for (std::size_t kind = 0; kind < kinds.size(); ++kind) {
+      at[kind] = 0;
+      ahead[kind].assign(names.size(), 0);
+      for (const auto activity : kinds[kind].runs[run]) ++ahead[kind][activity];
+      ids.push_back(*kinds[kind].type + "_" + std::to_string(run + 1));
+    }
+    std::vector<bool> seen(kinds.size());
+    for (std::size_t step = 0;; ++step) {
+      // The next activity is the one the fewest types still have to get to,
+      // then the one of the type that is furthest behind.
+      std::optional<std::tuple<std::size_t, double, std::size_t>> next;
+      for (std::size_t kind = 0; kind < kinds.size(); ++kind) {
+        const auto& steps = kinds[kind].runs[run];
+        if (at[kind] == steps.size()) continue;
+        const auto activity = steps[at[kind]];
+        std::size_t waiting = 0;
+        for (std::size_t other = 0; other < kinds.size(); ++other)
+          if (ahead[other][activity] != 0 && kinds[other].runs[run][at[other]] != activity) ++waiting;
+        const std::tuple<std::size_t, double, std::size_t> offer{
+            waiting, static_cast<double>(at[kind]) / static_cast<double>(steps.size()), activity};
+        if (!next || offer < *next) next = offer;
+      }
+      if (!next) break;
+      const auto activity = std::get<2>(*next);
+      const auto id = "event_" + std::to_string(result.log.events.size() + 1);
+      result.log.events.push_back({id, names[activity],
+                                   format_timestamp(options.start + static_cast<double>(run) * options.case_interval +
+                                                    static_cast<double>(step) * options.event_interval),
+                                   {}});
+      for (std::size_t kind = 0; kind < kinds.size(); ++kind) {
+        const auto& steps = kinds[kind].runs[run];
+        if (kinds[kind].follows ? !kinds[kind].takes[activity] : at[kind] == steps.size() || steps[at[kind]] != activity)
+          continue;
+        result.log.relations.push_back({id, ids[kind], ""});
+        if (!seen[kind]) result.log.objects.push_back({ids[kind], *kinds[kind].type, {}});
+        seen[kind] = true;
+        if (kinds[kind].follows) continue;
+        ++at[kind];
+        --ahead[kind][activity];
+      }
+    }
+  }
+  result.trace_exists = !result.log.events.empty();
+  if (result.trace_exists) result.sampled_runs = made;
+  return result;
+}
+
 Ocel ocpn_extensive_playout(const OcpnGraph& graph,
                             const OcpnPlayoutOptions& options) {
   return ocpn_extensive_playout_result(graph, options).log;
@@ -1133,6 +1248,7 @@ std::string serialize_ocpn_playout_json(const OcpnPlayoutResult& result,
   if (result.exists_trace_requested)
     out << ",\"exists_trace\":" << (result.trace_exists ? "true" : "false");
   if (result.partial_sequences != 0) out << ",\"partial_sequences\":" << result.partial_sequences;
+  if (result.sampled_runs != 0) out << ",\"sampled_runs\":" << result.sampled_runs;
   if (result.return_sequences_requested) {
     out << ",\"sequences\":[";
     for (std::size_t sequence = 0; sequence < result.sequences.size(); ++sequence) {

@@ -43,6 +43,9 @@ struct OcpnReferencePlayoutOptions {
   // it throws std::runtime_error (as the OC causal-net reference playout's
   // time_limit_seconds does).
   double time_limit_seconds = 0;
+  // Round OK: from this many seconds on the search ends with the sequences it
+  // has visited, even none, instead of throwing; zero never does.
+  double partial_after_seconds = 0;
 };
 
 // RETURN_TRACES: every complete firing sequence, in search order.
@@ -52,9 +55,10 @@ struct OcpnReferencePlayoutOptions {
 // Calls `visit` with every complete firing sequence, in search order, without
 // keeping them (the trace is valid during the call only). The search stops
 // when `visit` returns false. Returns the number of sequences visited.
+// `partial` tells whether the search ended early (partial_after_seconds).
 std::size_t reference_ocpn_extensive_visit(
     const OcpnGraph& graph, const OcpnReferencePlayoutOptions& options,
-    const std::function<bool(const OcpnReferenceTrace&)>& visit);
+    const std::function<bool(const OcpnReferenceTrace&)>& visit, bool* partial = nullptr);
 
 // EXISTS_TRACE: whether a complete firing sequence exists.
 [[nodiscard]] bool reference_ocpn_trace_exists(const OcpnGraph& graph,

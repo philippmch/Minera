@@ -17502,6 +17502,41 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OK, the hundred-ninth usability round: older object-centric files open in less than half the time, and a large log can be simulated
+(big logs/speed/memory line, on LM-C222). C++ and frontend.
+
+OJ's log again (665,000 events, 335,000 objects) and a new one that looks like an export of SAP: 351,000 events, 169,000 objects of 24 types, 72 activities, 2.5 million relations. Every page of the object-centric workspace was used on it. OJ's app and the new one in Chrome, four cores, one run each, seconds and the server's highest memory:
+
+| | before | now |
+|---|---|---|
+| open OCEL 1.0 XML, 376 MB, 24 types | 13.5 s; 3,431 MB | 5.4 s; 1,308 MB |
+| open OCEL 1.0 JSON, 149 MB, 24 types | 9.5 s; 2,064 MB | 3.9 s; 1,136 MB |
+| open OCEL 1.0 JSON, 170 MB, 665,000 events | 12.0 s; 2,495 MB | 4.4 s; 1,414 MB |
+| split around each order, 665,000 events; 24 types | 6.4 s; 3.2 s | 3.1 s; 1.5 s |
+| simulate the Petri net, 665,000 events | after 8 s "No events were generated" | after 4.4 s 100 runs, 1,781 events |
+| simulate the Petri net, 24 types | nothing after 40 s (an error after two minutes) | after 9.6 s 38 runs, 10,296 events |
+| flows between activities, 26,000 of them | 2.6 s, page still for 1.3 s, 40 MB | 2.2 s, 0.9 s, 20 MB |
+
+The library alone: the 376 MB of XML in 2.1 instead of 8.5 s, the JSON files in 0.9 and 1.1 instead of 5.5 and 7.1 s.
+
+**How.**
+- *OCEL 1.0 JSON* (`ClassicListed` in `ocel.cpp`): events and objects are keyed by id there, not listed; `Parser::elements_in_parts<true>` finds a part's start at the first key of an entry's value and steps back to the entry's own key. Parts of 4 MB go right into columns, without a tree of the document. A repeated id, a value that is not plain, one of the app's own marks (`minera:...`, `ocel:e2e`, frame hints) or any fault: the document is read as before, which names the fault.
+- *OCEL 1.0 XML* (`parse_large_classic` in `ocel_xml.cpp`): from 8 MB on, the elements of `<events>` and `<objects>` are read part by part, only what stands around them becomes a tree. The way back is the same.
+- *Splits* (`preview_ocel_split`): the up to 100 parts shown are cut side by side.
+- *Simulating a Petri net.* The reference's playout has one object of each type fire a joined transition together; for a log of six types there is usually no complete run, and with 24 types two minutes do not tell. The page now asks with `within_seconds=5` (the first runs reached, with `partial_sequences`, as for causal nets) and `sample_runs=true`: where the search has none, `ocpn_sampled_playout_result` draws up to 100 runs, fewer once they have 10,000 events. One object of each type follows a random run through its own type's net, objects whose next step is the same activity take it together, and a type that repeats its steps (customers, employees) takes part in the others' events instead of adding events of its own. The answer says `sampled_runs`, the page says it in words. It replaces the second request of round MU. Without the two parameters the route answers as before.
+- *Flows*: with more than 5,000 of them the page gets 3 instead of 10 entries of each list.
+
+**Answers that differ.** None without the new parameters, but for those shorter lists in `preview_rows`.
+
+The 466 relations fewer as JSON than as SQLite (OI, OJ) are pm4py's way: its OCEL 2.0 JSON reader keeps one relation of an event and an object, the last, where SQLite keeps every row; the generated log relates some employees twice to an event, with two qualifiers.
+
+Checked: 28,200 small random files (OCEL 1.0 JSON and XML with odd values, times, repeated ids and faults, and 2.0 files), read by the new library with the sizes of all parts lowered against the old one: same log field by field, same error, same flattening. 300 of them under the thread, address and undefined-behavior sanitizers without a finding. 40,480 answers of the OCEL routes against OJ's server: equal. The replay of 2,673 responses unchanged. ctest 921 of 921, vitest 14,638 of 14,638 before the rebase onto LM-C222 (page only) and 14,660 of 14,660 after it.
+
+Tests: `test_review_ok.cpp` (large OCEL 1.0 files with and without faults against small ones, split previews against `split_ocel`, drawn runs, first runs), `test_server_review_ok.cpp`, `usability-ok.test.ts`.
+Harness: `round-ok.tgz` (README.ok).
+
+Leads for OL, biggest first: a causal net of a large log still ends after 10 s in a sentence that names the Petri net; simulated logs could keep the original's pace (their events are a second apart); discovering a Petri net with all ids (`/api/ocel/discover?variant=ocpn` without the app's counts) takes 14 to 17 s and 6 GB on these logs; the page holds still for 1.7 s while it reads a simulated log of 24 types, for 0.9 s where a log has 26,000 flows, and for about half a second at the first filter, comparison or save after opening; a run's 24 object types fill three rows of buttons above every page; OCEL 1.0 files are still held against the memory budget at 15 (JSON) and 10 times (XML) their size, as the slower way needs that, though the fast one needs 10 and 5; the XES of one object type is still downloaded although it is opened by name. OJ's, OI's and OH's other leads stand.
+
 Round OJ, the hundred-eighth usability round: filters on a large object-centric log answer in a second, such a log can be saved in every format, and a cancelled analysis stops
 (big logs/speed/memory line, on LM-C219). C++ and frontend.
 

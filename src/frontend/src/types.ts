@@ -1864,8 +1864,10 @@ export interface OcelPetriPlayoutResult {
   variant: OcelPlayoutVariant;
   event_binding?: "independent" | "shared_activity" | "synchronized" | "reference";
   exists_trace?: boolean;
-  /** How many runs the log holds where these are only the first ones (causal nets, round OJ). */
+  /** How many runs the log holds where these are only the first ones (round OJ). */
   partial_sequences?: number;
+  /** How many runs were drawn at random because the search found none (Petri nets, round OK). */
+  sampled_runs?: number;
   sequences?: OcelPlayoutBinding[][];
   traces?: OcelPlayoutTraceEvent[][];
   log: Record<string, unknown>;
@@ -1877,8 +1879,10 @@ export interface OcelCausalNetPlayoutResult {
   variant: OcelPlayoutVariant;
   event_binding?: "independent" | "shared_activity" | "synchronized" | "reference";
   exists_trace?: boolean;
-  /** How many runs the log holds where these are only the first ones (causal nets, round OJ). */
+  /** How many runs the log holds where these are only the first ones (round OJ). */
   partial_sequences?: number;
+  /** How many runs were drawn at random because the search found none (Petri nets, round OK). */
+  sampled_runs?: number;
   sequences?: OcelPlayoutBinding[][];
   traces?: OcelPlayoutTraceEvent[][];
   log: Record<string, unknown>;
@@ -2062,7 +2066,8 @@ export function isOcelPlayoutResult(value: unknown): value is OcelPlayoutResult 
       value.event_binding !== "synchronized" &&
       value.event_binding !== "reference") return false;
   if (value.exists_trace !== undefined && typeof value.exists_trace !== "boolean") return false;
-  if (value.partial_sequences !== undefined && !(Number.isSafeInteger(value.partial_sequences) && Number(value.partial_sequences) > 0)) return false;
+  for (const count of [value.partial_sequences, value.sampled_runs])
+    if (count !== undefined && !(Number.isSafeInteger(count) && Number(count) > 0)) return false;
   if (value.sequences !== undefined) {
     if (!Array.isArray(value.sequences) || !value.sequences.every((sequence) =>
       Array.isArray(sequence) && sequence.every((binding) =>

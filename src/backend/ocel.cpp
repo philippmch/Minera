@@ -282,8 +282,8 @@ class Parser {
   Json parse() {
     return parse(none_taken);
   }
-  // `taken(key, root so far, parser)` may take the array that begins at the parser's place, with elements_in_parts:
-  // it stands empty in the document then.
+  // `taken(key, root so far, parser)` may take the array or object that begins at the parser's place, with
+  // elements_in_parts: it stands empty in the document then.
   // `keys` gets the document's keys in its order, repeated ones too.
   template <typename Taken>
   Json parse(const Taken& taken, std::vector<std::string>* keys = nullptr) {
@@ -381,16 +381,44 @@ class Parser {
   // and a fault in it named as always.
   // Round OI: what becomes of a part's elements is the caller's: `made()` makes a part's `Elements`, whose `take`
   // gets one element after the other; `used(elements)` gets the parts that count, in order.
+  // Round OK: `Keyed` takes an object's entries instead (`"e1": {"ocel:activity"`), `take` gets each key and value.
  public:
-  template <typename Made, typename Used>
+  template <bool Keyed = false, typename Made, typename Used>
   bool elements_in_parts(const Made& made, const Used& used) {
     constexpr std::size_t kPart = std::size_t{4} << 20;
-    if (input_.size() - pos_ < 2 * kPart || input_[pos_] != '{') return false;
-    const auto quote = input_.find_first_not_of(" \n\r\t", pos_ + 1);
+    constexpr char kEnd = Keyed ? '}' : ']';
+    constexpr std::string_view kSpace = " \n\r\t";
+    if (input_.size() - pos_ < 2 * kPart) return false;
+    auto opening = pos_;
+    if constexpr (Keyed) {
+      // Past the entry's key, up to the colon.
+      if (input_[pos_] != '"') return false;
+      const auto key_end = input_.find('"', pos_ + 1);
+      if (key_end == std::string_view::npos) return false;
+      opening = input_.find_first_not_of(kSpace, key_end + 1);
+      if (opening == std::string_view::npos || input_[opening] != ':') return false;
+    }
+    const auto brace = Keyed ? input_.find_first_not_of(kSpace, opening + 1) : opening;
+    if (brace == std::string_view::npos || input_[brace] != '{') return false;
+    const auto quote = input_.find_first_not_of(kSpace, brace + 1);
     if (quote == std::string_view::npos || input_[quote] != '"') return false;
     const auto closing = input_.find('"', quote + 1);
-    if (closing == std::string_view::npos || closing - pos_ > 256) return false;
-    const auto mark = input_.substr(pos_, closing + 1 - pos_);
+    if (closing == std::string_view::npos || closing - opening > 256) return false;
+    const auto mark = input_.substr(opening, closing + 1 - opening);
+    // Where the next element from `from` on begins: at the mark, or at the key that stands before it.
+    const auto element_from = [&](std::size_t from) {
+      const auto found = input_.find(mark, from);
+      if (!Keyed || found == std::string_view::npos) return found;
+      const auto key_end = input_.find_last_not_of(kSpace, found - 1);
+      if (key_end == std::string_view::npos || key_end == 0 || input_[key_end] != '"') return std::string_view::npos;
+      for (auto at = key_end; at-- > 0;) {
+        if (input_[at] != '"') continue;
+        auto before = at;
+        while (before > 0 && input_[before - 1] == '\\') --before;
+        if ((at - before) % 2 == 0) return at;
+      }
+      return std::string_view::npos;
+    };
     struct Part {
       decltype(made()) elements;
       std::size_t start = 0, end = 0, nodes = 0;
@@ -399,9 +427,9 @@ class Parser {
     std::vector<Part> parts;
     parts.push_back({made(), pos_});
     for (auto at = pos_ + kPart; at < input_.size(); at += kPart) {
-      const auto start = input_.find(mark, std::max(at, parts.back().start + 1));
+      const auto start = element_from(std::max(at, parts.back().start + 1));
       if (start == std::string_view::npos) break;
-      if (start == parts.back().start) continue;
+      if (start <= parts.back().start) continue;
       parts.push_back({made(), start});
       at = std::max(at, start);
     }
@@ -420,9 +448,16 @@ class Parser {
           parser.nodes_ = 0;
           const auto until = i + 1 < parts.size() ? parts[i + 1].start : input_.size();
           while (i <= last) {
-            part.elements.take(parser.value(2));
+            if constexpr (Keyed) {
+              parser.skip();
+              auto key = parser.string_value();
+              parser.expect(':');
+              part.elements.take(std::move(key), parser.value(2));
+            } else {
+              part.elements.take(parser.value(2));
+            }
             parser.skip();
-            if (parser.pos_ < input_.size() && input_[parser.pos_] == ']') {
+            if (parser.pos_ < input_.size() && input_[parser.pos_] == kEnd) {
               ++parser.pos_;
               part.closed = true;
               stop();
@@ -489,10 +524,10 @@ class Parser {
           skip();
           const auto place = pos_;
           const auto nodes = nodes_;
-          if (input_.substr(pos_, 1) == "[") {
+          if (const auto container = input_.substr(pos_, 1); container == "[" || container == "{") {
             ++pos_; ++nodes_; skip();
             if (pos_ < input_.size() && taken(key, object, *this)) {
-              object.append(std::move(key), Json{Json::Array{}});
+              object.append(std::move(key), container == "[" ? Json{Json::Array{}} : Json{Json::Object{}});
               skip();
               if (pos_ < input_.size() && input_[pos_] == '}') { ++pos_; break; }
               expect(',');
@@ -1313,6 +1348,178 @@ OcelRawTime transport_raw_time(const Json* marker) {
   throw std::invalid_argument("minera:rawTime must be str, int, float, nan or none");
 }
 
+// The global scopes (any value; a dict's scalars are read).
+void read_classic_scopes(const Json& root_json, Ocel& log) {
+  using namespace classic_json;
+  for (const auto& category : {"ocel:global-log", "ocel:global-event", "ocel:global-object"}) {
+    const Json& scope = getitem(root_json, category);
+    if (!scope.is_object()) continue;
+    for (const auto& [key, value] : scope.entries()) {
+      if (value.is_scalar()) log.globals[std::string(category) + "." + key] = scalar(value, key);
+    }
+  }
+  log.global_event_scope = true;
+  log.global_object_scope = true;
+}
+
+// Object changes: a frame of their records, so a value column's dtype
+// comes from every change row (other fields' rows are missing cells),
+// also those of objects the file does not list, which are dropped. A
+// change has its object's type whatever its own "ocel:type" says.
+struct ClassicChange {
+  std::size_t object;
+  std::string time, field;
+  OcelValue value;
+  std::string refusal;  // why a native OCEL cannot hold it, if it remains
+  OcelRawTime raw_time = OcelRawTime::kNone;
+  std::vector<OcelAttribute> cells;  // round EN: see OcelObjectChange::cells
+  bool text = false;                 // round FA: see OcelObjectChange::text
+};
+// `object_at` gives an id's place among the objects the file lists.
+template <typename ObjectAt>
+std::vector<ClassicChange> read_classic_changes(const Json::Object& root, bool no_objects, const ObjectAt& object_at,
+                                                bool lenient_change_times, bool text_changes) {
+  using namespace classic_json;
+  std::vector<ClassicChange> changes;
+  if (const auto* raw_changes = optional(root, "ocel:objectChanges"); raw_changes && !raw_changes->is_null()) {
+    if (raw_changes->is_object()) {
+      const auto& columns = raw_changes->entries();
+      const bool scalars = std::all_of(columns.begin(), columns.end(), [](const auto& column) {
+        return column.second.is_scalar() || column.second.is_big_int();
+      });
+      raise(scalars && !columns.empty() ? "If using all scalar values, you must pass an index"
+                                                  : "OCEL JSON ocel:objectChanges must be a list of changes");
+    }
+    if (!raw_changes->is_array()) raise("DataFrame constructor not properly called!");
+    // pandas builds the changes frame from records when the first entry is
+    // a dict, taking dict(entry) of each (an empty str or list is an empty
+    // row); any other first entry gives a frame without an "ocel:oid"
+    // column (observed black-box).
+    static const Json empty_entry{Json::Object{}};
+    std::vector<const Json*> entries;
+    const auto& list = raw_changes->array();
+    const bool records = list.empty() || list.front().is_object();
+    for (const auto& entry : list) {
+      if (!records) break;
+      if (entry.is_object()) {
+        entries.push_back(&entry);
+      } else if (entry.is_string() || entry.is_array()) {
+        if (entry.is_string() ? entry.string().empty() : entry.array().empty()) {
+          entries.push_back(&empty_entry);
+        } else if (entry.is_string()) {
+          raise("dictionary update sequence element #0 has length 1; 2 is required");
+        } else {
+          raise("OCEL JSON object change " + repr(entry) +
+                ": pm4py reads a list of key-value pairs as a dict, which Minera does not read");
+        }
+      } else {
+        raise("'" + type_name(entry) + "' object is not iterable");
+      }
+    }
+    // Changes join the objects frame, which a file listing no object has
+    // without columns (observed).
+    if (no_objects && !list.empty())
+      raise("KeyError: \"None of [Index(['ocel:oid', 'ocel:type'], dtype='str')] are in the [columns]\"");
+    if (!records) raise(key_error("ocel:oid"));
+    if (!entries.empty() && std::none_of(entries.begin(), entries.end(), [](const Json* entry) {
+          return entry->object().count("ocel:oid") != 0;
+        }))
+      raise(key_error("ocel:oid"));
+    // The columns hold every row: the ids read as str (by the column's
+    // dtype), a time pm4py cannot read (or one that is no str) leaves every
+    // time as given, and each value column takes its dtype over all rows,
+    // the rows of unknown objects included (observed).
+    Column ids;
+    bool raw_times = false;
+    AttributeRows change_rows;
+    const auto readable_time = [](const std::string& text) {
+      try {
+        (void)iso_wall_microseconds(text);
+        return true;
+      } catch (const std::invalid_argument&) {
+        return false;
+      }
+    };
+    for (const auto* entry : entries) {
+      const auto& change = entry->object();
+      ids.observe(optional(change, "ocel:oid"));
+      if (const auto* time = optional(change, "ocel:timestamp"); time && !missing_value(*time))
+        raw_times = raw_times || (!lenient_change_times && (!time->is_string() || !readable_time(time->string())));
+      AttributeRows::Row row;
+      for (const auto& [key, value] : entry->entries())
+        if (key != "ocel:oid" && key != "ocel:type" && key != "ocel:timestamp" && key != "ocel:field" &&
+            !(lenient_change_times && key == "minera:rawTime") && !(text_changes && key == "minera:text"))
+          row.values.emplace_back(key, &value);
+      change_rows.rows.push_back(std::move(row));
+    }
+    change_rows.finish();
+    apply_transport_frame_hint(optional(root, "minera:frameHints"), "changes", change_rows, true);
+    for (const auto* entry : entries) {
+      const auto& change = entry->object();
+      const auto* raw_id = optional(change, "ocel:oid");
+      if (raw_id == nullptr) continue;
+      const auto id = column_str(*raw_id, ids.kind());
+      if (!id) continue;
+      const std::optional<std::size_t> found = object_at(*id);
+      if (!found) continue;  // the reference drops it
+      // The change takes its object's type whatever its own "ocel:type"
+      // says; an id that is no str finds no type (the change keeps NaN).
+      ClassicChange raw{*found, {}, {}, nullptr, {}};
+      if (lenient_change_times) raw.raw_time = transport_raw_time(optional(change, "minera:rawTime"));
+      if (text_changes) raw.text = transport_change_text(change);
+      const auto refuse = [&](const std::string& why) {
+        if (raw.refusal.empty())
+          raw.refusal = "OCEL JSON object change of " + *id + ": " + why + ", which a native OCEL cannot hold";
+      };
+      if (!raw_id->is_string()) refuse("its id " + repr(*raw_id) + " is no str, so pm4py gives it no object type");
+      const auto* time = optional(change, "ocel:timestamp");
+      if (time == nullptr || missing_value(*time)) {
+        refuse("it has no time (pm4py keeps NaT)");
+      } else if (!time->is_string()) {
+        refuse("its time " + repr(*time) + " is no str");
+      } else {
+        raw.time = time->string();
+        if (raw_times && readable_time(raw.time))
+          refuse("pm4py keeps its time '" + raw.time + "' as text next to a time it cannot read");
+      }
+      const auto* field = optional(change, "ocel:field");
+      if (field == nullptr || missing_value(*field)) {
+        refuse("it names no field");
+      } else if (!field->is_string()) {
+        refuse("its field " + repr(*field) + " is no str");
+      } else {
+        raw.field = field->string();
+        if (raw.field == "ocel:oid") {
+          raw.value = *id;
+        } else if (raw.field == "ocel:field") {
+          raw.value = raw.field;
+        } else if (raw.field == "ocel:type" || raw.field == "ocel:timestamp") {
+          refuse("its field names the frame column " + raw.field);
+        } else if (const auto* cell = optional(change, raw.field)) {
+          // A field without its value keeps NaN (null natively).
+          auto value = change_rows.cell(raw.field, *cell);
+          if (!value.unrepresentable.empty()) refuse("value '" + raw.field + "' " + value.unrepresentable);
+          else raw.value = std::move(value.value);
+        }
+      }
+      // Round EN: the entry's other non-null keys are the row's other cells
+      // (OcelObjectChange::cells); one native cannot hold stays a column
+      // type only, as before.
+      for (const auto& [key, cell_json] : entry->entries()) {
+        if (key == "ocel:oid" || key == "ocel:type" || key == "ocel:timestamp" || key == "ocel:field" ||
+            key == raw.field || key.starts_with("minera:"))
+          continue;
+        if (missing_value(cell_json)) continue;
+        auto value = change_rows.cell(key, cell_json);
+        if (!value.unrepresentable.empty() || std::holds_alternative<std::nullptr_t>(value.value)) continue;
+        raw.cells.push_back({key, std::move(value.value)});
+      }
+      changes.push_back(std::move(raw));
+    }
+  }
+  return changes;
+}
+
 Ocel parse_classic_reference(const Json& root_json, bool repeated_relations, bool lenient_times,
                              bool require_events, bool keep_unrelated, ClassicListing& listing,
                              bool lenient_change_times = false, bool typed_qualifiers = false) {
@@ -1466,167 +1673,14 @@ Ocel parse_classic_reference(const Json& root_json, bool repeated_relations, boo
     raise("'values' is not ordered, please explicitly specify the categories order by passing in a "
           "categories argument.");
 
-  // The global scopes (any value; a dict's scalars are read).
-  for (const auto& category : {"ocel:global-log", "ocel:global-event", "ocel:global-object"}) {
-    const Json& scope = getitem(root_json, category);
-    if (!scope.is_object()) continue;
-    for (const auto& [key, value] : scope.entries()) {
-      if (value.is_scalar()) log.globals[std::string(category) + "." + key] = scalar(value, key);
-    }
-  }
-  log.global_event_scope = true;
-  log.global_object_scope = true;
-
-  // Object changes: a frame of their records, so a value column's dtype
-  // comes from every change row (other fields' rows are missing cells),
-  // also those of objects the file does not list, which are dropped. A
-  // change has its object's type whatever its own "ocel:type" says.
-  struct RawChange {
-    std::size_t object;
-    std::string time, field;
-    OcelValue value;
-    std::string refusal;  // why a native OCEL cannot hold it, if it remains
-    OcelRawTime raw_time = OcelRawTime::kNone;
-    std::vector<OcelAttribute> cells;  // round EN: see OcelObjectChange::cells
-    bool text = false;                 // round FA: see OcelObjectChange::text
-  };
-  std::vector<RawChange> changes;
-  if (const auto* raw_changes = optional(root, "ocel:objectChanges"); raw_changes && !raw_changes->is_null()) {
-    if (raw_changes->is_object()) {
-      const auto& columns = raw_changes->entries();
-      const bool scalars = std::all_of(columns.begin(), columns.end(), [](const auto& column) {
-        return column.second.is_scalar() || column.second.is_big_int();
-      });
-      raise(scalars && !columns.empty() ? "If using all scalar values, you must pass an index"
-                                                  : "OCEL JSON ocel:objectChanges must be a list of changes");
-    }
-    if (!raw_changes->is_array()) raise("DataFrame constructor not properly called!");
-    // pandas builds the changes frame from records when the first entry is
-    // a dict, taking dict(entry) of each (an empty str or list is an empty
-    // row); any other first entry gives a frame without an "ocel:oid"
-    // column (observed black-box).
-    static const Json empty_entry{Json::Object{}};
-    std::vector<const Json*> entries;
-    const auto& list = raw_changes->array();
-    const bool records = list.empty() || list.front().is_object();
-    for (const auto& entry : list) {
-      if (!records) break;
-      if (entry.is_object()) {
-        entries.push_back(&entry);
-      } else if (entry.is_string() || entry.is_array()) {
-        if (entry.is_string() ? entry.string().empty() : entry.array().empty()) {
-          entries.push_back(&empty_entry);
-        } else if (entry.is_string()) {
-          raise("dictionary update sequence element #0 has length 1; 2 is required");
-        } else {
-          raise("OCEL JSON object change " + repr(entry) +
-                ": pm4py reads a list of key-value pairs as a dict, which Minera does not read");
-        }
-      } else {
-        raise("'" + type_name(entry) + "' object is not iterable");
-      }
-    }
-    // Changes join the objects frame, which a file listing no object has
-    // without columns (observed).
-    if (objects.empty() && !list.empty())
-      raise("KeyError: \"None of [Index(['ocel:oid', 'ocel:type'], dtype='str')] are in the [columns]\"");
-    if (!records) raise(key_error("ocel:oid"));
-    if (!entries.empty() && std::none_of(entries.begin(), entries.end(), [](const Json* entry) {
-          return entry->object().count("ocel:oid") != 0;
-        }))
-      raise(key_error("ocel:oid"));
-    // The columns hold every row: the ids read as str (by the column's
-    // dtype), a time pm4py cannot read (or one that is no str) leaves every
-    // time as given, and each value column takes its dtype over all rows,
-    // the rows of unknown objects included (observed).
-    Column ids;
-    bool raw_times = false;
-    AttributeRows change_rows;
-    const auto readable_time = [](const std::string& text) {
-      try {
-        (void)iso_wall_microseconds(text);
-        return true;
-      } catch (const std::invalid_argument&) {
-        return false;
-      }
-    };
-    for (const auto* entry : entries) {
-      const auto& change = entry->object();
-      ids.observe(optional(change, "ocel:oid"));
-      if (const auto* time = optional(change, "ocel:timestamp"); time && !missing_value(*time))
-        raw_times = raw_times || (!lenient_change_times && (!time->is_string() || !readable_time(time->string())));
-      AttributeRows::Row row;
-      for (const auto& [key, value] : entry->entries())
-        if (key != "ocel:oid" && key != "ocel:type" && key != "ocel:timestamp" && key != "ocel:field" &&
-            !(lenient_change_times && key == "minera:rawTime") && !(text_changes && key == "minera:text"))
-          row.values.emplace_back(key, &value);
-      change_rows.rows.push_back(std::move(row));
-    }
-    change_rows.finish();
-    apply_transport_frame_hint(optional(root, "minera:frameHints"), "changes", change_rows, true);
-    for (const auto* entry : entries) {
-      const auto& change = entry->object();
-      const auto* raw_id = optional(change, "ocel:oid");
-      if (raw_id == nullptr) continue;
-      const auto id = column_str(*raw_id, ids.kind());
-      if (!id) continue;
-      const auto found = object_index.find(*id);
-      if (found == object_index.end()) continue;  // the reference drops it
-      // The change takes its object's type whatever its own "ocel:type"
-      // says; an id that is no str finds no type (the change keeps NaN).
-      RawChange raw{found->second, {}, {}, nullptr, {}};
-      if (lenient_change_times) raw.raw_time = transport_raw_time(optional(change, "minera:rawTime"));
-      if (text_changes) raw.text = transport_change_text(change);
-      const auto refuse = [&](const std::string& why) {
-        if (raw.refusal.empty())
-          raw.refusal = "OCEL JSON object change of " + *id + ": " + why + ", which a native OCEL cannot hold";
-      };
-      if (!raw_id->is_string()) refuse("its id " + repr(*raw_id) + " is no str, so pm4py gives it no object type");
-      const auto* time = optional(change, "ocel:timestamp");
-      if (time == nullptr || missing_value(*time)) {
-        refuse("it has no time (pm4py keeps NaT)");
-      } else if (!time->is_string()) {
-        refuse("its time " + repr(*time) + " is no str");
-      } else {
-        raw.time = time->string();
-        if (raw_times && readable_time(raw.time))
-          refuse("pm4py keeps its time '" + raw.time + "' as text next to a time it cannot read");
-      }
-      const auto* field = optional(change, "ocel:field");
-      if (field == nullptr || missing_value(*field)) {
-        refuse("it names no field");
-      } else if (!field->is_string()) {
-        refuse("its field " + repr(*field) + " is no str");
-      } else {
-        raw.field = field->string();
-        if (raw.field == "ocel:oid") {
-          raw.value = *id;
-        } else if (raw.field == "ocel:field") {
-          raw.value = raw.field;
-        } else if (raw.field == "ocel:type" || raw.field == "ocel:timestamp") {
-          refuse("its field names the frame column " + raw.field);
-        } else if (const auto* cell = optional(change, raw.field)) {
-          // A field without its value keeps NaN (null natively).
-          auto value = change_rows.cell(raw.field, *cell);
-          if (!value.unrepresentable.empty()) refuse("value '" + raw.field + "' " + value.unrepresentable);
-          else raw.value = std::move(value.value);
-        }
-      }
-      // Round EN: the entry's other non-null keys are the row's other cells
-      // (OcelObjectChange::cells); one native cannot hold stays a column
-      // type only, as before.
-      for (const auto& [key, cell_json] : entry->entries()) {
-        if (key == "ocel:oid" || key == "ocel:type" || key == "ocel:timestamp" || key == "ocel:field" ||
-            key == raw.field || key.starts_with("minera:"))
-          continue;
-        if (missing_value(cell_json)) continue;
-        auto value = change_rows.cell(key, cell_json);
-        if (!value.unrepresentable.empty() || std::holds_alternative<std::nullptr_t>(value.value)) continue;
-        raw.cells.push_back({key, std::move(value.value)});
-      }
-      changes.push_back(std::move(raw));
-    }
-  }
+  read_classic_scopes(root_json, log);
+  auto changes = read_classic_changes(
+      root, objects.empty(),
+      [&](const std::string& id) {
+        const auto found = object_index.find(id);
+        return found == object_index.end() ? std::optional<std::size_t>{} : std::optional<std::size_t>{found->second};
+      },
+      lenient_change_times, text_changes);
 
   // The frames' columns and texts.
   Column activities, types, relation_activities, relation_types;
@@ -1858,6 +1912,322 @@ Ocel parse_classic_reference(const Json& root_json, bool repeated_relations, boo
   }
   return log;
 }
+
+// Round OK: the events and objects of a large OCEL 1.0 JSON file, each read as soon as its text is, on several
+// threads, as StandardListed does it for OCEL 2.0. Only what every tool writes is taken: texts for ids, types,
+// activities and times, plain values under names that are no columns of the reference's frames. Anything else, any
+// fault, and a document with one of the marks parse_classic_reference reads the rows by, is read there.
+struct NotPlainClassic : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+// The columns of a frame's attributes by name, in the order they appear, and how many rows hold each.
+struct ClassicColumns {
+  struct Named {
+    std::string name;
+    classic_json::Column column;
+    std::size_t held = 0;
+  };
+  std::vector<Named> all;
+  std::unordered_map<std::string, std::size_t> places;
+
+  // `expected` is where the name most likely stands.
+  std::size_t place(const std::string& name, std::size_t expected) {
+    if (expected < all.size() && all[expected].name == name) return expected;
+    const auto [found, added] = places.try_emplace(name, all.size());
+    if (added) all.push_back({name, {}, 0});
+    return found->second;
+  }
+  void join(const ClassicColumns& part) {
+    for (const auto& other : part.all) {
+      auto& own = all[place(other.name, 0)];
+      own.column.join(other.column);
+      own.held += other.held;
+    }
+  }
+  // The names whose integers the frame holds as floats, once every row is counted.
+  [[nodiscard]] std::unordered_set<std::string_view> floats(std::size_t rows) {
+    std::unordered_set<std::string_view> names;
+    for (auto& [name, column, held] : all) {
+      if (held < rows) column.missing = true;
+      if (column.integer && column.kind() == classic_json::Column::Kind::kFloat) names.insert(name);
+    }
+    return names;
+  }
+  // An entry's vmap or ovmap.
+  void read(const Json& map, std::initializer_list<std::string_view> reserved, std::vector<OcelAttribute>& out) {
+    if (!map.is_object()) throw NotPlainClassic("attributes");
+    out.reserve(map.entries().size());
+    std::size_t expected = 0;
+    for (const auto& [key, raw] : map.entries()) {
+      if (std::find(reserved.begin(), reserved.end(), key) != reserved.end()) throw NotPlainClassic("a frame column");
+      auto cell = classic_json::cell_value(raw);
+      if (!cell.unrepresentable.empty()) throw NotPlainClassic("a value");
+      const auto at = place(key, expected);
+      expected = at + 1;
+      all[at].column.observe(&raw);
+      ++all[at].held;
+      out.push_back({key, std::move(cell.value)});
+    }
+  }
+};
+const std::string& plain_classic_text(const Json& entry, const char* key, bool may_be_empty = false) {
+  const auto& value = classic_json::getitem(entry, key);
+  if (!value.is_string() || (value.string().empty() && !may_be_empty)) throw NotPlainClassic(key);
+  return value.string();
+}
+struct ClassicEvents {
+  std::vector<OcelEvent> events;
+  std::vector<OcelRelation> relations;  // one for each object an event names, where it is first named
+  std::vector<std::size_t> last;        // where each event's relations end
+  ClassicColumns columns;
+
+  void take(std::string&& id, Json&& raw) {
+    constexpr std::size_t kComparedInPlace = 16;
+    if (id.empty()) throw NotPlainClassic("id");
+    OcelEvent event;
+    event.activity = plain_classic_text(raw, "ocel:activity");
+    event.timestamp = plain_classic_text(raw, "ocel:timestamp");
+    (void)iso_wall_microseconds(event.timestamp);
+    columns.read(classic_json::getitem(raw, "ocel:vmap"), {"ocel:eid", "ocel:activity", "ocel:timestamp"},
+                 event.attributes);
+    const auto& omap = classic_json::getitem(raw, "ocel:omap");
+    if (!omap.is_array()) throw NotPlainClassic("omap");
+    const auto first = relations.size();
+    std::unordered_map<std::string_view, std::size_t> places;  // of an event of many objects, by their texts in `omap`
+    const bool many = omap.array().size() > kComparedInPlace;
+    const auto place_of = [&](const std::string& object, std::size_t expected) {
+      if (many) {
+        const auto found = places.find(object);
+        return found == places.end() ? relations.size() : found->second;
+      }
+      if (expected < relations.size() && relations[expected].object_id == object) return expected;
+      auto at = first;
+      while (at < relations.size() && relations[at].object_id != object) ++at;
+      return at;
+    };
+    for (const auto& item : omap.array()) {
+      if (!item.is_string()) throw NotPlainClassic("object id");
+      if (place_of(item.string(), relations.size()) != relations.size()) continue;
+      if (many) places.emplace(item.string(), relations.size());
+      relations.push_back({id, item.string(), {}});
+    }
+    if (const auto* typed = optional(raw.object(), "ocel:typedOmap")) {
+      if (!typed->is_array()) throw NotPlainClassic("typedOmap");
+      auto expected = first;
+      for (const auto& entry : typed->array()) {
+        if (!entry.is_object()) throw NotPlainClassic("typedOmap");
+        const auto at = place_of(plain_classic_text(entry, "ocel:oid", true), expected);
+        const auto& qualifier = plain_classic_text(entry, "ocel:qualifier", true);
+        if (at == relations.size()) continue;
+        relations[at].qualifier = qualifier;
+        expected = at + 1;
+      }
+    }
+    last.push_back(relations.size());
+    event.id = std::move(id);
+    events.push_back(std::move(event));
+  }
+};
+struct ClassicObjects {
+  std::vector<OcelObject> objects;
+  std::vector<OcelO2oRelation> links;
+  ClassicColumns columns;
+
+  void take(std::string&& id, Json&& raw) {
+    if (id.empty()) throw NotPlainClassic("id");
+    OcelObject object;
+    object.type = plain_classic_text(raw, "ocel:type");
+    columns.read(classic_json::getitem(raw, "ocel:ovmap"), {"ocel:oid", "ocel:type"}, object.attributes);
+    if (const auto* o2o = optional(raw.object(), "ocel:o2o")) {
+      if (!o2o->is_array()) throw NotPlainClassic("o2o");
+      for (const auto& entry : o2o->array())
+        links.push_back({id, plain_classic_text(entry, "ocel:oid", true),
+                         plain_classic_text(entry, "ocel:qualifier", true)});
+    }
+    object.id = std::move(id);
+    objects.push_back(std::move(object));
+  }
+};
+struct ClassicListed {
+  std::vector<ClassicEvents> events;
+  std::vector<ClassicObjects> objects;
+
+  [[nodiscard]] bool any() const { return !events.empty() || !objects.empty(); }
+
+  bool take(const std::string& key, const Json::Object& before, Parser& parser) {
+    if (before.count(key)) return false;
+    const auto read = [&](auto& parts) {
+      using Rows = typename std::remove_reference_t<decltype(parts)>::value_type;
+      return parser.template elements_in_parts<true>([] { return Rows{}; },
+                                                     [&](Rows& part) { parts.push_back(std::move(part)); });
+    };
+    return key == "ocel:events" ? read(events) : key == "ocel:objects" ? read(objects) : false;
+  }
+
+  // The log, given the rest of the document and its keys; none when it is to be read whole.
+  std::optional<Ocel> read(const Json& root_json, const std::vector<std::string>& keys, ClassicListing& listing) {
+    if (!root_json.is_object()) return std::nullopt;
+    const auto& root = root_json.object();
+    if (std::count(keys.begin(), keys.end(), "ocel:events") != 1 ||
+        std::count(keys.begin(), keys.end(), "ocel:objects") != 1)
+      return std::nullopt;
+    for (const auto* key : {"events", "objects", "ocel:e2e", "minera:literalNames", "minera:repeatedRelations",
+                            "minera:unreadableEventTimes", "minera:unreadableChangeTimes", "minera:typedQualifiers",
+                            "minera:textChanges", "minera:frameHints"})
+      if (root.count(key)) return std::nullopt;
+    try {
+      // A list too short for parts stands in the document.
+      const auto from_document = [&](auto& parts, const char* key) {
+        if (!parts.empty()) return;
+        const auto& list = required(root, key);
+        if (!list.is_object()) throw NotPlainClassic(key);
+        auto& rows = parts.emplace_back();
+        for (const auto& [id, raw] : list.entries()) rows.take(std::string(id), std::move(const_cast<Json&>(raw)));
+      };
+      from_document(events, "ocel:events");
+      from_document(objects, "ocel:objects");
+      return joined(root_json, listing);
+    } catch (const std::exception&) {
+      return std::nullopt;  // the other way tells what is wrong
+    }
+  }
+
+ private:
+  Ocel joined(const Json& root_json, ClassicListing& listing) {
+    const auto& root = root_json.object();
+    const auto* mark = optional(root, "minera:keepUnrelated");
+    const bool keep_unrelated = mark != nullptr && mark->is_bool() && std::get<bool>(mark->value);
+    Ocel log;
+    parse_classic_type_catalog(optional(root, "ocel:objectTypes"), log.object_type_attributes, "ocel:objectTypes");
+    parse_classic_type_catalog(optional(root, "ocel:eventTypes"), log.event_type_attributes, "ocel:eventTypes");
+    ClassicColumns event_columns, object_columns;
+    std::size_t event_count = 0, object_count = 0;
+    for (const auto& part : events) event_columns.join(part.columns), event_count += part.events.size();
+    for (const auto& part : objects) object_columns.join(part.columns), object_count += part.objects.size();
+    const auto event_floats = event_columns.floats(event_count), object_floats = object_columns.floats(object_count);
+    const auto as_floats = [](const std::unordered_set<std::string_view>& floats, std::vector<OcelAttribute>& attributes) {
+      if (floats.empty()) return;
+      for (auto& attribute : attributes)
+        if (const auto* integer = std::get_if<std::int64_t>(&attribute.value); integer && floats.count(attribute.key))
+          attribute.value = static_cast<double>(*integer);
+    };
+
+    // An id listed twice is one entry of the reference's dict.
+    ocel_ids::PlaceTable event_places(event_count), object_places(object_count);
+    detail::in_parallel_tasks(2, event_count + object_count, 100'000, [&](std::size_t i) {
+      if (i == 0)
+        for (const auto& part : events)
+          for (const auto& event : part.events) event_places.add(event.id);
+      else
+        for (const auto& part : objects)
+          for (const auto& object : part.objects) object_places.add(object.id);
+    });
+    if (event_places.size() != event_count || object_places.size() != object_count) throw NotPlainClassic("a repeated id");
+
+    // A relation to an object the file does not list goes, then the events and objects without one.
+    std::vector<std::vector<std::uint32_t>> named(events.size());
+    detail::in_parallel_tasks(events.size(), event_count, 5'000, [&](std::size_t p) {
+      named[p].reserve(events[p].relations.size());
+      for (const auto& relation : events[p].relations) named[p].push_back(object_places.find(relation.object_id));
+    });
+    std::vector<char> object_kept(object_count, keep_unrelated ? 1 : 0);
+    std::vector<std::vector<char>> event_kept(events.size());
+    std::vector<std::size_t> first_event(events.size() + 1), first_relation(events.size() + 1);
+    for (std::size_t p = 0; p < events.size(); ++p) {
+      std::size_t at = 0, kept_events = 0, kept_relations = 0;
+      event_kept[p].reserve(events[p].events.size());
+      for (const auto last : events[p].last) {
+        bool kept = keep_unrelated;
+        for (; at < last; ++at) {
+          if (named[p][at] == ocel_ids::kNoPlace) continue;
+          object_kept[named[p][at]] = 1;
+          kept = true;
+          ++kept_relations;
+        }
+        event_kept[p].push_back(kept);
+        kept_events += kept;
+      }
+      first_event[p + 1] = first_event[p] + kept_events;
+      first_relation[p + 1] = first_relation[p] + kept_relations;
+    }
+    if (first_relation.back() == 0) throw NotPlainClassic("no relation");
+    listing.objects = listing.relations = true;
+    for (const auto& part : objects) listing.o2o = listing.o2o || !part.links.empty();
+
+    read_classic_scopes(root_json, log);
+    auto changes = read_classic_changes(
+        root, false,
+        [&](const std::string& id) {
+          const auto place = object_places.find(id);
+          return place == ocel_ids::kNoPlace ? std::optional<std::size_t>{} : std::optional<std::size_t>{place};
+        },
+        false, false);
+    std::unordered_map<std::size_t, std::pair<std::string, std::string>> changed_objects;  // id and type
+    for (const auto& change : changes) {
+      if (!object_kept[change.object]) continue;
+      if (!change.refusal.empty()) throw NotPlainClassic("a change");
+      changed_objects.try_emplace(change.object);
+    }
+    for (const auto& part : objects)
+      for (const auto& link : part.links) {
+        const auto target = object_places.find(link.target_id);
+        if (object_kept[object_places.find(link.source_id)] && target != ocel_ids::kNoPlace && object_kept[target])
+          log.o2o.push_back(link);
+      }
+
+    // The kept rows, in file order; the others stay in the frames' columns (see parse_classic_reference).
+    std::vector<ocel_frame::HintRow> extra_events, extra_objects;
+    log.events.resize(first_event.back());
+    log.relations.resize(first_relation.back());
+    detail::in_parallel_tasks(events.size(), event_count, 5'000, [&](std::size_t p) {
+      auto to = first_event[p], relation = first_relation[p];
+      for (std::size_t i = 0; i < events[p].events.size(); ++i) {
+        as_floats(event_floats, events[p].events[i].attributes);
+        if (event_kept[p][i]) log.events[to++] = std::move(events[p].events[i]);
+      }
+      for (std::size_t i = 0; i < named[p].size(); ++i)
+        if (named[p][i] != ocel_ids::kNoPlace) log.relations[relation++] = std::move(events[p].relations[i]);
+      events[p].relations = std::vector<OcelRelation>();
+    });
+    for (const auto& event : log.events) log.event_type_attributes.try_emplace(event.activity);
+    for (std::size_t p = 0; p < events.size(); ++p)
+      for (std::size_t i = 0; i < events[p].events.size(); ++i)
+        if (!event_kept[p][i]) extra_events.push_back({events[p].events[i].activity, std::move(events[p].events[i].attributes)});
+    log.objects.reserve(static_cast<std::size_t>(std::count(object_kept.begin(), object_kept.end(), 1)));
+    std::size_t place = 0;
+    for (auto& part : objects)
+      for (auto& object : part.objects) {
+        as_floats(object_floats, object.attributes);
+        if (!object_kept[place++]) {
+          extra_objects.push_back({object.type, std::move(object.attributes)});
+          continue;
+        }
+        log.object_type_attributes.try_emplace(object.type);
+        if (const auto changed = changed_objects.find(place - 1); changed != changed_objects.end())
+          changed->second = {object.id, object.type};
+        log.objects.push_back(std::move(object));
+      }
+    for (auto& change : changes) {
+      if (!object_kept[change.object]) continue;
+      const auto& [id, type] = changed_objects.at(change.object);
+      log.object_changes.push_back({id, type, std::move(change.time), std::move(change.field), std::move(change.value),
+                                    change.raw_time, std::move(change.cells), change.text});
+    }
+    log.relation_qualifier_dtype = OcelQualifierKind::kStr;
+    log.o2o_qualifier_dtype = OcelQualifierKind::kStr;
+    if (!keep_unrelated) {
+      ocel_frame::hint_extra_rows(log, extra_events, extra_objects, {});
+      const auto names = [](const ClassicColumns& columns) {
+        std::vector<std::string> result;
+        for (const auto& column : columns.all) result.push_back(column.name);
+        return result;
+      };
+      if (!extra_events.empty()) log.event_frame_hint.columns = names(event_columns);
+      if (!extra_objects.empty()) log.object_frame_hint.columns = names(object_columns);
+    }
+    return log;
+  }
+};
 
 // The former classic reading, kept for exact filter inputs (literal names).
 Ocel parse_classic(const Json::Object& root, bool literal_names, bool repeated_relations = false) {
@@ -3083,11 +3453,23 @@ static Ocel parse_ocel_json_names(std::string_view json, const OcelJsonLimits& l
   // classic "ocel:objects" (under another type, say) is the last entry, in
   // the place of the first.
   StandardListed listed;
+  ClassicListed classic_listed;
   std::vector<std::string> keys;
   const auto parser = Parser(json, limits).last_repeated_key_wins().python_numbers();
   Json root = Parser(parser).parse([&](const std::string& key, const Json::Object& before, Parser& at) {
-    return listed.take(key, before, at);
+    return listed.take(key, before, at) || (!literal_names && classic_listed.take(key, before, at));
   }, &keys);  // parse_standard changes it
+  ClassicListing listing;
+  std::optional<Ocel> large_classic;
+  if (classic_listed.any()) {
+    large_classic = classic_listed.read(root, keys, listing);
+    classic_listed = ClassicListed();
+    if (!large_classic) {
+      listing = ClassicListing();
+      listed = StandardListed();
+      root = Parser(parser).parse();
+    }
+  }
   if (listed.overtaken(keys)) {
     listed = StandardListed();
     root = Parser(parser).parse();
@@ -3138,8 +3520,8 @@ static Ocel parse_ocel_json_names(std::string_view json, const OcelJsonLimits& l
   const bool classic_reference = !standard && !literal_names;
   const bool keep_unrelated_flag = keep_unrelated_marker && keep_unrelated_marker->is_bool() &&
                                   std::get<bool>(keep_unrelated_marker->value);
-  ClassicListing listing;
-  Ocel result = standard ? parse_standard(const_cast<Json::Object&>(r), typed_qualifiers, repeated_relations, listed)
+  Ocel result = large_classic ? std::move(*large_classic)
+                : standard ? parse_standard(const_cast<Json::Object&>(r), typed_qualifiers, repeated_relations, listed)
                 : classic_reference
                     ? parse_classic_reference(root, repeated_relations, lenient_times,
                                               !keep_unrelated_flag && !optional(r, "minera:untypedRelations"),
@@ -3815,73 +4197,58 @@ const Ocel& ocel_written_entries(const Ocel& log, std::optional<Ocel>& storage) 
 }
 
 void drop_unrelated_ocel_entries(Ocel& log) {
-  std::unordered_set<std::string> related_events;
-  std::unordered_set<std::string> related_objects;
+  // Which rows stay (round OK: by the ids' places; sets of texts took most of a second on 2.5 million relations).
+  std::vector<char> events, objects, relations, o2o, e2e, changes;
   {
     const ocel_ids::Relations ids(log);
-    std::vector<bool> event_related(ids.events.size()), object_related(ids.objects.size());
-    bool all_listed = true;
+    std::vector<char> event_related(ids.events.size()), object_related(ids.objects.size());
+    relations.resize(log.relations.size());
     for (std::size_t i = 0; i < log.relations.size(); ++i) {
-      if (!ids.listed(i)) {
-        all_listed = false;
-        continue;
-      }
-      event_related[ids.event_of[i]] = true;
-      object_related[ids.object_of[i]] = true;
+      if (!ids.listed(i)) continue;
+      relations[i] = 1;
+      event_related[ids.event_of[i]] = 1;
+      object_related[ids.object_of[i]] = 1;
     }
-    const auto all = [](const std::vector<bool>& flags) {
-      return std::find(flags.begin(), flags.end(), false) == flags.end();
+    const auto flag = [](const auto& rows, std::vector<char>& kept, const auto& stays) {
+      kept.resize(rows.size());
+      detail::in_parallel_parts(rows.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+        for (auto i = begin; i < end; ++i) kept[i] = stays(rows[i]) ? 1 : 0;
+      });
     };
-    if (all_listed && all(event_related) && all(object_related) &&
-        std::all_of(log.o2o.begin(), log.o2o.end(),
-                    [&](const OcelO2oRelation& relation) {
-                      return ids.objects.contains(relation.source_id) &&
-                             ids.objects.contains(relation.target_id);
-                    }) &&
-        std::all_of(log.e2e.begin(), log.e2e.end(),
-                    [&](const OcelE2eRelation& relation) {
-                      return ids.events.contains(relation.source_id) &&
-                             ids.events.contains(relation.target_id);
-                    }) &&
-        std::all_of(log.object_changes.begin(), log.object_changes.end(),
-                    [&](const OcelObjectChange& change) {
-                      return ids.objects.contains(change.object_id);
-                    }))
-      return;
-    for (std::uint32_t place = 0; place < event_related.size(); ++place)
-      if (event_related[place]) related_events.emplace(ids.events.id(place));
-    for (std::uint32_t place = 0; place < object_related.size(); ++place)
-      if (object_related[place]) related_objects.emplace(ids.objects.id(place));
+    const auto related = [](const ocel_ids::PlaceTable& table, const std::vector<char>& flags, const std::string& id) {
+      const auto place = table.find(id);
+      return place != ocel_ids::kNoPlace && flags[place];
+    };
+    const auto event = [&](const std::string& id) { return related(ids.events, event_related, id); };
+    const auto object = [&](const std::string& id) { return related(ids.objects, object_related, id); };
+    flag(log.events, events, [&](const OcelEvent& row) { return event(row.id); });
+    flag(log.objects, objects, [&](const OcelObject& row) { return object(row.id); });
+    flag(log.o2o, o2o, [&](const OcelO2oRelation& row) { return object(row.source_id) && object(row.target_id); });
+    flag(log.e2e, e2e, [&](const OcelE2eRelation& row) { return event(row.source_id) && event(row.target_id); });
+    flag(log.object_changes, changes, [&](const OcelObjectChange& row) { return object(row.object_id); });
   }
-  const auto erase_if = [](auto& rows, auto predicate) {
-    rows.erase(std::remove_if(rows.begin(), rows.end(), predicate), rows.end());
-  };
+  const auto all = [](const std::vector<char>& kept) { return std::find(kept.begin(), kept.end(), 0) == kept.end(); };
+  if (all(events) && all(objects) && all(relations) && all(o2o) && all(e2e) && all(changes)) return;
   // Round EM: the frames keep what the dropped rows add (OcelFrameHint).
   ocel_frame::hint_dropped_rows(
-      log, [&](const OcelEvent& event) { return !related_events.count(event.id); },
-      [&](const OcelObject& object) { return !related_objects.count(object.id); },
-      [&](const OcelObjectChange& change) { return !related_objects.count(change.object_id); });
-  erase_if(log.events, [&](const OcelEvent& event) {
-    return !related_events.count(event.id);
-  });
-  erase_if(log.objects, [&](const OcelObject& object) {
-    return !related_objects.count(object.id);
-  });
-  erase_if(log.relations, [&](const OcelRelation& relation) {
-    return !related_events.count(relation.event_id) ||
-           !related_objects.count(relation.object_id);
-  });
-  erase_if(log.o2o, [&](const OcelO2oRelation& relation) {
-    return !related_objects.count(relation.source_id) ||
-           !related_objects.count(relation.target_id);
-  });
-  erase_if(log.e2e, [&](const OcelE2eRelation& relation) {
-    return !related_events.count(relation.source_id) ||
-           !related_events.count(relation.target_id);
-  });
-  erase_if(log.object_changes, [&](const OcelObjectChange& change) {
-    return !related_objects.count(change.object_id);
-  });
+      log, [&](const OcelEvent& row) { return !events[static_cast<std::size_t>(&row - log.events.data())]; },
+      [&](const OcelObject& row) { return !objects[static_cast<std::size_t>(&row - log.objects.data())]; },
+      [&](const OcelObjectChange& row) { return !changes[static_cast<std::size_t>(&row - log.object_changes.data())]; });
+  const auto keep = [&](auto& rows, const std::vector<char>& kept) {
+    std::size_t to = 0;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      if (!kept[i]) continue;
+      if (to != i) rows[to] = std::move(rows[i]);
+      ++to;
+    }
+    rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(to), rows.end());
+  };
+  keep(log.events, events);
+  keep(log.objects, objects);
+  keep(log.relations, relations);
+  keep(log.o2o, o2o);
+  keep(log.e2e, e2e);
+  keep(log.object_changes, changes);
 }
 
 void drop_empty_ocel_names(Ocel& log) {

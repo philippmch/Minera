@@ -46,9 +46,18 @@ struct Search {
   std::optional<std::chrono::steady_clock::time_point> deadline;
   double time_limit_seconds = 0;
   std::size_t steps = 0;
+  // Round OK: past this time the search ends with what it has visited.
+  std::optional<std::chrono::steady_clock::time_point> partial_from;
+  bool partial = false;
 
   void check_deadline() {
-    if (deadline && (++steps & 255) == 0 && std::chrono::steady_clock::now() > *deadline)
+    if ((++steps & 255) != 0 || (!deadline && !partial_from)) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (partial_from && now > *partial_from) {
+      stopped = partial = true;
+      return;
+    }
+    if (deadline && now > *deadline)
       throw std::runtime_error("OCPN playout exceeded its " +
                                std::to_string(static_cast<long long>(time_limit_seconds)) +
                                "-second limit; lower max_bindings_per_activity or set max_traces");
@@ -139,6 +148,7 @@ struct Search {
   bool run() {
     if (stopped) return true;
     check_deadline();
+    if (stopped) return true;
     if (final_reached()) {
       ++visited;
       if (!(*visit)(current)) stopped = true;
@@ -181,12 +191,15 @@ struct Search {
 Search prepare(const OcpnGraph& graph, const OcpnReferencePlayoutOptions& options) {
   Search search;
   search.bound = options.max_bindings_per_activity;
+  const auto after = [](double seconds) {
+    return std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                  std::chrono::duration<double>(seconds));
+  };
   if (options.time_limit_seconds > 0) {
     search.time_limit_seconds = options.time_limit_seconds;
-    search.deadline = std::chrono::steady_clock::now() +
-                      std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                          std::chrono::duration<double>(options.time_limit_seconds));
+    search.deadline = after(options.time_limit_seconds);
   }
+  if (options.partial_after_seconds > 0) search.partial_from = after(options.partial_after_seconds);
   for (const auto& [type, net] : graph.petri_nets) {
     if (net.place_count() == 0 || net.source() >= net.place_count() || net.sink() >= net.place_count())
       throw std::invalid_argument("OCPN playout net for type " + type + " has no workflow places");
@@ -240,10 +253,12 @@ std::string timestamp(long long seconds) {
 }  // namespace
 
 std::size_t reference_ocpn_extensive_visit(const OcpnGraph& graph, const OcpnReferencePlayoutOptions& options,
-                                           const std::function<bool(const OcpnReferenceTrace&)>& visit) {
+                                           const std::function<bool(const OcpnReferenceTrace&)>& visit,
+                                           bool* partial) {
   auto search = prepare(graph, options);
   search.visit = &visit;
   search.run();
+  if (partial) *partial = search.partial;
   return search.visited;
 }
 

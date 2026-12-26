@@ -65,3 +65,10 @@ export function shortList(items: readonly string[], shown = 6): string {
   if (items.length <= shown) return items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}` : items.join("");
   return `${items.slice(0, shown).join(", ")} and ${items.length - shown} more`;
 }
+
+/** What to know about the runs of a simulated log: that they are only the first ones, or drawn at random. */
+export function playoutNote({ partial_sequences: first, sampled_runs: drawn }: Pick<OcelPlayoutResult, "partial_sequences" | "sampled_runs">): string {
+  if (first) return ` The model allows more runs than could be listed; ${first === 1 ? "this is the first one" : `these are the first ${first.toLocaleString("en-US")}`}.`;
+  if (drawn) return ` No run through the whole model was found, so ${drawn === 1 ? "this is one run" : `these are ${drawn.toLocaleString("en-US")} runs`} drawn at random: each kind of object follows its own part of the model, and objects take a step together where their steps meet.`;
+  return "";
+}

@@ -9456,6 +9456,8 @@ void handle_ocel_flatten(const httplib::Request& request,
   }
 }
 
+constexpr std::size_t kSampledOcelRuns = 100;
+
 void handle_ocel_playout(const httplib::Request& request,
                          httplib::Response& response) {
   try {
@@ -9464,7 +9466,7 @@ void handle_ocel_playout(const httplib::Request& request,
         "branching_factor_bindings", "branching_factor_activities", "max_traces", "max_states", "objects",
         "initial_marking", "final_marking",
         "objects_unique_per_trace", "event_binding", "exists_trace", "return_sequences",
-        "return_traces", "within_seconds",
+        "return_traces", "within_seconds", "sample_runs",
         "seed", "start", "case_interval", "event_interval", "ocpn_variant",
         "double_arc_threshold", "noise_threshold", "ocpn_annotation",
         "ocpn_disable_strict_sequence_cut", "ocpn_disable_fallthroughs",
@@ -9670,7 +9672,16 @@ void handle_ocel_playout(const httplib::Request& request,
               result.log, include_model ? minera::serialize_oc_causal_net_json(causal) : "");
     } else {
       const auto graph = minera::discover_ocpn(log, discovery);
-      const auto result = minera::ocpn_extensive_playout_result(graph, options);
+      auto result = minera::ocpn_extensive_playout_result(graph, options);
+      // Round OK: where no run through the whole model was found, the page takes some drawn at random.
+      if (result.log.events.empty() && ocel_query_bool(request, "sample_runs", false) && !options.exists_trace &&
+          !options.return_sequences && !options.return_traces) {
+        auto sampled = minera::ocpn_sampled_playout_result(graph, options, kSampledOcelRuns);
+        if (sampled.sampled_runs != 0) {
+          result = std::move(sampled);
+          options.event_binding = minera::OcpnEventBinding::kSharedActivity;
+        }
+      }
       publish(minera::serialize_ocpn_playout_json(result, options.event_binding),
               result.log, include_model ? minera::serialize_ocpn_json(graph) : "");
     }
@@ -10093,7 +10104,7 @@ void handle_ocel_statistics(const httplib::Request& request,
       if (!list_sizes.empty()) {
         std::size_t count = 0;
         for (const auto& [type, own] : edges) count += own.size();
-        json = minera::ocel_preview::with_preview(std::move(json), minera::ocel_preview::kListed,
+        json = minera::ocel_preview::with_preview(std::move(json), minera::ocel_preview::listed_of(count),
                                                   {{"statistics", count}}, list_sizes);
       }
       response.set_content(std::move(json), "application/json");

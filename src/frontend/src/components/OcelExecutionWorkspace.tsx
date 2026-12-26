@@ -10,7 +10,7 @@ import { nativeJson } from "../native-json";
 import { ocelPreparedCsv } from "../ocel-preparation";
 import { CONFORMANCE_VARIANTS,PLAYOUT_INTEGERS,PLAYOUT_SWITCHES,defaultOcelConformance,defaultOcelPlayout,conformanceFields,playoutNumberFields,requestExecutionConformance,requestExecutionPlayout,playoutCanSearchFurther,PLAYOUT_MOST_STATES,simulatedOcelFile,ocelExecutionAllTablesCsv,type OcelExecutionRun,type OcelConformanceForm } from "../ocel-execution";
 import { OcelNetModel } from "./OcelNetModel";
-import { comparisonSummary,playoutCounts,shortList } from "../ocel-execution-summary";
+import { comparisonSummary,playoutCounts,playoutNote,shortList } from "../ocel-execution-summary";
 import type { OcelConformanceResult,OcelPlayoutResult } from "../types";
 /** What the comparison takes: every object-centric format the server reads, and a graph saved as JSON. */
 const OCEL_FILE_ACCEPT='.json,.jsonocel,.xml,.xmlocel,.sqlite,.sqlite3,.db,.csv,.gz';
@@ -20,9 +20,9 @@ const formatCount=(n:number)=>n.toLocaleString('en-US');
 
 function ExecutionSummary({run,locked,canOpen,onOpen,onDownload,onSearchFurther}:{run:OcelExecutionRun;locked:boolean;canOpen:boolean;onOpen:()=>void;onDownload:()=>void;onSearchFurther:()=>void}) {
  if(run.method==='playout'){
-  const {events,objects}=playoutCounts(run.result as OcelPlayoutResult),canSearchFurther=playoutCanSearchFurther(run.query),partial=(run.result as OcelPlayoutResult).partial_sequences;
+  const result=run.result as OcelPlayoutResult,{events,objects}=playoutCounts(result),canSearchFurther=playoutCanSearchFurther(run.query);
   if(!events)return <div className="ocel-execution-summary"><p><strong>No events were generated.</strong> The search through the model stopped before any run through it finished.{canSearchFurther?"":" Filter the log to fewer object types or activities first, or set other limits under Advanced simulation settings."}</p>{canSearchFurther&&<div className="query-actions"><button className="btn-open" disabled={locked} onClick={onSearchFurther}>Search further</button></div>}</div>;
-  return <div className="ocel-execution-summary"><p><strong>{formatCount(events)} events</strong> across {formatCount(objects)} {objects===1?'object':'objects'}, played out from a model of this log.{partial?` The model allows more runs than could be listed; ${partial===1?'this is the first one':`these are the first ${formatCount(partial)}`}.`:''}</p><div className="query-actions"><button className="btn-open" disabled={locked||!canOpen} onClick={onOpen}>Open the simulated log</button><button className="btn-ghost" onClick={onDownload}>Download simulated OCEL</button></div></div>;
+  return <div className="ocel-execution-summary"><p><strong>{formatCount(events)} events</strong> across {formatCount(objects)} {objects===1?'object':'objects'}, played out from a model of this log.{playoutNote(result)}</p><div className="query-actions"><button className="btn-open" disabled={locked||!canOpen} onClick={onOpen}>Open the simulated log</button><button className="btn-ghost" onClick={onDownload}>Download simulated OCEL</button></div></div>;
  }
  const summary=comparisonSummary(run.result as OcelConformanceResult);
  const groups=(title:string,list:typeof summary.onlyOther)=>list.length?<div><h3>{title}</h3><ul>{list.map(group=><li key={group.label}><strong>{group.label} ({formatCount(group.items.length)}):</strong> {shortList(group.items)}</li>)}</ul></div>:null;

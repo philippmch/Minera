@@ -1585,29 +1585,35 @@ OcelSplitPreview preview_ocel_split(const Ocel& log, const OcelSplitOptions& opt
   result.variant = options.variant;
   SplitSource source(log);
   source.number_links();
-  const auto add = [&](std::string center, const std::vector<char>& selected, std::size_t parts) {
-    OcelSplitPreviewPart part;
-    part.central_object = std::move(center);
-    part.head = filter_objects(source, selected, std::max<std::size_t>(rows / std::max<std::size_t>(parts, 1), 5), &part.counts);
-    result.parts.push_back(std::move(part));
+  // Each part looks through the whole log, several at a time (round OK).
+  const auto each_part = [&](std::size_t parts, const auto& make) {
+    result.parts.resize(parts);
+    const auto rows_each = std::max<std::size_t>(rows / std::max<std::size_t>(parts, 1), 5);
+    detail::in_parallel_tasks(parts, parts * (log.events.size() + log.objects.size() + log.relations.size()), 200'000,
+                              [&](std::size_t i) {
+                                auto& part = result.parts[i];
+                                part.head = filter_objects(source, make(i, part), rows_each, &part.counts);
+                              });
   };
   if (options.variant == OcelSplitVariant::kConnectedComponents) {
     std::vector<Id> component;
     result.candidate_count = connected_components(source, options.max_degree_centrality, component);
-    const auto returned = std::min(options.max_objects, result.candidate_count);
-    std::vector<char> selected(component.size());
-    for (std::size_t part = 0; part < returned; ++part) {
-      for (std::size_t object = 0; object < component.size(); ++object) selected[object] = component[object] == part;
-      add({}, selected, returned);
-      keep_component_tables(result.parts.back().head);
-      result.parts.back().counts.object_links = result.parts.back().counts.object_changes = 0;
+    each_part(std::min(options.max_objects, result.candidate_count), [&](std::size_t i, OcelSplitPreviewPart&) {
+      std::vector<char> selected(component.size());
+      for (std::size_t object = 0; object < component.size(); ++object) selected[object] = component[object] == i;
+      return selected;
+    });
+    for (auto& part : result.parts) {
+      keep_component_tables(part.head);
+      part.counts.object_links = part.counts.object_changes = 0;
     }
   } else {
     const AncestorsDescendants parts(source, options.object_type);
     result.candidate_count = parts.center.size();
-    const auto returned = std::min(options.max_objects, parts.center.size());
-    for (std::size_t part = 0; part < returned; ++part)
-      add(std::string(source.objects[parts.center[part]]), parts.part(parts.center[part]), returned);
+    each_part(std::min(options.max_objects, parts.center.size()), [&](std::size_t i, OcelSplitPreviewPart& part) {
+      part.central_object = std::string(source.objects[parts.center[i]]);
+      return parts.part(parts.center[i]);
+    });
   }
   return result;
 }

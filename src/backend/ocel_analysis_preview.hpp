@@ -25,6 +25,8 @@ using Counts = std::vector<std::pair<std::string, std::size_t>>;
 inline constexpr std::size_t kWholeRows = 20'000;
 // Of each list of an edge's events and objects.
 inline constexpr std::size_t kListed = 10;
+// Round OK: of very many edges (24 object types have 26,000: 40 MB) fewer.
+inline constexpr std::size_t listed_of(std::size_t edges) { return edges > 5'000 ? 3 : kListed; }
 
 inline std::size_t total(const Counts& counts) {
   std::size_t rows = 0;
@@ -124,7 +126,7 @@ inline std::string list_sizes_json(const OcelEdgeAssociations& associations, con
 }
 
 // edge_associations for the app (round OJ): with more than kWholeRows entries
-// every edge has the first kListed of each list, and `list_sizes` how long
+// every edge has the first listed_of(edges) of each list, and `list_sizes` how long
 // they are (list_sizes_json); it is empty where the lists are whole.
 OcelEdgeAssociations first_edge_associations(const Ocel& log, const OcelEdgeAssociationOptions& options,
                                              std::string& list_sizes);
