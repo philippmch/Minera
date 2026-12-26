@@ -5,7 +5,7 @@ import {hasExactKnowledge,exactKnowledgeQuery,requestExactKnowledge,type ExactKn
 import {requireExactOtgEnvelope,OTG_THRESHOLD_FIELD,appendOtgThresholds,otgThresholdQueryText,validateOtgThresholdOptions,bindOtgConformanceMetadata} from "./otg-thresholds";
 import {parseNativeJson} from "./native-json";
 import {uploadableFile} from "./upload-compression";
-import {forgetKeptUpload, forgetSentUpload, keptUpload, KeptUploadGoneError, rememberSentUpload, sentUpload} from "./kept-uploads";
+import {forgetKeptUpload, forgetSentUpload, keptUpload, KeptUploadGoneError, rememberKeptUpload, rememberSentUpload, sentUpload} from "./kept-uploads";
 import { appendOcpnDiscoveryFlags, type OcpnDiscoveryFlags } from "./ocpn-discovery-options";
 import {discoveryStringVectorJson, type DiscoveryNativeString} from "./discovery-string-vectors";
 import {
@@ -7092,16 +7092,20 @@ export function ocelFlattenQuery(options?: OcelFlattenOptions): string {
 export async function requestOcelFlatten(
   log: Blob,
   options: OcelFlattenOptions,
+  // Round OI: to be opened next, by the name the backend keeps it under.
+  toOpen = false,
 ): Promise<Blob> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
   appendOcelLog(form, log, logName);
-  const response = await importedModelFetch(`/api/ocel/flatten?${ocelFlattenQuery(options)}`, {
+  const response = await importedModelFetch(`/api/ocel/flatten?${ocelFlattenQuery(options)}${toOpen ? "&keep=true" : ""}`, {
     method: "POST",
     body: form,
   });
   await throwIfBackendError(response);
-  return response.blob();
+  const flattened = await response.blob();
+  if (toOpen) rememberKeptUpload(flattened, response.headers.get("X-Minera-Kept-Upload"));
+  return flattened;
 }
 
 export type OcelFilterSelector =

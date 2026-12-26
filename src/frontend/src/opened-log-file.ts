@@ -14,7 +14,6 @@ import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-lo
 import { blankTableFile } from "./blank-table";
 import { isCalendarName, isMailName } from "./message-lines";
 import { isProgramLogName, keepProgramLogNote, messageFileLog, programLogFile, programLogNote } from "./program-log";
-import { requestOpenableOcel } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
 import { partText, rowsCsvSlices, sheetsTableSlices, workbookParts, type WorkbookSheet } from "./xlsx-table";
 import { isZipHead, sheetsWorkbook } from "./workbook-read";
@@ -586,19 +585,12 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   // Round LM-C63: MXML, the log format before XES, under its own name or as ".xml".
   if (route === "gzip_mxml") return mxmlLogFile(await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "application/xml", signal));
   if (route === "mxml" || route === "as_is" && /\.xml$/i.test(file.name) && isMxmlHead(await file.slice(0, 1 << 16).text())) return mxmlLogFile(file);
-  if (route === "ocel_xml" || route === "ocel_sqlite") {
+  if (route === "ocel_xml" || route === "ocel_sqlite" || route === "ocel_csv") {
     if (route === "ocel_xml" && await xmlCutOff(file)) throw new Error(CUT_OFF);
     // Round OH: the backend reads the file itself; turned into JSON first, 665,000 events took 46 s to open instead of 20.
+    // Round OI: an object-centric CSV as well.
     markObjectCentricFile(file);
     return file;
-  }
-  if (route === "ocel_csv") {
-    // The OCEL views post their source as JSON; the name keeps the original, and the views show where it came from.
-    const log = await requestOpenableOcel(file, signal);
-    const converted = new File([log], `${file.name}.json${log.type === "application/gzip" ? ".gz" : ""}`, { type: log.type });
-    markObjectCentricFile(converted);
-    convertedOrigins.set(converted, { name: file.name, size: file.size });
-    return converted;
   }
   // Round LM-C82: any other XML (an ERP's orders with their history, a table written row by row) is read as records.
   if (route === "as_is" && /\.xml$/i.test(file.name)) {
@@ -804,15 +796,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  */
 export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|prn|lst|asc|rpt|tab|md|markdown|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text|md|markdown)\.txt$/i, ".$1");
 
-/** The upload a converted source was made from (an OCEL CSV turned into OCEL JSON). */
-export interface ConvertedOrigin { name: string; size: number; }
-const convertedOrigins = new WeakMap<File, ConvertedOrigin>();
-/** Where `file` came from when it was converted on opening (OCEL CSV); undefined for a file opened as uploaded. */
-export const convertedOrigin = (file: File): ConvertedOrigin | undefined => convertedOrigins.get(file);
-/** The name to show for an opened source: the uploaded file's own name, also for a converted one. */
-export const sourceDisplayName = (file: File): string => convertedOrigins.get(file)?.name ?? (isObjectCentricFile(file) ? file.name.replace(/\.gz$/i, "") : file.name);
-/** "name · N bytes", or for a converted source "OCEL JSON converted from name (N bytes) · M bytes". */
-export function sourceBytesLabel(file: File): string {
-  const origin = convertedOrigins.get(file), bytes = (n: number) => `${n.toLocaleString("en-US")} bytes`;
-  return origin ? `OCEL JSON converted from ${origin.name} (${bytes(origin.size)}) · ${bytes(file.size)}` : `${file.name} · ${bytes(file.size)}`;
-}
+/** The name to show for an opened source. */
+export const sourceDisplayName = (file: File): string => isObjectCentricFile(file) ? file.name.replace(/\.gz$/i, "") : file.name;
+/** "name · N bytes". */
+export const sourceBytesLabel = (file: File): string => `${file.name} · ${file.size.toLocaleString("en-US")} bytes`;

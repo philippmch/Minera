@@ -869,7 +869,8 @@ export default function App() {
       // Round OD: rows of the table that was open are read as it was, without looking through them again.
       const tableRows = holdsTableRows(picked);
       const textSample = /\.txt$/i.test(file.name) ? await file.slice(0, 1 << 16).text() : null;
-      let sample = textSample !== null ? /^\s*</.test(textSample) ? null : textSample : isDelimitedTextName(file.name) && !tableRows ? await file.slice(0, 1 << 16).text() : null;
+      // Round OI: an object-centric CSV is no table of cases.
+      let sample = isObjectCentricFile(file) ? null : textSample !== null ? /^\s*</.test(textSample) ? null : textSample : isDelimitedTextName(file.name) && !tableRows ? await file.slice(0, 1 << 16).text() : null;
       // Round LM-C119: a sheet laid out for people and saved as text: remarks beside its table, a block for each case.
       const laidOut = sample === null || written || miningOptions?.miningInputFormat === "table" ? null : await fileOfTablesApart(file, sample) ?? await fileOfSheetTable(file, sample, file.size > 1 << 16);
       if (!accepts()) return;

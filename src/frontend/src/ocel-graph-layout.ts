@@ -24,6 +24,10 @@ export interface OcelGraphLayoutOptions {
   maxNodes?: number;
   maxEdges?: number;
   annotations?: boolean;
+  /** Object types around an oval instead of in ranks, with one line for all relations of a pair ("otg" only). */
+  around?: boolean;
+  /** Only the edges of this relation, by its native name ("otg" only). */
+  relation?: string;
 }
 
 export interface OcelGraphNodeLayout {
@@ -52,6 +56,8 @@ export interface OcelGraphEdgeLayout {
   path: string;
   headPoints: string;
   label: { x: number; y: number };
+  /** Set where the layout already placed the label: centred on this point, clear of the other labels. */
+  labelPlaced?: boolean;
   width: number;
   opacity: number;
   back: boolean;
@@ -155,7 +161,19 @@ function unwrap(input: OcelGraphInput, requestedKind?: OcelGraphKind): {
 }
 
 function numberText(value: number): string {
-  return Number.isInteger(value) ? String(value) : String(Math.round(value * 1000) / 1000);
+  return value.toLocaleString("en-US", { maximumFractionDigits: 3 });
+}
+
+/** The relations a graph of object types holds with how many pairs of types each links, most pairs first. */
+export function ocelGraphRelations(input: OcelGraphInput): Array<{ relation: string; pairs: number }> {
+  const { kind, graph } = unwrap(input, "otg");
+  if (kind !== "otg") return [];
+  const pairs = new Map<string, number>();
+  for (const edge of graphCandidates("otg", graph).edges) {
+    pairs.set(edge.relation, (pairs.get(edge.relation) ?? 0) + 1);
+  }
+  return [...pairs].map(([relation, count]) => ({ relation, pairs: count }))
+    .sort((a, b) => b.pairs - a.pairs || compareText(a.relation, b.relation));
 }
 
 function arrowPoints(end: Point, before: Point): string {
@@ -229,6 +247,121 @@ function edgeGeometry(source: Box, target: Box, back: boolean,
     headPoints: arrowPoints(p3, p2),
     label: { x: mid.x + (horizontal ? 0 : 7), y: mid.y + (horizontal ? -6 : 0) },
   };
+}
+
+const LABEL_LINE = 13;
+const LABEL_LETTER = 6.1;
+
+/** Where the line from a box's centre towards a point leaves the box. */
+function boxExit(box: Box, towards: Point): Point {
+  const dx = towards.x - box.x;
+  const dy = towards.y - box.y;
+  if (dx === 0 && dy === 0) return { x: box.x, y: box.y };
+  const scale = Math.min(box.w / 2 / Math.max(Math.abs(dx), 1e-9), box.h / 2 / Math.max(Math.abs(dy), 1e-9));
+  return { x: box.x + dx * scale, y: box.y + dy * scale };
+}
+
+/**
+ * Boxes evenly around an oval, the first at the top, with room between them for the labels of their lines, which have
+ * up to `labelLines` lines of text.
+ */
+function ovalBoxes(widths: readonly number[], height: number, labelLines: number): Map<number, Box> {
+  const count = widths.length;
+  const widest = Math.max(96, ...widths);
+  const spread = 1 + 0.2 * Math.min(4, Math.max(0, labelLines - 1));
+  const radiusX = count < 2 ? 0 : spread * Math.max(widest * 1.5, count * widest * 0.36);
+  const radiusY = count < 2 ? 0 : spread * Math.max(130, count * 36);
+  return new Map(widths.map((w, id) => {
+    // Two types stand side by side.
+    const angle = count === 2 ? Math.PI * (1 + id) : -Math.PI / 2 + (2 * Math.PI * id) / count;
+    return [id, { x: radiusX * Math.cos(angle), y: radiusY * Math.sin(angle), w, h: height }];
+  }));
+}
+
+interface PairLine {
+  path: string;
+  headPoints: string;
+  at: (t: number) => Point;
+}
+
+/** A slightly bent line between two boxes; the lines of the two directions bend to different sides. */
+function pairLine(source: Box, target: Box): PairLine {
+  if (source === target) {
+    // A type related to itself: a loop on the side away from the middle.
+    const side = source.y > 1 ? 1 : -1;
+    const y = source.y + side * source.h / 2;
+    const p0 = { x: source.x - 16, y };
+    const p1 = { x: source.x - 34, y: y + side * 44 };
+    const p2 = { x: source.x + 34, y: y + side * 44 };
+    const p3 = { x: source.x + 16, y };
+    return {
+      path: `M ${p0.x} ${p0.y} C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`,
+      headPoints: arrowPoints(p3, p2),
+      at: (t) => cubicPoint(p0, p1, p2, p3, t),
+    };
+  }
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  const length = Math.max(1, Math.hypot(dx, dy));
+  const bend = Math.min(26, length * 0.09);
+  const middle = { x: source.x + dx / 2 - (dy / length) * bend, y: source.y + dy / 2 + (dx / length) * bend };
+  const start = boxExit(source, middle);
+  const end = boxExit(target, middle);
+  // The same curve as a cubic one, so that cubicPoint finds its points.
+  const p1 = { x: start.x + (middle.x - start.x) * 2 / 3, y: start.y + (middle.y - start.y) * 2 / 3 };
+  const p2 = { x: end.x + (middle.x - end.x) * 2 / 3, y: end.y + (middle.y - end.y) * 2 / 3 };
+  return {
+    path: `M ${start.x} ${start.y} C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${end.x} ${end.y}`,
+    headPoints: arrowPoints(end, p2),
+    at: (t) => cubicPoint(start, p1, p2, end, t),
+  };
+}
+
+function overlap(a: Box, b: Box): number {
+  const x = Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2);
+  const y = Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2);
+  return x > 0 && y > 0 ? x * y : 0;
+}
+
+/**
+ * Draws the edges between types around an oval: the relations of one pair and direction share a line, and their
+ * labels stand as one block on it, moved along the line to where they cover no box and no other label.
+ */
+function drawAround(edges: OcelGraphEdgeLayout[], boxes: Map<number, Box>, named: boolean): Box[] {
+  const lines = new Map<string, OcelGraphEdgeLayout[]>();
+  for (const edge of edges) {
+    const key = `${edge.source} ${edge.target}`;
+    const line = lines.get(key);
+    if (line) line.push(edge);
+    else lines.set(key, [edge]);
+  }
+  const taken: Box[] = [...boxes.values()].map((box) => ({ ...box, w: box.w + 8, h: box.h + 6 }));
+  const labels: Box[] = [];
+  // The largest blocks choose first: they are the hardest to place.
+  for (const group of [...lines.values()].sort((a, b) => b.length - a.length)) {
+    const line = pairLine(boxes.get(group[0].source)!, boxes.get(group[0].target)!);
+    const w = Math.max(...group.map((edge) => ((named ? edge.relation.length : 0) + edge.frequencyText.length) * LABEL_LETTER)) + 6;
+    const h = group.length * LABEL_LINE;
+    let best: Box | null = null;
+    let least = Infinity;
+    for (const t of [0.5, 0.42, 0.58, 0.34, 0.66, 0.27, 0.73, 0.2, 0.8]) {
+      const point = line.at(t);
+      const box = { x: point.x, y: point.y, w, h };
+      const covered = taken.reduce((sum, other) => sum + overlap(box, other), 0);
+      if (covered < least) { best = box; least = covered; }
+      if (covered === 0) break;
+    }
+    taken.push(best!);
+    labels.push(best!);
+    group.forEach((edge, index) => {
+      edge.path = line.path;
+      edge.headPoints = line.headPoints;
+      edge.label = { x: best!.x, y: best!.y - h / 2 + LABEL_LINE * (index + 0.5) };
+      edge.labelPlaced = true;
+      edge.back = false;
+    });
+  }
+  return labels;
 }
 
 // Orders each rank's nodes by the mean position of their neighbours in the
@@ -345,7 +478,7 @@ function rankNodes(nodes: CandidateNode[], edges: CandidateEdge[]): {
   return { ranks, backKeys };
 }
 
-function graphCandidates(kind: OcelGraphKind, graph: EtotGraphData | OtgGraphData): {
+function graphCandidates(kind: OcelGraphKind, graph: EtotGraphData | OtgGraphData, relation?: string): {
   nodes: CandidateNode[];
   edges: CandidateEdge[];
 } {
@@ -397,6 +530,7 @@ function graphCandidates(kind: OcelGraphKind, graph: EtotGraphData | OtgGraphDat
       const sourceType = text(edge.source_type);
       const targetType = text(edge.target_type);
       if (sourceType === null || targetType === null) continue;
+      if (relation !== undefined && (text(edge.relation) ?? "relation") !== relation) continue;
       const source = ensure(`object:${sourceType}`, sourceType, "object_type");
       const target = ensure(`object:${targetType}`, targetType, "object_type");
       const frequency = finiteNonNegative(edge.frequency);
@@ -439,7 +573,7 @@ export function computeOcelGraphLayout(
   const frequencyThreshold = normalizedThreshold(options.frequencyThreshold);
   const maxNodes = normalizedLimit(options.maxNodes, OCEL_GRAPH_MAX_NODES);
   const maxEdges = normalizedLimit(options.maxEdges, OCEL_GRAPH_MAX_EDGES);
-  const candidates = graphCandidates(kind, graph);
+  const candidates = graphCandidates(kind, graph, options.relation);
   const rankedNodes = candidates.nodes
     .filter((node) => node.metric >= 0)
     .sort((a, b) => b.metric - a.metric || compareText(a.key, b.key));
@@ -497,8 +631,14 @@ export function computeOcelGraphLayout(
       row.length * rowHeight + rowGap * Math.max(0, row.length - 1)))
     : Math.max(rowHeight, rankExtent);
   const horizontalExtent = horizontal ? Math.max(96, rankExtent) : extentWidth;
-  const boxes = new Map<number, Box>();
-  for (const rank of orderedRanks) {
+  const around = options.around === true && kind === "otg";
+  const pairLines = new Map<string, number>();
+  if (around) for (const edge of selectedEdges) {
+    const pair = `${edge.source}\u0000${edge.target}`;
+    pairLines.set(pair, (pairLines.get(pair) ?? 0) + 1);
+  }
+  const boxes = around ? ovalBoxes(nodeWidths, rowHeight, Math.max(1, ...pairLines.values())) : new Map<number, Box>();
+  for (const rank of around ? [] : orderedRanks) {
     const row = rows.get(rank)!;
     if (horizontal) {
       const totalHeight = row.length * rowHeight + rowGap * Math.max(0, row.length - 1);
@@ -573,6 +713,7 @@ export function computeOcelGraphLayout(
       }
     }
   }
+  const labelBoxes = around ? drawAround(edges, boxes, options.relation === undefined) : [];
   const nodes: OcelGraphNodeLayout[] = selectedNodes.map((node, id) => {
     const box = boxes.get(id) ?? { x: 0, y: 0, w: 96, h: rowHeight };
     return {
@@ -598,6 +739,12 @@ export function computeOcelGraphLayout(
     maxX = Math.max(maxX, node.x + node.w / 2);
     minY = Math.min(minY, node.y - node.h / 2);
     maxY = Math.max(maxY, node.y + node.h / 2);
+  }
+  for (const label of labelBoxes) {
+    minX = Math.min(minX, label.x - label.w / 2);
+    maxX = Math.max(maxX, label.x + label.w / 2);
+    minY = Math.min(minY, label.y - label.h / 2);
+    maxY = Math.max(maxY, label.y + label.h / 2);
   }
   if (nodes.length === 0) {
     minX = -48;

@@ -5,12 +5,15 @@
 #include "minera/timestamp.hpp"
 #include "ocel_csv_object_cell.hpp"
 #include "ocel_frame_types.hpp"
+#include "ocel_ids.hpp"
 #include "ocel_reader_index.hpp"
 #include "pandas_to_datetime.hpp"
 #include "pandas_to_datetime_guess.hpp"
+#include "parallel_parts.hpp"
 #include "minera/csv_date_order.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -20,6 +23,7 @@
 #include <iomanip>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -949,6 +953,75 @@ std::optional<Column> convert(const std::vector<std::string_view>& cells) {
 
 }  // namespace pandas_guess
 
+// Round OI: the ids of an object cell as nearly every file has them, a list of quoted texts without escapes
+// ("['o-1', 'o-2']"): `take(id)` gets each, empty ones too, as a view of the cell. A cell that is no list has none.
+// False for any other cell, which ocel_csv_cell reads as Python would.
+template <typename Take>
+bool plain_ids(std::string_view cell, const Take& take) {
+  if (cell.empty() || cell.front() != '[') return true;
+  std::size_t at = 1;
+  const auto skip = [&] { while (at < cell.size() && cell[at] == ' ') ++at; };
+  skip();
+  if (at + 1 == cell.size() && cell[at] == ']') return true;
+  for (;;) {
+    if (at >= cell.size() || (cell[at] != '\'' && cell[at] != '"')) return false;
+    const char quote = cell[at++];
+    const auto start = at;
+    while (at < cell.size() && cell[at] != quote && cell[at] != '\\' && cell[at] != '\n' && cell[at] != '\r' &&
+           cell[at] != '\0')
+      ++at;
+    if (at >= cell.size() || cell[at] != quote) return false;
+    take(cell.substr(start, at - start));
+    ++at;
+    skip();
+    if (at >= cell.size()) return false;
+    if (cell[at] == ']') return at + 1 == cell.size();
+    if (cell[at++] != ',') return false;
+    skip();
+  }
+}
+
+// The ids of every row's object cells, column by column, when all cells are plain ones.
+struct PlainIds {
+  std::vector<std::size_t> start;         // by row and column, and one past the last
+  std::vector<std::string_view> ids;      // without the empty ones
+  bool any = false;                       // any element, empty ones included
+};
+std::optional<PlainIds> plain_object_ids(const std::vector<std::pair<const Row*, bool>>& rows,
+                                         const std::vector<std::pair<std::string, std::size_t>>& columns) {
+  constexpr std::size_t kEach = 20'000;
+  PlainIds result;
+  result.start.resize(rows.size() * columns.size() + 1);
+  std::atomic<bool> any{false}, plain{true};
+  detail::in_parallel_parts(rows.size(), kEach, [&](std::size_t begin, std::size_t end) {
+    bool seen = false;
+    for (std::size_t row = begin; row < end && plain; ++row)
+      for (std::size_t column = 0; column < columns.size(); ++column) {
+        std::size_t count = 0;
+        if (!plain_ids((*rows[row].first)[columns[column].second], [&](std::string_view id) {
+              seen = true;
+              if (!id.empty()) ++count;
+            }))
+          plain = false;
+        result.start[row * columns.size() + column + 1] = count;
+      }
+    if (seen) any = true;
+  });
+  if (!plain) return std::nullopt;
+  result.any = any;
+  std::partial_sum(result.start.begin(), result.start.end(), result.start.begin());
+  result.ids.resize(result.start.back());
+  detail::in_parallel_parts(rows.size(), kEach, [&](std::size_t begin, std::size_t end) {
+    auto at = result.start[begin * columns.size()];
+    for (std::size_t row = begin; row < end; ++row)
+      for (const auto& column : columns)
+        plain_ids((*rows[row].first)[column.second], [&](std::string_view id) {
+          if (!id.empty()) result.ids[at++] = id;
+        });
+  });
+  return result;
+}
+
 Ocel parse_tables(const Table& event_table, const Table* object_table,
                   const OcelCsvImportOptions& options) {
   const auto event_header = read_header(event_table, options, "event");
@@ -998,6 +1071,30 @@ Ocel parse_tables(const Table& event_table, const Table* object_table,
     return pandas_guess::na_text(text) || text == "NaT" || text == "nat" || text == "NAT" ||
            text == "NAN";
   };
+
+  // Round OI: each data row's time, read once and on several threads; the sort asked for it with every comparison.
+  struct RowTime {
+    bool missing = false;
+    std::optional<double> seconds;
+    bool aware = false, nanoseconds = false;
+  };
+  std::vector<RowTime> times(event_table.size() - 1);
+  detail::in_parallel_parts(times.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t i = begin; i < end; ++i) {
+      auto& time = times[i];
+      time.missing = nat_cell(i + 1);
+      if (time.missing) continue;
+      const auto& text = time_text(i + 1);
+      time.seconds = parse_timestamp(text);
+      const auto exact = parse_timestamp_exact(text);
+      time.aware = exact && exact->timezone_aware;
+      const auto dot = text.find('.');
+      if (dot == std::string::npos) continue;
+      std::size_t digits = 0;
+      while (dot + 1 + digits < text.size() && std::isdigit(static_cast<unsigned char>(text[dot + 1 + digits]))) ++digits;
+      time.nanoseconds = digits > 6;
+    }
+  });
 
   std::vector<std::pair<std::string, std::size_t>> object_columns;
   // Columns as pm4py.read_ocel_csv selects them (observed black-box): every
@@ -1100,9 +1197,13 @@ Ocel parse_tables(const Table& event_table, const Table* object_table,
   Ocel log;
   // Its frame keeps the file's column order.
   log.event_activity_first = activity < timestamp;
-  std::unordered_set<std::string> event_ids;
+  ocel_ids::PlaceTable event_ids(event_table.size());
   // Every data row in file order, and whether it became an event.
   std::vector<std::pair<const Row*, bool>> event_rows;
+  std::vector<std::optional<double>> event_times;  // by event
+  log.events.reserve(event_table.size() - 1);
+  event_rows.reserve(event_table.size() - 1);
+  event_times.reserve(event_table.size() - 1);
   for (std::size_t row_index = 1; row_index < event_table.size(); ++row_index) {
     const auto& row = event_table[row_index];
     // A missing id or activity (an empty cell or a short row) is NaN in the
@@ -1112,8 +1213,7 @@ Ocel parse_tables(const Table& event_table, const Table* object_table,
     // sorted last). The reference parses the timestamp column before it drops
     // rows, so a dropped row's unreadable timestamp still refuses the file.
     if (row[event_id].empty() || row[activity].empty()) {
-      if (options.sort_events_by_timestamp && !nat_cell(row_index) &&
-          !parse_timestamp(time_text(row_index))) {
+      if (options.sort_events_by_timestamp && !times[row_index - 1].missing && !times[row_index - 1].seconds) {
         throw std::invalid_argument("event CSV timestamp is not ISO-8601: " + row[timestamp]);
       }
       event_rows.emplace_back(&row, false);
@@ -1122,19 +1222,18 @@ Ocel parse_tables(const Table& event_table, const Table* object_table,
         if (!row[i].empty()) dropped.cells.push_back({event_header.names[i], row[i]});
       continue;
     }
-    const bool nat = nat_cell(row_index);
+    const bool nat = times[row_index - 1].missing;
     OcelEvent event{row[event_id], row[activity], nat ? std::string() : time_text(row_index), {}};
     if (event.timestamp.empty() && !options.sort_events_by_timestamp) {
       throw std::invalid_argument("event CSV event " + event.id +
                                   " has no timestamp (the reference reads NaT)");
     }
-    if (!event_ids.insert(event.id).second) {
+    const auto ids_before = event_ids.size();
+    if (event_ids.add(row[event_id]) != ids_before) {
       throw std::invalid_argument("duplicate event CSV id: " + event.id);
     }
-    if (options.sort_events_by_timestamp && !nat) {
-      const auto parsed = parse_timestamp(event.timestamp);
-      if (!parsed) throw std::invalid_argument("event CSV timestamp is not ISO-8601: " + event.timestamp);
-    }
+    if (options.sort_events_by_timestamp && !nat && !times[row_index - 1].seconds)
+      throw std::invalid_argument("event CSV timestamp is not ISO-8601: " + event.timestamp);
     for (std::size_t i = 0; i < event_header.names.size(); ++i) {
       if (i == event_id || i == activity || i == timestamp ||
           std::any_of(object_columns.begin(), object_columns.end(),
@@ -1146,121 +1245,163 @@ Ocel parse_tables(const Table& event_table, const Table* object_table,
       if (!value.empty()) event.attributes.push_back({event_header.names[i], value});
     }
     log.events.push_back(std::move(event));
+    event_times.push_back(times[row_index - 1].seconds);
     event_rows.emplace_back(&row, true);
   }
-  std::unordered_map<std::string, std::string> object_types;
-  for (const auto& object : object_list) object_types.emplace(object.id, object.type);
-  // Every object cell of every row (dropped rows too) is read first: pandas
-  // types the relations' object ids from all their elements together (see
-  // infer_id_dtype), so [1] next to [None] relates "1.0".
-  std::vector<std::vector<std::optional<std::vector<ocel_csv_cell::Value>>>> cells;
-  cells.reserve(event_rows.size());
-  std::vector<const ocel_csv_cell::Value*> elements;
-  for (const auto& [row_pointer, kept] : event_rows) {
-    (void)kept;
-    auto& row_cells = cells.emplace_back();
-    for (const auto& column : object_columns)
-      row_cells.push_back(ocel_csv_cell::parse_object_cell((*row_pointer)[column.second]));
-  }
-  for (const auto& row_cells : cells)
-    for (const auto& cell : row_cells)
-      if (cell)
-        for (const auto& value : *cell) elements.push_back(&value);
-  const auto dtype = ocel_csv_cell::infer_id_dtype(elements);
-  // Without an object table the reference lists one object per value Python
-  // compares equal (its first occurrence; the distinct values typed together
-  // again), while each relation names the id its own entry got in the
-  // relations' column. Where the two disagree (1 and 1.0 in one file, 1 and
-  // '1', or [1] next to [None] beside [0] and [-0.0]), the reference relates
-  // ids it lists no object for, or lists one id twice, which a native OCEL
-  // cannot hold, so such a file is refused.
-  std::unordered_map<std::string, std::string> object_text_by_key;
-  if (object_table == nullptr) {
-    std::unordered_map<std::string, const ocel_csv_cell::Value*> first_by_key;
-    std::vector<const ocel_csv_cell::Value*> distinct;
-    for (const auto* value : elements) {
-      const auto id = ocel_csv_cell::element_id(*value, dtype, false);  // refuses containers
-      const auto key = id ? id->raw.key : value->kind == ocel_csv_cell::Value::Kind::kNone
-                                              ? std::string("n")
-                                              : "s" + value->text;
-      if (first_by_key.emplace(key, value).second) distinct.push_back(value);
-    }
-    const auto object_dtype = ocel_csv_cell::infer_id_dtype(distinct);
-    std::unordered_map<std::string, std::string> key_by_object_text;
-    for (const auto* value : distinct) {
-      const auto id = ocel_csv_cell::element_id(*value, object_dtype, false);
-      if (!id) continue;
-      object_text_by_key.emplace(id->raw.key, id->relation.text);
-      const auto [it, inserted] = key_by_object_text.emplace(id->relation.text, id->raw.key);
-      if (!inserted && it->second != id->raw.key)
-        throw std::invalid_argument(
-            "OCEL CSV object references of different Python types print as one object id (" +
-            id->relation.text +
-            ") in pm4py.read_ocel_csv, which lists that object twice; this reader does not "
-            "support them");
-    }
-  }
-  const auto check_reference = [&](const ocel_csv_cell::ElementId& id) {
-    const auto found = object_text_by_key.find(id.raw.key);
-    if (found != object_text_by_key.end() && found->second == id.relation.text) return;
-    throw std::invalid_argument(
-        "OCEL CSV object reference " + id.raw.text + " relates the id " + id.relation.text +
-        " in pm4py.read_ocel_csv, which lists its object as " +
-        (found == object_text_by_key.end() ? std::string("nothing") : found->second) +
-        " (values of different Python types, or pandas typing the ids as numbers); this "
-        "reader does not support them");
+  // The objects each event names, as places in `object_list`, event by event.
+  std::vector<std::size_t> event_objects, relations_start{0};
+  relations_start.reserve(log.events.size() + 1);
+  const auto refuse_two_types = [](const std::string& id, const std::string& one, const std::string& other) {
+    // pm4py.read_ocel_csv lists such an id once per type, each relation
+    // keeping its column's type, and its statistics, OC-DFG and
+    // flattening count it under both (observed black-box); a native
+    // OCEL holds one object per id (declared).
+    throw std::invalid_argument("object id appears under multiple types: " + id + " (" + one + " and " + other +
+                                "); pm4py lists it as one object per type, which a native OCEL cannot hold");
   };
-  std::size_t event_index = 0;
-  for (std::size_t row_index = 0; row_index < event_rows.size(); ++row_index) {
-    const bool kept = event_rows[row_index].second;
-    const OcelEvent* event = kept ? &log.events[event_index++] : nullptr;
-    for (std::size_t column = 0; column < object_columns.size(); ++column) {
-      const auto& cell = cells[row_index][column];
-      if (!cell) continue;
-      const auto& type = object_columns[column].first;
-      for (const auto& value : *cell) {
-        const auto id = ocel_csv_cell::element_id(value, dtype, object_table != nullptr);
-        if (!id || (!kept && object_table != nullptr)) continue;
-        if (object_table == nullptr) check_reference(*id);
-        const auto& object_id = id->relation.text;
-        const auto [it, inserted] = object_types.emplace(object_id, type);
-        // pm4py.read_ocel_csv lists such an id once per type, each relation
-        // keeping its column's type, and its statistics, OC-DFG and
-        // flattening count it under both (observed black-box); a native
-        // OCEL holds one object per id (declared).
-        if (!inserted && it->second != type) {
-          throw std::invalid_argument("object id appears under multiple types: " + object_id +
-                                      " (" + it->second + " and " + type +
-                                      "); pm4py lists it as one object per type, which a native "
-                                      "OCEL cannot hold");
+  bool any_element = false;
+  if (const auto plain = plain_object_ids(event_rows, object_columns)) {
+    // Texts alone: each is its object's id.
+    any_element = plain->any;
+    ocel_ids::PlaceTable places(object_list.size() + plain->ids.size() / 8);
+    std::vector<std::string> listed;  // the views need texts that stay
+    listed.reserve(object_list.size());
+    for (const auto& object : object_list) places.add(listed.emplace_back(object.id));
+    event_objects.reserve(plain->ids.size());
+    for (std::size_t row_index = 0; row_index < event_rows.size(); ++row_index) {
+      const bool kept = event_rows[row_index].second;
+      if (!kept && object_table != nullptr) continue;
+      for (std::size_t column = 0; column < object_columns.size(); ++column) {
+        const auto& type = object_columns[column].first;
+        const auto cell = row_index * object_columns.size() + column;
+        for (auto at = plain->start[cell]; at < plain->start[cell + 1]; ++at) {
+          const auto place = places.add(plain->ids[at]);
+          if (place == object_list.size()) object_list.push_back(OcelObject{std::string(plain->ids[at]), type, {}});
+          else if (object_list[place].type != type)
+            refuse_two_types(object_list[place].id, object_list[place].type, type);
+          if (kept) event_objects.push_back(place);
         }
-        if (object_index.emplace(object_id, object_list.size()).second) {
-          object_list.push_back(OcelObject{object_id, type, {}});
-        }
-        if (event) log.relations.push_back({event->id, object_id, ""});
+      }
+      if (kept) relations_start.push_back(event_objects.size());
+    }
+  } else {
+    std::unordered_map<std::string, std::string> object_types;
+    for (const auto& object : object_list) object_types.emplace(object.id, object.type);
+    // Every object cell of every row (dropped rows too) is read first: pandas
+    // types the relations' object ids from all their elements together (see
+    // infer_id_dtype), so [1] next to [None] relates "1.0".
+    std::vector<std::vector<std::optional<std::vector<ocel_csv_cell::Value>>>> cells;
+    cells.reserve(event_rows.size());
+    std::vector<const ocel_csv_cell::Value*> elements;
+    for (const auto& [row_pointer, kept] : event_rows) {
+      (void)kept;
+      auto& row_cells = cells.emplace_back();
+      for (const auto& column : object_columns)
+        row_cells.push_back(ocel_csv_cell::parse_object_cell((*row_pointer)[column.second]));
+    }
+    for (const auto& row_cells : cells)
+      for (const auto& cell : row_cells)
+        if (cell)
+          for (const auto& value : *cell) elements.push_back(&value);
+    const auto dtype = ocel_csv_cell::infer_id_dtype(elements);
+    // Without an object table the reference lists one object per value Python
+    // compares equal (its first occurrence; the distinct values typed together
+    // again), while each relation names the id its own entry got in the
+    // relations' column. Where the two disagree (1 and 1.0 in one file, 1 and
+    // '1', or [1] next to [None] beside [0] and [-0.0]), the reference relates
+    // ids it lists no object for, or lists one id twice, which a native OCEL
+    // cannot hold, so such a file is refused.
+    std::unordered_map<std::string, std::string> object_text_by_key;
+    if (object_table == nullptr) {
+      std::unordered_map<std::string, const ocel_csv_cell::Value*> first_by_key;
+      std::vector<const ocel_csv_cell::Value*> distinct;
+      for (const auto* value : elements) {
+        const auto id = ocel_csv_cell::element_id(*value, dtype, false);  // refuses containers
+        const auto key = id ? id->raw.key : value->kind == ocel_csv_cell::Value::Kind::kNone
+                                                ? std::string("n")
+                                                : "s" + value->text;
+        if (first_by_key.emplace(key, value).second) distinct.push_back(value);
+      }
+      const auto object_dtype = ocel_csv_cell::infer_id_dtype(distinct);
+      std::unordered_map<std::string, std::string> key_by_object_text;
+      for (const auto* value : distinct) {
+        const auto id = ocel_csv_cell::element_id(*value, object_dtype, false);
+        if (!id) continue;
+        object_text_by_key.emplace(id->raw.key, id->relation.text);
+        const auto [it, inserted] = key_by_object_text.emplace(id->relation.text, id->raw.key);
+        if (!inserted && it->second != id->raw.key)
+          throw std::invalid_argument(
+              "OCEL CSV object references of different Python types print as one object id (" +
+              id->relation.text +
+              ") in pm4py.read_ocel_csv, which lists that object twice; this reader does not "
+              "support them");
       }
     }
+    const auto check_reference = [&](const ocel_csv_cell::ElementId& id) {
+      const auto found = object_text_by_key.find(id.raw.key);
+      if (found != object_text_by_key.end() && found->second == id.relation.text) return;
+      throw std::invalid_argument(
+          "OCEL CSV object reference " + id.raw.text + " relates the id " + id.relation.text +
+          " in pm4py.read_ocel_csv, which lists its object as " +
+          (found == object_text_by_key.end() ? std::string("nothing") : found->second) +
+          " (values of different Python types, or pandas typing the ids as numbers); this "
+          "reader does not support them");
+    };
+    for (std::size_t row_index = 0; row_index < event_rows.size(); ++row_index) {
+      const bool kept = event_rows[row_index].second;
+      for (std::size_t column = 0; column < object_columns.size(); ++column) {
+        const auto& cell = cells[row_index][column];
+        if (!cell) continue;
+        const auto& type = object_columns[column].first;
+        for (const auto& value : *cell) {
+          const auto id = ocel_csv_cell::element_id(value, dtype, object_table != nullptr);
+          if (!id || (!kept && object_table != nullptr)) continue;
+          if (object_table == nullptr) check_reference(*id);
+          const auto& object_id = id->relation.text;
+          const auto [it, inserted] = object_types.emplace(object_id, type);
+          if (!inserted && it->second != type) refuse_two_types(object_id, it->second, type);
+          const auto [it_object, listed] = object_index.emplace(object_id, object_list.size());
+          if (listed) object_list.push_back(OcelObject{object_id, type, {}});
+          if (kept) event_objects.push_back(it_object->second);
+        }
+      }
+      if (kept) relations_start.push_back(event_objects.size());
+    }
+    any_element = !elements.empty();
   }
+  // The events in time order: NaT times go after every time, in file order (pandas' na_position).
+  std::vector<std::uint32_t> order(log.events.size());
+  std::iota(order.begin(), order.end(), 0u);
   if (options.sort_events_by_timestamp) {
-    // NaT times go after every time, in file order (pandas' na_position).
-    std::stable_sort(log.events.begin(), log.events.end(),
-                     [](const OcelEvent& left, const OcelEvent& right) {
-                       if (ocel_frame::nat_time_text(left.timestamp)) return false;
-                       if (ocel_frame::nat_time_text(right.timestamp)) return true;
-                       const auto l = parse_timestamp(left.timestamp);
-                       const auto r = parse_timestamp(right.timestamp);
-                       return l.value() < r.value();
-                     });
-    // Round EH: the reference sorts the relations frame by time too, stably
-    // (NaT last), so relations follow their events' order, ties in row order
-    // (observed black-box on files whose rows are not in time order).
-    std::unordered_map<std::string, std::size_t> position;
-    for (std::size_t index = 0; index < log.events.size(); ++index)
-      position.emplace(log.events[index].id, index);
-    std::stable_sort(log.relations.begin(), log.relations.end(),
-                     [&position](const OcelRelation& left, const OcelRelation& right) {
-                       return position.at(left.event_id) < position.at(right.event_id);
-                     });
+    const auto before = [&](std::uint32_t left, std::uint32_t right) {
+      if (!event_times[left] || !event_times[right]) return event_times[left].has_value() && !event_times[right];
+      return *event_times[left] < *event_times[right];
+    };
+    if (!std::is_sorted(order.begin(), order.end(), before)) {
+      std::stable_sort(order.begin(), order.end(), before);
+      std::vector<OcelEvent> sorted;
+      sorted.reserve(order.size());
+      for (const auto event : order) sorted.push_back(std::move(log.events[event]));
+      log.events = std::move(sorted);
+    }
+  }
+  // Round EH: the reference sorts the relations frame by time too, stably
+  // (NaT last), so relations follow their events' order, ties in row order
+  // (observed black-box on files whose rows are not in time order).
+  {
+    std::vector<std::size_t> start(order.size() + 1);
+    for (std::size_t event = 0; event < order.size(); ++event)
+      start[event + 1] = start[event] + relations_start[order[event] + 1] - relations_start[order[event]];
+    log.relations.resize(start.back());
+    detail::in_parallel_parts(order.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (std::size_t event = begin; event < end; ++event) {
+        auto at = start[event];
+        for (auto i = relations_start[order[event]]; i < relations_start[order[event] + 1]; ++i, ++at) {
+          log.relations[at].event_id = log.events[event].id;
+          log.relations[at].object_id = object_list[event_objects[i]].id;
+        }
+      }
+    });
   }
 
   if (object_table == nullptr) {
@@ -1286,20 +1427,11 @@ Ocel parse_tables(const Table& event_table, const Table* object_table,
   // filters, splits and enrichment (black-box: filter_ocel_events_timestamp
   // then raises TypeError). See Ocel::naive_event_time_unit.
   bool any_aware = false, nanoseconds = false, any_time = false;
-  for (std::size_t row_index = 1; row_index < event_table.size(); ++row_index) {
-    if (nat_cell(row_index)) continue;
-    const auto& text = time_text(row_index);
+  for (const auto& time : times) {
+    if (time.missing) continue;
     any_time = true;
-    const auto parsed = parse_timestamp_exact(text);
-    if (parsed && parsed->timezone_aware) any_aware = true;
-    const auto dot = text.find('.');
-    if (dot != std::string::npos) {
-      std::size_t digits = 0;
-      while (dot + 1 + digits < text.size() &&
-             std::isdigit(static_cast<unsigned char>(text[dot + 1 + digits])))
-        ++digits;
-      if (digits > 6) nanoseconds = true;
-    }
+    any_aware = any_aware || time.aware;
+    nanoseconds = nanoseconds || time.nanoseconds;
   }
   if (!any_aware)
     log.naive_event_time_unit = !any_time ? "s" : nanoseconds ? "ns" : "us";
@@ -1311,7 +1443,7 @@ Ocel parse_tables(const Table& event_table, const Table* object_table,
   // even None, gets a relations frame with only ocel:qualifier, where nearly
   // every later function raises KeyError (black-box; see
   // ocel_relations_frame_degenerate). An object table changes nothing.
-  if (elements.empty()) mark_ocel_relation_free_frames(log, false);
+  if (!any_element) mark_ocel_relation_free_frames(log, false);
   // Round EO: read_ocel_csv's O2O frame is float64 (Ocel::untyped_o2o).
   log.untyped_o2o = log.o2o.empty();
   // Round EP: pandas' frames keep the files' attribute columns in file order,

@@ -1,4 +1,5 @@
 import { requestOcelFlatten } from "./api";
+import { keptXesFile } from "./kept-uploads";
 
 /**
  * The name a classic log made from one object type of an object-centric log
@@ -21,6 +22,6 @@ export function objectTypeLogName(source: string, type: string): string {
  * of a classic log.
  */
 export async function objectTypeLogFile(ocel: File, type: string): Promise<File> {
-  const blob = await requestOcelFlatten(ocel, { object_type: type });
-  return new File([blob], objectTypeLogName(ocel.name, type), { type: "application/xml" });
+  const blob = await requestOcelFlatten(ocel, { object_type: type }, true);
+  return keptXesFile(blob, objectTypeLogName(ocel.name, type));
 }

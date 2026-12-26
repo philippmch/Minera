@@ -9374,7 +9374,7 @@ void handle_ocel_flatten(const httplib::Request& request,
   try {
     static const std::set<std::string> allowed = {
         "object_type", "event_activity_attribute",
-        "event_timestamp_attribute"};
+        "event_timestamp_attribute", "keep"};
     const auto all_whitespace = [](std::string_view value) {
       return !value.empty() && std::all_of(
           value.begin(), value.end(), [](unsigned char character) {
@@ -9416,20 +9416,10 @@ void handle_ocel_flatten(const httplib::Request& request,
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body);
     const auto& log = *kept_log;
-    auto flattened = minera::flatten_ocel_to_event_log(log, options);
-    // Round EM: pm4py's flattened frame holds the times as datetime64[ns],
-    // which pm4py.write_xes prints with their nanoseconds (a number read as
-    // nanoseconds since the epoch keeps them; observed black-box). Round FE:
-    // the events' time is set only where ocel:timestamp is time:timestamp.
-    for (auto& trace : flattened.traces)
-        for (auto& event : trace.events)
-          if (!event.timestamp_attribute && !event.timestamp.empty() &&
-              minera::parse_timestamp(event.timestamp)) {
-            minera::EventAttribute time{"time:timestamp", event.timestamp, minera::AttributeKind::kDate};
-            time.typed_value = minera::NativeDate{event.timestamp, minera::NativeDateResolution::kNanosecond};
-            event.timestamp_attribute = std::move(time);
-          }
-    response.set_content(minera::to_xes(flattened, "ocel flatten"), "application/xml");
+    auto xes = minera::flatten_ocel_to_xes(log, options, "ocel flatten");
+    // Round OI: the app opens it next, and names it then instead of sending it back.
+    if (ocel_query_bool(request, "keep", false)) respond_kept_xes(response, std::move(xes));
+    else response.set_content(std::move(xes), "application/xml");
   } catch (const std::exception& error) {
     response.status = 400;
     response.set_content(error_json(error.what()), "application/json");

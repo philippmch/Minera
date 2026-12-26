@@ -1,8 +1,10 @@
 #include "minera/ocel_transform.hpp"
 #include "minera/timestamp.hpp"
+#include "minera/xes_export.hpp"
 #include "ocel_frame_types.hpp"
 #include "ocel_ids.hpp"
 #include "pandas_to_datetime.hpp"
+#include "parallel_parts.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,6 +15,8 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <mutex>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -1022,8 +1026,13 @@ std::string serialize_ocel_heterogeneous_graph_json(
   return out.str();
 }
 
-EventLog flatten_ocel_to_event_log(const Ocel& log,
-                                   const OcelFlattenOptions& options) {
+namespace {
+
+// Round OI: the flattening as traces made one by one: `take(count, events, make)` gets their number, `events(t)`, how
+// many events the t-th has, and `make(t)`, the trace, which any thread may ask for. The whole flattened log of 233,000 items takes more memory than the log it is
+// made from, so whoever writes it as text asks for a few traces at a time.
+template <typename Take>
+void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Take& take) {
   const auto all_whitespace = [](std::string_view value) {
     return !value.empty() && std::all_of(
         value.begin(), value.end(), [](unsigned char character) {
@@ -1075,27 +1084,18 @@ EventLog flatten_ocel_to_event_log(const Ocel& log,
     (void)ptd::to_datetime_utc_mixed(cells);
   }
 
-  std::map<std::string, const OcelObject*> objects_by_id;
-  std::vector<const OcelObject*> selected_objects;
-  for (const auto& object : log.objects) {
-    if (object.id.empty())
-      throw std::invalid_argument(
-          "OCEL flatten objects require non-empty ids");
-    if (!objects_by_id.emplace(object.id, &object).second)
-      throw std::invalid_argument(
-          "OCEL flatten objects require unique ids");
-    if (object.type == options.object_type) selected_objects.push_back(&object);
-  }
-
-  std::map<std::string, const OcelEvent*> events_by_id;
-  for (const auto& event : log.events) {
-    if (event.id.empty())
-      throw std::invalid_argument(
-          "OCEL flatten events require non-empty ids");
-    if (!events_by_id.emplace(event.id, &event).second)
-      throw std::invalid_argument(
-          "OCEL flatten events require unique ids");
-  }
+  const auto refuse_ids = [](const auto& rows, const char* what) {
+    ocel_ids::PlaceTable ids(rows.size());
+    for (const auto& row : rows) {
+      if (row.id.empty())
+        throw std::invalid_argument(std::string("OCEL flatten ") + what + " require non-empty ids");
+      const auto before = ids.size();
+      if (ids.add(row.id) != before)
+        throw std::invalid_argument(std::string("OCEL flatten ") + what + " require unique ids");
+    }
+  };
+  refuse_ids(log.objects, "objects");
+  refuse_ids(log.events, "events");
 
   // pm4py's readers keep no event and no object of a log without relations,
   // and its flattening then raises on the frames' column types: a log without
@@ -1123,37 +1123,33 @@ EventLog flatten_ocel_to_event_log(const Ocel& log,
 
   // Keep relation rows rather than collapsing them: duplicate associations
   // are repeated event occurrences in the flattened log.
-  std::map<std::string, std::size_t> selected_object_rank;
-  for (std::size_t rank = 0; rank < selected_objects.size(); ++rank)
-    selected_object_rank.emplace(selected_objects[rank]->id, rank);
-  struct RelationOccurrence {
-    std::size_t object_rank;
-    std::size_t relation_index;
-  };
-  std::map<std::string, std::vector<RelationOccurrence>> relations_by_event;
-  for (std::size_t index = 0; index < log.relations.size(); ++index) {
-    const auto& relation = log.relations[index];
-    const auto object_it = selected_object_rank.find(relation.object_id);
-    if (object_it == selected_object_rank.end()) continue;
-    // The tabular left join simply drops relation rows whose event is not
-    // present in the event table. Parsed OCEL inputs reject such rows earlier;
-    // native callers get the same projection behavior when constructing logs
-    // directly.
-    if (!events_by_id.contains(relation.event_id)) continue;
-    relations_by_event[relation.event_id].push_back(
-        {object_it->second, index});
-  }
+  // The tabular left join simply drops relation rows whose event is not
+  // present in the event table. Parsed OCEL inputs reject such rows earlier;
+  // native callers get the same projection behavior when constructing logs
+  // directly.
+  const ocel_ids::Relations ids(log);
+  const ocel_ids::ObjectSequences sequences(ids);
+  const auto event_row = [&](std::uint32_t relation) { return ids.event_row[ids.event_of[relation]]; };
   // The merge that defines the projection is left-driven by source events;
   // matching object rows follow object-table order, with relation order kept
-  // for each object. A stable sort provides exactly those tie-breakers.
-  for (auto& [event_id, occurrences] : relations_by_event) {
-    (void)event_id;
-    std::stable_sort(
-        occurrences.begin(), occurrences.end(),
-        [](const RelationOccurrence& left, const RelationOccurrence& right) {
-          return left.object_rank < right.object_rank;
-        });
-  }
+  // for each object: the objects of the type in the order their first events
+  // put them, and the place of each of their events in the whole.
+  // Every id is listed once, so an object's place is its row.
+  std::vector<std::uint32_t> cases;
+  for (std::uint32_t object = 0; object < log.objects.size(); ++object)
+    if (log.objects[object].type == options.object_type && sequences.start[object] != sequences.start[object + 1])
+      cases.push_back(object);
+  std::vector<std::size_t> next(log.events.size() + 1);
+  for (const auto object : cases)
+    for (auto i = sequences.start[object]; i < sequences.start[object + 1]; ++i) ++next[event_row(sequences.relation[i]) + 1];
+  std::partial_sum(next.begin(), next.end(), next.begin());
+  std::vector<std::size_t> input_order(sequences.relation.size());
+  for (const auto object : cases)
+    for (auto i = sequences.start[object]; i < sequences.start[object + 1]; ++i)
+      input_order[i] = next[event_row(sequences.relation[i])]++;
+  std::sort(cases.begin(), cases.end(), [&](std::uint32_t a, std::uint32_t b) {
+    return input_order[sequences.start[a]] < input_order[sequences.start[b]];
+  });
 
   // Round EJ: a value the reference reader holds as a timestamp (a declared
   // date, see ocel_frame::declared_date) is a datetime in pm4py's flattened
@@ -1282,21 +1278,17 @@ EventLog flatten_ocel_to_event_log(const Ocel& log,
     return trace;
   };
 
-  EventLog result;
-  std::map<std::string, std::size_t> trace_indices;
-  std::size_t input_order = 0;
-  for (const auto& source : log.events) {
-    const auto grouped = relations_by_event.find(source.id);
-    if (grouped == relations_by_event.end()) continue;
-    for (const auto& occurrence : grouped->second) {
-      const auto* object = selected_objects[occurrence.object_rank];
-      const auto [trace_it, inserted] =
-          trace_indices.emplace(object->id, result.traces.size());
-      if (inserted) result.traces.push_back(make_trace(object));
-
+  const auto events = [&](std::size_t t) -> std::size_t { return sequences.start[cases[t] + 1] - sequences.start[cases[t]]; };
+  take(cases.size(), events, [&](std::size_t t) {
+    const auto* object = &log.objects[cases[t]];
+    const auto begin = sequences.start[cases[t]], end = sequences.start[cases[t] + 1];
+    Trace trace = make_trace(object);
+    trace.events.reserve(end - begin);
+    for (auto i = begin; i < end; ++i) {
+      const auto& source = log.events[event_row(sequences.relation[i])];
       Event event;
       event.case_id = object->id;
-      event.input_order = input_order++;
+      event.input_order = input_order[i];
       // The source event id is not represented by an Event field, so retain
       // it explicitly for round-tripping and downstream joins.
       place(event, "ocel:eid", OcelValue(source.id), false, ocel_frame::Dtype::kObject,
@@ -1327,10 +1319,77 @@ EventLog flatten_ocel_to_event_log(const Ocel& log,
         if (!converted) continue;
         place(event, column, attribute.value, date, object_columns.dtype(attribute.key), std::move(converted));
       }
-      result.traces[trace_it->second].events.push_back(std::move(event));
+      trace.events.push_back(std::move(event));
     }
-  }
+    return trace;
+  });
+}
+
+}  // namespace
+
+EventLog flatten_ocel_to_event_log(const Ocel& log,
+                                   const OcelFlattenOptions& options) {
+  EventLog result;
+  flatten_traces(log, options, [&](std::size_t count, const auto&, const auto& make) {
+    result.traces.resize(count);
+    detail::in_parallel_parts(count, 2'000, [&](std::size_t begin, std::size_t end) {
+      for (auto t = begin; t < end; ++t) result.traces[t] = make(t);
+    });
+  });
   return result;
+}
+
+std::string flatten_ocel_to_xes(const Ocel& log, const OcelFlattenOptions& options, std::string_view name) {
+  // What stands before and after the traces is the same whatever they are.
+  const auto empty = to_xes(EventLog{}, name);
+  constexpr std::string_view kEnd = "</log>\n";
+  const auto head = empty.size() - kEnd.size();
+  std::string text = empty.substr(0, head);
+  flatten_traces(log, options, [&](std::size_t count, const auto& events, const auto& make) {
+    // Part p is of the traces [bounds[p], bounds[p + 1]), of some 10,000 events.
+    constexpr std::size_t kEvents = 10'000;
+    std::vector<std::size_t> bounds{0};
+    for (std::size_t t = 0, held = 0; t < count; ++t) {
+      held += events(t);
+      if (held < kEvents && t + 1 < count) continue;
+      bounds.push_back(t + 1);
+      held = 0;
+    }
+    const auto parts = bounds.size() - 1;
+    std::vector<std::string> waiting(parts);  // written before the part ahead of them
+    std::vector<bool> written(parts);
+    std::size_t next = 0;
+    std::mutex mutex;
+    detail::in_parallel_tasks(parts, parts, 2, [&](std::size_t part) {
+      EventLog traces;
+      for (auto t = bounds[part]; t < bounds[part + 1]; ++t) {
+        auto& trace = traces.traces.emplace_back(make(t));
+        // Round EM: pm4py's flattened frame holds the times as datetime64[ns],
+        // which pm4py.write_xes prints with their nanoseconds (a number read as
+        // nanoseconds since the epoch keeps them; observed black-box). Round FE:
+        // the events' time is set only where ocel:timestamp is time:timestamp.
+        for (auto& event : trace.events)
+          if (!event.timestamp_attribute && !event.timestamp.empty() && parse_timestamp(event.timestamp)) {
+            EventAttribute time{"time:timestamp", event.timestamp, AttributeKind::kDate};
+            time.typed_value = NativeDate{event.timestamp, NativeDateResolution::kNanosecond};
+            event.timestamp_attribute = std::move(time);
+          }
+      }
+      auto xes = to_xes(traces, name);
+      traces = EventLog{};
+      const std::lock_guard<std::mutex> lock(mutex);
+      waiting[part] = std::move(xes);
+      written[part] = true;
+      for (; next < parts && written[next]; ++next) {
+        const auto body = std::string_view(waiting[next]).substr(head);
+        if (next == 0) text.reserve(text.size() + body.size() * (parts + parts / 16 + 1));
+        text.append(body.substr(0, body.size() - kEnd.size()));
+        waiting[next] = std::string();
+      }
+    });
+  });
+  text += kEnd;
+  return text;
 }
 
 EventLog flatten_ocel_to_event_log(const Ocel& log,

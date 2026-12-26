@@ -955,6 +955,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
   stroke-width: 3px;
   transition: opacity 0.2s ease;
 }
+/* a label standing on its line: the line stops before it */
+.edge-label.on-line { stroke-width: 7px; stroke-linejoin: round; }
 
 /* performance mode: edge colour by wait rank, grey (short) to copper (long) */
 .edge.heat-0 .edge-path { stroke: var(--ink-70); stroke-opacity: 0.55; }

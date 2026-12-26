@@ -17502,6 +17502,36 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OI, the hundred-seventh usability round: an object-centric CSV opens in a fifth of the time, one kind of object becomes a log in half of it, and the relations between types can be read
+(big logs/speed/memory line, on LM-C216). C++ and frontend.
+
+The log of round OH again (665,000 events, 335,000 objects, 4.5 million relations; 403 MB of JSON, 97 MB as pm4py's CSV). OH's app and the new one in Chrome, four cores, one run each:
+
+| 665,000 events | before | now |
+|---|---|---|
+| CSV, graph on the screen | 36.7 s; server's highest memory 2,737 MB | 7.0 s; 1,306 MB |
+| JSON, graph on the screen | 11.6 s; 3,177 MB | 10.0 s; 2,164 MB |
+| "Analyze one kind of object", 232,677 items (1.8 million events), log open | 18.9 s | 10.5 s |
+| the same, of which making the log | 10.6 s | 3.1 s |
+
+The library alone: CSV read in 4.5 instead of 19.5 s with 1.35 instead of 2.6 GB, JSON in 3.4 to 4.0 instead of 6.0 with 2.2 instead of 3.0 GB, the items' log written in 2.3 to 4.2 instead of 10.7 to 12.5 s, and it needs 0.2 to 0.9 GB beside the log instead of 1.9 to 2.4.
+
+**How.**
+- *JSON* (`StandardListed` in `ocel.cpp`): the events and objects of a large OCEL 2.0 file go right from its text into the log's rows, a part of 4 MB at a time (`Parser::elements_in_parts`), without a tree of the document. That needs the type tables to stand before them, as pm4py and the standard's examples write them. Tables behind the lists, a list named twice, `minera:textChanges` or any fault: the document is read as before, which names the fault.
+- *CSV* (`ocel_csv.cpp`): lists of plain ids (`['o1', 'o2']`) are taken apart in place, each time is read once and in parallel, rows are sorted by those times, relations filled in on all cores. Any other cell goes the way it went.
+- *The CSV goes up as it is* and is named after that, like XML and SQLite since OH (`read_ocel_file`, told by its header); the page no longer has it turned into JSON (`requestOpenableOcel` is gone). Its memory is held against the budget at 16 times the file (14.5 measured).
+- *One object type's log* (`flatten_ocel_to_xes`): numbered tables instead of maps by text, and the XES is written some 10,000 events at a time on all cores, so the event log as a whole is never in memory. `/api/ocel/flatten` takes `keep=true` and answers with `X-Minera-Kept-Upload`; the page opens the log by that name instead of sending 402 MB back.
+- *Relations between types*: ranks drew nearly every line through the boxes between, and up to five relations of a pair wrote over each other. The types now stand around an oval, one relation at a time (the one most pairs have; the list "relation" has the others and "all relations", which is the start where there are at most 8 edges). Labels move along their line to where they cover neither a box nor another label, stand above all lines, and numbers have thousands separators. The ranks are still in the "rank" list.
+
+**Answers that differ.** None for JSON and flattening. For a CSV the same as OH says of XML and SQLite: the classic JSON and XML downloads carry pm4py's "__INVALID__" entries, and the parts of a split name only the types they hold.
+
+Checked: 4,000 random small CSVs with odd cells, times and faults, and 7,200 small JSON, XML and SQLite logs, read by the new library with the sizes of all parts lowered against the old one: same log field by field, same error, same XES for every object type with three settings each. 270 of them under the thread sanitizer without a finding. 1,714 answers of the OCEL routes against OH's server, given what each page sends: equal but for the exports named above. The replay of 2,673 responses unchanged. ctest 917 of 917, vitest 14,551 of 14,551 (with LM-C216).
+
+Tests: `test_review_oi.cpp` (large JSON and CSV against the slower way, faults, a type's log against `to_xes`), `test_server_review_oi.cpp` (CSV on the routes and by name, `keep=true` and `/api/mine` by that name), `usability-oi.test.ts`.
+Harness: `round-oi.tgz` (README.oi).
+
+Leads for OJ, biggest first: OCEL 1.0 files, JSON as well as XML, are still read as a tree on one core (170 MB of JSON: 10.5 s and 2.5 GB, 15 times the file, which the budget counts now instead of 10); of the 10 s a 403 MB JSON takes, the reading is 4, the rest is the upload, settling the log's texts and the graph; the page still downloads the XES of one object type (402 MB) although it opens it by name; "all relations" of six types with 61 edges is full, if readable. OH's, OG's and OF's other leads stand.
+
 Round OH, the hundred-sixth usability round: large object-centric logs open in a sixth to a half of the time, go to the server once, and their models are found on all cores
 (big logs/speed/memory line, on LM-C213). C++ and frontend.
 

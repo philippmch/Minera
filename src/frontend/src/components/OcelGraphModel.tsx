@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { readableViewBox, readableViewBoxAt, unmagnifiedViewBox } from "../graph-viewport";
 import {
   computeOcelGraphLayout,
+  ocelGraphRelations,
   type OcelGraphInput,
   type OcelGraphKind,
   type OcelGraphLayoutOptions,
@@ -26,6 +27,10 @@ export interface OcelGraphModelProps {
 }
 
 const DIRECTIONS: readonly OcelGraphRankDirection[] = ["TB", "BT", "LR", "RL"];
+/** The object types around an oval: their relations link nearly every pair, which ranks draw through the boxes. */
+const AROUND = "around";
+/** Up to this many edges of several relations are drawn at once; with more, the graph opens with one relation. */
+const ALL_RELATIONS_AT_ONCE = 8;
 
 /** The object-type relations in plain words, as edge labels (the native name stays in the edge's tooltip). */
 export const RELATION_WORDS: Record<string, string> = {
@@ -60,11 +65,17 @@ export function OcelGraphModel({
   options,
   actions,
 }: OcelGraphModelProps) {
-  const [rankDirection, setRankDirection] = useState<OcelGraphRankDirection>(
+  const [arrangement, setArrangement] = useState<OcelGraphRankDirection | typeof AROUND>(
     // Activities and object types are two ranks: side by side as columns a
     // dozen activities stay legible, as rows they become one long line.
-    initialDirection ?? (kind === "etot" ? "LR" : "TB"),
+    initialDirection ?? (kind === "etot" ? "LR" : AROUND),
   );
+  const relations = useMemo(() => kind === "otg" ? ocelGraphRelations(result) : [], [result, kind]);
+  const [chosenRelation, setChosenRelation] = useState<string | null>(null);
+  const fewEdges = relations.reduce((sum, entry) => sum + entry.pairs, 0) <= ALL_RELATIONS_AT_ONCE;
+  const known = chosenRelation === "" || relations.some((entry) => entry.relation === chosenRelation);
+  // "" stands for every relation.
+  const relation = known ? chosenRelation! : fewEdges ? "" : relations[0].relation;
   const [frequencyThreshold, setFrequencyThreshold] = useState(
     options?.frequencyThreshold ?? 0,
   );
@@ -72,10 +83,12 @@ export function OcelGraphModel({
     () => computeOcelGraphLayout(result, {
       ...options,
       kind,
-      rankDirection,
+      rankDirection: arrangement === AROUND ? undefined : arrangement,
+      around: arrangement === AROUND,
+      relation: relation || undefined,
       frequencyThreshold,
     }),
-    [result, kind, options, rankDirection, frequencyThreshold],
+    [result, kind, options, arrangement, relation, frequencyThreshold],
   );
   const [view, setView] = useState<ViewBox>(layout.fit);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -145,6 +158,7 @@ export function OcelGraphModel({
     const taken = new Map<string, number>();
     const centers = new Map(layout.nodes.map((node) => [node.id, node.x]));
     return layout.edges.map((edge) => {
+      if (edge.labelPlaced) return { dy: 0, anchor: "middle" as const, dx: 0 };
       const at = `${Math.round(edge.label.x / 8)}:${Math.round(edge.label.y / 8)}`;
       const index = taken.get(at) ?? 0;
       taken.set(at, index + 1);
@@ -167,6 +181,19 @@ export function OcelGraphModel({
           <span className="panel-meta">bounded view</span>
         ) : null}
         <div className="map-controls">
+          {relations.length > 1 && (
+            <label className="threshold">
+              <span className="threshold-label">relation</span>
+              <select aria-label="Relation shown" value={relation} onChange={(event) => setChosenRelation(event.target.value)}>
+                {relations.map((entry) => (
+                  <option key={entry.relation} value={entry.relation}>
+                    {RELATION_WORDS[entry.relation] ?? entry.relation} ({entry.pairs})
+                  </option>
+                ))}
+                <option value="">all relations</option>
+              </select>
+            </label>
+          )}
           <label className="threshold">
             <span className="threshold-label">edge ≥</span>
             <input
@@ -178,15 +205,16 @@ export function OcelGraphModel({
               value={controlValue(frequencyThreshold, maximum)}
               onChange={(event) => setFrequencyThreshold(Number(event.target.value))}
             />
-            <span className="threshold-value">{frequencyThreshold}</span>
+            <span className="threshold-value">{frequencyThreshold.toLocaleString("en-US")}</span>
           </label>
           <label className="threshold">
             <span className="threshold-label">rank</span>
             <select
               aria-label="Rank direction"
-              value={rankDirection}
-              onChange={(event) => setRankDirection(event.target.value as OcelGraphRankDirection)}
+              value={arrangement}
+              onChange={(event) => setArrangement(event.target.value as OcelGraphRankDirection | typeof AROUND)}
             >
+              {kind === "otg" && <option value={AROUND}>{AROUND}</option>}
               {DIRECTIONS.map((direction) => <option key={direction} value={direction}>{direction}</option>)}
             </select>
           </label>
@@ -233,7 +261,7 @@ export function OcelGraphModel({
           <title>{title}</title>
           <desc>{layout.nodes.length} nodes and {layout.edges.length} typed object-centric edges.</desc>
           <g>
-            {layout.edges.map((edge, index) => {
+            {layout.edges.map((edge) => {
               const dimmed = highlight !== null && !highlight.edges.has(edge.key);
               return (
                 <g className={dimmed ? "edge dim" : "edge"} key={edge.key}>
@@ -248,15 +276,22 @@ export function OcelGraphModel({
                     strokeDasharray={edge.back ? "5 3" : undefined}
                   />
                   <polygon className="edge-head" points={edge.headPoints} />
-                  {layout.showLabels && (
-                    <text className="edge-label" x={edge.label.x + labelOffsets[index].dx} y={edge.label.y + 3 + labelOffsets[index].dy} textAnchor={labelOffsets[index].anchor}>
-                      {relationLabel(edge.relation, edge.frequencyText)}
-                    </text>
-                  )}
                 </g>
               );
             })}
           </g>
+          {/* The labels stand over every line, so none is crossed out by a line drawn later. */}
+          {layout.showLabels && (
+            <g pointerEvents="none">
+              {layout.edges.map((edge, index) => (
+                <g className={highlight !== null && !highlight.edges.has(edge.key) ? "edge dim" : "edge"} key={edge.key}>
+                  <text className={edge.labelPlaced ? "edge-label on-line" : "edge-label"} x={edge.label.x + labelOffsets[index].dx} y={edge.label.y + 3 + labelOffsets[index].dy} textAnchor={labelOffsets[index].anchor}>
+                    {relation ? edge.frequencyText : relationLabel(edge.relation, edge.frequencyText)}
+                  </text>
+                </g>
+              ))}
+            </g>
+          )}
           <g>
             {layout.nodes.map((node) => {
               const dimmed = highlight !== null && !highlight.nodes.has(node.id);

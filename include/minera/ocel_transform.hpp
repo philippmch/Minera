@@ -152,6 +152,13 @@ struct OcelFlattenOptions {
 [[nodiscard]] EventLog flatten_ocel_to_event_log(
     const Ocel& log, std::string_view object_type);
 
+// The XES text of that event log, its times with their nanoseconds as pm4py
+// writes a flattened frame.  Written a few traces at a time, on several
+// threads: the event log as a whole can take more memory than the log it is
+// projected from (round OI).
+[[nodiscard]] std::string flatten_ocel_to_xes(const Ocel& log, const OcelFlattenOptions& options,
+                                              std::string_view name);
+
 struct OcelSplitOptions {
   OcelSplitVariant variant = OcelSplitVariant::kConnectedComponents;
   // Required for the ancestors/descendants variant. Objects of this type are

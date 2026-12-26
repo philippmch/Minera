@@ -33,17 +33,6 @@ export async function ocelFileOf(response:Response):Promise<Blob|null> {
  return head[0]===0x7b?new Blob([blob],{type:'application/json'}):head[0]===0x1f&&head[1]===0x8b?new Blob([blob],{type:'application/gzip'}):null;
 }
 async function exchangeError(response:Response):Promise<Error> {const raw=await response.text();let value:unknown;try{value=JSON.parse(raw);}catch{/* not JSON: the status says it */}return new Error(record(value)&&value.error?String(value.error):`OCEL file exchange returned ${response.status}.`);}
-/**
- * The object-centric log a CSV file holds as the standard OCEL 2.0 JSON the
- * views post, and nothing else (round MT): opening one needs no rows of it.
- * XML and SQLite files are posted as they are (round OH).
- */
-export async function requestOpenableOcel(file:File,signal?:AbortSignal):Promise<Blob> {
- const parameters=new URLSearchParams({format:'csv',mode:'import',open_source_only:'true'});
- const upload=new FormData();upload.append('log',file,file.name);
- const response=await backendFetch(`/api/ocel/io?${parameters}`,{method:'POST',body:upload,...(signal?{signal}:{})});if(!response.ok)throw await exchangeError(response);
- return await ocelFileOf(response)??Promise.reject(new Error('The backend returned an invalid imported OCEL.'));
-}
 export async function requestOcelIo(form:OcelIoForm,file:File,objects?:File,signal?:AbortSignal):Promise<OcelIoRun> {
  const query=ocelIoQuery(form);const sources:Record<string,BoundFile>={original:await bind(file,file.name)};
  if(form.mode==='import'&&form.format==='csv'&&objects)sources.objects=await bind(objects,objects.name);

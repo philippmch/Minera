@@ -10,9 +10,9 @@
 
 // Object-centric files may be as large as the tables of /api/mine; the memory budget decides what fits.
 constexpr std::size_t kMaxOcelBytes = kMaxLogUploadBytes;
-// What reading a file takes at most, as a multiple of its bytes (measured on 70 to 440 MB: JSON 9, OCEL 1.0 XML 10,
-// 2.0 XML 5.5, SQLite 5.5).
-constexpr unsigned kOcelJsonMemory = 10, kOcelXmlMemory = 10, kOcelSqliteMemory = 6;
+// What reading a file takes at most, as a multiple of its bytes (measured on 16 to 440 MB: JSON 5.5, OCEL 1.0 JSON 15,
+// 1.0 XML 10, 2.0 XML 5.5, SQLite 5.5, CSV 14.5; a 2.0 JSON file whose types stand behind its lists 9).
+constexpr unsigned kOcelJsonMemory = 10, kOcelClassicJsonMemory = 15, kOcelXmlMemory = 10, kOcelSqliteMemory = 6, kOcelCsvMemory = 16;
 // Smaller files are read again, which costs less than keeping them.
 constexpr std::size_t kKeptOcelBodyBytes = std::size_t{1} << 20;
 // A log read from more JSON than this holds on to little of what the document took (settle_ocel).
@@ -76,7 +76,7 @@ minera::Ocel read_ocel_database(const std::string& bytes, const minera::OcelSqli
   return minera::import_ocel_sqlite(file, options);
 }
 
-// The app shows a database or an XML file as the log it holds, not as the
+// The app shows a database, an XML or a CSV file as the log it holds, not as the
 // frames pm4py reads it into (round OH; the exchange routes keep those): a
 // time kept as a text is the time it says, and the rows a reader counted are
 // no attribute of an object. False where an event is listed twice, which only
@@ -93,7 +93,14 @@ bool as_opened(minera::Ocel& log) {
   return true;
 }
 
-// A log file of any object-centric format but CSV, told by its first bytes.
+// Whether a file begins with the header of pm4py's object-centric CSV (as the app tells one).
+bool is_ocel_csv(std::string_view bytes) {
+  const auto line = bytes.substr(0, std::min<std::size_t>(bytes.find_first_of("\r\n"), std::size_t{1} << 16));
+  return line.find("ocel:eid") != std::string_view::npos && line.find("ocel:activity") != std::string_view::npos &&
+         line.find("ocel:timestamp") != std::string_view::npos && line.find_first_of("{<") == std::string_view::npos;
+}
+
+// A log file of any object-centric format, told by its first bytes.
 minera::Ocel read_ocel_file(const std::string& bytes, bool literal_names = false) {
   if (minera::detail::is_gzip_data(bytes)) return read_ocel_file(inflated_ocel(bytes, "OCEL file"), literal_names);
   const auto json = [literal_names](const std::string& text) {
@@ -114,10 +121,14 @@ minera::Ocel read_ocel_file(const std::string& bytes, bool literal_names = false
       minera::OcelXmlImportOptions options;
       options.max_bytes = kMaxOcelBytes;
       log = minera::parse_ocel_xml(bytes, options);
+    } else if (is_ocel_csv(bytes)) {
+      refuse_ocel_beyond_memory(bytes.size(), kOcelCsvMemory, "object-centric CSV");
+      log = minera::parse_ocel_csv(bytes);
     }
   }
   if (!log) {
-    refuse_ocel_beyond_memory(bytes.size(), kOcelJsonMemory, "OCEL JSON");
+    const bool classic = std::string_view(bytes).substr(0, 4096).find("\"ocel:") != std::string_view::npos;
+    refuse_ocel_beyond_memory(bytes.size(), classic ? kOcelClassicJsonMemory : kOcelJsonMemory, "OCEL JSON");
     return json(bytes);
   }
   // Names read as they are written is a way to read the JSON of a log.
