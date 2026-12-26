@@ -379,44 +379,53 @@ int main(int argc, char** argv) {
         xes += line;
       }
       xes += "</trace>\n</log>\n";
-      const std::string xes_id = "9e2f3a41-5b6c-4d7e-8f90-a1b2c3d4e5f6";
-      std::optional<httplib::Result> xes_mined;
-      std::thread reader([&] {
-        httplib::Client mining("127.0.0.1", port);
-        mining.set_read_timeout(300, 0);
-        httplib::MultipartFormDataItems items = {{"log", xes, "big.xes", "application/xml"},
-                                                 {"include_traces", "false", "", ""},
-                                                 {"mining_request_id", xes_id, "", ""}};
-        xes_mined = mining.Post("/api/mine", items);
-      });
-      bool reading = false;
-      for (int attempt = 0; attempt < 400 && !reading && !xes_mined; ++attempt) {
-        const auto progress = poll(client, xes_id);
-        reading = progress && progress->running && progress->matches && progress->stage == "Reading the event log";
-        if (!reading) sleep_ms(10);
+      // Asked again where the log was read before the cancel came, as above
+      // (round OE, macOS CI).
+      for (int turn = 1; turn <= 4; ++turn) {
+        const std::string xes_id = "9e2f3a41-5b6c-4d7e-8f90-a1b2c3d4e5f" + std::to_string(turn);
+        std::optional<httplib::Result> xes_mined;
+        std::thread reader([&] {
+          httplib::Client mining("127.0.0.1", port);
+          mining.set_read_timeout(300, 0);
+          httplib::MultipartFormDataItems items = {{"log", xes, "big.xes", "application/xml"},
+                                                   {"include_traces", "false", "", ""},
+                                                   {"mining_request_id", xes_id, "", ""}};
+          xes_mined = mining.Post("/api/mine", items);
+        });
+        bool reading = false;
+        for (int attempt = 0; attempt < 400 && !reading && !xes_mined; ++attempt) {
+          const auto progress = poll(client, xes_id);
+          reading = progress && progress->running && progress->matches && progress->stage == "Reading the event log";
+          if (!reading) sleep_ms(10);
+        }
+        check(reading, "the XES mine reached the reading stage");
+        // The parse runs on several threads; on a fast machine it is done within 300 ms.
+        sleep_ms(turn == 1 ? 50 : 5);
+        const auto canceled_at = std::chrono::steady_clock::now();
+        r = client.Post("/api/cancel-mine?request_id=" + xes_id, "", "text/plain");
+        check(r && r->status == 200 && contains(r->body, "\"canceled\":true"), "cancel-mine while parsing XES: " + describe(r));
+        const auto still = poll(client, xes_id);
+        const bool while_reading = still && (!still->running || still->stage == "Reading the event log");
+        if (!while_reading && turn < 4) {
+          reader.join();
+          continue;
+        }
+        check(while_reading, "the cancel arrived while the XES log was read");
+        bool stopped = false;
+        while (!stopped && std::chrono::steady_clock::now() - canceled_at < std::chrono::seconds(30)) {
+          const auto progress = poll(client, xes_id);
+          stopped = progress && !progress->running;
+          if (!stopped) sleep_ms(10);
+        }
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - canceled_at).count();
+        std::cout << "XES read stopped " << took << " s after the cancel\n";
+        check(stopped && took < 0.5, "the XES read stopped within half a second of the cancel (" + std::to_string(took) + " s)");
+        reader.join();
+        check(xes_mined && *xes_mined && (*xes_mined)->status == 400 &&
+                  contains((*xes_mined)->body, "mining request was canceled or replaced by a newer source request"),
+              "the canceled XES read answers with the cancel's error: " + (xes_mined ? describe(*xes_mined) : std::string("none")));
+        break;
       }
-      check(reading, "the XES mine reached the reading stage");
-      // The parse runs on several threads; on a fast machine it is done within 300 ms.
-      sleep_ms(50);
-      const auto canceled_at = std::chrono::steady_clock::now();
-      r = client.Post("/api/cancel-mine?request_id=" + xes_id, "", "text/plain");
-      check(r && r->status == 200 && contains(r->body, "\"canceled\":true"), "cancel-mine while parsing XES: " + describe(r));
-      const auto still = poll(client, xes_id);
-      check(still && (!still->running || still->stage == "Reading the event log"),
-            "the cancel arrived while the XES log was read");
-      bool stopped = false;
-      while (!stopped && std::chrono::steady_clock::now() - canceled_at < std::chrono::seconds(30)) {
-        const auto progress = poll(client, xes_id);
-        stopped = progress && !progress->running;
-        if (!stopped) sleep_ms(10);
-      }
-      const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - canceled_at).count();
-      std::cout << "XES read stopped " << took << " s after the cancel\n";
-      check(stopped && took < 0.5, "the XES read stopped within half a second of the cancel (" + std::to_string(took) + " s)");
-      reader.join();
-      check(xes_mined && *xes_mined && (*xes_mined)->status == 400 &&
-                contains((*xes_mined)->body, "mining request was canceled or replaced by a newer source request"),
-            "the canceled XES read answers with the cancel's error: " + (xes_mined ? describe(*xes_mined) : std::string("none")));
     }
     // cancel-mine says whether it undid anything: a request whose response
     // was acknowledged cannot be canceled; an unknown id is recorded.
