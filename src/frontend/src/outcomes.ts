@@ -17,6 +17,7 @@
 // of the yearly plans whose payment failed 60% are cancelled, 15% of the monthly ones. "13% of the yearly plans are
 // cancelled, 4% of the others" hid at which step they part, and where few cases come to that step nothing was said at all.
 import { bandWords } from "./number-bands";
+import { givenAfter } from "./given-late";
 import { comesAfterSlices } from "./comes-after";
 import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
@@ -212,8 +213,10 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   const found: Found[] = [], errors = errorsAmong(Math.max(1, looked)), decides = new Map<Column, Set<number>>();
   for (const column of read) {
     yield;
-    const own: Found[] = [], decided = new Set<number>();
+    const own: Found[] = [], decided = new Set<number>(), late = givenAfter(traces, column.entry);
     for (let row = 0; row < column.cases.length; row++) for (let step = 0; step < asked.length; step++) {
+      // Round LM-C199: nor is a reason that came as the deal was lost why it had come as far as the offer.
+      if (late?.(asked[step])) continue;
       const cases = column.cases[row], others = column.all - cases, held = column.held[row * asked.length + step], rest = column.allHeld[step] - held;
       if (cases < fewest || others < fewest || byNumber.has(asked[step])) continue;
       const share = held / cases, beside = rest / others;

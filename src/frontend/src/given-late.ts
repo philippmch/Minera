@@ -14,7 +14,48 @@ const read = new WeakMap<readonly Trace[], Map<string, WhenGiven>>();
 
 /** Of a column, whether most cases with a value got it only after they had first come to the step; null for one that most have from their first row on. */
 export function givenAfter(traces: readonly Trace[], { level, key }: Pick<AttributeBreakdown, "level" | "key">): GivenAfter | null {
-  return level === "case" ? null : givenOf(traces, key).after;
+  return (level === "case" ? null : givenOf(traces, key).after) ?? comesWith(traces, level, key)?.after ?? null;
+}
+
+/** Round LM-C199: whether the values of a column came with the step the cases with one end with: "Closed Lost Reason" is no reason for how long a deal took. */
+export const givenAtTheEnd = (traces: readonly Trace[], { level, key }: Pick<AttributeBreakdown, "level" | "key">): boolean => comesWith(traces, level, key)?.last ?? false;
+
+interface ComesWith { after: GivenAfter; last: boolean; }
+const along = new WeakMap<readonly Trace[], Map<string, ComesWith | null>>();
+/**
+ * Round LM-C199: a table with a row a case, and one that writes a column in all rows of a case, does not show when a value came. But only the lost
+ * deals have a "Closed Lost Reason", and all of them do: it came as they were lost, and "17% of the cases with Closed Lost Reason “No answer” go
+ * through “Proposal sent”, 100% of the others", the first line of 2,800 deals, has it the wrong way round. So where (nearly) all cases with
+ * a value go through a step that (nearly) none without one do, the values came with that step, after those that come before it.
+ */
+function comesWith(traces: readonly Trace[], level: AttributeBreakdown["level"], key: string): ComesWith | null {
+  let columns = along.get(traces);
+  if (!columns) along.set(traces, columns = new Map());
+  const id = `${level}:${key}`, known = columns.get(id);
+  if (known !== undefined) return known;
+  const every = Math.max(1, Math.ceil(traces.length / SAMPLED)), through = [new Map<number, number>(), new Map<number, number>()], cases = [0, 0], own: Trace[] = [];
+  const add = (map: Map<number, number>, step: number) => map.set(step, (map.get(step) ?? 0) + 1);
+  for (let index = 0; index < traces.length; index += every) {
+    const trace = traces[index], one = Number(level === "case" ? Boolean(trace.attributes?.[key]) : trace.events.some(({ attributes }) => Boolean(attributes?.[key])));
+    cases[one]++;
+    if (one) own.push(trace);
+    for (const step of new Set(trace.events.map(({ activity }) => activity))) add(through[one], step);
+  }
+  const share = (one: number, step: number) => (through[one].get(step) ?? 0) / cases[one];
+  const steps = Math.min(...cases) < Math.max(FEWEST, (1 - NEARLY) * (cases[0] + cases[1])) ? [] : [...through[1].keys()].filter((step) => share(1, step) >= NEARLY && share(0, step) <= 1 - NEARLY).sort((a, b) => share(1, b) - share(0, b) - share(1, a) + share(0, a));
+  let found: ComesWith | null = null;
+  if (steps.length) {
+    const all = new Map<number, number>(), before = new Map<number, number>();
+    let ends = 0;
+    for (const { events } of own) {
+      if (events[events.length - 1]?.activity === steps[0]) ends++;
+      const came = events.findIndex(({ activity }) => activity === steps[0]), met = new Set<number>();
+      if (came >= 0) events.forEach(({ activity }, at) => { if (met.has(activity)) return; met.add(activity); add(all, activity); if (at < came) add(before, activity); });
+    }
+    found = { last: ends >= NEARLY * own.length, after: (step) => (all.get(step) ?? 0) >= FEWEST && 2 * (before.get(step) ?? 0) > all.get(step)! };
+  }
+  columns.set(id, found);
+  return found;
 }
 /** Of a column of the events, whether its values come with the step: a reason for refusing with the refusal. */
 export const givenWith = (traces: readonly Trace[], key: string, step: number): boolean => givenOf(traces, key).with(step);

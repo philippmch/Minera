@@ -41,15 +41,23 @@ export function numbersInOrder<T extends { numbers?: readonly OtherNumber<T>[] }
     const [first] = own, sorted = [...own].sort((a, b) => a.number - b.number), way = Math.sign(sorted[sorted.length - 1].at.median - sorted[0].at.median);
     const spread = Math.abs(sorted[sorted.length - 1].at.median - sorted[0].at.median);
     if (!way || sorted.some(({ at }, place) => place > 0 && way * (at.median - sorted[place - 1].at.median) < -OUT_OF_ORDER * spread)) continue;
-    lead.set(first.item, sorted.filter((other) => other !== first).map(({ item, at }) => ({ label: at.label, median: at.median, of: item })));
+    // Round LM-C199: with all the numbers between them, where these are few and lie in order too: "3.2 days with 2 and 4.5 days with 6" left 3 to 5 out.
+    const between = inOrder(first), of = new Map(own.map((other) => [other.number, other]));
+    lead.set(first.item, between && own.every(({ number }) => between.some((other) => other.number === number)) ? between.filter(({ number }) => number !== first.number).map(({ number, label, median }) => ({ label, median, ...(of.has(number) ? { of: of.get(number)!.item } : {}) }))
+      : sorted.filter((other) => other !== first).map(({ item, at }) => ({ label: at.label, median: at.median, of: item })));
     for (const other of own.slice(1)) left.add(other.item);
+  }
+  /** The numbers of a finding's column, where they are few and the times go up or down with them. */
+  function inOrder(first: Own): InColumn[] | null {
+    const column = [...columnOf(first.item) ?? []].sort((a, b) => a.number - b.number);
+    if (column.length < FEWEST_BETWEEN || column.length > MOST_SAID) return null;
+    const spread = column[column.length - 1].median - column[0].median, way = Math.sign(spread);
+    return !way || column.some(({ median }, place) => place > 0 && way * (median - column[place - 1].median) < -OUT_OF_ORDER * Math.abs(spread)) ? null : column;
   }
   /** The two ends of a column's numbers, where the times of those between go up or down with them too: the one that takes longer is told. */
   function allOf(first: Own, second: Own): void {
-    const column = [...columnOf(first.item) ?? []].sort((a, b) => a.number - b.number), ends = [column[0], column[column.length - 1]];
-    if (column.length < FEWEST_BETWEEN || column.length > MOST_SAID || !ends.every((end) => end.number === first.number || end.number === second.number)) return;
-    const spread = ends[1].median - ends[0].median, way = Math.sign(spread);
-    if (!way || column.some(({ median }, place) => place > 0 && way * (median - column[place - 1].median) < -OUT_OF_ORDER * Math.abs(spread))) return;
+    const column = inOrder(first);
+    if (!column || ![column[0], column[column.length - 1]].every((end) => end.number === first.number || end.number === second.number)) return;
     lead.set(first.item, column.filter(({ number }) => number !== first.number).map(({ number, label, median }) => ({ label, median, ...(number === second.number ? { of: second.item } : {}) })));
     left.add(second.item);
   }

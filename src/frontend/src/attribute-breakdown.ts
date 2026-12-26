@@ -5,7 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
-import { givenAfter } from "./given-late";
+import { givenAfter, givenAtTheEnd } from "./given-late";
 import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
@@ -2559,7 +2559,7 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
 export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>, leftOff?: () => Slices<ReadonlySet<string> | null>): Slices<DurationStandOut[]> {
-  const breakdowns = tellingColumns(columns);
+  const breakdowns = tellingColumns(columns).filter((entry) => !givenAtTheEnd(traces, entry));
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));
   if (all.length < 2 * DURATION_CASES) return [];
@@ -3608,8 +3608,18 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   }, (times) => compareMedians(wayOf(asked)?.all ?? allOf(allBefore, asked.step), times))).sort(byGap).slice(0, WAITS_TOLD_APART);
   // Round LM-C158: the wait after a step with one column's value and the wait before the next with another's may be the same waits of the same cases.
   const between = ({ step, neighbour, direction }: WaitStandOut) => neighbour === null ? `${step}:${direction}` : direction === "after" ? `${step}>${neighbour}` : `${neighbour}>${step}`;
+  // Round LM-C199: and every number of a column with few of them by how long its cases wait there, as for how long they take (LM-C190): "affected_systems “6”"
+  // and "“1”" were two findings, and that the wait goes up with each system was not said.
+  const numbersOfWait = (item: WaitStandOut): InColumn[] | null => {
+    const entry = item.onStep ? undefined : perCase[columnOf(perCase, item)], column = numbersOfColumn(entry);
+    if (!column) return null;
+    const { cases, times } = timesOf(item), rows = rowsOfCases(traces, entry!), parts = entry!.values.map(() => numberList());
+    for (let at = 0; at < cases.length; at++) if (rows[cases[at]] >= 0) parts[rows[cases[at]]].push(times[at]);
+    const waits = entry!.values.flatMap((row, at) => saysNothing(row.value) ? [] : [parts[at].length >= DURATION_CASES ? median(inOrder(parts[at].all())) : null]);
+    return waits.every((wait) => wait !== null) ? column.map((own, at) => ({ ...own, median: waits[at]! })) : null;
+  };
   const picked = oneLineAValue(numbersInOrder(toldOnce(sameCasesOnce((yield* alongTheSameWay(traces, own, perCase, timesOf, waits)).sort((a, b) => Number(a.onStep) - Number(b.onStep)), between)
-    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join())), limit)
+    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join()), numbersOfWait), limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   const waitsOfItem = (item: WaitStandOut, own: (index: number, value: string | null | undefined, wait: number) => void) => {
     const valueOf = item.onStep ? null : caseValues(traces, item);
@@ -3751,6 +3761,8 @@ export const furtherWaitWords = ({ further }: WaitStandOut, activities: readonly
 const WAY_BY_WAY = 0.5;
 /** Round LM-C193: and the part that comes on a way of its own from which on that it waits less there says nothing of the value. */
 const TAKES_OWN_WAY = 0.5;
+/** Round LM-C199: and the part of the others that may come its way for that to be one of its own. */
+const OTHERS_WAY = 0.1;
 /** The widest waits told apart by the step on their other side before the few shown are picked. */
 const WAITS_TOLD_APART = 24;
 const byGap = (a: { median: number; othersMedian: number }, b: { median: number; othersMedian: number }) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian);
@@ -3805,6 +3817,34 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     const own = timesOf(item), sideways = waysOf.get(own)!, along = numbersOf(Int32Array, sideways, (_, place) => place).filter((place) => sideways[place] === way), valueOf = caseValues(traces, entry);
     return restatesSpan(along.length, (index) => valueOf(own.cases[along[index]]), (index) => own.times[along[index]], 1);
   };
+  /**
+   * Round LM-C199: whether a value's cases wait longer for a step only as they leave out one between: "Cases with Reminder “none”
+   * typically wait 21.1 days from the step before to “Checked in”, the others 1 day" was told of appointments made as long ahead
+   * as all others. The others' time is then the one from the same step (`way`), whatever they did since.
+   */
+  const passesBy = (place: number, item: WaitStandOut, way: number): boolean => {
+    const test = tests[place];
+    if (!test || way < 0 || item.direction !== "before" || item.median <= item.othersMedian) return false;
+    const own = timesOf(item), sideways = waysOf.get(own)!, part = numberList(), others = numberList();
+    let between = 0;
+    for (let at = 0; at < sideways.length; at++) {
+      const row = test.rows[own.cases[at]];
+      if (sideways[at] < 0 || test.nothing.has(row)) continue;
+      if (test.held.has(row)) { if (sideways[at] === way) part.push(own.times[at]); continue; }
+      const trace = traces[own.cases[at]], position = own.events![at];
+      let from = position - 1;
+      while (from >= 0 && trace.events[from].activity !== way) from--;
+      const time = from < 0 ? NaN : waits.since(trace, from, position);
+      if (Number.isNaN(time)) continue;
+      others.push(time);
+      if (sideways[at] !== way) between++;
+    }
+    if (part.length < DURATION_CASES || between < WAY_BY_WAY * item.others) return false;
+    const all = new Float64Array(part.length + others.length), mine = inOrder(part.all());
+    all.set(mine); all.set(others.all(), mine.length); inOrder(all);
+    const compared = apart(all, mine) ? compareMedians(all, mine) : null;
+    return !compared || compared.median - compared.othersMedian < WAY_BY_WAY * (item.median - item.othersMedian);
+  };
   /** The most of its cases that come on one way hardly any of the others take. */
   const largest = (all: readonly Sides[]) => all.reduce((most, { part, others }) => others.length < DURATION_CASES ? Math.max(most, part.length) : most, 0);
   /** Whether a value that comes to the step on several ways waits longer (or shorter) than the others along each of them too, all in all. */
@@ -3828,6 +3868,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (tests[at] && saysTheWait(item, way)) return;
     const sides = ways[at].get(way);
     // Round LM-C179: a third of the trailers come back after a reminder only: the hours from that call were told as "“Trailer”, from the step before to “Returned”: 1.1 days, the others 2.1 days", of what is brought back latest.
+    if (sides && most >= WAY_BY_WAY * total && sides.others.length < OTHERS_WAY * others && passesBy(at, item, way)) return;
     if (!sides || most < 0.9 * total) { if (leftWayByWay(item, [...ways[at].values()], total)) kept.push(item); return; }
     if (sides.others.length === others && most === total) { kept.push({ ...item, neighbour: way }); return; }
     if (sides.others.length < DURATION_CASES) { kept.push(item); return; }
@@ -3840,13 +3881,14 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
 }
 
 /** Round LM-C108: the wait at an event: where other steps go on beside the one it waits for (step-spans.ts), the time from that one's first time in the case. */
-interface Waits { of: (trace: Trace, position: number, after: boolean) => number; other: (trace: Trace, position: number, after: boolean) => number; }
+interface Waits { /** The time from the event at `from` until the one at `position` begins. */ since: (trace: Trace, from: number, position: number) => number; of: (trace: Trace, position: number, after: boolean) => number; other: (trace: Trace, position: number, after: boolean) => number; }
 function waitsFrom(partners: ReadonlyMap<number, number>, starts: StartSource | null, measure: SpanMeasure): Waits {
   const partner = (trace: Trace, position: number, after: boolean) => {
     const from = after ? undefined : partners.get(trace.events[position].activity);
     return from === undefined ? undefined : trace.events.findIndex((event) => event.activity === from);
   };
   return {
+    since: (trace, from, position) => { const start = eventTimes(trace)[from], end = beginTimes(trace, starts)[position]; return end >= start ? measure(start, end) : NaN; },
     of: (trace, position, after) => {
       const first = partner(trace, position, after);
       if (first === undefined) return waitAt(trace, starts, position, after, measure);

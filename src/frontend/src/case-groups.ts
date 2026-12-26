@@ -10,6 +10,7 @@ import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
+import { beforeClosing, closingStep } from "./closing-step";
 import { clockDay, clockText, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
@@ -44,6 +45,8 @@ export interface Grouping {
   groups: readonly CaseGroup[];
   /** Round LM-C162: a column of numbers of their own (an order number), whose cases are only told apart by whether they have one. */
   lacking?: true;
+  /** Round LM-C199: of how they end, the step that then closes them (closing-step.ts). */
+  closing?: number;
   /** Round LM-C105: the group to begin with, where that is not the first. */
   first?: string;
   /** Round MV: calls `into` with the place in `groups` of each group the case is in, once each: every group's cases in one look at a case. */
@@ -343,14 +346,17 @@ function stepGrouping(cases: FlatCases): Grouping | null {
  */
 export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: Uint8Array): Grouping | null {
   const size = ids.length, end = new Int32Array(size).fill(-1), counts = new Int32Array(names.length);
+  // Round LM-C199: where nearly all are closed, by what they did before that.
+  const closing = closingStep({ names, offsets, steps, ids }, (index) => running[index] !== RUNNING);
   let open = 0;
   for (let index = 0; index < size; index++) {
     if (running[index] === RUNNING) { open++; continue; }
-    if (offsets[index + 1] > offsets[index]) counts[end[index] = steps[offsets[index + 1] - 1]]++;
+    const last = beforeClosing(offsets, steps, index, closing);
+    if (last > offsets[index]) counts[end[index] = steps[last - 1]]++;
   }
   // Cases that stop somewhere on the way, a few at each step, are one group.
   const ended = size - open, all = names.map((_, step) => step).filter((step) => counts[step] > 0 && counts[step] < size).sort((a, b) => counts[b] - counts[a] || a - b), common = all.filter((step) => counts[step] >= AN_END * ended), listed = all.length - common.length > 1 ? common : all.slice(0, LISTED);
-  const groups = listed.map((step): CaseGroup => ({ id: `ends:${names[step]}`, cases: counts[step], given: step, holds: (index) => end[index] === step, name: { short: names[step], words: `cases that end with “${names[step]}”` } }));
+  const groups = listed.map((step): CaseGroup => ({ id: `ends:${names[step]}`, cases: counts[step], given: step, holds: (index) => end[index] === step, name: { short: names[step], words: `cases that end with “${names[step]}”${closing === null ? "" : ` before “${names[closing]}”`}` } }));
   if (!groups.length) return null;
   const placed = new Int32Array(names.length).fill(-1);
   if (all.length > listed.length) {
@@ -361,7 +367,7 @@ export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: 
   listed.forEach((step, place) => { placed[step] = place; });
   const still = groups.length;
   if (open) groups.push({ id: "\u0000running", cases: open, holds: (index) => running[index] === RUNNING, name: { short: "Probably still running", words: "cases that probably still run" } });
-  return { id: "end", label: "How they end", column: false, groups, placesOf: (index, into) => { const place = running[index] === RUNNING ? open ? still : -1 : end[index] < 0 ? -1 : placed[end[index]]; if (place >= 0) into(place); } };
+  return { id: "end", label: "How they end", column: false, groups, ...(closing === null ? {} : { closing }), placesOf: (index, into) => { const place = running[index] === RUNNING ? open ? still : -1 : end[index] < 0 ? -1 : placed[end[index]]; if (place >= 0) into(place); } };
 }
 
 const resourceGroupings = new WeakMap<readonly Trace[], { grouping: Grouping | null }>();

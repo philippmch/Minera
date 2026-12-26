@@ -507,6 +507,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   for (const [at, item] of [held, alsoHeld, thirdHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitWords(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
+  // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.
+  const elsewhere = longWork ? undefined : f.stepsLonger?.find((item) => !item.when && item.reason.kind === "value" && item.reason.name !== "org:resource" && item !== longStep && item.reason.short !== value?.label && item.reason.median > item.reason.othersMedian && apart(item.reason) >= FAR_LONGER
+    && (item.reason.median - item.reason.othersMedian) * item.reason.times >= WORK_LOST * worked && !partlyLonger(null, item.step, { label: item.reason.short }));
+  if (elsewhere) tell({ view: "log", kind: "here" }, slowWorkSentence(elsewhere, activityNames, duration));
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
   // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
   const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}.${item.within ? ` ${whereWords(item)}` : ""}`]); };
