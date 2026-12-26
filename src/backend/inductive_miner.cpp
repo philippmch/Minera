@@ -1789,9 +1789,8 @@ ProcessTreeNode mine_level(const Sublog& log, double f,
   }
 
   // Round OG: a log of steps that are nearly all different is taken apart one
-  // by one. What is left after 512 levels stays together, in any order.
-  constexpr std::size_t kDeepest = 512;
-  if (t_levels > kDeepest) return FlowerFallThrough::build(dfg.to_global, labels);
+  // by one. What is left after kDeepestLevel levels stays together, in any order.
+  if (t_levels > detail::kDeepestLevel) return FlowerFallThrough::build(dfg.to_global, labels);
 
   const auto try_cuts = [&](const LocalDfg& d) -> std::optional<ProcessTreeNode> {
     if (auto cut = CutFactory::find(d, options)) {

@@ -5,7 +5,7 @@
 //   them for 300 steps in any order. Past 20,000 it has fewer: each step still
 //   leads over a place to every one it causes, and each place is maximal.
 // - A log of 600 steps that are nearly all different is taken apart one step at
-//   a time, more than 512 levels deep: the POWL miner threw and the Inductive
+//   a time, hundreds of levels deep: the POWL miner threw and the Inductive
 //   Miner ran off the stack of a thread on macOS. Both find a model that has
 //   every step.
 // - The log skeleton's check looks at the rules of the trace's own steps alone;

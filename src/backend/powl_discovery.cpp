@@ -2222,10 +2222,9 @@ PowlNode discover_rec(const UVCL& raw, State& s) {
     return finish(std::move(*base));
 
   // Round OG: a log of 600 steps that are nearly all different is taken apart
-  // one by one, more than 512 levels deep, and had no model for it. What is
+  // one by one, hundreds of levels deep, and had no model for it. What is
   // left at that depth stays together, in any order.
-  constexpr std::size_t kDeepest = 512;
-  if (s.depth > kDeepest) return finish(powl_detail::FlowerFallThrough::build(acts0));
+  if (s.depth > detail::kDeepestLevel) return finish(powl_detail::FlowerFallThrough::build(acts0));
 
   auto cut = powl_detail::CutFactory::find(log, s);
   if (cut) return finish(std::move(*cut));

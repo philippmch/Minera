@@ -10,8 +10,14 @@
 namespace minera::detail {
 
 // The levels a recursion goes down on one stack before on_fresh_stack takes it
-// further: at about 2.5 KB a level, a quarter of a megabyte.
-inline constexpr std::size_t kLevelsPerStack = 96;
+// further: at about 2.5 KB a level, 160 KB.
+inline constexpr std::size_t kLevelsPerStack = 64;
+
+// The levels a miner takes a log apart, before it leaves the rest together in
+// any order. Whatever reads, copies or lets go of the model goes down as many
+// levels on its own stack, so this has to fit into 512 KB with room to spare: 512
+// levels did not on macOS (its CI run of round OG).
+inline constexpr std::size_t kDeepestLevel = 192;
 
 // work() on a thread of its own, waited for: a recursion that goes hundreds of
 // levels deep starts over on a new stack now and then. A thread has 512 KB on
