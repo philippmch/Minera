@@ -454,7 +454,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (f.ownApprovals) tell({ view: "rules", kind: "held" }, ownApprovalSentence(f.ownApprovals.result, f.ownApprovals.often));
   tell(CHANGED, ...news.filter(({ first }) => !first).map(({ text }) => text));
   const [top] = data.variants;
-  if (top && data.variants.length > 1) {
+  // Round LM-C218: calls that are one step each: "66% end with “Answered”" is all there is to say of their paths.
+  const oneStep = shownBoard !== null && shownBoard !== undefined && !along && data.variants.every(({ activities }) => activities.length < 2);
+  if (top && oneStep) { /* Told by how they end. */ }
+  else if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
     const covering = variantsCovering(data, 0.8);
     // Round LM-C208: "2% of the cases take the most common path; 76 of the 96 different paths cover 80%" is that nearly each has its own.

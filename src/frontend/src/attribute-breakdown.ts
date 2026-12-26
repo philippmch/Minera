@@ -33,6 +33,8 @@ import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumber
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { tellsWhenStarted } from "./when-started";
 import { zeroIsUnset } from "./zero-unset";
+import { marksSlices } from "./marked-steps";
+import { namesCases } from "./restarted-numbers";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
 import { FEWEST_APART, type CaseTexts, type ReadColumns } from "./coded-cases";
@@ -117,8 +119,9 @@ export interface AttributeBreakdown {
   /**
    * Round LM-C69: a step's code or a row's number says again which step it is ("step"); round LM-C74: a number that
    * goes up and down with the case's own duration is that duration ("duration"). Nothing is told of either.
+   * Round LM-C218: nor of the ticket's number that starts over each day and each case is named after ("case").
    */
-  restates?: "step" | "duration";
+  restates?: "step" | "duration" | "case";
   /** Round LM-C126: the numbers from which on, or below which, the cases go through a step (step-limits.ts). */
   limits?: readonly StepLimit[];
   /** Round LM-C143: the number at which the share of a step, or the wait for one, jumps, where the column has no limit. */
@@ -963,6 +966,7 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   // Round LM-C175: nor does the step before, as a change's "Status From" has it: that cases with "Waiting for material" there on "In progress"
   // take longer is that they went through it.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
+  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && namesCases(traces, entry.key)) entry.restates = "case";
   // Round LM-C92: a step's time on hold is part of how long its case took.
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index], 1000))) entry.restates = "duration";
@@ -2597,6 +2601,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     return tellsWhenStarted(traces.length, (index) => place.get(valueOf(index) ?? "") ?? -1, (index) => caseSpan(traces[index], source)?.first ?? NaN);
   };
   const breakdowns = withoutInTime(tellingColumns(columns)).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
+  const marks = yield* marksSlices(traces, breakdowns);
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));
   if (all.length < 2 * DURATION_CASES) return [];
@@ -2615,7 +2620,9 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     // against the other cases that carry it.
     let base = all;
     // Round LM-C61: a list column's items share cases: read against all cases.
-    if ((entry.level === "case" || entry.perCase) && !entry.more && !entry.list && entry.values.length > 0 && (entry.cases < all.length || entry.values.some((row) => saysNothing(row.value)))) {
+    // Round LM-C218: unless it knows a single value, on a step most cases do without it ("Blocked": yes): the others are those without.
+    const alone = entry.level === "event" && entry.distinct === 1 && marks.get(entry.key)?.usualSteps === true;
+    if (!alone && (entry.level === "case" || entry.perCase) && !entry.more && !entry.list && entry.values.length > 0 && (entry.cases < all.length || entry.values.some((row) => saysNothing(row.value)))) {
       // Round LM-C74: nor the cases whose value stands for none ("EMPTY"): every other value was told beside them.
       const lists = entry.values.filter((row) => !saysNothing(row.value)).map((row) => rowDurations.get(row) ?? new Float64Array());
       const size = lists.reduce((sum, list) => sum + list.length, 0);
@@ -3570,10 +3577,12 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
 
 /** Round LM-C33: `waitStandOuts` in slices (see slices.ts). */
 export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
-  const breakdowns = withoutInTime(tellingColumns(columns));
+  const breakdowns = withoutInTime(tellingColumns(columns)), marks = yield* marksSlices(traces, breakdowns);
+  // Round LM-C218: which etch a lot was held at is read on the step, not of the lot (marked-steps.ts).
+  const oneTime = (entry: AttributeBreakdown) => entry.level === "event" && entry.perCase && marks.get(entry.key)?.oneTime === true;
   // Round LM-C193: requests with the label "access" wait 40 hours to be approved, the others 16, was said nowhere: a list's items are asked as well, each beside all cases that do not hold it.
-  const perCase = [...breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked), ...itemColumns(breakdowns, traces.length, DURATION_CASES)];
-  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list).map((entry) => entry.key));
+  const perCase = [...breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !oneTime(entry) && !entry.dates && !entry.list && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked), ...itemColumns(breakdowns, traces.length, DURATION_CASES)];
+  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && (!entry.perCase || oneTime(entry)) && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list).map((entry) => entry.key));
   if (perCase.length === 0 && varying.size === 0) return [];
   const varyingKeys = [...varying];
   const starts = logStartSource(traces);

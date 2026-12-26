@@ -9,7 +9,7 @@ import { csvCell } from "./csv-cells";
 import { forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
 import { doesSteps, startText } from "./csv-visits";
-import { withoutBeginning } from "./log-pauses";
+import { withoutBeginning } from "./restarted-numbers";
 import { eventInstants, parseInstant, timestampOffset } from "./log-clock";
 import { inChunks, inSlices, sharedSlices, type Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";

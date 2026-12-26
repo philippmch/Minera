@@ -6,6 +6,7 @@
 import { onlyOffsets } from "./zoned-times";
 import { amountKind } from "./case-amounts";
 import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
+import { namesCases } from "./restarted-numbers";
 import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { codedColumn } from "./event-codes";
 import { givenAtTheEnd } from "./given-late";
@@ -167,6 +168,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     if (onlyOffsets(names)) continue;
     // Round LM-C188: nor is the stage a move left ("97% of them are cases with from “Shipped”"), which says again what they went through.
     if (id.startsWith("event:") && names.length > 1 && !numbers(names) && saysStepBefore(traces, column.label)) continue;
+    if (id.startsWith("event:") && namesCases(traces, column.label)) continue;
     const order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });

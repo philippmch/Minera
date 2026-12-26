@@ -41,7 +41,7 @@ import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
 import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
-import {EACH_ROW, fileWithRowNumbers, measuresOnly} from "../csv-each-row";
+import {EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly} from "../csv-each-row";
 import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
 import {stepPairs} from "../csv-step-pairs";
@@ -311,7 +311,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const [tookChoice, setTookChoice] = useState<StepDurationChoice | null | undefined>(initialTook);
   const [statuses, setStatuses] = useState<StatusTimes | null>(null), [statusColumns, setStatusColumns] = useState<string[]>([]);
   // Round LM-C93: a table without a case, whose events come in bursts: a new case starts after this pause.
-  const [pause, setPause] = useState<number | undefined>(initialPause), [comings, setComings] = useState<{of: string; owners: number; cases: ReadonlyMap<number, number>; likely: number | null} | null>(null), [parted, setParted] = useState(false);
+  const [pause, setPause] = useState<number | undefined>(initialPause), [comings, setComings] = useState<{of: string; owners: number; cases: ReadonlyMap<number, number>; likely: number | null} | null>(null), [parted, setParted] = useState<boolean | "again">(false);
   const comingsOf = picked.caseColumn && picked.timestampColumn && (picked.caseColumn === WHOLE_TABLE || pause !== undefined || comesBack(picked.caseColumn)) ? JSON.stringify([picked.caseColumn, picked.timestampColumn, picked.activityColumn]) : "";
   useEffect(() => {
     if (!preview || !comingsOf || comings?.of === comingsOf || file.size > READ_AHEAD) return;
@@ -364,7 +364,10 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         if (!table.caseDay && roles.resourceColumn === table.caseColumn) delete roles.resourceColumn;
         roles.resourceColumn ??= peopleColumn(result!.names, rows, [table.caseColumn]);}
       // Round LM-C91: every unit sent to a call on a row of its own, with the times of its way: those are the steps of the call.
-      else if (table?.likely && !initial) {roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME; if (table.eachRow && byFile === undefined) roles.caseColumn = EACH_ROW;}
+      else if (table?.likely && !initial) {roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME; if (table.eachRow && byFile === undefined) {roles.caseColumn = EACH_ROW;
+          // Round LM-C218: who sent a form in did not approve it too.
+          const filler = filledInBy(result!.names, rows), first = table.dates.find(date => date.step)?.name;
+          if (filler !== undefined && first !== undefined) {setChosenBy({[first]: filler}); if (roles.resourceColumn === undefined || roles.resourceColumn === filler) roles.resourceColumn = peopleColumn(result!.names, rows, [filler]);}}}
       // Round LM-C57: a change history reads the field and its new value as the activity, a state field's changes alone.
       const history = result ? changeLogColumns(result.names, rows) : null;
       setChangeLog(history);
@@ -390,7 +393,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         if (visits?.pause !== undefined) {
           Object.assign(roles, {resourceColumn: undefined, lifecycleColumn: undefined}, visits.roles);
           setPause(visits.pause);
-          setParted(true);
+          setParted(visits.again ? "again" : true);
           if (visits.second) setSecond(visits.second);
           // Round LM-C111: never an address as the case where a column says whose events they are.
         } else if (visits && visits.roles.caseColumn !== roles.caseColumn) Object.assign(roles, visits.roles);
@@ -615,7 +618,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {fileCaseColumn(file) !== undefined && <p className="filters-hint">{fileCasesText(file)}</p>}
     {[sheetLayoutText(file), signedDatesText(file), handTimesText(file), stepClocksText(file)].filter(Boolean).map(text => <p key={text} className="filters-hint">{text}</p>)}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
-    {parted && visiting && <p className="filters-hint">No column of this file names a case. {pause === EACH_DAY ? `So each day${owner ? ` of one “${owner}”` : ""} is read as a case.` : `Its events come in bursts with longer pauses between them, so a new case starts when ${owner ? `one “${owner}” has no event` : "there are no events"} for ${newCaseText(pause).replace(/^after | without an event$/g, "")}.`} Another pause, or a column for the case, can be chosen below.</p>}
+    {parted === "again" && visiting && owner && <p className="filters-hint">The numbers of “{owner}” start over and over again, so a new case starts when a number has no event for {newCaseText(pause).replace(/^after | without an event$/g, "")}. Another pause, or a column for the case, can be chosen below.</p>}
+    {parted === true && visiting && <p className="filters-hint">No column of this file names a case. {pause === EACH_DAY ? `So each day${owner ? ` of one “${owner}”` : ""} is read as a case.` : `Its events come in bursts with longer pauses between them, so a new case starts when ${owner ? `one “${owner}” has no event` : "there are no events"} for ${newCaseText(pause).replace(/^after | without an event$/g, "")}.`} Another pause, or a column for the case, can be chosen below.</p>}
     {eachRow && !stepsFromDates && <p className="filters-hint">No column of this file names a case, so each row is one, with a single step. Where a column says which rows belong together (an order, a patient, a machine), choose it as the case.</p>}
     {picked.timestampColumn === ROW_ORDER && <p className="filters-hint">No column of this file holds times. The log can open all the same: the steps of each case are read in the order of {position ? `“${position}”` : "the rows"}. The map, the variants and the models work; durations and waits are not known.</p>}
     {clockTimesText(file) && <p className="filters-hint">{clockTimesText(file)}</p>}

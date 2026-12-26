@@ -77,7 +77,7 @@ const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|requ
 const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie|(^|[^a-z])(count|total|anzahl|amount|qty)([^a-z]|$)/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */
 /** Round LM-C120: "Reviewed", "Interviewed", "Credited", "Exchanged" and "Plastered" are steps, though the words are in them. */
-const LAST_NAME = /updated|modified|(?<![a-z])latest(?![a-z])|(?<![bpel])last(?!er)|(?<!(?:ex|inter)[_ -]?)changed|(?<![a-z])edited|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!re)touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
+const LAST_NAME = /updated|modified|(?<![a-z])latest(?![a-z])|(?<![bpel])last(?!er| ?_?-?day)|(?<!(?:ex|inter)[_ -]?)changed|(?<![a-z])edited|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!re)touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
 /** Round LM-C62: a birthday, no step of the process it is recorded in. */
 const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|(^|[^a-z])dob([^a-z]|$)/;
 /** Round LM-C62: a date something runs out on, ahead of the case as a due date is ("Expiry date", "Valid until"). */
@@ -203,6 +203,30 @@ function notYet(names: readonly string[], rows: readonly string[][], dates: Mile
   return none.filter((date) => date.filled >= rows.length * 0.2).length;
 }
 
+/** Round LM-C218: what was done on a day, unlike the day something is asked for. */
+const DONE_ON = /(?:^|[ _])(?!need|request|requir|prefer|desir|expect|propos|plann|schedul|want|wish|estimat)[a-z]{2,}ed(?=[ _]|$)|(?:sent|paid|done|made|sold|built|held|left|begun|won|lost)(?:[ _-]?(?:at|on|date|day|time))?$|^(?:date[ _](?:of[ _])?)?(?:order|payment|invoice|delivery|shipping|approval|decision|review|completion|closing|sign ?off|bestell|liefer|rechnungs|zahlungs)(?:[ _-]?(?:date|day|datum|dato))?$/;
+/**
+ * Round LM-C218: the days an application is about ("First day of leave", "Date of event", "Return date"): beside the moment each
+ * row was made they stand among its other dates, and most lie after what was done later on. A leave asked for in March for July
+ * and approved the next day took four months. Tells how many dates that many rows have are no steps for it.
+ */
+function askedFor(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[], dayFirst: boolean): number {
+  const open = dates.filter((date) => date.step && !date.notes && !date.far).map((date) => { const at = names.indexOf(date.name); return { date, times: rows.map((row) => changeTime((row[at] ?? "").trim(), dayFirst)) }; });
+  const [made, ...later] = open;
+  // Where each row was made says so by the hour, and comes before all else.
+  if (later.length < 2 || made.date.days || made.date.filled < rows.length * 0.95) return 0;
+  const before = (a: number, b: number) => Math.floor(a / DAY) <= Math.floor(b / DAY);
+  if (!later.every(({ times }) => { const both = times.flatMap((time, row) => Number.isFinite(time) && Number.isFinite(made.times[row]) ? [before(made.times[row], time)] : []); return both.filter(Boolean).length >= both.length * 0.95; })) return 0;
+  const about = later.filter(({ date, times }, at) => date.days && !DONE_ON.test(plain(date.name.replace(/([a-z\d])([A-Z])/g, "$1 $2")).trim()) && later.slice(at + 1).some((next) => {
+    if (next.date.days && !DONE_ON.test(plain(next.date.name).trim())) return false;
+    const both = times.flatMap((time, row) => Number.isFinite(time) && Number.isFinite(next.times[row]) ? [!before(time, next.times[row])] : []);
+    return both.length >= rows.length * 0.2 && both.filter(Boolean).length >= both.length * 0.5;
+  }));
+  if (!about.length || about.length === later.length) return 0;
+  for (const { date } of about) { date.step = false; date.why = "plan"; }
+  return about.filter(({ date }) => date.filled >= rows.length * 0.2).length;
+}
+
 const MADE_AHEAD = /^(?:scheduled|booked|planned|reserved)[ _-]?(?:day|on|at|date|time|datetime)$/;
 /**
  * Round LM-C216: "ScheduledDay" beside "AppointmentDay" is when the appointment was made, not for when: on nearly every row it lies
@@ -281,6 +305,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common -= saidAgain(names, rows, dates);
   const slashes = slashDatesDayFirst(dates.filter((date) => !date.notes).flatMap((date) => valuesOf(names.indexOf(date.name))));
   common -= notYet(names, rows, dates, slashes);
+  common -= askedFor(names, rows, dates, slashes);
   common += madeAhead(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
@@ -659,6 +684,8 @@ export function stepNameOf(name: string): string {
   return stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
+/** What a form's answers are headed with where each has its moment, in the languages of Google Forms. */
+const SENT_IN = /^(?:timestamp|zeitstempel|horodateur|marca temporal|carimbo de data\/hora|informazioni cronologiche|tijdstempel|tidsst(?:ä|a)mpel|tidsstempel)$/i;
 /**
  * The step names of the step columns: each column's own name made readable, where that is unique. Round LM-C62: the
  * start and the end of one step (`pairs`) both under the step's name.
@@ -671,7 +698,8 @@ export function stepNames(steps: readonly string[], pairs: readonly StepPair[] =
   // Round LM-C120: "Contract on, Laptop on, Account on" of a checklist: the date's word on each of them.
   const dated = steps.length > 1 && steps.every((step) => /\p{L} on$/iu.test(step.trim())) && steps.every((step) => !steps.some((other) => other.toLowerCase() === step.toLowerCase().replace(/on$/, "off")));
   const landed = (step: string) => /[ _]on$/i.test(step) && steps.some((other) => other.toLowerCase() === step.toLowerCase().replace(/on$/, "off"));
-  const named = steps.map((step) => pairOf.get(step)?.name ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
+  // Round LM-C218: when a form was sent in is its answers' first step (Google Forms).
+  const named = steps.map((step) => pairOf.get(step)?.name ?? (steps.length > 1 && SENT_IN.test(step.trim()) ? "Submitted" : null) ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
   return named.map((name, index) => {
     const pair = pairOf.get(steps[index]);
     if (pair) return name;

@@ -9,7 +9,7 @@
 
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { changeTime } from "./csv-activity-join";
-import { caseLevelDate, looksLikeDate } from "./csv-column-guess";
+import { caseLevelDate, looksLikeDate, peopleColumn } from "./csv-column-guess";
 import { anyUnixTimeText, fileRewrittenInPieces, forEachPieceOf, unixTimeUnit, writtenTimeColumn } from "./csv-date-time";
 import { DURATION_UNIT_WORDS, durationColumn, durationSeconds, tookName, wallTimeText, writtenZone, type DurationColumn, type DurationReading } from "./csv-durations";
 import { sampleStartColumn, startNamed } from "./step-durations";
@@ -32,7 +32,9 @@ function timestampSide(names: readonly string[], rows: readonly string[][], time
   const name = plain(timeColumn);
   if (END_NAME.test(name)) return "end";
   if (startNamed(timeColumn)) return "start";
-  const at = names.indexOf(timeColumn), caseAt = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  const at = names.indexOf(timeColumn), byCase = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  // Round LM-C218: of a list of calls, a case each, the steps of who took them do not overlap.
+  const alone = byCase < 0 || new Set(rows.map((row) => row[byCase])).size === rows.length, who = alone ? peopleColumn(names, rows, [caseColumn, timeColumn, names[index]]) : undefined, caseAt = who === undefined ? byCase : names.indexOf(who);
   const reading = { ...column.reading, unit: column.reading.unit ?? "s" as const };
   const cases = new Map<string, Array<{ time: number; took: number }>>();
   for (const row of rows) {

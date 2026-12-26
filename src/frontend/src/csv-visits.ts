@@ -10,6 +10,7 @@ import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
 import { changeLogColumns } from "./csv-activity-join";
 import { caseNamed, machineNamed, numberedValues, servedIds, personNamed, subjectNamed } from "./csv-column-guess";
 import { fileRewrittenInPieces, forEachPieceOf, joinedDayClock, timeColumnRewrite } from "./csv-date-time";
+import { HANDED_OUT } from "./restarted-numbers";
 import { inChunks, inSlices, wholly, type Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 
@@ -103,9 +104,9 @@ export function eventNumberColumns(names: readonly string[]): { source: string; 
 }
 
 /** The start of a large file, up to the end of a line. */
-async function startOf(file: File): Promise<File> {
-  if (file.size <= READ_AHEAD) return file;
-  const text = await file.slice(0, READ_AHEAD).text();
+async function startOf(file: File, size = READ_AHEAD): Promise<File> {
+  if (file.size <= size) return file;
+  const text = await file.slice(0, size).text();
   return new File([text.slice(0, text.lastIndexOf("\n") + 1)], file.name, { type: file.type });
 }
 
@@ -203,6 +204,58 @@ function shiftPause({ groups }: Comings): number {
   return [480, 720, 240].sort((a, b) => near(a) - near(b))[0];
 }
 
+/** Of a table, this much is read to see whether its numbers start over. */
+const NUMBERS_AHEAD = 4 << 20;
+/** How often numbers start over at least, and which share of them comes after the one before it. */
+const OVER_AGAIN = 2, IN_TURN = 0.85;
+/**
+ * Round LM-C218: the pause after which a number is another case's: a kitchen's tickets and a clinic's walk-ins are counted from
+ * 1 again every day, a counter goes round from 1 to 99. All of October's tickets "17" were one case of 59 days, whose way led
+ * from "Paid" back to "Order placed". Parted at the pause that hardly any is about as long as, the numbers go up one by one
+ * from case to case and start over now and then; those of cases that wait long do not.
+ */
+export function numbersStartOver(comings: Comings): number | null {
+  const { groups, clock } = comings, gaps: number[] = [];
+  for (const group of groups) { let until = group.to[0]; for (let at = 1; at < group.from.length; at++) { gaps.push(Math.max(0, group.from[at] - until) / MINUTE); until = Math.max(until, group.to[at]); } }
+  if (groups.length < 5 || gaps.length < 10) return null;
+  const sorted = gaps.sort((a, b) => a - b), over = (minutes: number) => { let low = 0, high = sorted.length; while (low < high) { const middle = (low + high) >> 1; if (sorted[middle] > minutes) high = middle; else low = middle + 1; } return sorted.length - low; };
+  const found = PAUSES.filter((pause) => clock || pause >= 1440).map((pause) => ({ pause, near: over(pause / 2) - over(pause * 2) })).filter(({ pause, near }) => near <= sorted.length * 0.05 && over(pause) >= groups.length * 0.5).sort((a, b) => a.near - b.near || a.pause - b.pause);
+  for (const { pause } of found) if (inTurn(comings, pause)) return pause;
+  return null;
+}
+
+/** Whether the cases a pause makes are numbered one after the other, over and over. */
+function inTurn({ groups }: Comings, pause: number): boolean {
+  const cases = groups.flatMap((group) => { const said = HANDED_OUT.exec(group.of); return said ? pauseStarts(group, pause).map((at) => ({ of: said[1], number: Number(said[2]), from: group.from[at], step: group.steps[at] })) : []; }).sort((a, b) => a.from - b.from || a.number - b.number);
+  if (cases.length < groups.length * 1.5) return false;
+  // Letters may have a counter each ("A017", "B004") or one together.
+  return [true, false].some((apart) => {
+    const last = new Map<string, number>(), rounds = new Map<string, number>(), came = new Map<string, number>();
+    let next = 0, up = 0, again = 0, back = 0, due = 0;
+    for (const { of, number } of cases) {
+      const key = apart ? of : "", before = last.get(key);
+      last.set(key, number);
+      if (before !== undefined && number <= 3 && before > 3) rounds.set(key, (rounds.get(key) ?? 0) + 1);
+      // A number comes back once the count began anew: parted at a pause within its case, it comes back at once.
+      const round = rounds.get(key) ?? 0, seen = came.get(`${of} ${number}`);
+      if (seen !== undefined) { back++; if (round > seen) due++; }
+      came.set(`${of} ${number}`, round);
+      if (before === undefined) continue;
+      next++;
+      // Two that came at about the same moment may stand the other way round.
+      if (Math.abs(number - before) <= 3 && number !== before) up++;
+      else if (number <= 3 && before > 3) { up++; again++; }
+    }
+    return next > 0 && again >= OVER_AGAIN && up >= next * IN_TURN && due >= back * IN_TURN;
+  });
+}
+
+/** Whether a case column holds numbers that may start over, by a part of its rows. */
+const handedOut = (names: readonly string[], rows: readonly string[][], column: string | undefined): boolean => {
+  const at = column === undefined ? -1 : names.indexOf(column), values = at < 0 ? [] : rows.map((row) => cellOf(row, at)).filter(Boolean);
+  return values.length >= 10 && values.filter((value) => HANDED_OUT.test(value)).length >= values.length * 0.98;
+};
+
 const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 /** "30 minutes", "4 hours", "7 days". */
 export const pauseText = (pause: number): string => pause < 60 ? unit(pause, "minute") : pause < 1440 ? unit(pause / 60, "hour") : unit(pause / 1440, "day");
@@ -229,7 +282,7 @@ export function* visitNames({ groups, clock, rows }: Comings, pause: number): Sl
 }
 
 /** Whose cases, and after what pause a new one starts (undefined: none is taken by itself), for a table without a case of its own. */
-export interface VisitGuess { of: string | null; pause: number | undefined; comings: Comings; roles: Partial<Record<"caseColumn" | "activityColumn" | "timestampColumn" | "resourceColumn" | "lifecycleColumn", string>>; /** Read with the activity ("EventLog - 6005"). */ second?: string; }
+export interface VisitGuess { of: string | null; pause: number | undefined; comings: Comings; roles: Partial<Record<"caseColumn" | "activityColumn" | "timestampColumn" | "resourceColumn" | "lifecycleColumn", string>>; /** Read with the activity ("EventLog - 6005"). */ second?: string; /** Round LM-C218: the case column's numbers start over. */ again?: boolean; }
 
 /**
  * How a table without a case is read, or null for one that has a case. `again` guesses the columns of a table: with the
@@ -237,6 +290,10 @@ export interface VisitGuess { of: string | null; pause: number | undefined; comi
  */
 export async function guessedVisits(file: File, delimiter: string, names: readonly string[], rows: readonly string[][], roles: VisitGuess["roles"], columns: Omit<VisitColumns, "of"> | null,
   again: (names: readonly string[], rows: readonly string[][]) => VisitGuess["roles"]): Promise<VisitGuess | null> {
+  if (columns && roles.caseColumn && roles.activityColumn && handedOut(names, rows, roles.caseColumn)) {
+    const start = await readComings(await startOf(file, NUMBERS_AHEAD), delimiter, { ...columns, of: roles.caseColumn }, roles.activityColumn), pause = numbersStartOver(start);
+    if (pause !== null) return { of: roles.caseColumn, pause, comings: start, roles: { ...roles }, again: true };
+  }
   const of = columns ? comingsColumn(names, rows, roles) : undefined;
   if (of === undefined || !columns) return null;
   const computer = eventNumberColumns(names), comings = await readComings(file, delimiter, { ...columns, of }, computer?.source ?? roles.activityColumn);
