@@ -17,6 +17,7 @@ import { inBrief, inFull, texts, type ComparisonText, type Told } from "./compar
 import { changeTold, sinceName, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
+import { lastDoneSlices } from "./last-done";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogPart } from "./log-parts";
 import { bandWords } from "./number-bands";
@@ -146,7 +147,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round LM-C128: a limit that moved is told as one, not as what follows for the cases it spares.
   const limits = yield* limitChangeSlices(traces, cases, breakdowns, when);
   steps.push(...limits);
-  for (const change of replacedSteps(joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns))) if (!ofLimit(change, limits)) steps.push(yield* shareTakesSlices(change, cases, ended));
+  for (const change of replacedSteps(joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns))) if (!ofLimit(change, limits)) steps.push(yield* lastDoneSlices(yield* shareTakesSlices(change, cases, ended), cases.table, clock));
   // Round LM-C166: of more that leave off at a step it is told how many get to the end, not that fewer come to the next step as well.
   const less = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns), stopped = leavers ? null : withStops(steps, less), ends = stopped ? stopped.ends : yield* withReachSlices(less, leavers!.steps, cases, when);
   if (stopped) steps.splice(0, steps.length, ...stopped.steps);

@@ -1838,6 +1838,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
   text-overflow: ellipsis;
 }
 
+.variant-times { padding-left: 3px; color: var(--ink-45); font-size: 0.92em; white-space: nowrap; }
+.variants-repeated { margin: 0; padding: 0 0 10px; font-size: 12px; line-height: 1.5; }
+.variants-repeated button { margin-top: 4px; }
+
 .variant-more { color: var(--ink-45); white-space: nowrap; }
 
 .variant-arrow {
@@ -3435,7 +3439,7 @@ a.btn-ghost { text-decoration: none; }
 /* Round LM-C94: what the cases are worth, added up. */
 .attribute-breakdown-worth { margin: 2px 0 10px; font-size: 14px; }
 .attribute-breakdown-worth p { margin: 0 0 6px; }
-.amount-pick { font-size: 13px; color: var(--ink-60, var(--ink-45)); }
+.amount-pick { font-size: 13px; color: var(--ink-45); }
 .amount-pick select { margin-left: 4px; max-width: min(420px, 70vw); }
 
 /* Round LM-C95: what the cases are worth, on their rows, over time and by the step they are at. */

@@ -9,6 +9,7 @@
 // first count against what is told (a step is taken less often only if they all get to it yet), the second are left out.
 import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
+import type { LastDone } from "./last-done";
 import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, type TargetResult } from "./case-target";
 import { looksLikeDate } from "./csv-column-guess";
 import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
@@ -59,6 +60,8 @@ export interface ShareChange {
     spared?: readonly { words: string; since: string | null; mean: readonly [number, number] }[] };
   /** Round LM-C191: of fewer cases that come to a step, the ones they go no further than instead, and how many do, before and since. */
   stops?: readonly { step: number; shares: readonly [number, number] }[];
+  /** Round LM-C213: the step stopped coming before the log ends (last-done.ts). */
+  lastDone?: LastDone;
   /** Round LM-C138: the part of the cases all of it lies in, and its shares before and since. */
   within?: { group: CaseGroup; shares: readonly [number, number] };
   /** Round LM-C166: of cases that leave off at a step on the way: the share that gets to its last step, before and since. */
@@ -686,7 +689,7 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
 /** "Since Sep 2025 30% of the cases with Plant “Lyon” go through “Correct price”, 7% before. Of the other cases 7% do, as before." */
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
 
-export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces, within, reach, stops }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces, within, reach, stops, lastDone }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
   if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${quoted(deed.step, names)} is for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through it before.` : `. Before, it was for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through it since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
@@ -720,6 +723,8 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
   // Round LM-C191: "… 13% of the cases go through “Archive Repair”, 99% before. 64% go no further than “Test Repair”, under 1% before, and 20% no further than “Inform User”, under 1% before."
   const stop: ComparisonText[] = stops ? [` ${stops.map(({ step, shares: [then, now] }) => `${shareText(now, 1)} go no further than ${quoted(step, names)}, ${said(shareText(then, 1), "none")} before`).join(", and ")}.`] : [];
   far.push(...stop);
+  // Round LM-C213: "“Archive Repair” was last done on 22 Jan 2026, 20:13, 1.5 days before the log ends."
+  if (lastDone && deed.kind === "through") far.unshift(` ${quoted(deed.step, names)} was last done on ${lastDone.when}${duration ? `, ${duration(lastDone.before)} before the log ends` : ""}.`);
   rest.push(...far, ...where, ...take, ...from);
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); rest.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
   return { head: line, rest, why: [...far, ...where, ...(take.length ? take : from)] };

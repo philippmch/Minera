@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { stepRuns } from "../step-runs";
 
 /** Round MU: a path longer than this shows its first and last steps with how many lie between. */
 export const PATH_STEPS_SHOWN = 60;
@@ -15,28 +16,35 @@ export function pathStepsShown(count: number, full = false): { first: number; la
   return { first, last: LAST_STEPS, hidden: count - first - LAST_STEPS };
 }
 
-/** The steps of a path in order, a long one with its middle left out ("… 13,195 more steps …"). */
+/**
+ * The steps of a path in order, a long one with its middle left out ("… 13,195 more steps …").
+ * Round LM-C213: a step that comes several times in a row stands there once, with how often ("Saved ×4").
+ */
 export function PathSteps({ count, nameOf, full = false }: { count: number; nameOf: (index: number) => string; full?: boolean }) {
-  const { first, last, hidden } = pathStepsShown(count, full);
-  const step = (index: number) => {
-    const name = nameOf(index);
+  const names = Array.from({ length: count }, (_, index) => nameOf(index));
+  const runs = stepRuns(count, (one, other) => names[one] === names[other]);
+  const { first, last, hidden } = pathStepsShown(runs.length, full);
+  const hiddenSteps = hidden > 0 ? runs[runs.length - last].at - runs[first].at : 0;
+  const step = ({ at, times }: { at: number; times: number }) => {
+    const name = names[at], often = times.toLocaleString("en-US");
     return (
-      <Fragment key={index}>
-        {index > 0 && <span className="variant-arrow">→</span>}
-        <span className="variant-step" title={name}>{name}</span>
+      <Fragment key={at}>
+        {at > 0 && <span className="variant-arrow">→</span>}
+        <span className="variant-step" title={times > 1 ? `${name}, ${often} times in a row` : name}>{name}</span>
+        {times > 1 && <span className="variant-times">×{often}</span>}
       </Fragment>
     );
   };
   return (
     <>
-      {Array.from({ length: first }, (_, index) => step(index))}
+      {runs.slice(0, first).map(step)}
       {hidden > 0 && (
         <>
           <span className="variant-arrow">→</span>
-          <span className="variant-more">… {hidden.toLocaleString("en-US")} more {hidden === 1 ? "step" : "steps"} …</span>
+          <span className="variant-more">… {hiddenSteps.toLocaleString("en-US")} more {hiddenSteps === 1 ? "step" : "steps"} …</span>
         </>
       )}
-      {Array.from({ length: last }, (_, index) => step(count - last + index))}
+      {runs.slice(runs.length - last).map(step)}
     </>
   );
 }

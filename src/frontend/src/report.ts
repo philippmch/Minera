@@ -510,7 +510,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const opens = value !== undefined && (opensWith(value) || lostAt !== undefined && longestHeld({ ...f, waitingLonger: [lostAt] }, FAR_LOST, longStanding(value) ? FAR_LOST : WAIT_LOST) !== undefined);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
   // Round LM-C168: nor that the loans of one advisor wait longer for an offer, right after that the offers wait longer for that advisor.
-  const waitsUntold = slow && holding[0].people.length === 1 ? f.waitingLonger.filter(({ step, direction, neighbour, value: whose }) => !((direction === "before" ? step : neighbour) === holding[0].step && sameName(whose, holding[0].people[0].name))) : f.waitingLonger;
+  const waitsUntold = slow ? f.waitingLonger.filter(({ step, direction, neighbour, value: whose, row }) => !((direction === "before" ? step : neighbour) === holding[0].step && (row.values ?? [whose]).every((one) => holding[0].people.some(({ name }) => sameName(one, name))))) : f.waitingLonger;
   const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
   const held = longestHeld({ ...f, waitingLonger: waitsApart });
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
@@ -580,7 +580,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   tellPairs(pairs.filter(laidOut));
   // Round LM-C138: and whose cases take two steps the other way round.
   // Round LM-C192: that half of the orders for services have their invoice before the goods receipt, and none of the others, was not among the log's first lines.
-  if (turned) { const [share, others] = outcomeShares(turned, true); tell({ view: "rules", ...(gap(turned) >= FAR_APART ? { kind: "plain" } as const : {}) }, [`${share} of the cases with `, { b: turned.label }, ` ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
+  if (turned) { const [share, others] = outcomeShares(turned, true); tell({ view: "rules", ...(gap(turned) >= FAR_APART ? { kind: "plain" } as const : {}) }, [`${share} of the cases with `, { b: turned.label }, `${outcomeAmong(turned, activityNames)} ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
   const late = f.lateOutcomes?.find(({ then: comes, value: said }) => said || !combined.some(({ causes, comes: own }) => own && !own.again && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
   if (late) tell({ view: "timing", part: "What long waits lead to" }, lateOutcomeSentence(late, activityNames));

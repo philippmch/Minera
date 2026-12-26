@@ -908,6 +908,9 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       const less = shares[0] < shares[3], isAsked = (index: number) => over[index] === 1 && side[index] >= 0, both = (index: number) => side[index] === 0;
       const grows = (alone: number) => less ? 1 - shares[alone] >= GROWS * (1 - shares[3]) : shares[alone] >= GROWS * shares[3];
       if (([[a, b, other, 1], [b, a, own, 2]] as const).some(([facet, beside, range, alone]) => grows(alone) && (facet.numbers && pieces.includes(facet.numbers) ? [facet.numbers] : pieces).some((numbers) => onlyLarger(numbers, does, (index) => isAsked(index) && within(range, beside.of[index]), both, less)))) continue;
+      // Round LM-C213: "5% of the cases with Haulier “Lyra” and Weight t of 6 or more go through “Sent to office”; 12% of the others with Weight t of
+      // 6 or more" was what all hauliers have but one, whose papers are missing every fourth time.
+      if (less && ([[a, own], [b, other]] as const).some(([facet, range]) => { const rest = facet.numbers ? null : withoutOneValue(facet, range, side, over, does); return rest !== null && !together(...rest); })) continue;
       // Round LM-C180: "Nights under 3" where it is those of two nights alone, and one night is like the others.
       if (([[a, own], [b, other]] as const).some(([facet, range]) => facet.few && range.from !== range.to && Array.from({ length: facet.bins }, (_, bin) => bin).some((bin) => {
         if (!within(range, bin)) return false;
@@ -967,6 +970,17 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
 
 /** Round LM-C198: whether, where too few are left to tell, one of the two mostly says who comes to the step before at all: those without it do so far less often. */
 const onlyComesTo = (there: readonly number[], cases: readonly number[]): boolean => [1, 2].some((alone) => there[0] >= FEWEST_BOTH && there[alone] >= FEWEST_BOTH && [3 - alone, 3].every((side) => there[side] / cases[side] <= FAR_LESS * there[0] / cases[0]));
+/** Round LM-C213: the shares of the four sides without the one other value of a column whose cases do it most often; null where too few are left to tell. */
+function withoutOneValue({ of, bins }: Facet, range: Range, side: Int8Array, over: Uint8Array, does: Uint8Array): [number, number, number, number] | null {
+  const cases = new Float64Array(bins), held = new Float64Array(bins), asked = (index: number) => side[index] >= 0 && over[index] === 1 && of[index] >= 0;
+  for (let index = 0; index < side.length; index++) if (asked(index)) { cases[of[index]]++; held[of[index]] += does[index]; }
+  let most = -1;
+  for (let bin = 0; bin < bins; bin++) if (!within(range, bin) && cases[bin] >= FEWEST_BOTH && (most < 0 || held[bin] / cases[bin] > held[most] / cases[most])) most = bin;
+  if (most < 0) return null;
+  const left = [0, 0, 0, 0], do_ = [0, 0, 0, 0];
+  for (let index = 0; index < side.length; index++) if (asked(index) && of[index] !== most) { left[side[index]]++; do_[side[index]] += does[index]; }
+  return Math.min(...left) < FEWEST_BOTH ? null : do_.map((count, place) => count / left[place]) as [number, number, number, number];
+}
 const ofADay = (cause: Cause): boolean => cause.kind === "day" || cause.kind === "when" && cause.window.unit === "day";
 /** How far the share of both lies from that of either alone, the nearer of them. */
 const beyond = ([both, one, two]: readonly number[]): number => Math.min(Math.abs(both - one), Math.abs(both - two));

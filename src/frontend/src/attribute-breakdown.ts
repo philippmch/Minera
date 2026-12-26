@@ -2686,7 +2686,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   // A value read on a step is beside those of the whole case: both are about how long the case took.
   const own = yield* withoutStandIns(traces, told.filter((item) => item.step === null), breakdowns, () => ({ id: "", onStep: false }), () => timedCases(durationsOf));
   // Round LM-C169: and those on one side of a number that parts the cases by how long they take.
-  const ranges = fromTheNumber(inARow(own, breakdowns, ({ row }) => rowDurations.get(row) ?? new Float64Array(), (item) => bases.get(item) ?? all), breakdowns, (entry, rows) => ascending(rows.flatMap((at) => Array.from(rowDurations.get(entry.values[at]) ?? []))),
+  const timesOfRow = ({ row }: DurationStandOut) => rowDurations.get(row) ?? new Float64Array(), baseOf = (item: DurationStandOut) => bases.get(item) ?? all;
+  const ranges = fromTheNumber(inARow(asOneFinding(own, breakdowns, traces.length, timesOfRow, baseOf), breakdowns, timesOfRow, baseOf), breakdowns, (entry, rows) => ascending(rows.flatMap((at) => Array.from(rowDurations.get(entry.values[at]) ?? []))),
     (times, item) => compareMedians(bases.get(item) ?? all, times), (row, times) => rowDurations.set(row, times));
   const lines = toldOnce(numbersInOrder([...ranges, ...yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns)]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`), (item) => left || item.step !== null ? null : numbersOfColumn(breakdowns.find((entry) => entry.key === item.key && entry.level === item.level))), limit, (item) => item.step === null)
@@ -2746,6 +2747,41 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
       if (item && row.value !== "none") run.push(item);
     }
     close();
+  }
+  return out;
+}
+
+/** Values told as one at most, how many times as long as another one may take, and the part of the cases they may hold together: more than that are the usual, not the exception. */
+const TOGETHER = 3, AS_LONG_AS = 2, NOT_THE_USUAL = 0.5;
+/** Round LM-C213: "Ayr” or “Leith", as it stands between quotes. */
+const joinedLabel = (values: readonly string[]) => values.length > 2 ? `${values.slice(0, -1).join("”, “")}” or “${values[values.length - 1]}` : values.join("” or “");
+/**
+ * Round LM-C213: values of a column that go with about the same time are one finding, as ranges beside each other are:
+ * "Court “Ayr” or “Leith”: typically 92 days, the others 46". Said one by one each stood among the other's "others", which read
+ * 57 and 59 days, and took a line of its own. Where fewer values are left than are quicker together, those are told: not that orders of
+ * “QuickBite”, “Foodora” or “Takeaway” take 19 minutes, but that those of the restaurant take 1.1 hours. `size`: how many cases there are.
+ */
+function asOneFinding<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; onStep?: boolean; also?: string[] }>(found: readonly T[], breakdowns: readonly AttributeBreakdown[], size: number, timesOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array): T[] {
+  let out = [...found];
+  const gap = (item: Compared) => item.median - item.othersMedian;
+  for (const entry of breakdowns) {
+    // Numbers have an order of their own (numbersInOrder), and a case may hold several items of a list.
+    if (entry.numeric || entry.list || entry.dates || !(entry.perCase || entry.level === "case")) continue;
+    for (const sign of [1, -1]) {
+      const own = out.filter((item) => entry.values.includes(item.row) && !item.onStep && !item.also && !item.row.band && !item.row.picked && Math.sign(gap(item)) === sign).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)));
+      if (own.length < 2) continue;
+      const [lead] = own, near = own.filter((item) => Math.abs(item.median - lead.median) <= ONE_RANGE * Math.abs(gap(lead)) && Math.max(item.median, lead.median) <= AS_LONG_AS * Math.min(item.median, lead.median));
+      if (near.length < 2 || near.length > TOGETHER) continue;
+      const all = allOf(lead), together = ascending(near.flatMap((item) => Array.from(timesOf(item))));
+      const left = entry.more || entry.cases < size ? [] : entry.values.filter((row) => !near.some((item) => item.row === row)), most = together.length > NOT_THE_USUAL * all.length, others = left.length > 0 && left.length < near.length && (most || sign < 0) && !left.some(({ value }) => saysNothing(value));
+      const part = others ? without(all, together) : together, compared = others || !most ? compareMedians(all, part) : null;
+      if (!compared || Math.sign(gap({ ...lead, ...compared })) !== (others ? -sign : sign)) continue;
+      const told = others ? left : near.map(({ row }) => row).sort((a, b) => entry.values.indexOf(a) - entry.values.indexOf(b)), values = told.map(({ value }) => value), label = joinedLabel(told.map((row) => row.label));
+      const row: AttributeValueRow = told.length === 1 ? told[0] : { label, value: label, values, cases: told.reduce((sum, { cases }) => sum + cases, 0), events: told.reduce((sum, { events }) => sum + events, 0), median: compared.median, mean: part.reduce((sum, took) => sum + took, 0) / part.length };
+      if (told.length > 1) rowDurations.set(row, part);
+      const item: T = { ...lead, ...compared, row, value: told.length === 1 ? row.value : label, label: `${entry.key} “${label}”` };
+      out = out.flatMap((other) => other === lead ? [item] : near.includes(other) || told.includes(other.row) ? [] : [other]);
+    }
   }
   return out;
 }
@@ -3661,7 +3697,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const apartFrom = yield* withoutStandIns(traces, told, perCase, (item) => ({ id: at(item), onStep: item.onStep }), timesOf);
   // Round LM-C141: ranges of a number beside each other that wait about as long for a step are one.
   const ranged = ({ step, neighbour }: WaitStandOut) => `${step}:${neighbour ?? ""}`;
-  const own = [...new Map(apartFrom.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(apartFrom.filter((item) => ranged(item) === ranged(asked)), perCase, (item) => parts.get(item) ?? new Float64Array(), () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, (entry, rows) => {
+  const partOf = (item: WaitStandOut) => parts.get(item) ?? new Float64Array();
+  const own = [...new Map(apartFrom.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(asOneFinding(apartFrom.filter((item) => ranged(item) === ranged(asked)), perCase, traces.length, partOf, () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, partOf, () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, (entry, rows) => {
     const { cases, times } = wayOf(asked)?.noted ?? allBefore.get(asked.step)!, row = rowsOfCases(traces, entry), within = new Set(rows);
     return inOrder(times.filter((_, at) => within.has(row[cases[at]])));
   }, (times) => compareMedians(wayOf(asked)?.all ?? allOf(allBefore, asked.step), times))).sort(byGap).slice(0, WAITS_TOLD_APART);
@@ -3843,7 +3880,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
   const tests = items.map((item) => {
     if (item.onStep) return null;
     const entry = perCase[columnOf(perCase, item)], nothing = new Set(entry.values.flatMap((row, index) => saysNothing(row.value) ? [index] : []));
-    const { band } = item.row, held = new Set(entry.values.flatMap((row, index) => row === item.row || band && row.band && row.band.min >= band.min && row.band.max <= band.max ? [index] : []));
+    const { band } = item.row, held = new Set(entry.values.flatMap((row, index) => row === item.row || item.row.values?.includes(row.value) || band && row.band && row.band.min >= band.min && row.band.max <= band.max ? [index] : []));
     return { rows: rowsOfCases(traces, entry), held, nothing };
   });
   // Round NK: the step on the other side of each case's wait, looked for once for all values at the step.

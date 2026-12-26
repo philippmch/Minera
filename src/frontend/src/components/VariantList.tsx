@@ -8,6 +8,7 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { logStartSource } from "../attribute-breakdown";
 import { MapCaseList } from "./MapCaseList";
 import { PathSteps } from "./PathSteps";
+import { repeatedPaths } from "../step-runs";
 import { mayHaveStartColumn, startVariantDurations } from "../start-durations";
 
 interface VariantListProps {
@@ -16,6 +17,8 @@ interface VariantListProps {
   onSelect: (index: number | null) => void;
   /** Filters the log to (keep) or without (remove) the cases of a variant; absent where the log cannot be re-mined. */
   onFilter?: (activities: string[], keep: boolean) => void;
+  /** Round LM-C213: counts a step that comes several times in a row once; absent where that is no choice. */
+  onCountOnce?: () => void;
   /** A re-mine is running: the filter buttons wait. */
   busy?: boolean;
   /** Round LM-C13: names the workbook of every variant ("orders - filtered"); no export without it. */
@@ -32,8 +35,9 @@ export function maxVariantCount(variants: readonly { count: number }[]): number 
   return max;
 }
 
-export function VariantList({ data, selected, onSelect, onFilter, busy = false, fileBase }: VariantListProps) {
+export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, busy = false, fileBase }: VariantListProps) {
   const maxCount = useMemo(() => maxVariantCount(data.variants), [data]);
+  const repeated = useMemo(() => onCountOnce ? repeatedPaths(data.variants) : null, [data, !onCountOnce]);
   const coverage = useMemo(() => cumulativeCoverage(data.variants, data.trace_count), [data]);
   // Round LM-C42: on a log with a step-start column ("Beginn", "Start Time") a variant's cases take from their first
   // step's start, as Timing, the overview and the Event log measure them (the server's figure runs from the first end).
@@ -59,6 +63,12 @@ export function VariantList({ data, selected, onSelect, onFilter, busy = false, 
           <TableExport file={`${fileBase} - variants`} label="every variant with its cases, share and duration" tables={() => [variantTable(data, startDurations)]} />
         )}
       </div>
+      {repeated && (
+        <p className="variants-repeated">
+          {numberFormat.format(repeated.cases)} cases have a step several times in a row, most often “{data.activities[repeated.step].name}”. If that counts once, {repeated.paths === 1 ? "one path is" : `${numberFormat.format(repeated.paths)} paths are`} left.{" "}
+          <button type="button" className="btn-ghost" disabled={busy} onClick={onCountOnce}>Count it once</button>
+        </p>
+      )}
       <ol className="variant-list">
         {data.variants.slice(0, limit).map((variant, index) => {
           const share = variant.count / data.trace_count;

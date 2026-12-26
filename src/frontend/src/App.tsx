@@ -2723,7 +2723,8 @@ export default function App() {
             onModeChange={setMapMode}
           />
           <div className="variants-side">
-            <VariantList data={data} selected={selectedVariant} onSelect={(variant) => { setSelectedVariant(variant); if (variant !== null) setMapFocus(null); }} onFilter={source ? filterVariant : undefined} busy={mining} fileBase={tableFileBase} />
+            <VariantList data={data} selected={selectedVariant} onSelect={(variant) => { setSelectedVariant(variant); if (variant !== null) setMapFocus(null); }} onFilter={source ? filterVariant : undefined}
+              onCountOnce={source && source.lifecycles.length < 2 && !appliedFilters?.consecutiveGrouping ? () => putFilters({...appliedFilters, consecutiveGrouping: "first"}) : undefined} busy={mining} fileBase={tableFileBase} />
           </div>
           <ActivityTable data={data} fileBase={tableFileBase} workingWaits={mapWorking?.allWaits}
             waitUnit={mapWorking?.starts ? `${mapWorking.measure ? "working hours" : "hours"}, to the next step's start` : undefined} />
