@@ -17502,6 +17502,43 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OD, the hundred-second usability round: the cases of a group or of a query open in half the time, as rows of the table they come from
+(big logs/speed/memory line, on LM-C199). C++ and frontend.
+
+"Open these cases" (Clustering) and "Open these cases/events as a new log" (Query) had the server write an XES, which the page downloaded, kept for a reload and had read again: 1.55 GB for the largest group of 3,142,882 events.
+Where the log was opened from a CSV, the server now answers with the rows of that file, and the page opens them with the columns, zones and row order the log was opened with.
+
+OC's page and server and the new ones, four cores, nothing else running, one run each before the rebase, seconds; big is 3,142,882 events, claims has 943,141:
+
+| | before | now |
+|---|---|---|
+| big: its largest group (172,727 cases) on the screen / its cases listed / all of "In short" | 12.5 / 15.7 / 20.6 | 5.9 / 9.4 / 15.0 |
+| claims: a group of 580,395 events, the same | 4.4 / 6.7 / 10.0 | 2.1 / 4.2 / 8.1 |
+| big: the server's highest memory / afterwards | 5,523 / 2,466 MB | 4,278 / 1,418 MB |
+| claims: the server's highest memory | 2,896 MB | 2,069 MB |
+
+With the final server on LM-C199's code big gave 5.7 / 8.2 / 13.8 s.
+
+The opened log also has what an XES could not carry: which column is the person, the line about its columns and "Choose other columns", and with the person findings such as the same person doing two steps.
+
+**How.** `csv_rows_as_written` (`csv_row_selection.hpp`, in `csv_event_log_importer.cpp`) copies header and wanted records as they stand. It counts records against the rows the import kept and those it left out (`CsvUntimedRows::left_out`).
+A time that is not written year first is written as it was read: a selection could otherwise make 05/04 read the other way. Steps, people and values named anew are written into their cells.
+`active_source_rows_csv` (`active_source_route.hpp`) says which rows and cells. `/api/clustering/export` and `/api/log-query/export` answer so with `rows=true` beside `keep=true`; the downloads do not ask for it and stay XES.
+It is an XES as before for logs opened from anything but a CSV, for case ids or case values named anew, new names with blanks around them, rows of more fields than the header and files whose lines end in a lone carriage return.
+In the page `holdsTableRows` (`kept-uploads.ts`) marks such a file: its columns are not guessed again, and it is not called another export of the same process (`withoutFilters` in `carry-filters.ts`).
+
+Same cases: 236 random tables (seven ways to write a time, four separators, quotes, line breaks, rows left out, filters, renames) opened both ways have the same cases, steps, times, people and values; 25 more fell back to the XES.
+
+vitest 14,327 of 14,327 and `tsc` clean on exactly this code; ctest 910 of 910 and the replay of 2,673 responses unchanged with this C++ (LM-C198 and LM-C199 are frontend only).
+
+Tests: `test_review_od.cpp` (rows as written, times, changed cells, random tables), `test_server_review_mn.cpp` (both routes, opened by name, a renamed step), `usability-od.test.ts`.
+Harness: `round-od.tgz` (README.od; `grp.sh` times the opening of a group, `od_fz.py` compares rows and XES on random tables, `rp.sh` replays the fixtures three at a time in about a minute).
+
+Looked at and left: OC's second and a half more for all of "In short" after a rename on big (its first lines come after 7 s instead of 23 for it); Compare's "Show in the report" on big is there within a second once the findings are.
+
+Leads for OE, biggest first: a rename on big still has all of "In short" worked out anew (25 s); a group of a log opened from XES still goes by a new XES (claims as XES: 3.5 s on the screen, 8.3 s for all of "In short"): its traces could be cut out of the source
+file the same way; Clustering's groups on big after 8 s; "activity and lifecycle" named on every step still counts as a part of the log; NZ's leads on PRIPEL's release stand.
+
 Round OC, the hundred-first usability round: a step, person or value named anew leaves a log whole, its first findings are back within seconds, and a target set asks only for what goes by targets
 (big logs/speed/memory line, on LM-C196). Frontend only.
 

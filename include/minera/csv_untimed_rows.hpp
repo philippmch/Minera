@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace minera {
 
@@ -31,6 +32,9 @@ struct CsvUntimedRows {
   // time are blank lines and not counted.
   std::size_t without_case = 0;
   std::size_t without_activity = 0;
+  // Round OD: every CSV row left out, whatever for, by its place among the
+  // file's rows (blank lines not counted), in order.
+  std::vector<std::size_t> left_out;
 };
 
 // While alive on this thread (the app's open sends

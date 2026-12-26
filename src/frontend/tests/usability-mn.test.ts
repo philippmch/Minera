@@ -17,7 +17,7 @@ describe("a group's cases open by the name the backend keeps them under", () => 
     const file = await requestClusterLog(analysis, "c/1", "orders - group 2.xes");
     const asked = new URL(String(fetch.mock.calls[0][0]), "http://localhost");
     expect(asked.pathname).toBe("/api/clustering/export");
-    expect(Object.fromEntries(asked.searchParams)).toEqual({ analysis_id: "3", source_id: "7", selection: "c/1", format: "xes", keep: "true" });
+    expect(Object.fromEntries(asked.searchParams)).toEqual({ analysis_id: "3", source_id: "7", selection: "c/1", format: "xes", keep: "true", rows: "true" });
     expect([file.name, await file.text(), keptUpload(file)]).toEqual(["orders - group 2.xes", "<log/>", "kept-4"]);
     // A backend that keeps nothing: the file is sent as any other.
     vi.stubGlobal("fetch", vi.fn(async () => new Response("<log/>")));

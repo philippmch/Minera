@@ -1,4 +1,4 @@
-import { keptUpload } from "./kept-uploads";
+import { holdsTableRows, keptUpload } from "./kept-uploads";
 import { onPageLogGone, showPageLog } from "./page-log";
 import { readiedTable, readyTableAhead } from "./readied-table";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
@@ -6,7 +6,7 @@ import {fileWithFilledDown, dittosText, filledDownColumns, filledDownText} from 
 import {fileWithSignedDates, signedDatesText} from "./csv-signed-dates";
 import {fileWithHandTimes, handTimesText, markHeading} from "./csv-hand-times";
 import {fileOfSheetTable, sheetLayoutText} from "./sheet-layout";
-import {hasNoTimes, rowOrderText} from "./csv-row-order";
+import {hasNoTimes, keepRowOrder, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
 import {fileWithoutUnknownMarks, unknownMarksText} from "./csv-unknown-marks";
 import {dayClocksText, fileWithDayClocks} from "./csv-day-clocks";
@@ -34,7 +34,7 @@ import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
 import { breakdownFilters, handoverCaseFilters, OWNER_KEY, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
 import { stoppedCasesFiltered } from "./open-cases";
-import { withoutOwnFilters, type CarriedFilters } from "./carry-filters";
+import { withoutFilters, withoutOwnFilters, type CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
 import { fileNamesNoZone } from "./no-zone";
 import { csvNeedsColumnChoice, guessLifecycleColumn, resourceBeside } from "./csv-column-guess";
@@ -868,8 +868,10 @@ export default function App() {
       // CSV and TSV uploads take their delimiter from the header line (comma, semicolon, tab or pipe).
       // The first data rows confirm a delimiter other than the name's default when the header alone is ambiguous.
       // A .txt export (Excel's "Unicode Text", database dumps) is a table too, unless it holds XML.
+      // Round OD: rows of the table that was open are read as it was, without looking through them again.
+      const tableRows = holdsTableRows(picked);
       const textSample = /\.txt$/i.test(file.name) ? await file.slice(0, 1 << 16).text() : null;
-      let sample = textSample !== null ? /^\s*</.test(textSample) ? null : textSample : isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : null;
+      let sample = textSample !== null ? /^\s*</.test(textSample) ? null : textSample : isDelimitedTextName(file.name) && !tableRows ? await file.slice(0, 1 << 16).text() : null;
       // Round LM-C119: a sheet laid out for people and saved as text: remarks beside its table, a block for each case.
       const laidOut = sample === null || written || miningOptions?.miningInputFormat === "table" ? null : await fileOfTablesApart(file, sample) ?? await fileOfSheetTable(file, sample, file.size > 1 << 16);
       if (!accepts()) return;
@@ -970,12 +972,12 @@ export default function App() {
       }
       // Round MZ: the columns are chosen, so these readings are not needed again.
       if (miningOptions?.caseColumn) readApart.current.forget();
-      csvHeader = sample === null ? null : csvHeaderLine(sample);
+      csvHeader = tableRows ? csvHeaderLine(await file.slice(0, 1 << 16).text()) : sample === null ? null : csvHeaderLine(sample);
       if (!accepts()) return;
       let options: MineOptions = {...xesOptions, delimiter: sample === null || csvHeader === null ? delimiterForFile(file.name) : delimiterForHeader(file.name, csvHeader, csvDataRows(sample, file.size > 1 << 16)), xesActivityAttribute, ...miningOptions};
       usedDelimiter = options.delimiter;
       // Columns named the way pm4py, Disco or ProM export them open without a trip to Source inspector.
-      if (csvHeader !== null && options.miningInputFormat !== "table" && !options.caseColumn && !options.activityColumn && !options.timestampColumn) {
+      if (csvHeader !== null && !tableRows && options.miningInputFormat !== "table" && !options.caseColumn && !options.activityColumn && !options.timestampColumn) {
         // Round LM-C76: a table with the columns of one whose columns were chosen by hand is read as that one was; steps
         // put together from several columns are put together again by the picker, which opens the log by itself.
         const names = csvHeaderNames(csvHeader, usedDelimiter ?? ","), before = compareNext.current || ownColumnCount(picked) !== undefined || ownColumnCount(file) !== undefined ? null : columnsChosenBefore(names);
@@ -1126,7 +1128,7 @@ export default function App() {
         // An offer not taken up nor dismissed on the log before stays for the next one.
         // Round LM-C76: before them, what was set up on the latest log of the same columns and steps, whenever that was.
         // Round LM-C104: the download of a filtered log has been through its filters: only the targets and the comparison are offered on it.
-        setCarriedFilters(restored ? null : withoutOwnFilters(shownLogName(file.name), (analysis && columns && !compareNext.current ? carriedSetup(shownLogName(file.name), columns, analysis.activities.map((a) => a.name)) : null)
+        setCarriedFilters(restored ? null : tableRows ? withoutFilters(analysis && columns ? carriedSetup(shownLogName(file.name), columns, analysis.activities.map((a) => a.name)) : null) : withoutOwnFilters(shownLogName(file.name), (analysis && columns && !compareNext.current ? carriedSetup(shownLogName(file.name), columns, analysis.activities.map((a) => a.name)) : null)
           ?? (source && appliedFilters && (hasActiveFilters(appliedFilters) || hasActiveMinerOptions(appliedFilters))
           ? {from: source.file.name, filters: appliedFilters} : carriedFilters)));
         setFiltersActive(false); setAppliedFilters(null);
@@ -1179,6 +1181,15 @@ export default function App() {
           }}
       })
       .finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; ocelRequest.current = null; setMining(false);}});
+  };
+
+  // Round OD: cases of the open log as a log of their own: a table's come as its rows, read with the same columns.
+  const openCases = (file: File) => {
+    if (!source || !holdsTableRows(file)) { loadFile(file); return; }
+    const {zones} = keptZones(source.file);
+    if (zones) rememberZones(file, zones);
+    keepRowOrder(source.file, file);
+    loadFile(file, source.xesActivityAttribute, source.xesOptions, sourceImportOptions(source.options));
   };
 
   // Keeps the log just opened for a reload (a restored one is kept already).
@@ -2294,7 +2305,7 @@ export default function App() {
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} span={source.span} clock={source.clock}
           onCompare={comparesCarried(carriedFilters) && !comparingLogs ? () => { setCompareChoice({ ...NO_CHOICE, by: LOGS }); selectView("compare"); } : undefined}
-          onTogether={comparesCarried(carriedFilters) ? openTogether([carriedFilters.from]) : undefined}
+          onTogether={comparesCarried(carriedFilters) && !(source && holdsTableRows(source.file)) ? openTogether([carriedFilters.from]) : undefined}
           onApply={(filters) => {
             const setup = carriedFilters.setup;
             if (setup?.targets.length) setCaseTargets(shownLogName(data.dataset), setup.targets);
@@ -2677,9 +2688,9 @@ export default function App() {
         </main>
       )}
       {shownTab === "llm" && <main className="layout-log"><AskModel key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} data={data} mining={mining} available={sourceAvailable} onOpenFiltered={loadFile} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} /></main>}
-      {shownTab === "query" && <main className="layout-log"><QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source?.source_id} sourceOptions={source ? {miningInputShape:source.shape,miningSelectors:source.selectors} : undefined} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>loadFile(file,undefined,undefined,options)} /></main>}
+      {shownTab === "query" && <main className="layout-log"><QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source?.source_id} sourceOptions={source ? {miningInputShape:source.shape,miningSelectors:source.selectors} : undefined} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>options?loadFile(file,undefined,undefined,options):openCases(file)} /></main>}
       {shownTab === "anonymization" && <main className="layout-log"><AnonymizationWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenReleased={loadFile} /></main>}
-      {shownTab === "clustering" && <main className="layout-log"><ClusteringWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenCluster={loadFile} /></main>}
+      {shownTab === "clustering" && <main className="layout-log"><ClusteringWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenCluster={openCases} /></main>}
       {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={cacheGeneration.current} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={loadFile} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
       {shownTab === "dfg" && (
         <main className="layout">

@@ -24,7 +24,13 @@ export interface CarriedFilters {
 /** Round LM-C104: what is left to offer on the log `name`: nothing of the filters whose result it is. */
 export function withoutOwnFilters(name: string, carried: CarriedFilters | null): CarriedFilters | null {
   if (!carried || !isFilteredDownload(name, carried.from)) return carried;
-  return carried.setup && (carried.setup.targets.length > 0 || carried.setup.compare !== null) ? { ...carried, filters: {} } : null;
+  return withoutFilters(carried);
+}
+
+/** Round OD: what is offered on a log cut out of the one it comes from: what that one was held to, not its filters nor that the two are alike. */
+export function withoutFilters(carried: CarriedFilters | null): CarriedFilters | null {
+  const setup = carried?.setup;
+  return carried && setup && (setup.targets.length > 0 || (setup.rules?.length ?? 0) > 0 || setup.compare !== null) ? { ...carried, filters: {} } : null;
 }
 
 export interface CarriedFiltersOffer {

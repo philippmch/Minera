@@ -15,9 +15,18 @@ export function rememberKeptUpload(file: Blob, id: string | null | undefined): v
 /** The name the backend keeps this file under, if any. */
 export function keptUpload(file: Blob): string | undefined {return kept.get(file);}
 
-/** `blob` as a named XES file, under the name the backend keeps it under. */
+// Round OD: cases of a table are answered as the rows of that table (330 MB where their XES has 1.55 GB), to be read
+// with the columns the table was opened with.
+const rows = new WeakSet<Blob>();
+
+/** Whether `file` holds rows of the table that was open as the backend wrote it. */
+export const holdsTableRows = (file: Blob): boolean => rows.has(file);
+
+/** `blob` as a named XES file, or as a named table where the backend answered with rows, under the name the backend keeps it under. */
 export function keptXesFile(blob: Blob, name: string): File {
-  const file = new File([blob], name, {type: "application/xml"});
+  const table = /^text\/csv\b/i.test(blob.type);
+  const file = table ? new File([blob], name.replace(/\.xes$/i, "") + ".csv", {type: "text/csv"}) : new File([blob], name, {type: "application/xml"});
+  if (table) rows.add(file);
   rememberKeptUpload(file, keptUpload(blob));
   return file;
 }

@@ -206,6 +206,7 @@
 #include "minera/structural_inputs_json.hpp"
 #include "minera/genetic_matrix_conversion.hpp"
 #include "minera/csv_ids_as_written.hpp"
+#include "minera/csv_row_selection.hpp"
 #include "minera/csv_untimed_rows.hpp"
 #include "../footprints/conformance_log_model.hpp"
 #include "../footprints/conformance_log_extensive.hpp"
@@ -1832,6 +1833,8 @@ struct MinedSession {
   std::shared_ptr<const minera::ActiveEventSource> import_source;
   std::string import_key;
   minera::CsvUntimedRows import_untimed;
+  // What separates the fields of the CSV file the log came from.
+  char csv_delimiter = '\0';
   // The upload's size as counted before the read, and what it was counted
   // under (mine_size_key).
   std::shared_ptr<const MineSizeEstimate> import_size;
@@ -3282,19 +3285,23 @@ std::shared_ptr<const std::string> kept_upload_bytes(const std::string& id) {
                                            : nullptr;
 }
 
-// Answers with an XES file the app opens next, and keeps it under a name.
-void respond_kept_xes(httplib::Response& response, std::string text) {
-  const auto xes = std::make_shared<const std::string>(std::move(text));
+// Answers with a log file the app opens next, and keeps it under a name.
+void respond_kept_log(httplib::Response& response, std::string text, const char* type) {
+  const auto log = std::make_shared<const std::string>(std::move(text));
   const auto id = next_kept_upload_id();
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
-    g_kept_upload = {id, xes};
+    g_kept_upload = {id, log};
   }
   response.set_header("X-Minera-Kept-Upload", id);
-  response.set_content_provider(xes->size(), "application/xml",
-                                [xes](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
-                                  return sink.write(xes->data() + offset, length);
+  response.set_content_provider(log->size(), type,
+                                [log](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
+                                  return sink.write(log->data() + offset, length);
                                 });
+}
+
+void respond_kept_xes(httplib::Response& response, std::string text) {
+  respond_kept_log(response, std::move(text), "application/xml");
 }
 
 // Round NY: an anonymized release, kept for the page that shows it. Its log is
@@ -6368,6 +6375,7 @@ std::shared_ptr<MinedSession> mined_session(const httplib::Request& request, Min
     session->import_source = std::move(run.imported.source);
     session->import_key = std::move(run.imported.key);
     session->import_untimed = std::move(run.imported.untimed);
+    session->csv_delimiter = run.params.csv.delimiter;
     session->import_size = std::make_shared<const MineSizeEstimate>(run.size_estimate);
     session->import_size_key = run.size_key;
     session->kept_upload_id = !run.kept_id.empty() ? run.kept_id : run.keep_upload ? next_kept_upload_id() : std::string();
@@ -13050,7 +13058,7 @@ std::shared_ptr<const MinedSession> query_session(const httplib::Request& reques
   return session;
 }
 void validate_query_fields(const httplib::Request& request){
-  static const std::set<std::string> allowed={"engine","limit","source_id","mode","format","preserve_nulls","keep"};
+  static const std::set<std::string> allowed={"engine","limit","source_id","mode","format","preserve_nulls","keep","rows"};
   for(const auto& [key,value]:request.params){(void)value;if(!allowed.contains(key))throw std::invalid_argument("unknown query parameter: "+key);}
   if(request.body.empty()||request.body.size()>1024u*1024u)throw std::invalid_argument("SQL must be nonempty and within 1 MiB");
 }
@@ -13117,6 +13125,15 @@ void handle_log_query(const httplib::Request& request,httplib::Response& respons
   }
  }catch(const std::exception& error){response.status=400;response.set_content(error_json(error.what()),"application/json");}
 }
+// Round OD: the wanted events as the rows of the CSV file they came from, kept
+// for the app to open next; false where they cannot be written so.
+bool respond_kept_rows(httplib::Response& response,const MinedSession& session,const std::vector<char>& selected){
+ auto rows=active_source_rows_csv(session,selected);
+ if(!rows)return false;
+ response.set_header("X-Minera-Event-Count",std::to_string(rows->events));response.set_header("X-Minera-Case-Count",std::to_string(rows->cases));
+ respond_kept_log(response,std::move(rows->text),"text/csv");
+ return true;
+}
 void handle_log_query_export(const httplib::Request& request,httplib::Response& response){
  if(exact_log_query_requested(request)){handle_exact_log_query(request,response,true);return;}
  try{
@@ -13137,6 +13154,11 @@ void handle_log_query_export(const httplib::Request& request,httplib::Response& 
     if(session->log_ready){const auto selected=select_active_source_rows(*session,indices,mode=="cases");response.set_header("X-Minera-Case-Count",std::to_string(selected.trace_count()));}
     response.set_content(body,"application/json");
   }else if(format=="xes"){
+    if(ocel_query_bool(request,"keep",false)&&ocel_query_bool(request,"rows",false)&&session->active_source&&session->log_ready){
+     std::vector<char> selected(session->active_source->checked_table_row_count());
+     for(const auto row:active_source_expanded_table_indices(*session,indices,mode=="cases"))selected[row]=1;
+     if(respond_kept_rows(response,*session,selected))return;
+    }
     const auto filtered=select_active_source_rows(*session,indices,mode=="cases");
     response.set_header("X-Minera-Event-Count",std::to_string(filtered.event_count()));response.set_header("X-Minera-Case-Count",std::to_string(filtered.trace_count()));
     minera::XesExportOptions options;options.preserve_nulls=ocel_query_bool(request,"preserve_nulls",false);options.standard_keys=standard_keys_for_session(*session);options.utc_timestamps=options.standard_keys;/* pandas-normalized UTC clock (W1-2) */
@@ -13277,7 +13299,7 @@ std::size_t clustering_index(std::string_view text) {
 void handle_clustering_export(const httplib::Request& request,
                               httplib::Response& response) {
   try {
-    static const std::set<std::string> allowed = {"source_id", "analysis_id", "selection", "format", "preserve_nulls", "keep"};
+    static const std::set<std::string> allowed = {"source_id", "analysis_id", "selection", "format", "preserve_nulls", "keep", "rows"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key)) throw std::invalid_argument("unknown clustering export parameter: " + key);
@@ -13330,11 +13352,18 @@ void handle_clustering_export(const httplib::Request& request,
     std::sort(indices.begin(), indices.end());
     indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
     const auto& source_log = require_prepared_log(*source);
+    const auto format = request.has_param("format") ? request.get_param_value("format") : "xes";
+    if (format == "xes" && ocel_query_bool(request, "keep", false) && ocel_query_bool(request, "rows", false) &&
+        source->active_source) {
+      std::vector<char> rows(source->active_source->checked_table_row_count());
+      const auto traces = active_source_trace_table_rows(*source);
+      for (const auto index : indices) for (const auto row : traces.at(index)) rows[row] = 1;
+      if (respond_kept_rows(response, *source, rows)) return;
+    }
     minera::EventLog selected;
     minera::copy_event_log_context(source_log, selected);
     selected.traces.reserve(indices.size());
     for (const auto index : indices) selected.traces.push_back(source_log.traces.at(index));
-    const auto format = request.has_param("format") ? request.get_param_value("format") : "xes";
     response.set_header("X-Minera-Case-Count", std::to_string(selected.trace_count()));
     response.set_header("X-Minera-Event-Count", std::to_string(selected.event_count()));
     if (format == "xes") {

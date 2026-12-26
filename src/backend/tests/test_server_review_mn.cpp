@@ -9,6 +9,9 @@
 //   open log stays.
 // - POST /api/log-query/export keeps the cases a query finds the same way
 //   (review NX).
+// - With rows=true a table's cases come as the rows of that table (review OD):
+//   opened with the table's columns they are the cases the XES holds, a
+//   renamed step under its new name.
 //
 // Usage: minera_server_review_mn_tests <minera_server>
 #include <netinet/in.h>
@@ -21,6 +24,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -228,6 +232,45 @@ int main(int argc, char** argv) {
     const auto query_name = query_kept ? query_kept->get_header_value("X-Minera-Kept-Upload") : std::string();
     expect("a query's kept file is named", !query_name.empty(), describe(query_kept));
     const auto query_opened = mine(client, "", "query.xes", {{"kept_upload", query_name}});
+    // Round OD: the same cases as the rows of the table.
+    const auto table = mine(client, csv(), "steps.csv", columns);
+    expect("the log opens once more", table && table->status == 200, describe(table));
+    const auto as_rows = queried("&keep=true&rows=true");
+    std::string expected = "case_id,activity,timestamp,resource\n";
+    {
+      const auto text = csv();
+      std::vector<std::string> lines;
+      for (std::size_t at = 0; at < text.size();) {
+        const auto end = text.find('\n', at);
+        lines.push_back(text.substr(at, end - at));
+        at = end + 1;
+      }
+      std::set<std::string> cases;
+      for (const auto& line : lines)
+        if (line.find(",Notify,") != std::string::npos) cases.insert(line.substr(0, line.find(',')));
+      for (std::size_t i = 1; i < lines.size(); ++i)
+        if (cases.contains(lines[i].substr(0, lines[i].find(',')))) expected += lines[i] + "\n";
+    }
+    expect("a table's cases are its rows", as_rows && as_rows->status == 200 && as_rows->body == expected &&
+                                               as_rows->get_header_value("Content-Type").starts_with("text/csv"),
+           describe(as_rows));
+    expect("as many as in the XES", as_rows && query_kept &&
+               as_rows->get_header_value("X-Minera-Case-Count") == query_kept->get_header_value("X-Minera-Case-Count") &&
+               as_rows->get_header_value("X-Minera-Event-Count") == query_kept->get_header_value("X-Minera-Event-Count"),
+           describe(as_rows));
+    auto rows_named = columns;
+    rows_named.emplace_back("kept_upload", as_rows ? as_rows->get_header_value("X-Minera-Kept-Upload") : std::string());
+    const auto rows_opened = mine(client, "", "query.csv", rows_named);
+    expect_same_analysis("a table's rows by name", rows_opened, mine(client, expected, "query.csv", columns));
+    auto renamed = columns;
+    renamed.emplace_back("rename_activities_json", R"([["Check","Look"]])");
+    const auto other_names = mine(client, csv(), "steps.csv", renamed);
+    expect("a step is renamed", other_names && other_names->status == 200, describe(other_names));
+    const auto renamed_rows = queried("&keep=true&rows=true");
+    auto new_names = expected;
+    for (std::size_t at = 0; (at = new_names.find(",Check,", at)) != std::string::npos;) new_names.replace(at, 7, ",Look,");
+    expect("renamed steps have their new names", renamed_rows && renamed_rows->status == 200 && renamed_rows->body == new_names,
+           describe(renamed_rows));
     expect_same_analysis("a query's cases by name", query_opened, mine(client, query_kept ? query_kept->body : "", "query.xes", {}));
   }
   stop(server);

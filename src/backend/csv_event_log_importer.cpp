@@ -1,4 +1,5 @@
 #include "minera/csv_event_log_importer.hpp"
+#include "minera/csv_row_selection.hpp"
 #include "minera/csv_untimed_rows.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/dataframe_columns.hpp"
@@ -4057,6 +4058,7 @@ CsvEventData import_csv_event_data_impl(
         else if (case_id) ++part.untimed.without_activity;
         else if (activity || (timestamp_index && !row.blank_timestamp && !row.event.timestamp.empty()))
           ++part.untimed.without_case;
+        if (untimed_record) part.untimed.left_out.push_back(at);
         continue;
       }
       if (timestamp_index && row.plain_timestamp) {
@@ -4076,6 +4078,7 @@ CsvEventData import_csv_event_data_impl(
             part.untimed.example = timestamp;
             part.untimed.example_row = row.line_number;
           }
+          if (untimed_record) part.untimed.left_out.push_back(at);
           continue;
         } else if (!part.first_bad) {
           part.first_bad = std::make_pair(row.line_number, timestamp);
@@ -4115,6 +4118,8 @@ CsvEventData import_csv_event_data_impl(
           untimed_record->example_row = part.untimed.example_row;
         }
         untimed_record->unreadable += part.untimed.unreadable;
+        untimed_record->left_out.insert(untimed_record->left_out.end(), part.untimed.left_out.begin(),
+                                        part.untimed.left_out.end());
       }
       part_cases[t].reserve(part.cases.size());
       for (std::size_t c = 0; c < part.cases.size(); ++c) {
@@ -4528,6 +4533,117 @@ CsvEventData import_csv_event_data(
     throw std::runtime_error("Unable to open CSV event log: " + path.string());
   }
   return import_csv_event_data(input, options);
+}
+
+namespace {
+
+// Where the field at `index` lies in a record, its quotes included (see
+// parse_csv_row); nothing where the record has fewer fields.
+std::optional<std::pair<std::size_t, std::size_t>> csv_field_place(std::string_view record, char delimiter,
+                                                                   std::size_t index) {
+  for (std::size_t at = 0;; --index) {
+    auto end = at;
+    if (end < record.size() && record[end] == '"')
+      for (++end; end < record.size(); ++end)
+        if (record[end] == '"') {
+          if (end + 1 < record.size() && record[end + 1] == '"') ++end;
+          else break;
+        }
+    end = std::min(record.find(delimiter, end), record.size());
+    if (index == 0) return std::pair{at, end - at};
+    if (end == record.size()) return std::nullopt;
+    at = end + 1;
+  }
+}
+
+// "2024-03-04...": read the same way whatever stands in the other rows.
+bool written_year_first(std::string_view field) {
+  if (!field.empty() && field.front() == '"') field.remove_prefix(1);
+  field = trimmed_view(field);
+  if (field.empty()) return true;
+  constexpr std::string_view kShape = "0000-00-00";
+  if (field.size() < kShape.size()) return false;
+  for (std::size_t i = 0; i < kShape.size(); ++i)
+    if (kShape[i] == '-' ? field[i] != '-' : !is_digit_ascii(field[i])) return false;
+  return true;
+}
+
+}  // namespace
+
+std::optional<std::string> csv_rows_as_written(const CsvRowSelection& selection) {
+  const auto& wanted = *selection.wanted;
+  static const std::vector<std::size_t> kNone;
+  const auto& left_out = selection.left_out ? *selection.left_out : kNone;
+  CsvRecords records(selection.text, selection.delimiter);
+  std::string_view record;
+  bool lone_cr = false;
+  const auto next = [&] {
+    do {
+      if (!records.next(record, lone_cr)) return false;
+      if (lone_cr) return true;
+      if (records.offset(record) == 0 && record.starts_with("\xEF\xBB\xBF")) record.remove_prefix(3);
+    } while (is_reference_blank_line(record, selection.delimiter));
+    return true;
+  };
+  if (!next() || lone_cr) return std::nullopt;
+  const auto columns = parse_csv_row(record, selection.delimiter, false).size();
+  std::string result(selection.text.substr(0, records.offset(record) + record.size()));
+  // As the file ends its lines.
+  const std::string_view line_end =
+      selection.text.substr(std::min(result.size(), selection.text.size())).starts_with("\r\n") ? "\r\n" : "\n";
+  result += line_end;
+  std::size_t row = 0;
+  auto left = left_out.begin();
+  static const std::vector<CsvRowSelection::Changed> kUnchanged;
+  const auto& changed = selection.changed ? *selection.changed : kUnchanged;
+  auto change = changed.begin();
+  for (std::size_t place = 0; next(); ++place) {
+    if (lone_cr) return std::nullopt;
+    // The import takes the first row's shape for all of them.
+    if (place == 0 && parse_csv_row(record, selection.delimiter, false).size() > columns) return std::nullopt;
+    if (left != left_out.end() && *left == place) {
+      ++left;
+      continue;
+    }
+    if (row == wanted.size()) return std::nullopt;
+    while (change != changed.end() && change->row < row) ++change;
+    if (!wanted[row++]) continue;
+    // What stands between two rewritten fields is copied as it is.
+    std::size_t written = 0;
+    const auto put = [&](const std::pair<std::size_t, std::size_t>& field, std::string_view text) {
+      result += record.substr(written, field.first - written);
+      const bool quoted = text.find_first_of("\"\r\n") != std::string_view::npos ||
+                          text.find(selection.delimiter) != std::string_view::npos;
+      if (quoted) result += '"';
+      for (const char ch : text) {
+        if (ch == '"') result += '"';
+        result += ch;
+      }
+      if (quoted) result += '"';
+      written = field.first + field.second;
+    };
+    bool timed = !selection.time_column;
+    const auto put_time = [&] {
+      timed = true;
+      const auto field = csv_field_place(record, selection.delimiter, *selection.time_column);
+      if (!field || written_year_first(record.substr(field->first, field->second))) return;
+      const auto time = selection.time(row - 1);
+      if (!time.empty() && written_year_first(time)) put(*field, time);
+    };
+    for (; change != changed.end() && change->row == row - 1; ++change) {
+      if (!timed && *selection.time_column < change->column) put_time();
+      if (selection.time_column == change->column) timed = true;
+      const auto field = csv_field_place(record, selection.delimiter, change->column);
+      // A name with blanks around it would lose them on being read.
+      if (!field || trimmed_view(change->text).size() != change->text.size()) return std::nullopt;
+      put(*field, change->text);
+    }
+    if (!timed) put_time();
+    result += record.substr(written);
+    result += line_end;
+  }
+  if (row != wanted.size() || left != left_out.end()) return std::nullopt;
+  return result;
 }
 
 bool is_pandas_csv_na_text(std::string_view text) {

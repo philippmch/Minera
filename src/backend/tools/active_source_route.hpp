@@ -1025,6 +1025,80 @@ std::string active_source_table_json_from_log_indices(const MinedSession& sessio
   return active_source_table_json(session, table_indices, cases);
 }
 
+// Round OD: events of a log that came as a CSV file as the rows of that file,
+// for the app to open next with the columns the log was opened with.
+struct CsvSelection {
+  std::string text;
+  std::size_t cases = 0, events = 0;
+};
+
+// Per row of the checked table: whether it is wanted. Nothing where the log
+// has no such rows (another format, a renamed case) or they cannot be told
+// apart for certain; an XES file is written then.
+std::optional<CsvSelection> active_source_rows_csv(const MinedSession& session, const std::vector<char>& selected) {
+  if (!session.active_source || !session.log_ready || session.csv_delimiter == '\0') return std::nullopt;
+  const auto& source = *session.active_source;
+  const auto* original = source.original_table_if_available();
+  if (source.file().format != "csv" || !original) return std::nullopt;
+  const auto& ordinals = source.source_row_ordinals();
+  if (ordinals.size() != selected.size()) return std::nullopt;
+  std::vector<char> wanted(original->rows.size());
+  std::vector<const minera::Event*> events(wanted.size());
+  CsvSelection result;
+  const auto& log = session_log(session);
+  const auto traces = active_source_trace_table_rows(session);
+  if (traces.size() != log.traces.size()) return std::nullopt;
+  for (std::size_t t = 0; t < traces.size(); ++t) {
+    if (traces[t].size() != log.traces[t].events.size()) return std::nullopt;
+    const auto before = result.events;
+    for (std::size_t e = 0; e < traces[t].size(); ++e) {
+      const auto row = traces[t][e];
+      if (!selected[row]) continue;
+      const auto place = ordinals[row];
+      // A row told twice is no row of the file.
+      if (place >= wanted.size() || wanted[place]) return std::nullopt;
+      wanted[place] = 1;
+      events[place] = &log.traces[t].events[e];
+      ++result.events;
+    }
+    if (result.events != before) ++result.cases;
+  }
+  minera::CsvRowSelection rows;
+  rows.text = source.file().bytes;
+  rows.delimiter = session.csv_delimiter;
+  rows.left_out = &session.import_untimed.left_out;
+  rows.wanted = &wanted;
+  const auto& columns = original->columns;
+  if (const auto time = std::find(columns.begin(), columns.end(), source.selectors().timestamp_key); time != columns.end())
+    rows.time_column = static_cast<std::size_t>(time - columns.begin());
+  rows.time = [&](std::size_t row) { return std::string_view(events[row]->timestamp); };
+  // A renamed step, person or value has its new name, as the log shows it.
+  std::vector<minera::CsvRowSelection::Changed> changed;
+  const auto& keys = source.selectors();
+  std::map<std::string, std::size_t> places;
+  for (std::size_t c = 0; c < columns.size(); ++c) places.emplace(columns[c], c);
+  for (const auto& change : source.projection_changes()) {
+    if (change.source_row >= wanted.size()) return std::nullopt;
+    if (!wanted[change.source_row]) continue;
+    const auto place = places.find(change.column);
+    if (place == places.end() || change.column == keys.case_id_key || change.column.starts_with("case:")) return std::nullopt;
+    const auto& event = *events[change.source_row];
+    const std::string* value = change.column == keys.activity_key ? &event.activity
+        : change.column == keys.timestamp_key ? &event.timestamp
+        : change.column == keys.resource_key ? &event.resource
+        : change.column == keys.lifecycle_key ? &event.lifecycle : event.attribute(change.column);
+    changed.push_back({change.source_row, place->second, value && !change.removed ? *value : std::string()});
+  }
+  std::sort(changed.begin(), changed.end(), [](const auto& a, const auto& b) {
+    return std::pair(a.row, a.column) < std::pair(b.row, b.column);
+  });
+  rows.changed = &changed;
+  auto text = minera::csv_rows_as_written(rows);
+  if (!text) return std::nullopt;
+  result.text = std::move(*text);
+  return result;
+}
+
 struct ActiveMiningTicket {
   std::uint64_t generation = 0;
   std::string id;
