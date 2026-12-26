@@ -6227,15 +6227,20 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
 }
 
 // The events of a log's distinct cases, told apart by their activities.
-std::uint64_t distinct_case_events(const minera::EventLog& log) {
-  std::unordered_set<std::uint64_t> seen;
+// `steps`, where given, is told how many different activities there are.
+std::uint64_t distinct_case_events(const minera::EventLog& log, std::uint64_t* steps = nullptr) {
+  std::unordered_set<std::uint64_t> seen, activities;
   std::uint64_t events = 0;
   for (const auto& trace : log.traces) {
     std::uint64_t sequence = trace.events.size();
-    for (const auto& event : trace.events)
-      sequence = (sequence ^ std::hash<std::string_view>{}(event.activity)) * 0x9E3779B97F4A7C15ULL + (sequence >> 29);
+    for (const auto& event : trace.events) {
+      const std::uint64_t activity = std::hash<std::string_view>{}(event.activity);
+      if (steps) activities.insert(activity);
+      sequence = (sequence ^ activity) * 0x9E3779B97F4A7C15ULL + (sequence >> 29);
+    }
     if (seen.insert(sequence).second) events += trace.events.size();
   }
+  if (steps) *steps = activities.size();
   return events;
 }
 
@@ -6301,7 +6306,9 @@ struct MineRun {
     if (!size_estimate.known) return events * kMineBytesPerEvent <= room();
     if (size_estimate.side_by_side_bytes_for(events) <= room()) return true;
     if (size_estimate.side_by_side_bytes_for(events, 0) > room()) return false;
-    return size_estimate.side_by_side_bytes_for(events, distinct_case_events(log)) <= room();
+    std::uint64_t steps = 0;
+    const auto distinct_events = distinct_case_events(log, &steps);
+    return size_estimate.side_by_side_bytes_for(events, distinct_events, steps) <= room();
   }
   bool fits_two_at_a_time(std::uint64_t events) const {
     const auto planned = size_estimate.known ? size_estimate.two_at_a_time_bytes_for(events)
@@ -6513,7 +6520,10 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
     std::uint64_t checked_events = 0;
     for (const auto& trace : log.traces) checked_events += trace.events.size();
     const bool powl_beside = fits_side_by_side(log, checked_events);
-    auto powl_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+    // Round OF: the miners alone hold far less than the checks after them, so
+    // they run beside each other wherever those fit two at a time.
+    const bool miners_beside = powl_beside || run.fits_two_at_a_time(checked_events);
+    auto powl_job = std::async(miners_beside ? std::launch::async : std::launch::deferred,
                                [&, literal = minera::literal_activity_key_flag()] {
       const minera::LiteralActivityKeyScope scope(literal);
       // Its fall-throughs try every activity of a sublog in turn (minutes on
@@ -6532,7 +6542,7 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
       std::string log_key;
       std::optional<minera::ProcessTree> tree;
     };
-    auto inductive_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+    auto inductive_job = std::async(miners_beside ? std::launch::async : std::launch::deferred,
                                     [&, literal = minera::literal_activity_key_flag()] {
       const minera::LiteralActivityKeyScope scope(literal);
       InductiveMined mined;
@@ -6564,7 +6574,7 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
     // The transition system reads the checked log alone as well: it is built
     // beside the temporal profile, under the same budget, and taken where it
     // was (round LO: 2 s of BPIC 2017's open).
-    auto transition_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+    auto transition_job = std::async(miners_beside ? std::launch::async : std::launch::deferred,
                                      [&, literal = minera::literal_activity_key_flag()] {
       const minera::LiteralActivityKeyScope scope(literal);
       // pm4py's transition system compares labels with ==: a NaN or NaT one
@@ -6594,7 +6604,7 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
     const auto mine_early = [&](auto work) {
       using Mined = decltype(work());
       std::pair<std::optional<Mined>, std::exception_ptr> early;
-      if (!powl_beside) return early;
+      if (!miners_beside) return early;
       try {
         early.first.emplace(work());
       } catch (const minera::OperationCancelled&) {
@@ -6607,7 +6617,7 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
     // A Heuristics++ net of a CSV upload may come from its typed frame
     // (below): that one is mined at its stage.
     const bool heuristics_from_log = xes_input || params.heuristic.variant != minera::HeuristicMinerVariant::kPlusPlus;
-    auto nets_early_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+    auto nets_early_job = std::async(miners_beside ? std::launch::async : std::launch::deferred,
                                      [&, literal = minera::literal_activity_key_flag()] {
       const minera::LiteralActivityKeyScope scope(literal);
       const auto mine_heuristics = [&] { return minera::discover_heuristics_net(log, params.heuristic); };

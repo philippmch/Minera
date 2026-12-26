@@ -17502,6 +17502,40 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OF, the hundred-fourth usability round: a log of a hundred steps in any order no longer fills the memory, and Conformance on a hospital's 1.2 million events is there a fifth sooner
+(big logs/speed/memory line, on LM-C205). C++ only.
+
+OE's server and the new one, four cores, the models' request alone, one run each, seconds and the server's highest memory:
+
+| | before | now |
+|---|---|---|
+| 400,000 events, 120 tests done in any order, budget of a 16 GB machine | stopped by the system at 13 GB | 13.4 s, 4,183 MB |
+| 31,000 events, 60 tests done in any order, the same budget | 6.6 s, 1,556 MB | 4.8 s, 668 MB |
+| the hospital's 1,160,674 events, the same budget | 21.6 s, 2,931 MB | 17.4 s, 4,022 MB |
+| the same with a budget of 7,000 MB | 29.6 s, 2,276 MB | 19.5 s, 4,066 MB |
+| 400,000 events, 60 tests in any order, 2,500 MB | 11.3 s, 1,533 MB | 10.7 s, 1,630 MB |
+
+Clicks (979,124 events), tickets (969,840), 100,000 events of the hospital and 400,000 of 20 tests in any order take as long as before.
+
+**How.**
+- *The heuristics net's bundles* (`maximal_cliques` in `heuristic_miner.cpp`). A step's parallel neighbours are grouped into the maximal sets that are pairwise parallel, and each set is a silent transition of the net. Where many steps come in any order, chance leaves a few percent of the pairs just under the AND threshold, and such a relation has hundreds of thousands of these sets and more.
+  A net now has room for 50,000 of them (`BundleRoom`). A step whose sets no longer fit gets as many as it takes for each neighbour to be in one, each still a maximal set.
+- *Cores that waited.* The plan for checks side by side took 5 KiB for every event of a case that is its own path. That is right from some forty different steps on; with fewer a replayed case holds fewer places. It is now 1 KiB and 96 bytes for each different step (`side_by_side_bytes_for`), so the hospital's log of 29 steps fits a 16 GB machine side by side.
+  The miners themselves (POWL, Inductive, transition system, nets) hold far less than the checks after them and now run beside each other wherever the checks fit two at a time (`miners_beside` in `minera_server.cpp`).
+
+**One answer differs on purpose.** A heuristics net of more than 50,000 bundles in all is no longer the reference's, which would list every one. Before, such a net was listed whole or filled the memory. Up to 50,000 nothing changes.
+
+Same answers otherwise: whole `/api/mine` answers on 150 random logs of long cases; the models of clicks, tickets, the hospital's log (both sizes) and the panels of 20 and 60 tests, byte for byte; the replay of 2,673 responses unchanged.
+ctest 912 of 912 with exactly this C++ (LM-C204 and LM-C205, which came in between, are frontend only). No frontend file changed, so vitest was not run.
+
+Tests: `test_review_of.cpp` (on 300 random logs the bundles are exactly the maximal parallel sets; 80 steps in any order stay below the limit, with every neighbour in a maximal set, classic and Heuristics++; the planned size by steps).
+Harness: `round-of.tgz` (README.of; `mx.sh` gives time, peak and checksum of a log's models for one server and budget, `srv.sh` links a server from changed files before the library).
+
+Looked at and left: the search inside token precision. Its open steps are found all or none, a memo by marking hits 1% on nets of many parallel loops, and its cost is spread over many lines. Only a rewrite on bit sets would help (2 to 3 s of the hospital's 17, not without risk).
+
+Leads for OG, biggest first: the same net is replayed three times (`decorate_model`, `check_conformance_replay`, token precision's walk), some 17 s of processor time on the hospital's log, and `build_replay_prefix_tree` hashes 1.2 million prefixes that hardly ever repeat; `extended_arc_firing_sequences` 5 s of processor time;
+the last 2 s run on one core (`check_footprints`, writing the answer). The admission check still plans without the number of steps. OE's other leads stand: clicks' models 6.5 s, Resources on the hospital's log stops the page for 0.8 s when a person is named as a system; and OD's.
+
 Round OE, the hundred-third usability round: Conformance on a log of long cases, each its own path, a quarter to a half sooner
 (big logs/speed/memory line, on LM-C202). C++ only.
 

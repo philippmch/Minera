@@ -50,6 +50,13 @@ constexpr std::uint64_t kMineBytesPerEvent = 7 * 1024;
 // machine, in 6 GB, where they were refused with a plan of 15.8.
 constexpr std::uint64_t kMineRepeatedBytesPerEvent = 1792;
 constexpr std::uint64_t kMineDistinctCaseBytesPerEvent = 5 * 1024;
+// Round OF: that figure is for sixty different steps and more. A replayed case
+// holds the more places the more steps the log has: with 10, 20, 30 and 60 of
+// them in any order a log peaks at 2.5, 3.3, 4.4 and 7.0 KiB an event in all,
+// a hospital's 29 at 4.1 (1.2 million events: its checks ran two at a time
+// for a plan of 8 GB, now side by side in 4.2).
+constexpr std::uint64_t kMineDistinctCaseBaseBytesPerEvent = 1024;
+constexpr std::uint64_t kMineDistinctCaseBytesPerStep = 96;
 // Round LK: planned size of a mine whose checks and decorations run two at a
 // time, for a log too large for kMineBytesPerEvent (round NO: 5.8 KiB an event
 // at the most, cases of 120 steps in any order; 5 planned before).
@@ -143,13 +150,17 @@ struct MineSizeEstimate {
     return events * per_event;
   }
   // The same for a log whose distinct cases (by their activities) hold
-  // `distinct_events` of its events.
-  std::uint64_t side_by_side_bytes_for(std::uint64_t events, std::uint64_t distinct_events) const {
+  // `distinct_events` of its events, and `steps` different activities where
+  // they were counted.
+  std::uint64_t side_by_side_bytes_for(std::uint64_t events, std::uint64_t distinct_events,
+                                       std::uint64_t steps = UINT64_MAX) const {
     const auto columns_added = column_bytes_per_event();
     const auto per_event = kMineRepeatedBytesPerEvent + columns_added;
     if (events != 0 && per_event > UINT64_MAX / 4 / events) return UINT64_MAX;
-    return std::min(side_by_side_bytes_for(events),
-                    events * per_event + distinct_events * kMineDistinctCaseBytesPerEvent);
+    constexpr auto kEverStep = (kMineDistinctCaseBytesPerEvent - kMineDistinctCaseBaseBytesPerEvent) / kMineDistinctCaseBytesPerStep;
+    const auto per_distinct = steps > kEverStep ? kMineDistinctCaseBytesPerEvent
+                                                : kMineDistinctCaseBaseBytesPerEvent + steps * kMineDistinctCaseBytesPerStep;
+    return std::min(side_by_side_bytes_for(events), events * per_event + distinct_events * per_distinct);
   }
   // The planned size of a mine with its model checks two at a time.
   std::uint64_t two_at_a_time_bytes_for(std::uint64_t events) const {

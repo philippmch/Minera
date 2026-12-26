@@ -1864,9 +1864,19 @@ double plus_dependency(const PlusAbstraction& abstraction,
   return (forward - backward) / (forward + backward + concurrent);
 }
 
+// Round OF: the bundles a net may have in all, and what is left of them.
+// Of 120 steps done in any order chance leaves a few percent of the pairs
+// just under the AND threshold, and the maximal cliques of such a relation are
+// millions: a log of 400,000 events filled 13 GB with them, and every one is
+// a silent transition of the net. Past this many a step's neighbours are
+// put into as many maximal cliques as it takes for each to be in one.
+struct BundleRoom {
+  std::size_t left = 50'000;
+};
+
 std::vector<HeuristicBundle> maximal_cliques(
     const std::vector<std::size_t>& neighbours,
-    const std::vector<std::vector<bool>>& adjacent) {
+    const std::vector<std::vector<bool>>& adjacent, BundleRoom& room) {
   const std::size_t k = neighbours.size();
   if (k == 0) return {};
   // Bron-Kerbosch with a pivot, on bit rows: only the candidates the pivot is
@@ -1886,7 +1896,8 @@ std::vector<HeuristicBundle> maximal_cliques(
   };
   std::vector<HeuristicBundle> bundles;
   Row clique(words, 0);
-  const auto search = [&](const auto& self, Row candidates, Row excluded) -> void {
+  // False once there are more than the net has room for.
+  const auto search = [&](const auto& self, Row candidates, Row excluded) -> bool {
     std::size_t pivot = k, most = 0;
     const auto consider = [&](std::size_t vertex) {
       std::size_t shared = 0;
@@ -1897,14 +1908,17 @@ std::vector<HeuristicBundle> maximal_cliques(
     each(candidates, consider);
     each(excluded, consider);
     if (pivot == k) {  // neither candidates nor excluded: the clique is maximal
+      if (bundles.size() == room.left) return false;
       HeuristicBundle bundle;
       each(clique, [&](std::size_t index) { bundle.push_back(neighbours[index]); });
       bundles.push_back(std::move(bundle));
-      return;
+      return true;
     }
     Row tried(words);
     for (std::size_t word = 0; word < words; ++word) tried[word] = candidates[word] & ~rows[pivot][word];
+    bool fits = true;
     each(tried, [&](std::size_t vertex) {
+      if (!fits) return;
       const std::uint64_t bit = std::uint64_t{1} << (vertex % 64);
       Row inner_candidates(words), inner_excluded(words);
       for (std::size_t word = 0; word < words; ++word) {
@@ -1912,15 +1926,38 @@ std::vector<HeuristicBundle> maximal_cliques(
         inner_excluded[word] = excluded[word] & rows[vertex][word];
       }
       clique[vertex / 64] |= bit;
-      self(self, std::move(inner_candidates), std::move(inner_excluded));
+      fits = self(self, std::move(inner_candidates), std::move(inner_excluded));
       clique[vertex / 64] &= ~bit;
       candidates[vertex / 64] &= ~bit;
       excluded[vertex / 64] |= bit;
     });
+    return fits;
   };
   Row all(words, 0);
   for (std::size_t i = 0; i < k; ++i) all[i / 64] |= std::uint64_t{1} << (i % 64);
-  search(search, std::move(all), Row(words, 0));
+  if (!search(search, std::move(all), Row(words, 0))) {
+    bundles.clear();
+    Row covered(words, 0);
+    for (std::size_t first = 0; first < k; ++first) {
+      if ((covered[first / 64] >> (first % 64)) & 1) continue;
+      std::fill(clique.begin(), clique.end(), 0);
+      clique[first / 64] |= std::uint64_t{1} << (first % 64);
+      Row candidates = rows[first];
+      // Those not in a bundle yet join first, so that few bundles do.
+      for (const bool again : {false, true})
+        for (std::size_t next = 0; next < k; ++next) {
+          const std::uint64_t bit = std::uint64_t{1} << (next % 64);
+          if (!(candidates[next / 64] & bit) || (!again && (covered[next / 64] & bit))) continue;
+          clique[next / 64] |= bit;
+          for (std::size_t word = 0; word < words; ++word) candidates[word] &= rows[next][word];
+        }
+      HeuristicBundle bundle;
+      each(clique, [&](std::size_t index) { bundle.push_back(neighbours[index]); });
+      bundles.push_back(std::move(bundle));
+      for (std::size_t word = 0; word < words; ++word) covered[word] |= clique[word];
+    }
+  }
+  room.left -= std::min(room.left, bundles.size());
   std::sort(bundles.begin(), bundles.end());
   return bundles;
 }
@@ -1946,7 +1983,8 @@ void sort_bundles_by_activity_name(
 std::vector<HeuristicBundle> plus_bundles(
     const PlusAbstraction& abstraction, HeuristicsNet& net,
     std::size_t center, const std::vector<std::size_t>& neighbours,
-    bool outgoing, double threshold, const PlusCountThreshold& min_frequency) {
+    bool outgoing, double threshold, const PlusCountThreshold& min_frequency,
+    BundleRoom& room) {
   const std::size_t k = neighbours.size();
   std::vector<std::vector<bool>> adjacent(k, std::vector<bool>(k, false));
   for (std::size_t i = 0; i < k; ++i) {
@@ -1984,7 +2022,7 @@ std::vector<HeuristicBundle> plus_bundles(
   // The AND-pair graph is converted through maximal cliques. Cliques may
   // overlap (unlike classic's transitive partitioning), which is significant
   // for shapes such as b--c--d where {b,c} and {c,d} are distinct bundles.
-  return maximal_cliques(neighbours, adjacent);
+  return maximal_cliques(neighbours, adjacent, room);
 }
 
 // `frame_clock` (round GB): an XES upload's frame, whose missing
@@ -2803,6 +2841,7 @@ HeuristicsNet discover_classic_dfg(
 
   net.output_bundles.assign(net.activities.size(), {});
   net.input_bundles.assign(net.activities.size(), {});
+  BundleRoom room;
   for (const auto center : net.active_activities) {
     std::vector<std::size_t> successors;
     std::vector<std::size_t> predecessors;
@@ -2827,7 +2866,7 @@ HeuristicsNet discover_classic_dfg(
         for (std::size_t j = i + 1; j < neighbours.size(); ++j)
           adjacent[i][j] = adjacent[j][i] =
               relations.contains({center, neighbours[i], neighbours[j]});
-      return maximal_cliques(neighbours, adjacent);
+      return maximal_cliques(neighbours, adjacent, room);
     };
     net.output_bundles[center] = bundle(successors, and_out);
     net.input_bundles[center] = bundle(predecessors, and_in);
@@ -3066,6 +3105,7 @@ HeuristicsNet discover_plus_plus_from_abstraction(
     successors[edge.source].push_back(edge.target);
     predecessors[edge.target].push_back(edge.source);
   }
+  BundleRoom room;
   for (std::size_t activity = 0; activity < n; ++activity) {
     const auto by_name = [&](std::size_t lhs, std::size_t rhs) {
       return net.activities[lhs] < net.activities[rhs];
@@ -3076,10 +3116,10 @@ HeuristicsNet discover_plus_plus_from_abstraction(
               by_name);
     net.output_bundles[activity] =
         plus_bundles(abstraction, net, activity, successors[activity], true,
-                     options.and_threshold, min_frequency);
+                     options.and_threshold, min_frequency, room);
     net.input_bundles[activity] =
         plus_bundles(abstraction, net, activity, predecessors[activity], false,
-                     options.and_threshold, min_frequency);
+                     options.and_threshold, min_frequency, room);
     sort_bundles_by_activity_name(net.output_bundles[activity],
                                   net.activities);
     sort_bundles_by_activity_name(net.input_bundles[activity],
