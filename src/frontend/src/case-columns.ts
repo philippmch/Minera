@@ -33,8 +33,23 @@ export const CHANGING = 0.1;
 const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wynik|status|state|stato|statut|estado|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)/i;
 /** Round LM-C162: "Accepted: true" by itself is one, "Approved by" and "Approved amount" are not. */
 const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|declined|cancell?ed|selected|withdrawn|granted|denied|won|lost)\??$/i;
-/** Round LM-C117: what came of a case is no kind of it: among the rejected ones nobody rejects more than another. */
-export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim());
+/** Round LM-C201: what the customer thought of it, given once all was done: a rating only of theirs, as a borrower's, a hotel's or an employee's is there before. */
+const OPINION = /(^|[^\p{L}])(satisfaction|satisfied|csat|nps|net promoter|ces|feedback|\p{L}*zufriedenheit|kunden(bewertung|feedback)|satisfacción|tevredenheid|soddisfazione)([^\p{L}]|$)|(^|[^\p{L}])(customer|client|guest|patient|user|visitor|passenger|buyer|survey|service|agent|driver|delivery|overall)s?['’]?s?\s+(ratings?|stars|scores?)([^\p{L}]|$)/iu;
+/** A "Rating" by itself: a loan's is known before anything else, a customer's after the last step. */
+const RATING = /^(ratings?|rated|bewertung(en)?|valoración|note client|beoordeling|valutazione)(\s*\(.*\))?$/iu;
+/** Not every customer says what they thought; a rating that decides what happens is given to (nearly) every case. */
+const GIVEN_TO_ALL = 0.9;
+const spaced = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/_+/gu, " ").trim();
+/** Whether a column holds what the customers thought of their cases ("csat", "Customer rating"). */
+export const saysOpinion = (label: string): boolean => OPINION.test(spaced(label));
+/**
+ * Round LM-C117: what came of a case is no kind of it: among the rejected ones nobody rejects more than another.
+ * Round LM-C201: nor is what the customer thought of it: "87% of the cases with Bewertung “2” go through “Nacharbeit”" has it the
+ * wrong way round. That those with rework are rated lower is told by numbers-by-value.ts.
+ */
+export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim()) || saysOpinion(label);
+/** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
+export const cameOfCases = ({ key, cases }: { key: string; cases: number }, size: number): boolean => saysOutcome(key) || RATING.test(spaced(key)) && cases < GIVEN_TO_ALL * size;
 
 /**
  * Round LM-C140: the columns that say what kind of case each is: not what came of it, and not in whose hands it is

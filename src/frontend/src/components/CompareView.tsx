@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { besideAtFirst, EVERY, everyGroup, LOGS, manyGroups, OTHERS, RULES, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { combinedStandIn } from "../combined-log";
 import { amountLines, comparisonSentences, comparisonTables, durationFigures, eachTime, eachTimeWhy, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { numberRow } from "../numbers-by-value";
 import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
 import { targetHead } from "../case-target";
@@ -263,6 +264,13 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
         row={(item) => <tr key={`${item.id}\u0000${item.value}`} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "No more apart than chance would have them"}>
           <td>{item.label}</td><td className="compare-label">{item.value}</td><td className="num compare-a">{shareCell(item.cases[0], item.of[0])}</td><td className="num">{shareCell(item.cases[1], item.of[1])}</td>
           <td className="compare-shares"><i style={{ width: `${100 * item.cases[0] / item.of[0]}%` }} /><i style={{ width: `${100 * item.cases[1] / item.of[1]}%` }} /></td></tr>} />
+      {/* Round LM-C201: that the batches of one line lose twice as much was told only once "Waste" was picked under "Add up". */}
+      <More title="What they typically have" meta="a typical case of each" rows={compared.numbers ?? []}
+        intro="The numbers of the log, those that come of the work first: the middle one of all cases that have one, or their average where the numbers are few and small."
+        head={<tr><th>Number</th>{heads}<th aria-label="Figures as bars" /></tr>}
+        row={(item) => { const [name, ...said] = numberRow(item), most = Math.max(...item.figures.map(Math.abs)) || 1; return <tr key={item.id} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "Too close to tell from chance"}>
+          <td className="compare-label">{name}</td>{said.map((text, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${item.mean ? "Average" : "Median"} of ${counted(item.cases[side])}`}>{text}</td>)}
+          <td className="compare-shares">{item.figures.map((own, side) => <i key={side} style={{ width: `${100 * Math.abs(own) / most}%` }} />)}</td></tr>; }} />
       {/* Round LM-C136: in whose hands the cases of each are. */}
       <More title="Who does the steps" meta="share of the cases with the step" rows={handsTogether(compared.hands)}
         intro="Of the cases in which somebody is named for the step, those in which it is this one, the widest difference first. Whoever has more of the slow cases may hold them up, or be the one the hard cases go to."

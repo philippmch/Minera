@@ -24,7 +24,8 @@
 // payment plans agreed for 9 instalments or more and 800 or more 40% are broken, of the others 10%, and as most cases never agree on a plan
 // that was lost among all cases. The other way round, that most orders with a discount of 25% go through "Approved" is only that they are asked for.
 import { caseValues, compareMedians, countsUp, OWNER_KEY, itemColumns, restatesSpan, rowsOfCases, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
-import { saysOutcome } from "./case-columns";
+import { cameOfCases, saysOutcome } from "./case-columns";
+import { comesOfWork } from "./numbers-by-value";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
 import { beyondLuck, errorsAmong } from "./chance";
@@ -130,23 +131,26 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
 /** What the cases are told apart by: each one's place among the bins, -1 for one that says nothing. */
-interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; /** Round LM-C176: it is a number, looked at in ranges. */ number?: true; /** Round LM-C180: the number of each case. */ numbers?: Float64Array; /** Of a few values, each a bin of its own. */ few?: true; /** Round LM-C171: when the step was done, by the hour or the day. */ moment?: "hour" | "day"; /** Round LM-C189: whether the cases get their value only after a step: it is no reason for a wait up to there. */ after?: (step: number) => boolean; }
+interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; /** Round LM-C176: it is a number, looked at in ranges. */ number?: true; /** Round LM-C201: it comes of the work (scrap, a rating): no reason for how long that takes. */ result?: true; /** Round LM-C180: the number of each case. */ numbers?: Float64Array; /** Of a few values, each a bin of its own. */ few?: true; /** Round LM-C171: when the step was done, by the hour or the day. */ moment?: "hour" | "day"; /** Round LM-C189: whether the cases get their value only after a step: it is no reason for a wait up to there. */ after?: (step: number) => boolean; }
 
 /** Every step's and every way's figures of the cases looked at. */
 interface Read { size: number; steps: number[]; /** Round LM-C171: those some cases do more than once, by their places in `steps`: 1 where nearly all cases go through it, so that only doing it again is asked of it, 2 for the others. */ again: Uint8Array; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; /** And the first time. */ first: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
 
 export function* combinedCauseSlices(traces: readonly Trace[], { table, running, later }: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
   if (traces.length < 3 * FEWEST) return [];
-  const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY).slice(0, 60);
+  const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !cameOfCases(entry, traces.length) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
-  const facets = yield* facetSlices(traces, columns, itemColumns(tellingColumns(breakdowns).filter(({ key }) => !saysOutcome(key)), traces.length, FEWEST, MOST_TAGS), table, clock), changing = yield* changingSlices(traces, breakdowns, table, facets);
+  const facets = yield* facetSlices(traces, columns, itemColumns(tellingColumns(breakdowns).filter((entry) => !cameOfCases(entry, traces.length)), traces.length, FEWEST, MOST_TAGS), table, clock), changing = yield* changingSlices(traces, breakdowns, table, facets);
   const { told, lacking } = yield* gapSlices(traces, columns, table, read, facets.filter(({ at }) => !at));
   const all = [...facets, ...lacking, ...changing.slice(0, MOST_PAIRED), ...yield* momentFacetSlices(table, read, clock)], pairs = yield* pairSlices(all, read, table, clock), alone = yield* aloneSlices(changing, facets, pairs, read, table);
   // Round LM-C170: and whose cases do a step again: the columns and the weekday, as who does a step is held against what comes later (hands-next.ts).
   const kinds = facets.filter(({ at, people }) => !at && !people), again = yield* againCauseSlices(traces, { table, running, later }, breakdowns, function* (made) { return yield* pairSlices(kinds, { ...yield* readCases(made, measure), ways: [] }, made.table); });
   // Round LM-C177: that patients without a reminder stay away is said of the new ones among them.
   const gaps = told.filter(({ causes: [gap], comes, waits }) => !pairs.some((pair) => pair.causes.some((cause) => cause.kind === gap.kind && "key" in cause && "key" in gap && cause.key === gap.key) && (comes ? pair.comes?.step === comes.step : pair.waits !== undefined && pair.waits.from === waits!.from && pair.waits.to === waits!.to)));
-  return [...gaps, ...alone, ...pairs, ...again];
+  // Round LM-C201: two pairs of plan and price told of an onboarding call that is for 20 seats or more, without exception: a step with a limit of its own has nothing left to explain.
+  const ruled = new Set(breakdowns.flatMap(({ limits }) => limits?.filter(({ since }) => since === undefined).map(({ step }) => step) ?? []));
+  const byRule = ({ causes, comes }: CombinedCause) => comes !== undefined && causes.length > 1 && !comes.again && !comes.after && [comes.step, comes.twin].some((step) => step !== undefined && ruled.has(step)) && comes.held * comes.others > comes.othersHeld * comes.cases;
+  return [...gaps, ...alone, ...pairs.filter((pair) => !byRule(pair)), ...again];
 }
 
 function* readCases({ table: { names, offsets, steps, ends, starts }, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<Read> {
@@ -376,7 +380,7 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     if (facets.length >= MOST_COLUMNS) break;
     if (entry.dates || entry.values.length < 2) continue;
     yield;
-    const of = new Int16Array(size).fill(-1), late = givenAfter(traces, entry), after = late ? { after: late } : {};
+    const of = new Int16Array(size).fill(-1), late = givenAfter(traces, entry), after = { ...(late ? { after: late } : {}), ...(comesOfWork(entry.key) ? { result: true as const } : {}) };
     // Round LM-C180: "Minutes to connect “55”" of connections of 35, 45, 55, 70 or 90 minutes: a few numbers are less than one of them as well.
     // Round LM-C184: and "items “6”" of parcels of shoes, where those of four or more are graded twice.
     const few = entry.numeric && !entry.values.some(({ band }) => band) && entry.values.length < 13 && !entry.more && [severalAmounts, countsUp].some((counts) => counts(entry.key, entry.values.map(({ value }) => Number(value))));
@@ -783,7 +787,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
         if (sure >= 3) candidates.push({ a, b, own, other, step, gate, weight: sure * (shares[0] > shares[3] ? 1.5 : 1) });
       }
       // When it takes longer, and with whom, is week-times.ts.
-      if (!doer?.moment) for (let way = 0; way < ways.length; way++) {
+      // Round LM-C201: "“Moulding” typically takes 5.4 hours in cases with Quantity of 2,000 or more and Scrap (pcs) of 40 or more": the scrap is counted once the parts are made.
+      if (!doer?.moment && !a.result && !b.result) for (let way = 0; way < ways.length; way++) {
         // Of who does a step only the waits for it, and right after it.
         if ([a, b].some(({ after }) => after && (ways[way].to === null || after(ways[way].to!)))) continue;
         if (doer && ways[way].to !== null && ways[way].from !== doer.step && ways[way].to !== doer.step && !(ways[way].from === null && doer.too?.includes(ways[way].to!))) continue;

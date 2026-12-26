@@ -393,6 +393,8 @@ export function furtherTimes(periods: GroupOverview | null | undefined, { parts,
   return times.flatMap((change) => {
     const { value, group, also } = change, named = group ? parts.find((part) => part.group === group || part.group.id === group.id || part.joined?.includes(group))?.reasons : periods?.change?.reasons.map(({ time }) => timeOf(periods, time));
     const known = (time: CaseTime) => named?.some(({ from, to }) => from === time.from && to === time.to) ?? false;
+    // Round LM-C201: "cases going through “Part ordered” take 3.2 days longer, 3.3 days more between that and “Part arrived”" says of all who wait there what "cases typically spend 5 days between the two" said again.
+    if (value.kind === "time" && !group && parts.some(({ group: { id, given }, reasons }) => given !== undefined && id.startsWith("through:") && given === value.from && reasons?.some(({ from, to }) => from === value.from && to === value.to))) return [];
     return value.kind === "time" && known(value) ? [] : also.some(known) ? [{ ...change, also: also.filter((time) => !known(time)) }] : [change];
   });
 }

@@ -173,6 +173,6 @@ describe("in short", () => {
       return [[0, 0], [1, days(1)], ...(late && of.Trade === "Damp" ? [[2, days(8)]] as Step[] : []), ...(chance() < (of.Contractor === "Dale & Son" ? 0.3 : 0.1) ? [[3, days(2)]] as Step[] : []), [4, days(4)]];
     }));
     expect(plainText(shown[0].text)).toMatch(/“Damp”.*“Surveyed”/);
-    expect(shown.filter(({ at }) => at!.kind === "here").map(({ text }) => plainText(text))).toEqual([expect.stringMatching(/^\d\d% of the cases with Contractor “Dale & Son” go through “No access”, \d+% of the others/)]);
+    expect(shown.filter(({ at }) => at!.kind === "here" || at!.kind === "longer").map(({ text }) => plainText(text))).toEqual([expect.stringMatching(/^\d\d% of the cases with Contractor “Dale & Son” go through “No access”, \d+% of the others/)]);
   });
 });

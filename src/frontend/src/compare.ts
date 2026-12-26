@@ -24,6 +24,7 @@ import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
 import { keepsRange } from "./number-bands";
 import { numberList, type Numbers } from "./number-list";
+import { numberBesideSentence, numbersBesideSlices, type NumberBeside } from "./numbers-by-value";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
@@ -126,6 +127,8 @@ export interface Comparison {
   ends: CaseEnds;
   /** Round LM-C165: how far the cases of each get, where cases leave off all along the way, and how long those typically take that get to the end; null in any other log. */
   far?: ComparedFar | null;
+  /** Round LM-C201: every number the cases of both carry, those that come of the work first. */
+  numbers?: readonly NumberBeside[];
   /** Round LM-C94: what the cases of each are worth, and whether a typical case of one is worth notably more. */
   amount?: { label: string; groups: Pair<AmountFigures>; apart: boolean };
 }
@@ -483,12 +486,13 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     .sort((a, b) => gapOf(b.cases) - gapOf(a.cases));
   const kinds = yield* kindSlices(table, sides, by, missing), next = yield* nextStepSlices(table, sides, running), hands = by === "resource" || by === "systems" ? [] : yield* whoDidSlices(table, sides, by !== null && Boolean(table.columns?.has(by)));
   yield* ownSteps(table, sides, kinds, shares);
+  const numbers = yield* numbersBesideSlices(table, sides, by);
   const far = by !== null && PICKED_FAR.has(by) ? null : yield* farSlices(table, sides, running, measure);
   const endings = endsOf(last, [open[0], open[1]], [cases[0], cases[1]]), behind = endings.early || byEnd(by) || far ? null : endsBehind(endings, durations, lasts, together), ended = behind === null ? endings : { ...endings, behind };
   if (!byEnd(by)) yield* followEnds(table, sides, running, ended, shares, [came[0], came[1]]);
   const ruled = rules.map(({ rule }, place) => ({ rule, kept: held[place] })).filter(({ kept: [a, b] }) => a.met + a.missed > 0 && b.met + b.missed > 0);
   return {
-    names, groups: [figures[0], figures[1]], kinds, hands, next, far, ends: byEnd(by) ? { ...ended, steps: [] } : ended,
+    names, groups: [figures[0], figures[1]], kinds, hands, numbers, next, far, ends: byEnd(by) ? { ...ended, steps: [] } : ended,
     // Round LM-C129: as the Event log tells it of the cases through a step, which said "7.1 days, the others 8.2: shorter" of what was "no more apart than chance would have them" here.
     durationsApart: compareMedians(together, sorted[0], false) !== null && apart(together, sorted[0]),
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
@@ -660,6 +664,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     const { name, say } = namedWithUnit(compared.amount.label), [ours, theirs] = besideEachOther([own.median, other.median]).map((value) => say(amountTextOf(compared.amount!.label)(value)));
     out.push([`${name} of a typical case: `, { b: ours }, `, ${theirs} for ${others}.`]);
   }
+  // Round LM-C201: and what else they have more or less of, what comes of the work first.
+  const numbers = numbersTold(compared, keptBy), ofNumber = new Set(numbers.map(({ id }) => id));
+  out.push(...numbers.map((item) => numberBesideSentence(item, others)));
   // Round LM-C105: who they are, before what they do: more of a kind says more than fewer of another. What all of the one and
   // none of the others are is what they were picked by; round LM-C111: and then its other values are no news either ("0% of
   // the cases shown are Bench 2" with a filter for Bench 4).
@@ -673,7 +680,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const picked = ({ label, cases, of, none }: KindShare) => keptBy.some((text) => keepsRange(text, label)) || ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(`${label} “`) || text.includes(`${label} holding “`) || none && text.includes(`no ${label}`));
   for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
     const { cases, of } = kind;
-    if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id) || picked(kind)) continue;
+    if (kinds.length === KINDS || !kind.notable || Math.abs(cases[0] / of[0] - cases[1] / of[1]) === 1 || parts(kind.id) || picked(kind) || ofNumber.has(kind.id)) continue;
     if (!kinds.some((other) => other.id === kind.id || other.cases[0] === cases[0] && other.cases[1] === cases[1])) kinds.push(kind);
   }
   // Round LM-C133: with the steps only these go through, which need no sentence of their own then.
@@ -756,6 +763,15 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   return out.map(([run, ...rest]) => [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest]);
 }
 
+/** Numbers told in a sentence at most, and of those that only say what kind of cases they are (an order's weight). */
+const NUMBERS = 2, GIVEN_NUMBERS = 1;
+/** Round LM-C201: the numbers that differ, but for the amount told already and those the cases were kept by. */
+function numbersTold({ numbers = [], amount }: Comparison, keptBy: readonly string[]): NumberBeside[] {
+  const apart = numbers.filter(({ name, notable }) => notable && !(amount?.apart && amount.label === name) && !keptBy.some((text) => text.includes(name) || keepsRange(text, name)));
+  const results = apart.filter(({ result }) => result);
+  return [...results, ...(amount?.apart ? [] : apart.filter(({ result }) => !result).slice(0, GIVEN_NUMBERS))].slice(0, NUMBERS);
+}
+
 /** Steps told at which the cases of one leave off more often. */
 const LEFT_AT = 2;
 /** Round LM-C165: "42% of cases with Device “Phone” get to “Account opened”, 59% of the other cases. 29% of those that come to “Email confirmed” leave off there, 9% of the other cases." */
@@ -831,6 +847,8 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
       { header: `Typical, ${one} (${unit})`, kind: "hours" }, { header: `Typical, ${two} (${unit})`, kind: "hours" }, { header: `Times, ${one}`, kind: "count" }, { header: `Times, ${two}`, kind: "count" }],
       rows: compared.times.map((time) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], ...(open ? [] : [hours(time.perCase[0]), hours(time.perCase[1]), hours(time.perCase[0] - time.perCase[1]), time.notable ? "yes" : "no"]),
         hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
+    ...(compared.numbers?.length ? [{ name: "Numbers", columns: [{ header: "Number" }, { header: "Compared" }, ...[one, two].flatMap((name) => [{ header: `Cases with one, ${name}`, kind: "count" as const }, { header: `Typical, ${name}` }]), { header: "Beyond chance" }],
+      rows: compared.numbers.map(({ name, mean, cases, figures, notable }) => [name, mean ? "average" : "median", ...cases.flatMap((own, side) => [own, Number(figures[side].toPrecision(6))]), notable ? "yes" : "no"]) }] : []),
     ...(compared.kinds.length ? [{ name: "Kinds of cases", columns: [{ header: "Column" }, { header: "Value" }, { header: `Cases, ${one}`, kind: "count" as const }, { header: `Cases, ${two}`, kind: "count" as const }, { header: `Share, ${one}`, kind: "percent" as const }, { header: `Share, ${two}`, kind: "percent" as const }, { header: "Beyond chance" }],
       rows: compared.kinds.map(({ label, value, cases, of, notable }) => [label, value, cases[0], cases[1], cases[0] / of[0], cases[1] / of[1], notable ? "yes" : "no"]) }] : []),
     ...(compared.hands.length ? [{ name: "Who does the steps", columns: [{ header: "Step" }, { header: "Who" }, ...[one, two].flatMap((name) => [{ header: `Cases with the step, ${name}`, kind: "count" as const }, { header: `Done by them, ${name}`, kind: "count" as const }, { header: `Share, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],

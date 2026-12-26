@@ -13,6 +13,7 @@ import { caseValues, type AttributeBreakdown, rowsOfCases, saysNothing, tellingC
 import { amountKind, amountsOfLogSlices, amountText, amountTextOf, amountValues, eventNumbers, shareNamed } from "./case-amounts";
 import { errorsAmong, fewestOf } from "./chance";
 import { givenAtTheEnd } from "./given-late";
+import { NO_VALUE } from "./case-columns";
 import { cellAt } from "./lean-cases";
 import { numbersOf } from "./number-list";
 import { columnWords } from "./path-reasons";
@@ -22,6 +23,7 @@ import { inChunks, type Slices } from "./slices";
 import { inOrder, shareRanks } from "./sorted";
 import { standIns, STANDING_TIMES, type Standing } from "./stand-ins";
 import { middleOf } from "./timing-overview";
+import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 import { namedWithUnit } from "./unit-words";
 
@@ -59,7 +61,7 @@ const ALIKE = 0.8;
 /** So many steps with a number are read at most. */
 const MOST_READ = 4_000_000;
 
-const RESULT = /(?:^|[^\p{L}])(?:waste|wastage|scrap(?:ped)?|rejects?|rejected|rejections?|defects?|errors?|faults?|failures?|loss(?:es)?|lost|shrinkage|spoilage|spoiled|damages?|damaged|overruns?|penalt(?:y|ies)|shortages?|rework(?:ed)?|downtime|complaints?|consumption|consumed|emissions?|co2|yield|satisfaction|csat|nps|ces|ratings?|rated|stars|feedback|quality|zufriedenheit|bewertung|ertrag|ausbeute|rebuts?|pertes?|défauts?|erreurs?|consommation|mermas?|desperdicios?|pérdidas?|defectos?|errores|satisfacción|consumo|afval|uitval|verlies|fouten|tevredenheid|verbruik|scart[oi]|perdit[ae]|difetti|errori|soddisfazione|\p{L}*(?:ausschuss|verluste?|fehler|mängel|schwund|ausfälle|verbrauch|verschnitt))(?!\p{L})/iu;
+const RESULT = /(?:^|[^\p{L}])(?:waste|wastage|scrap(?:ped)?|rejects?|rejected|rejections?|defects?|errors?|faults?|failures?|loss(?:es)?|lost|shrinkage|spoilage|spoiled|damages?|damaged|overruns?|penalt(?:y|ies)|shortages?|rework(?:ed)?|downtime|complaints?|consumption|consumed|energy|electricity|emissions?|co2|yield|satisfaction|csat|nps|ces|ratings?|rated|stars|feedback|quality|zufriedenheit|bewertung|ertrag|ausbeute|rebuts?|pertes?|défauts?|erreurs?|consommation|mermas?|desperdicios?|pérdidas?|defectos?|errores|satisfacción|consumo|afval|uitval|verlies|fouten|tevredenheid|verbruik|energie|énergie|energía|scart[oi]|perdit[ae]|difetti|errori|soddisfazione|\p{L}*(?:ausschuss|verluste?|fehler|mängel|schwund|ausfälle|verbrauch|verschnitt|energie))(?!\p{L})/iu;
 /** "NPS", "Satisfaction", "Quality score": from low to high, whatever they count. */
 const SCORE = /(?:^|[^\p{L}])(?:satisfaction|csat|nps|ces|ratings?|rated|stars|quality|scores?|zufriedenheit|bewertung|satisfacción|tevredenheid|soddisfazione|punkte|punktzahl)(?!\p{L})/iu;
 /** Numbers that say an order of kinds: a priority is a kind of case, though it is a number. */
@@ -92,7 +94,8 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
     if (column.added && column.id.startsWith("event:")) { const own = yield* stepNumbers(traces, column.id.slice("event:".length)); if (own) ofSteps.push({ ...measured, ...own }); }
   }
   // Nobody adds up a rating or a percentage, so they are no amounts there.
-  for (const entry of breakdowns) if (entry.numeric && (entry.level === "case" || entry.perCase) && shareNamed(entry.key) && !ofCases.some(({ id }) => id === `${entry.level}:${entry.key}`)) {
+  // Round LM-C201: nor a "csat", which no word calls a share: that Billing's chats are rated 2.3 and the others 3.9 was said nowhere.
+  for (const entry of breakdowns) if (entry.numeric && (entry.level === "case" || entry.perCase) && (shareNamed(entry.key) || comesOfWork(entry.key)) && !ofCases.some(({ id }) => id === `${entry.level}:${entry.key}`)) {
     const valueOf = caseValues(traces, entry), score = SCORE.test(spacedName(entry.key));
     ofCases.push({ id: `${entry.level}:${entry.key}`, label: entry.key.replace(/^\w+:/u, ""), result: comesOfWork(entry.key), score, values: numbersOf(Float64Array, traces, (_, index) => { const text = valueOf(index)?.trim(); return text ? Number(text) : NaN; }) });
     yield;
@@ -162,6 +165,52 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   // Each number's first finding before the second of any.
   const turn = new Map(results.map((item) => [item, results.filter(({ id }) => id === item.id).indexOf(item)]));
   return [...results.sort((a, b) => turn.get(a)! - turn.get(b)!), ...given].slice(0, TOLD).map(({ from: _from, ...item }) => item);
+}
+
+/** Round LM-C201: a number the cases of two groups carry: how many of each do, and what those typically have. */
+export interface NumberBeside { id: string; name: string; result: boolean; mean: boolean; cases: readonly [number, number]; figures: readonly [number, number]; /** The two differ beyond chance, and by enough to be told. */ notable: boolean; }
+
+/**
+ * Round LM-C201: whoever kept the batches of Line 3 read that they take as long as the others, and not that they lose two
+ * and a half times as much: Compare told of a number only once it was picked to be added up. Every number of the two groups
+ * (`sides`: 1 and 2) side by side, those that come of the work first; `by` is the column the groups are told apart by.
+ */
+export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, "amounts" | "columns" | "ids">, sides: Uint8Array, by: string | null): Slices<NumberBeside[]> {
+  const looked: Measured[] = [];
+  for (const column of amounts?.columns ?? []) {
+    const kind = amountKind(column.label), result = comesOfWork(column.label);
+    if (column.against || column.sides || column.running || column.id === by || kind === null && !result || kind === 2 && amounts!.currencies.length > 1) continue;
+    looked.push({ id: column.id, label: column.label, result, score: SCORE.test(spacedName(column.label)), values: amountValues(column, { how: column.likely ?? (result && column.added ? "added" : "last") }) });
+  }
+  // A rating is no amount, and one of the columns with a few values.
+  for (const [id, { label, values, of, tells }] of columns ?? []) {
+    if (!tells || id === by || looked.some((other) => other.id === id) || !shareNamed(label) && !comesOfWork(label) || !values.every((value) => saysNothing(value) || Number.isFinite(Number(value)))) continue;
+    const numbers = values.map((value) => saysNothing(value) ? NaN : Number(value));
+    looked.push({ id, label: label.replace(/^\w+:/u, ""), result: comesOfWork(label), score: SCORE.test(spacedName(label)), values: Float64Array.from(of, (place) => place === NO_VALUE ? NaN : numbers[place]) });
+  }
+  // Then amounts and quantities, then the other numbers ("Seats"), as they come.
+  looked.sort((a, b) => Number(b.result) - Number(a.result) || (amountKind(b.label) ? 1 : 0) - (amountKind(a.label) ? 1 : 0));
+  const size = ids.length, group: Group = { column: "", kind: "through", labels: ["", ""], of: Int32Array.from(sides, (side) => side === 1 ? 1 : side === 2 ? 0 : -1) };
+  const counts = [0, 0], errors = errorsAmong(looked.length), out: (NumberBeside & { from: Measured })[] = [];
+  for (const side of sides) if (side) counts[side - 1]++;
+  const fewest = fewestOf(counts[0] + counts[1]);
+  for (const item of looked) {
+    yield;
+    // The groups' own cases only: of three plants the third has no place among the two compared.
+    const values = item.values.map((value, index) => sides[index] ? value : NaN), figures = figuresBeside({ ...item, values }, group.of, 1);
+    if (!figures.times || !figures.others) continue;
+    const [found] = figures.telling ? furthest(group.of, group, placesOf(values, null), null, size, errors, fewest) : [];
+    const notable = found !== undefined && Math.sign(found.gap) === Math.sign(figures.figure - figures.othersFigure);
+    // The waste in kilograms and in euros is one finding.
+    out.push({ id: item.id, name: item.label, result: item.result, mean: figures.mean, cases: [figures.times, figures.others], figures: [figures.figure, figures.othersFigure], notable: notable && !out.some((other) => other.notable && alike(other.from.values, item.values)), from: item });
+  }
+  return out.map(({ from: _from, ...item }) => item);
+}
+
+/** "They have higher Waste: typically 7.3 kg, the cases the filters leave out 2.85 kg." */
+export function numberBesideSentence({ name: label, mean, figures: [figure, othersFigure] }: NumberBeside, others: string): (string | { b: string })[] {
+  const item = { name: label, mean, figure, othersFigure }, { name, typical, others: theirs } = numberFigures(item);
+  return ["They have ", { b: higher(item, name) }, `: ${typical}, ${others} ${theirs}.`];
 }
 
 /** Each number a step carries, where the case's steps have their own. */
@@ -264,7 +313,13 @@ function furthest(of: Int32Array, { labels, kind }: Group, places: Float64Array,
 }
 
 /** What those with the value typically carry and what the others do; null where the two are too close to be told. */
-function figuresOf({ values, score }: Measured, of: Int32Array, value: number): Pick<NumberStandOut, "times" | "figure" | "others" | "othersFigure" | "mean"> | null {
+function figuresOf(measured: Measured, of: Int32Array, value: number): Figures | null {
+  const figures = figuresBeside(measured, of, value);
+  return figures.telling ? figures : null;
+}
+type Figures = Pick<NumberStandOut, "times" | "figure" | "others" | "othersFigure" | "mean">;
+/** The same whether or not they are far enough apart (`telling`). */
+function figuresBeside({ values, score }: Measured, of: Int32Array, value: number): Figures & { telling: boolean } {
   const own: number[] = [], rest: number[] = [], kinds = new Set<number>();
   let whole = true;
   for (let at = 0; at < of.length; at++) {
@@ -275,7 +330,7 @@ function figuresOf({ values, score }: Measured, of: Int32Array, value: number): 
   const average = (list: readonly number[]) => list.reduce((sum, one) => sum + one, 0) / list.length, middle = (list: readonly number[]) => middleOf(inOrder(Float64Array.from(list)));
   const mean = whole && kinds.size <= FEW_NUMBERS, figure = mean ? average(own) : middle(own), othersFigure = mean ? average(rest) : middle(rest), most = Math.max(Math.abs(figure), Math.abs(othersFigure));
   const say = numberWords("", mean);
-  return Math.abs(figure - othersFigure) >= (score ? SCORES_APART : APART) * most && say(figure) !== say(othersFigure) ? { times: own.length, figure, others: rest.length, othersFigure, mean } : null;
+  return { times: own.length, figure, others: rest.length, othersFigure, mean, telling: Math.abs(figure - othersFigure) >= (score ? SCORES_APART : APART) * most && say(figure) !== say(othersFigure) };
 }
 
 function casesWith(of: Int32Array, value: number, values: Float64Array, caseOf: Int32Array | null): Int32Array {
@@ -301,13 +356,20 @@ const numberWords = (label: string, mean: boolean): (value: number) => string =>
 /** What is not counted by the piece, or already is many: "higher Waste", "lower Rejects", but "a higher Order value". */
 const NO_ARTICLE = /(?:s|waste|wastage|scrap|loss|shrinkage|spoilage|rework|downtime|consumption|co2|feedback|quality|satisfaction)$/iu;
 
+/** "Waste", "7.3 kg" and "2.85 kg": a row of the two groups. */
+export function numberRow({ name: label, mean, figures }: Pick<NumberBeside, "name" | "mean" | "figures">): [string, string, string] {
+  const { name, say } = namedWithUnit(label), words = numberWords(label, mean);
+  return [name, say(words(figures[0])), say(words(figures[1]))];
+}
+
+type Told = Pick<NumberStandOut, "name" | "figure" | "othersFigure" | "mean">;
 /** "Waste", and its two figures with their unit: "typically 8.2 kg" and "3.3 kg". */
-export function numberFigures({ name: label, figure, othersFigure, mean }: NumberStandOut): { name: string; typical: string; others: string } {
+export function numberFigures({ name: label, figure, othersFigure, mean }: Told): { name: string; typical: string; others: string } {
   const { name, say } = namedWithUnit(label), words = numberWords(label, mean);
   return { name, typical: `${mean ? "on average" : "typically"} ${say(words(figure))}`, others: say(words(othersFigure)) };
 }
 
-const higher = ({ figure, othersFigure }: NumberStandOut, name: string) => `${NO_ARTICLE.test(name) ? "" : "a "}${figure > othersFigure ? "higher" : "lower"} ${name}`;
+const higher = ({ figure, othersFigure }: Pick<Told, "figure" | "othersFigure">, name: string) => `${NO_ARTICLE.test(name) ? "" : "a "}${figure > othersFigure ? "higher" : "lower"} ${name}`;
 
 /** "**Line “Line 3”**: higher Waste, typically 7.3 kg (503 cases), the others 2.85 kg (997)": one of a list, as the durations are told. */
 export function numberLine(item: NumberStandOut): (string | { b: string })[] {

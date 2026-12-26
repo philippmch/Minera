@@ -947,6 +947,9 @@ export function guessLifecycleColumn(names: readonly string[], rows: readonly st
   return best?.name;
 }
 
+/** Round LM-C201: whose job the step is, where the person told so far stays the same through each case. */
+const HANDLES = /(^|[^a-z])(?:officer|(?:case|claims?)[ _-]?(?:handler|worker|manager)|handler|sachbearbeiter(?:in)?|bearbeiter(?:in)?|technician|operator|clerk)([^a-z]|$)/;
+
 /**
  * Round LM-C117: the "Employee" a request is about, or whom a ticket belongs to, stays the same through each case; who did
  * each of its steps stands beside it ("Action By"). Null where the person told so far changes within the cases, or no other does.
@@ -969,7 +972,8 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
     if (used.has(name) || /(^|[^a-z])(?:author|creator)([^a-z]|$)/i.test(name) || !personNamed(name)) return false;
     const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean);
     // Round LM-C184: or names of people under another word: the "Dispatcher" of each of a train's events beside its "Operator", a railway.
-    return (hinted(name, DOER_HINT) || peopleValues(values) && !peopleValues(rows.map(row => (row[who] ?? "").trim()).filter(Boolean))) && values.length >= rows.length * 0.5 && new Set(values).size > 1 && !values.every(looksLikeDate) && !caseLevelDate(rows, caseIndex, index);
+    // Round LM-C201: nor is it the "Agent" who sent in a planning application, but the "Case Officer" of each of its steps.
+    return (hinted(name, DOER_HINT) || hinted(name, HANDLES) || peopleValues(values) && !peopleValues(rows.map(row => (row[who] ?? "").trim()).filter(Boolean))) && values.length >= rows.length * 0.5 && new Set(values).size > 1 && !values.every(looksLikeDate) && !caseLevelDate(rows, caseIndex, index);
   }) ?? null;
 }
 

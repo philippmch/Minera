@@ -29,7 +29,7 @@ import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
-import { numberFigures, numberLine, numberSentence, type NumberStandOut } from "./numbers-by-value";
+import { numberFigures, numberLine, numberRow, numberSentence, type NumberStandOut } from "./numbers-by-value";
 import { slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
@@ -317,6 +317,8 @@ const MOST_OF_IT = 0.6, MOST_OF_THEM = 0.8;
 const SOME_OF_THEM = 0.1;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
+/** Round LM-C201: or so many times as often, and so far apart: that comes before what is only a figure of the log. */
+const MANY_TIMES = 3, MANY_TIMES_GAP = 0.15;
 /** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
 const TIMES_APART = 4, APART = 0.2;
 const farApart = ({ held, cases, others, othersHeld, alone }: Pick<NonNullable<CombinedCause["comes"]>, "held" | "cases" | "others" | "othersHeld" | "alone">): boolean => {
@@ -540,7 +542,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C192: so is it that all orders of 5,000 or more whose price was changed are approved twice, which three lines told, one an approver.
   const laidOut = ({ causes, comes }: CombinedCause) => comes !== undefined && (!comes.again || causes.length > 1) && comes.held >= LAID_OUT * comes.cases && !endsThere(data, comes.step);
   const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) tell({ view: "log", kind: !item.comes || endPairs.includes(item) || farApart(item.comes) && !goesWithout(item) && !laidOut(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration)); }, pairs = combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair));
-  const placed = (item: OutcomeStandOut) => onlyTheirs(item) ? gap(item) >= FAR_APART ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : "here";
+  // Round LM-C201: that 27% of the orders made with one tool are reworked, 6% of the others, stood below how often a step is done again and which takes the most work.
+  const timesAsOften = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return gap(item) >= MANY_TIMES_GAP && held / cases >= MANY_TIMES * othersHeld / others; };
+  const placed = (item: OutcomeStandOut) => onlyTheirs(item) ? gap(item) >= FAR_APART ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : timesAsOften(item) ? "longer" : "here";
   // What comes of them before what they go through, where both are of one column.
   const ending = third && third.key === outcome.key ? third : undefined;
   // Round LM-C192: that 76% of the offers with a credit score of 0 are cancelled, under 1% of the others, came after two lines on those with such a score and one thing more.
@@ -858,7 +862,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
   const open = eachTime(compared, given), { far } = compared, each = timed && open ? timesEach(compared).slice(0, ROWS) : [], times = timed && !open ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
-  const hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
+  const numbers = (compared.numbers ?? []).filter((item) => item.notable).slice(0, ROWS), hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, ...(names[0].words === FILTER_NAMES[0].words ? { keptBy: f.filters } : {}) }) },
@@ -896,6 +900,11 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "subheading" as const, text: "What kind of cases they are" },
       { kind: "text" as const, small: true, text: ["The share of the cases with a column's value, where the two differ beyond chance."] },
       { kind: "table" as const, columns: [{ header: "Column" }, { header: "Value" }, ...heads], rows: kinds.map((item) => [item.label, item.value, shareCell(item.cases[0], item.of[0]), shareCell(item.cases[1], item.of[1])]) },
+    ] : []),
+    ...(numbers.length ? [
+      { kind: "subheading" as const, text: "What they typically have" },
+      { kind: "text" as const, small: true, text: ["What a typical case has of each number (on average, where these are few and small), where the two differ beyond chance."] },
+      { kind: "table" as const, columns: [{ header: "Number" }, ...heads], rows: numbers.map((item) => numberRow(item)) },
     ] : []),
     ...(hands.length ? [
       { kind: "subheading" as const, text: "Who does the steps" },

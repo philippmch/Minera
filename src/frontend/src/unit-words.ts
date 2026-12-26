@@ -10,7 +10,7 @@ import type { SheetTable } from "./sheet-export";
 const WRITTEN: Readonly<Record<string, string>> = { kwh: "kWh", mwh: "MWh", kw: "kW", km: "km", kg: "kg", cm: "cm", mm: "mm", lbs: "lbs", lb: "lb", pct: "%", percent: "%", prozent: "%", mw: "MW", m2: "m²", m3: "m³", "°c": "°C", "°f": "°F", ml: "ml", mg: "mg", kb: "KB", mb: "MB", gb: "GB", tb: "TB" };
 /** Units that are told from words wherever they end a name, and those only in brackets ("Duration (min)") or after an underscore ("length_m"). */
 const UNIT = "km|kg|cm|mm|ml|mg|kb|mb|gb|tb|°f|lbs?|kwh|mwh|kw|mw|km/h|mph|m/s|secs?|hrs|m2|m3|°c|k€|k\\$|eur|euros?|usd|gbp|chf|sek|nok|dkk|pln|czk|huf|jpy|cny|inr|aud|cad|nzd|brl|mxn|zar|sgd|hkd|m²|m³|%|pct|percent|prozent|€|£|\\$";
-const BRACKETED = `${UNIT}|m|g|t|l|h|hrs?|hours?|mins?|minutes?|sec|seconds?|days?|weeks?|months?|years?|std|stunden|minuten|tagen?|jours?|heures?|tons?|tonnes?`;
+const BRACKETED = `${UNIT}|m|g|t|l|h|hrs?|hours?|mins?|minutes?|sec|seconds?|days?|weeks?|months?|years?|std|stunden|minuten|tagen?|jours?|heures?|tons?|tonnes?|pcs|pieces|stk|stück`;
 const CURRENCY = /^(?:eur|usd|gbp|chf|sek|nok|dkk|pln|czk|huf|jpy|cny|inr|aud|cad|nzd|brl|mxn|zar|sgd|hkd)$/iu;
 const NUMBER = "[-−]?\\d[\\d,]*(?:\\.\\d+)?";
 /** A name (not the number of "40% of 12 cases"), its unit, and a range of numbers after it. A name is needed: of a column that is called "km" the cases are those "with km of 40 or more". */

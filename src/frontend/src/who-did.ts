@@ -17,6 +17,8 @@ const FEWEST = 5;
 const TOLD = 2, STEPS_NAMED = 3, NEARLY_ALL = 0.95;
 /** Of the first group's cases, how many must come to a step for who does it to be worth a sentence. */
 const COME = 0.1;
+/** Round LM-C201: "Dahl does “Mixing” in 31% of them, in 22% of the others" is what luck and a rota bring, and no reason for anything: from this many points on, or so many times as often. */
+const APART = 0.1, TIMES_AS_OFTEN = 1.5;
 /** The part of the widest difference another step of the same person must have to be named instead. */
 const NEARLY = 0.6;
 
@@ -71,12 +73,13 @@ export const handSteps = (steps: readonly number[], names: readonly string[]): s
  */
 export function whoDidLines(hands: readonly HandShare[], cases: Pair<number>, names: readonly string[], others: string, share: (part: number, whole: number) => string, said: readonly Pair<number>[] = [], waited: readonly number[] = []): ComparisonText[][] {
   const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);
+  const clearly = (item: HandShare) => gapOf(item) >= APART || item.cases[0] / item.of[0] >= TIMES_AS_OFTEN * item.cases[1] / item.of[1];
   const weight = (item: HandShare) => gapOf(item) * item.of[0];
   // What all of the one and none of the others are is what they were picked by.
   // Round LM-C158: "Amy does “Solved by first level” in 100% of those that come to it" was told of a twentieth of the cases.
   // Round LM-C168: nor whose cases are left with those of one owner left out: nobody works on cases of both sides.
   if (hands.every(({ cases: [here, there] }) => !here || !there)) return [];
-  const more = hands.filter((own) => own.notable && !own.own && own.of[0] >= COME * cases[0] && gapOf(own) > 0 && gapOf(own) < 1 && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
+  const more = hands.filter((own) => own.notable && !own.own && own.of[0] >= COME * cases[0] && gapOf(own) > 0 && gapOf(own) < 1 && clearly(own) && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
   return [...new Set(more.map(({ who }) => who))].slice(0, TOLD).map((who) => {
     const own = more.filter((item) => item.who === who), lead = waited.flatMap((step) => own.filter((item) => item.step === step && weight(item) >= NEARLY * weight(own[0])))[0] ?? own[0];
     const same = [lead, ...own.filter((item) => item !== lead && alike(lead.cases, item.cases))], items = same.slice(0, same.length > STEPS_NAMED + 1 ? 1 : STEPS_NAMED);
