@@ -8,6 +8,7 @@ import { evenWeek, FEW_TIMES, weekCasesWords, weekCountSlices, WEEKDAYS, weekLen
 import { daysOffWords } from "../work-calendar";
 import { useWorkCalendar } from "../working-hours";
 import { useSliced } from "./useSliced";
+import { withUnits } from "../unit-words";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
@@ -30,7 +31,7 @@ export function WeekTimes({ items, cases, names, clock, duration, measure, worki
   return <div className="what-changed week-times">
     <h3>When in the day, the week and the month</h3>
     {items.length > 0 && <><ul>{items.map((item) => <li key={`${item.kind}:${"step" in item ? item.step : "to" in item ? `${item.from}:${item.to}` : ""}:${item.kind === "wait" || item.kind === "work" || item.kind === "days" ? whoseWords(item) : item.kind === "step" ? item.at ?? "" : ""}:${item.window.unit}`}><p>
-      {weekSentence(item, names, duration).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
+      {weekSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
       {onFilterCases && item.ids.length > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${weekCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => ids[index]), true, weekCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}
     </p></li>)}</ul>
     {items.some(({ kind }) => kind !== "days") && <p className="query-intro">Compared with cases of the same kind and the same months at other times.</p>}</>}

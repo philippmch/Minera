@@ -14,6 +14,7 @@ import { TableExport } from "./TableExport";
 import { useResourceWaits } from "./useResourceWaits";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
+import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const SHOWN = 10, CHIPS = 12;
@@ -58,7 +59,7 @@ export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, 
     {!work ? <p className="empty-note" role="status">Counting who did each step…</p> : !value ? <p className="empty-note">None of them did a step of the cases shown.</p> : <>
       <div className="rule-why">
         {value.periods && value.without > 0 && <ChangeBars since={value.change?.at ?? value.periods.length} values={value.periods.map(({ name, cases, held, usable }) => ({ label: `${name}: ${shareText(held, cases)} ${said.without} (${count(held)} of ${count(cases)} finished cases${usable ? "" : ", many still running and not counted"})`, value: cases ? held / cases : 0, counted: usable }))} />}
-        <ul className="compare-sentences">{systemSentences(value, [...systems, ...(nobodyIs && systems.length ? ["steps that name nobody"] : [])], names, duration, outsiders).map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</li>)}</ul>
+        <ul className="compare-sentences">{systemSentences(value, [...systems, ...(nobodyIs && systems.length ? ["steps that name nobody"] : [])], names, duration, outsiders).map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>
       </div>
       <div className="query-actions">
         {onFilterCases && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${said.none}, on every view`} onClick={() => keep((index) => value.touched[index] === 0, said.none)}>Keep only the {count(value.without)} {said.without}</button>}

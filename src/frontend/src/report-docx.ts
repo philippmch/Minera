@@ -5,6 +5,7 @@ import { leadsOn, type Report, type ReportBlock, type ReportText } from "./repor
 import { noteParagraphs } from "./report-html";
 import type { ReportPicture } from "./report-pictures";
 import { xmlEscape, zipBlob } from "./sheet-export";
+import { withUnits } from "./unit-words";
 
 export const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -17,7 +18,7 @@ function run(text: string, style: RunStyle = {}): string {
   const props = `${style.bold ? "<w:b/>" : ""}${style.color ? `<w:color w:val="${style.color}"/>` : ""}${style.size ? `<w:sz w:val="${style.size}"/>` : ""}`;
   return `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ""}${text.split("\n").map((line, i) => `${i ? "<w:br/>" : ""}<w:t xml:space="preserve">${xmlEscape(line)}</w:t>`).join("")}</w:r>`;
 }
-const runs = (text: readonly ReportText[], style: RunStyle = {}) => text.map((part) => typeof part === "string" ? run(part, style) : run(part.b, { ...style, bold: true })).join("");
+const runs = (text: readonly ReportText[], style: RunStyle = {}) => text.map((part) => typeof part === "string" ? run(withUnits(part), style) : run(withUnits(part.b), { ...style, bold: true })).join("");
 const paragraph = (content: string, props = "") => `<w:p>${props ? `<w:pPr>${props}</w:pPr>` : ""}${content}</w:p>`;
 const SOFT = "6B655B";
 

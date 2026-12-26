@@ -44,7 +44,9 @@ describe("the number a step is for", () => {
   it("is none where the step only comes more often with it, at random, or for too few", () => {
     expect(limitsOf(claims(1500, cost, (at, amount) => director(() => chance(at, 2) < (amount >= 1000 ? 0.7 : 0.05))(at, amount)))).toEqual([]);
     expect(limitsOf(claims(1500, cost, (at, amount) => director(() => chance(at, 2) < 0.4)(at, amount)))).toEqual([]);
-    expect(limitsOf(claims(100, cost, director((amount) => amount >= 2000)))).toEqual([]);
+    // Round LM-C196: a limit without an exception is told from eight cases a side on (thirty before), as of these nine in 100; of 30 claims only two are for so much.
+    expect(limitsOf(claims(100, cost, director((amount) => amount >= 2000)))).toEqual([{ step: DIRECTOR, above: true, from: 2000 }]);
+    expect(limitsOf(claims(30, cost, director((amount) => amount >= 2000)))).toEqual([]);
     // Yes and no, written as numbers.
     expect(limitsOf(claims(600, (at) => at % 2, director((amount) => amount === 1)))).toEqual([]);
   });

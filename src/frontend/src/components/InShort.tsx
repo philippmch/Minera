@@ -10,6 +10,7 @@ import type { MineraExport, Trace } from "../types";
 import { openAtPart } from "./PageSections";
 import { useReportFindings } from "./useReportFindings";
 import { useSliced } from "./useSliced";
+import { withUnits } from "../unit-words";
 
 /** Kept in the browser: whoever closes it once has it closed for the next log too. */
 const CLOSED_KEY = "minera.inShortClosed";
@@ -63,7 +64,7 @@ const NONE: readonly string[] = [];
 function Sentences({ items, hold: holdTo }: { items: readonly SummaryItem[]; hold: (targets: NonNullable<SummaryItem["hold"]>) => void }) {
   return (
     <ul className="compare-sentences">{items.map(({ at, text, hold }, index) => (
-      <li key={index}>{text.map((run, place) => typeof run === "string" ? run : <strong key={place}>{run.b}</strong>)}{" "}
+      <li key={index}>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}{" "}
         {at!.view !== "log" && <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a>}
         {hold && <button type="button" className="btn-ghost" title="Sets it as a target: Timing then says who is late, by how much and since when, Compare which groups are, and the report has it too" onClick={() => holdTo(hold)}>Hold cases to it</button>}</li>))}</ul>
   );

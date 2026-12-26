@@ -5,7 +5,7 @@ import { combinedStandIn } from "../combined-log";
 import { amountRows, comparisonSentences, comparisonTables, durationFigures, eachTime, eachTimeWhy, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
 import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
-import { amountText } from "../case-amounts";
+import { amountTextOf } from "../case-amounts";
 import { targetHead } from "../case-target";
 import { setCompareChoice, useCompareChoice } from "../compare-choice";
 import { keepLog } from "../flat-cases";
@@ -26,6 +26,7 @@ import { useComparison, type SinceState } from "./useComparison";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { TargetControl } from "./TargetControl";
 import { WorkingHoursControl } from "./WorkingHoursControl";
+import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const counted = (value: number) => `${count(value)} case${value === 1 ? "" : "s"}`;
@@ -34,7 +35,7 @@ const SAME_STEPS = 12;
 /** Rows of a table before "Show all". */
 const SHOWN = 8;
 
-const Sentence = ({ text }: { text: readonly ComparisonText[] }) => <li>{text.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</li>;
+const Sentence = ({ text }: { text: readonly ComparisonText[] }) => <li>{text.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</li>;
 
 function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?: string }) {
   return <>{groups.filter((group) => group.id !== leaveOut).map((group) => <option key={group.id} value={group.id}>{group.name.short}{group.cases !== undefined ? ` (${counted(group.cases)})` : ""}</option>)}</>;
@@ -206,7 +207,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
     ["Different paths", count(a.paths), count(b.paths)],
     ...(ends.running[0] + ends.running[1] ? [["Probably still running", shareCell(ends.running[0], a.cases), shareCell(ends.running[1], b.cases)]] as [string, string, string][] : []),
     ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(({ met, missed }) => met + missed ? shareCell(met, met + missed) : "–")] as [string, string, string]),
-    ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountText(of(own)))] as [string, string, string]) : []),
+    ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountTextOf(compared.amount!.label)(of(own)))] as [string, string, string]) : []),
   ];
   const widest = Math.max(1, ...compared.times.map((item) => Math.abs(item.perCase[0] - item.perCase[1])));
   const heads = <><th className="num compare-a">{names[0].short}</th><th className="num">{names[1].short}</th></>;

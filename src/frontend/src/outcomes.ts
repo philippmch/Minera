@@ -21,7 +21,7 @@ import { comesAfterSlices } from "./comes-after";
 import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
 import { limitRow } from "./limit-sides";
-import { forOneSide, limitText, movedWords, MOVING, type StepLimit } from "./step-limits";
+import { forOneSide, limitText, movedWords, MOVING, partsFew, type StepLimit } from "./step-limits";
 import { itemColumns, requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { columnGrouping } from "./case-groups";
@@ -405,7 +405,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
         for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) { held[side]++; break; }
       } });
       const twin = firstTwin(table, step);
-      if (forOneSide(held[1], cases[1], held[0], cases[0], since === undefined ? undefined : MOVING)) out.push({ key, level, row, label: `${key} ${bandWords(row.label)}`, step, cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], ...(twin === undefined ? {} : { twin }), ...lastThere(table, step), limit: true, ...(since === undefined ? {} : { moved: { was: was === undefined ? null : `${limitText(was)}${first ? ` from ${movedWords(first.since)} on and ${limitText(first.was)} until then` : ""}`, since: movedWords(since) } }) });
+      if (forOneSide(held[1], cases[1], held[0], cases[0], since === undefined ? undefined : MOVING) || since === undefined && partsFew(held[1], cases[1], held[0], cases[0])) out.push({ key, level, row, label: `${key} ${bandWords(row.label)}`, step, cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], ...(twin === undefined ? {} : { twin }), ...lastThere(table, step), limit: true, ...(since === undefined ? {} : { moved: { was: was === undefined ? null : `${limitText(was)}${first ? ` from ${movedWords(first.since)} on and ${limitText(first.was)} until then` : ""}`, since: movedWords(since) } }) });
     }
     return out;
   }

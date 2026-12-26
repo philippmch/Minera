@@ -11,7 +11,7 @@
 // of them: `times` lists those, the largest first.
 
 import { apart, compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
-import { amountCell, amountFigures, amountText, type AmountFigures, type ChosenAmount } from "./case-amounts";
+import { amountCell, amountFigures, amountTextOf, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { brokenApart, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { errorsAmong } from "./chance";
@@ -655,7 +655,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   out.push(...ruleLines(compared.rules, others));
   if (compared.amount?.apart && !keptBy.some((text) => text.includes(compared.amount!.label))) {
     const [own, other] = compared.amount.groups;
-    out.push([`${compared.amount.label} of a typical case: `, { b: amountText(own.median) }, `, ${amountText(other.median)} for ${others}.`]);
+    out.push([`${compared.amount.label} of a typical case: `, { b: amountTextOf(compared.amount.label)(own.median) }, `, ${amountTextOf(compared.amount.label)(other.median)} for ${others}.`]);
   }
   // Round LM-C105: who they are, before what they do: more of a kind says more than fewer of another. What all of the one and
   // none of the others are is what they were picked by; round LM-C111: and then its other values are no news either ("0% of

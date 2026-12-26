@@ -8,7 +8,7 @@ import { handsTogether, handSteps } from "./who-did";
 import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
 import { roughly } from "./amount-text";
-import { againstWords, amountText, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
+import { againstWords, amountText, amountTextOf, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
 import { targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
 import { ruleWords, type RuleResult } from "./case-rules";
@@ -349,9 +349,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
-    const { label, reading, figures: { cases, total, median, mean }, all, other, plan, furthest } = f.amount;
-    tell(null, [`${label}${reading && ` (${reading})`}: `, { b: amountText(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
-      cases > 1 ? `, typically ${amountText(median)} a case${median > 0 && mean >= 1.5 * median ? `, on average ${amountText(mean)}` : ""}` : "", all && all.total > 0 ? `; ${shareText(total, all.total)} of the ${amountText(all.total)} of all cases.` : ".",
+    const { label, reading, figures: { cases, total, median, mean }, all, other, plan, furthest } = f.amount, said = amountTextOf(label);
+    tell(null, [`${label}${reading && ` (${reading})`}: `, { b: said(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
+      cases > 1 ? `, typically ${said(median)} a case${median > 0 && mean >= 1.5 * median ? `, on average ${said(mean)}` : ""}` : "", all && all.total > 0 ? `; ${shareText(total, all.total)} of the ${said(all.total)} of all cases.` : ".",
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) tell(null, [`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
@@ -572,6 +572,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
   } else if (stopped && !along) { const over = likelyEnd(f.endings!.stopped!); tell(null, over ? [{ b: `${counted(over.cases, "case")} (${shareText(over.cases, f.endings!.stopped!.total)})` }, ` end with “${over.name}”, though most cases go on from there${stopped > over.cases ? `; ${counted(stopped - over.cases, "other")} stop${stopped - over.cases === 1 ? "s" : ""} early too` : ""}.`] : [{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]); }
   if (f.endMarks?.length) tell(null, [`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
+  // Round LM-C196: a rule of the process is no news, but where nothing else is told of what cases differ by (58 grants, those of 50,000 or more to the board) it is what there is to say.
+  const rule = f.outcomes?.find(({ limit, moved }) => limit && !moved);
+  if (rule && !items.some(({ at }) => at && (at.kind === "news" || at.kind === "longer" || at.kind === "plain" || at.kind === "here"))) tellOutcome(rule, "here");
   // "over 99%" begins a sentence like any other word.
   return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
@@ -833,7 +836,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       ["Steps per case", (Math.round(a.steps * 10) / 10).toLocaleString("en-US"), (Math.round(b.steps * 10) / 10).toLocaleString("en-US")],
       ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
       ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(keptCell)]),
-      ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountText(of(own)))]) : []),
+      ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountTextOf(compared.amount!.label)(of(own)))]) : []),
     ] },
     ...(far ? [
       { kind: "subheading" as const, text: "How far they get" },

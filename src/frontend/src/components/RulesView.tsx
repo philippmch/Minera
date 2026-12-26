@@ -25,6 +25,7 @@ import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
+import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "cases"}`;
@@ -40,7 +41,7 @@ const TEST_WORDS: Record<RuleTest, string> = { is: "is", not: "is not", from: "i
 const NEW_RULE: CaseRule = { kind: "before", a: "", b: "" };
 
 type Runs = readonly (string | { b: string })[];
-const said = (line: Runs) => line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>);
+const said = (line: Runs) => line.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>);
 
 /** Round LM-C109: rules the cases should keep, those that break them, and rules this log's cases nearly all keep. */
 export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onCompare }: {
@@ -139,7 +140,7 @@ function TargetsBeside({ log, dataset, clock, small }: { log: LogCases; dataset:
   if (!targets.length) return <p className="filters-hint">How long a case, or the way from one step to another, may take is a target: <a href="#/view/timing">set one on Timing</a>.</p>;
   const said = (results ?? []).flatMap((result) => { const line = targetSentence(countTarget(result), result.target); return line ? [{ id: result.target.id, line }] : []; });
   return <div className="rule-targets"><p className="filters-hint">And in time, by the targets <a href="#/view/timing">set on Timing</a>:</p>
-    {said.length > 0 && <ul className="compare-sentences">{said.map(({ id, line }) => <li key={id}>{line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</li>)}</ul>}</div>;
+    {said.length > 0 && <ul className="compare-sentences">{said.map(({ id, line }) => <li key={id}>{line.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</li>)}</ul>}</div>;
 }
 
 /** The cases that break a rule: what they have in common, since when, and each of them. */

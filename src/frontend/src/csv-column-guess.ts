@@ -126,7 +126,7 @@ export const caseNamed = (name: string) => {
   return hinted(own, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(own) || /^[A-Z_]{5,}ID$/.test(own) && !/(?:VAL|PA|VO|COV|AVO)ID$/.test(own);
 };
 /** Round LM-C112: what kind of case it is ("Order type", "Auftragsart", "Case Status"), not which one: a log of invoices opened with its two order types for cases. */
-const KIND_OF_CASE = /(?:type|typ|kind|status|state|category|kategorie|class|klasse|priority|prioritat|channel|kanal|reason|grund|(?:^|[^a-z]|[gs])art)$/;
+const KIND_OF_CASE = /(?:type|typ|kind|status|state|category|kategorie|class|klasse|priority|prioritat|channel|kanal|reason|grund|diagnos(?:is|es?|en|i|tic|tico)|(?:^|[^a-z]|[gs])art)$/;
 /** Round LM-C134: "line_no", "Position Nr", "Attempt number": where, or the how manieth, not which case. Round LM-C141: "SiteNumber" of a clinical trial. */
 const PLACE_NUMBER = /(^|[^a-z])(?:line|linie|row|zeile|pos|position|step|schritt|seq|sequence|attempt|version|rev|revision|page|seite|site|station|machine|maschine|room|raum|bed|gate|phone|telefon|tel|fax|zip|postal)[ _-]?(?:no|nr|num|number|nummer)$/;
 /** Round LM-C118: "Chargé de dossier", "Gestionnaire du dossier" are people. */
@@ -150,6 +150,8 @@ const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|w
 export const amountNamed = (name: string) => hinted(name, AMOUNT_NAME);
 /** Round LM-C102: nor does a part of a time ("hour" of a table of flights, of which many follow each other), how far or how fast; the day alone is what a timeline goes by. */
 const PART_OF_TIME = /(^|[^a-z])(year|month|week|weekday|day|hour|minute|second|jahr|monat|woche|tag|stunde|distance|speed|temperature|delay)$/;
+/** Round LM-C196: "Year", "Month", "Quarter", "Period": what a table sorted by time goes through. */
+export const partOfTimeNamed = (name: string): boolean => hinted(name, PART_OF_TIME) || hinted(name, /(^|[^a-z])(?:quarter|quartal|trimestre|period|periode|fiscal|kw|calendar)([^a-z]|$)/);
 /**
  * Round LM-C102: whether a column holds what was measured ("258", "22.59"): numbers, most of them broken or many different
  * ones. As the step it would make each of them one of its own, thousands in a sensor's table. The number of an order is no
@@ -163,6 +165,10 @@ export function measures(rows: readonly string[][], index: number, name: string)
 }
 /** Round LM-C91: what is bought, looked at or stored ("product_id" of a shop's clicks beside "user_session"): it comes back, too, but other steps' cases are told by their own id. */
 const THING_NAME = /(^|[^a-z])(product|produkt|category|kategorie|article|artikel|sku|material|store|filiale|warehouse|lager)([^a-z]|$)/;
+/** Round LM-C196: a "Warehouse task" or a "Material request" is no warehouse and no material: the terminals it was done at were the cases. */
+const TASK_NAME = /(?:task|order|transfer|movement|request|requisition|ticket|job|claim|return|auftrag|umlagerung|anforderung|bestellung|reklamation)$/;
+const thingNamed = (name: string) => hinted(name, THING_NAME) && !TASK_NAME.test(folded(name).trim());
+const taskNamed = (name: string) => hinted(name, THING_NAME) && TASK_NAME.test(folded(name).trim());
 /** Round LM-C113: who speaks in a chat's messages ("sender_type": visitor, bot, agent), the step where nothing else tells one. */
 const SPEAKER = /^(?:sender|author|speaker|participant|message|actor|from|user)[ _-]?(?:type|role|kind)$|^role$/, SPOKEN = /^(?:(?:message|chat)[ _-]?)?(?:message|text|body|content|utterance|transcript|nachricht)$/;
 /** Values that read as numbers of something ("REQ-001", "PO 4711"). */
@@ -397,7 +403,7 @@ export function wholeCase(names: readonly string[], rows: readonly string[][], n
   if (own.length < 20 || new Set(own).size <= own.length * 0.9) return undefined;
   const wholes = names.filter((name, index) => index !== at && hinted(name, WHOLE_CASE) && !personNamed(name) && !hinted(name, KIND_CODE));
   const acts = names.some((name, index) => hinted(name, EVENT_KIND) && new Set(values(index)).size > 1 && new Set(values(index)).size <= rows.length * 0.3);
-  if (!wholes.length && acts) wholes.push(...names.filter((name, index) => index !== at && whichCase(name) && !personNamed(name) && !OWNER_ID.test(folded(name)) && !hinted(name, THING_NAME) && new Set(values(index)).size >= rows.length * 0.1));
+  if (!wholes.length && acts) wholes.push(...names.filter((name, index) => index !== at && whichCase(name) && !personNamed(name) && !OWNER_ID.test(folded(name)) && !thingNamed(name) && new Set(values(index)).size >= rows.length * 0.1));
   if (!wholes.length || !acts && names.filter((_, index) => { const cells = values(index); return cells.length > 0 && cells.filter(looksLikeDate).length >= cells.length * 0.8; }).length !== 1) return undefined;
   return wholes.find(name => { const cells = values(names.indexOf(name)), distinct = new Set(cells).size; return cells.length >= rows.length * 0.9 && distinct > 1 && distinct <= cells.length * 0.6; });
 }
@@ -540,8 +546,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Whoever does the steps may go by a name of their own ("Produktmanager", "Auditor"): then by theirs.
     const byName = new Set(repeating.filter(column => personNamed(column.name) || column.distinct <= column.filled * 0.5 && !hinted(column.name, NO_PERSON) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))));
     const toldBy = repeating.filter(column => column.filled >= most * 0.9 && !byName.has(column) && !surelyStep(column.name) && !hinted(column.name, AMOUNT_NAME) && !hinted(column.name, PART_OF_TIME) && saysTheRest(column, repeating.filter(other => !byName.has(other)), rows, guess.activityColumn));
-    const things = toldBy.filter(column => hinted(column.name, THING_NAME));
-    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) || hinted(column.name, THING_NAME) && !things.includes(column) ? -1 : (aboutSubject(column.name) && !KIND_OF_CASE.test(folded(column.name).trim()) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
+    const things = toldBy.filter(column => thingNamed(column.name));
+    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) || thingNamed(column.name) && !things.includes(column) ? -1 : (aboutSubject(column.name) && !KIND_OF_CASE.test(folded(column.name).trim()) || numbered(column) || taskNamed(column.name) && rows.filter(row => /\d/.test(row[column.index] ?? "")).length >= column.filled * 0.9) && !personNamed(column.name) ? 1 : 0;
     // Two or three values over a table ("Web", "Branch") are kinds of cases, not cases.
     const few = (column: ColumnProfile) => column.distinct <= 3 && column.filled >= 40 && !whichCase(column.name) ? 2 : 0;
     // Round LM-C101: a "state" that stays for a while in a machine's readings is what each machine goes through, not the case.
@@ -553,7 +559,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const kind = (column: ColumnProfile) => KIND_OF_CASE.test(folded(column.name).trim()) && column.distinct <= 20 && column.filled >= 40 ? 2 : 0;
     // Round LM-C184: nor is what each of more others has one of ("aircraft" of a turnaround's "flight"): three types were the cases, and the
     // flights their steps. The others are the likelier cases for it, whatever they are called, where their rows differ in some text.
-    const wholes = repeating.filter(column => column.distinct * 1.5 <= column.filled && column.filled >= most * 0.9 && !personNamed(column.name) && !surelyStep(column.name) && !measured(column) && ![AMOUNT_NAME, PART_OF_TIME, ...(things.includes(column) ? [] : [THING_NAME]), MACHINE_WORD, PLACE_WORD].some(words => hinted(column.name, words)) &&
+    const wholes = repeating.filter(column => column.distinct * 1.5 <= column.filled && column.filled >= most * 0.9 && !personNamed(column.name) && !surelyStep(column.name) && !measured(column) && ![AMOUNT_NAME, PART_OF_TIME, MACHINE_WORD, PLACE_WORD].some(words => hinted(column.name, words)) && (things.includes(column) || !thingNamed(column.name)) &&
       columns.some(step => step !== column && step.filled > 0 && step.numbers < step.filled * 0.5 && step.dates < step.filled * 0.5 && step.distinct <= step.filled * 0.5 && !within(rows, column.index, step.index)));
     // Nor whose case it is where nearly everybody has one ("Customer" or "E-mail" beside "Donation").
     const whose = (column: ColumnProfile) => PERSON_CASE.test(folded(column.name)) || rows.filter(row => /^\S+@\S+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
@@ -571,7 +577,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       || surelyStep(column.name) && !caseNamed(column.name) && !subjectNamed(column.name) && column.distinct <= 20 && repeating.some(other => other.distinct >= column.distinct * 3 && other.filled >= most * 0.9 && !personNamed(other.name) && !surelyStep(other.name) && !hinted(other.name, AMOUNT_NAME)) ? 3 : 0;
     // Round LM-C134: a table of careers goes by the staff's numbers, one of orders has them for who did it.
     const ownStaff = (column: ColumnProfile) => hinted(column.name, PERSON_NUMBER) && caseNamed(column.name) && !repeating.some(other => other !== column && (whichCase(other.name) || subjectNamed(other.name) || other.distinct > column.distinct && other.numbers >= other.filled * 0.9 && !hinted(other.name, AMOUNT_NAME) && !hinted(other.name, PART_OF_TIME)));
-    const score = (column: ColumnProfile) => machine(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
+    const score = (column: ColumnProfile) => machine(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.
@@ -651,7 +657,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Nothing but people or free text beside a step column that never changes: that column after all.
     // Round LM-C115: but few texts that change within the cases ("Status: Pending" beside the action "MODIFY") say more than one word for all rows.
     // Round LM-C140: and the entries of a log ("Log Entry") beside the name of the job they are about ("Task Name", one for each case).
-    const named = (column: ColumnProfile) => [PLACE_WORD, MACHINE_WORD, THING_NAME, AMOUNT_NAME, TEAM_WORD].some(words => hinted(column.name, words)) || KIND_OF_CASE.test(folded(column.name).trim());
+    const named = (column: ColumnProfile) => [PLACE_WORD, MACHINE_WORD, AMOUNT_NAME, TEAM_WORD].some(words => hinted(column.name, words)) || thingNamed(column.name) || KIND_OF_CASE.test(folded(column.name).trim());
     const telling = (column: ColumnProfile) => !!same && (same.distinct === 1 || !named(column)) && caseIndex >= 0 && !person(column) && !perCase.has(column) && column.distinct <= Math.min(40, column.filled * 0.2);
     guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2 && !telling(ordered[0])) ? same.name : kindCode(ordered[0])?.name ?? kindWithin(ordered[0])?.name ?? ordered[0]?.name ?? codes()?.name ?? notDates().find(column => !measures(rows, column.index, column.name))?.name;
   }

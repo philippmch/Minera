@@ -16,6 +16,7 @@ import { pastRound, roundest } from "./number-bands";
 import type { AttributeBreakdown } from "./attribute-breakdown";
 import { caseStarts, readColumns } from "./event-codes";
 import { eventInstants } from "./log-clock";
+import { logFactorial } from "./chance";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { numberList, numbersOf } from "./number-list";
 import { orderOf, placed, ranks } from "./sorted";
@@ -35,6 +36,17 @@ const MOST_STEPS = 60, MOST_LIMITS = 2;
 /** Whether a step is for the cases on one side of a limit only. */
 export const forOneSide = (held: number, cases: number, othersHeld: number, others: number, elsewhere = ELSEWHERE): boolean =>
   cases >= LIMIT_CASES && others >= LIMIT_CASES && cases - held <= WITHOUT * cases && othersHeld <= elsewhere * others;
+
+/** Round LM-C196: cases on each side of a limit that parts them without exception, different numbers there, and how rarely luck may do so (as a logarithm). */
+const PARTED_CASES = 8, PARTED_VALUES = 2, PARTED_LUCK = Math.log(1e-6);
+/**
+ * Round LM-C196: whether a step is for the cases on one side of a limit only, though they are few. A foundation's board votes on
+ * grants of 50,000 or more: that was 25 of 58, and the log said "“50000”: 100% go through “Board vote”, 28% of the others" of one
+ * of the three amounts. Nobody on the other side may have the step, and those with it must hardly ever all fall on one side by luck.
+ */
+export const partsFew = (held: number, cases: number, othersHeld: number, others: number): boolean =>
+  cases >= PARTED_CASES && others >= PARTED_CASES && othersHeld === 0 && cases - held <= WITHOUT * cases
+  && logFactorial(cases) - logFactorial(cases - held) - logFactorial(cases + others) + logFactorial(cases + others - held) <= PARTED_LUCK;
 
 /** Digits a number needs: 1,000 is rounder than 1,004. */
 const digits = (value: number) => String(Math.abs(value)).replace(".", "").replace(/^0+|0+$/g, "").length;
@@ -129,7 +141,7 @@ function limitAt({ values, whole, from, did }: Read, order: Int32Array, cut: num
 }
 
 /** The limits of the asked steps among some cases, given from the lowest number up. */
-function* limitsAmong(read: Read, order: Int32Array, asked: readonly number[], elsewhere = ELSEWHERE): Slices<Found[]> {
+function* limitsAmong(read: Read, order: Int32Array, asked: readonly number[], elsewhere = ELSEWHERE, few = false): Slices<Found[]> {
   const { values, from, did } = read, cases = order.length, place = placesOf(asked, read.went.most), through = new Float64Array(asked.length);
   yield* inChunks(cases, (start, to) => { for (let at = start; at < to; at++) for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place[did[one]]; if (step >= 0) through[step]++; } });
   // Going up the numbers: how many of the cases below went through each step, and where the fewest are on the wrong side.
@@ -148,7 +160,8 @@ function* limitsAmong(read: Read, order: Int32Array, asked: readonly number[], e
   } });
   return best.flatMap(({ at, above, place: cut, held, distinct: under }): Found[] => {
     const all = through[at], sides = [[all - held, cases - cut], [held, cut]] as const, [own, others] = above ? sides : [sides[1], sides[0]];
-    return under < FEWEST_VALUES || distinct - under < FEWEST_VALUES || !forOneSide(own[0], own[1], others[0], others[1], elsewhere) ? []
+    const distinctThere = Math.min(under, distinct - under);
+    return !(distinctThere >= FEWEST_VALUES && forOneSide(own[0], own[1], others[0], others[1], elsewhere)) && !(few && distinctThere >= PARTED_VALUES && distinct >= FEWEST_VALUES && partsFew(own[0], own[1], others[0], others[1])) ? []
       : [{ step: asked[at], above, from: limitAt(read, order, cut, above, asked[at]), parts: Math.min(own[1], others[1]) }];
   });
 }
@@ -490,12 +503,12 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
       for (let one = from[index]; one < from[index + 1]; one++) through[did[one]]++;
     }
   } });
-  const asked = through.flatMap((count, step) => count >= LIMIT_CASES * (1 - WITHOUT) && cases - count >= LIMIT_CASES * (1 - ELSEWHERE) ? [step] : []).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS);
-  if (cases < 2 * LIMIT_CASES) return { limits: [], jump: null };
+  const stepsOf = (some: number) => through.flatMap((count, step) => count >= some * (1 - WITHOUT) && cases - count >= some * (1 - ELSEWHERE) ? [step] : []).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS), asked = stepsOf(LIMIT_CASES);
+  if (cases < 2 * PARTED_CASES) return { limits: [], jump: null };
   const inLog = orderOf(numbers.subarray(0, cases)), values = Float64Array.from(inLog, (at) => numbers[at]);
   yield;
   const read = yield* readInOrder(went, inLog.map((at) => known[at]), values, through, few), order = Int32Array.from(values, (_, at) => at);
-  const found = yield* limitsAmong(read, order, asked), left = asked.filter((step) => !found.some((limit) => limit.step === step));
+  const found = yield* limitsAmong(read, order, stepsOf(PARTED_CASES), ELSEWHERE, true), left = asked.filter((step) => !found.some((limit) => limit.step === step));
   if (left.length) found.push(...yield* movedLimits(read, order, left));
   found.sort((a, b) => b.parts - a.parts || through[b.step] - through[a.step]);
   const told = new Set<number>();

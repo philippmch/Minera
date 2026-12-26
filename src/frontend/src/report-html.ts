@@ -4,9 +4,10 @@
 import { leadsOn, type Report, type ReportBlock, type ReportSection, type ReportText } from "./report";
 import { REPORT_FONT } from "./report-pictures";
 import { xmlEscape } from "./sheet-export";
+import { withUnits } from "./unit-words";
 
 const escape = xmlEscape;
-const inline = (text: readonly ReportText[]) => text.map((run) => typeof run === "string" ? escape(run) : `<b>${escape(run.b)}</b>`).join("");
+const inline = (text: readonly ReportText[]) => text.map((run) => typeof run === "string" ? escape(withUnits(run)) : `<b>${escape(withUnits(run.b))}</b>`).join("");
 
 /** What someone typed as notes: a blank line starts a new paragraph, a line break stays one. */
 export function noteParagraphs(notes: string): string[] {

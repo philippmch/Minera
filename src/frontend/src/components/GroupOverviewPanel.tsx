@@ -12,12 +12,13 @@ import { shareCell } from "../report";
 import { shareChangeSentence, type ShareChange } from "../share-changes";
 import { EndBoardSections, EndShare } from "./EndBoardSections";
 import { PeriodChart } from "./PeriodChart";
+import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
 /** Rows before "Show all". */
 const ROWS = 15;
 
-const Runs = ({ text }: { text: readonly ComparisonText[] }) => <>{text.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}</>;
+const Runs = ({ text }: { text: readonly ComparisonText[] }) => <>{text.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</>;
 
 /** The share of a group's cases that come to each step, and of those the ones that go no further. */
 const FarCells = ({ far }: { far: FarCounts & Partial<Pick<NonNullable<OverviewRow["far"]>, "apart" | "others">> }) => <>{far.came.map((came, at) => {

@@ -4,6 +4,7 @@ import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
 import { useSliced } from "./useSliced";
+import { withUnits } from "../unit-words";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const WIDTH = 1000, HEIGHT = 84;
@@ -21,7 +22,7 @@ export function QueueWaits({ items, cases, names, clock, duration, small, busy, 
   return <div className="what-changed queue-waits">
     <h3>When many cases wait at once</h3>
     <ul>{items.map((item) => <li key={`${item.step}:${item.by ?? ""}:${queueWhose(item)}`}><div className="queue-wait">
-      <p>{queueSentence(item, names, duration).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
+      <p>{queueSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${queueCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, queueCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}</p>
       <QueueChart item={item} cases={cases} name={names[item.step]} clock={clock} small={small} />
     </div></li>)}</ul>
@@ -40,7 +41,7 @@ export function GrowingWaits({ items, cases, names, clock, duration, busy, onFil
   return <div className="what-changed queue-waits">
     <h3>Where ever more cases wait</h3>
     <ul>{items.map((item) => <li key={item.step}><div className="queue-wait">
-      <p>{growingSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
+      <p>{growingSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${growingCasesWords(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, growingCasesWords(item, names))}>Keep only those {count(item.ids.length)}</button>}</p>
       <CourseChart course={item.course} clock={clock} label={`Cases waiting for “${names[item.step]}”`} caption={growingWorkWords(item, duration)} />
     </div></li>)}</ul>

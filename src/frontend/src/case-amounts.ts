@@ -177,6 +177,9 @@ export function amountKind(label: string): Kind | null {
   return words.some((word) => NAMES.test(word)) ? null : 0;
 }
 
+/** Round LM-C196: `amountText` for an amount of this name: money keeps its cents ("7.40"), a weight or a distance has none ("typically 7.4 a case"). */
+export const amountTextOf = (label: string): (value: number) => string => amountKind(label) === 2 ? amountText : (value) => amountText(value).replace(/(\.\d*?)0+$/u, "$1").replace(/\.$/u, "");
+
 /**
  * Round LM-C185: a share or a score: nobody adds them up, but they go from little to much. Of discounts of 0, 5, 10, 15, 20 and 25 percent each was a
  * kind of its own, so that quotes to new customers "with Discount % “20”" were refused more often, and nothing was said of 25.

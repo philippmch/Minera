@@ -14,6 +14,7 @@ import { dataClock } from "../log-clock";
 import { stepStay } from "../step-stays";
 import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
+import { withUnits } from "../unit-words";
 
 /** Round LM-C25: the log behind the Process map, whose cases a click on it loads. */
 export interface MapCases {
@@ -58,7 +59,7 @@ export function PathWhy({ cases, from, to, format = longDuration, measure, onFil
     return starts ? startWaitReasonSlices(traces, names, source, target, starts, measure) : pathWaitReasonSlices(traces, names, source, target, measure);
   }, [load.status, traces, names, from, to, measure, starts], !(cases.data.event_count >= SLICED_EVENTS));
   if (load.status === "loading" || load.status === "idle" || !reasons) return <p className="map-details-note map-details-loading">Looking at what the wait depends on…</p>;
-  return <ReasonList reasons={load.status === "ready" ? reasons : null} lead="The wait depends on:" what={(reason) => `this path was taken ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.label}`}`}
+  return <ReasonList reasons={load.status === "ready" ? reasons : null} lead="The wait depends on:" what={(reason) => `this path was taken ${reason.kind === "step" ? `after “${reason.name}”` : `with ${withUnits(reason.label)}`}`}
     format={format} onFilter={onFilter} busy={busy} emptyText={emptyText} />;
 }
 
@@ -140,7 +141,7 @@ function ReasonList({ reasons, lead, what, format, onFilter, busy, emptyText }: 
           const text = `cases with ${reason.kind === "step" ? `“${reason.name}”` : reason.label}`;
           const filter = (keep: boolean) => onFilter?.(reason.kind === "step" ? { kind: "activity", name: reason.name, keep } : { kind: "cases", ids: reason.ids, keep, text });
           // The card names the path (the step): a value of its step is said without the step's name.
-          const label = reason.kind === "step" ? reason.label.replace(/^after/u, "After") : reason.short;
+          const label = reason.kind === "step" ? reason.label.replace(/^after/u, "After") : withUnits(reason.short);
           return (
             <li key={reason.label}>
               <span title={`The ${numberFormat.format(reason.times)} times ${what(reason)} against the ${numberFormat.format(reason.others)} other times`}>

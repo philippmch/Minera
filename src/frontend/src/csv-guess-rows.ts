@@ -3,8 +3,11 @@
 // A log sorted by time starts with the first steps of many cases: no case number of the first 200 rows of a shop's returns
 // came back, so the kind of step was taken for the case and the kind of goods for the step. Where such a number stands
 // alone at the start of a file, more of the file is read, and the rows of the cases that do come back are looked at.
+//
+// Round LM-C196: and a table sorted by case starts with a handful of cases where these are long (`longCases`).
 import { csvRecords, csvHeaderNames } from "./app-logic";
-import { caseNamed, personNamed, subjectNamed } from "./csv-column-guess";
+import { caseNamed, looksLikeDate, partOfTimeNamed, personNamed, subjectNamed } from "./csv-column-guess";
+import { looksLikeTimeOfDay } from "./csv-date-time";
 
 /** Rows looked at at first, and how much of the file is read where they are not enough. */
 export const FIRST_ROWS = 200;
@@ -40,10 +43,57 @@ export function rowsOfCases(rows: readonly string[][], columns: readonly number[
   return rows.filter((row) => taken.has((row[at] ?? "").trim())).slice(0, 2 * ROWS);
 }
 
-/** The rows a table's columns are guessed by: its first ones, or those of cases that come back later in the file. */
+/** Round LM-C196: values that stand together in the first rows are few up to here; so many cases, and rows in all, are looked at instead. */
+const HANDFUL = 12, CASES = 30, LONG_ROWS = 1000;
+/** How many values a column has whose rows all stand together, one value after another; null where one comes back. */
+function standTogether(rows: readonly (readonly string[])[], at: number): number | null {
+  const seen = new Set<string>();
+  let last: string | undefined;
+  for (const row of rows) {
+    const value = (row[at] ?? "").trim();
+    if (value === last) continue;
+    if (!value || seen.has(value)) return null;
+    seen.add(last = value);
+  }
+  return seen.size;
+}
+
+/**
+ * Round LM-C196: columns that may hold the case where the first rows are those of a handful of long ones. A hospital's table with 46 steps
+ * a patient began with six patients of six diagnoses, and the diagnosis was taken for the case: 600 cases instead of 25,000.
+ */
+export function longCases(names: readonly string[], rows: readonly (readonly string[])[]): number[] {
+  if (rows.length < FIRST_ROWS) return [];
+  return names.flatMap((name, at) => {
+    const together = partOfTimeNamed(name) ? null : standTogether(rows, at);
+    return together === null || together > HANDFUL || rows.some((row) => looksLikeDate(row[at] ?? "") || looksLikeTimeOfDay((row[at] ?? "").trim())) ? [] : [at];
+  });
+}
+
+/** The first rows of each of many cases, by the column with the most values whose rows still all stand together further on; null where none has more of them there. */
+export function rowsOfLongCases(rows: readonly string[][], columns: readonly number[]): string[][] | null {
+  // In a table sorted by time a day, a batch or a file stands together, too, and says nothing of the cases.
+  const byTime = rows[0]?.some((first, at) => /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(first) && rows.every((row, index) => !index || (row[at] ?? "") >= (rows[index - 1][at] ?? "")));
+  let best: { at: number; cases: number } | null = null;
+  if (!byTime) for (const at of columns) {
+    const cases = standTogether(rows, at);
+    if (cases !== null && cases > (best?.cases ?? standTogether(rows.slice(0, FIRST_ROWS), at)!)) best = { at, cases };
+  }
+  if (!best) return null;
+  const { at } = best, each = Math.floor(LONG_ROWS / Math.min(CASES, best.cases)), out: string[][] = [];
+  let value: string | undefined, taken = 0;
+  for (const row of rows) {
+    if (row[at].trim() !== value) { value = row[at].trim(); taken = 0; }
+    if (taken++ < each) out.push(row);
+    if (out.length === LONG_ROWS) break;
+  }
+  return out;
+}
+
+/** The rows a table's columns are guessed by: its first ones, those of cases that come back later in the file, or some of more cases where the first ones are long. */
 export async function rowsToGuessBy(file: File, names: readonly string[], rows: string[][], delimiter: string): Promise<string[][]> {
-  const lonely = lonelyCases(names, rows);
-  if (!lonely.length) return rows;
+  const lonely = lonelyCases(names, rows), long = lonely.length ? [] : longCases(names, rows);
+  if (!lonely.length && !long.length) return rows;
   const more = csvRecords(await file.slice(0, MORE).text(), file.size > MORE, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
-  return rowsOfCases(more, lonely) ?? rows;
+  return (lonely.length ? rowsOfCases(more, lonely) : rowsOfLongCases(more, long)) ?? rows;
 }

@@ -7,6 +7,7 @@ import { partChangeTold } from "../part-changes";
 import { shareChangeCases, shareChangeTold, type ShareChange } from "../share-changes";
 import { shareText } from "../share-words";
 import { valueChangeTold, valueText, type ValueChange } from "../value-changes";
+import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const BAR = 9, GAP = 2, HEIGHT = 34;
@@ -33,7 +34,7 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
 }) {
   if (!anyChange(periods, changes)) return null;
   const whole = wholeChangeTold(periods, changes, names, duration), still = (counted: boolean) => counted ? "" : ", too recent to be counted";
-  const runs = (line: readonly ComparisonText[]) => line.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>);
+  const runs = (line: readonly ComparisonText[]) => line.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>);
   // Round LM-C136: the change first, and what else there is to it under it, smaller: three lines of one weight had to be read to the end.
   const item = (key: string, { head, rest }: Told, bars: ReactNode, buttons: ReactNode) => <li key={key}>{bars}<div><p>{runs(head)}{!rest.length && buttons}</p>{rest.length > 0 && <p className="change-more">{runs(rest)}{buttons}</p>}</div></li>;
   const compare = (from: string) => onCompareSince && from && <button type="button" className="btn-ghost" title="The cases started since then beside those before, on Compare: their times, steps and paths" onClick={() => onCompareSince(from)}>Compare with before</button>;

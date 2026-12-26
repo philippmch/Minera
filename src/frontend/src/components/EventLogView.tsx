@@ -11,7 +11,7 @@ import type { FilterOptions, TimeFilterMode } from "../api";
 import { farDateSlices } from "../far-dates";
 import { describeFilters } from "../filter-summary";
 import { type MineraExport, type Trace, numberFormat } from "../types";
-import { amountFigures, amountHeader, amountReading, amountsOfLogSlices, amountText } from "../case-amounts";
+import { amountFigures, amountHeader, amountReading, amountsOfLogSlices, amountTextOf } from "../case-amounts";
 import { useChosenAmount } from "./AmountSelect";
 import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { gapsBefore, sameThroughout } from "../case-events";
@@ -160,7 +160,7 @@ export function CaseRow({
   worth,
 }: {
   /** Round LM-C95: what the case is worth, and what that is ("Order value"). */
-  worth?: { value: number | null; label: string };
+  worth?: { value: number | null; label: string; text: (value: number) => string };
   trace: Trace;
   data: MineraExport;
   showResource: boolean;
@@ -209,7 +209,7 @@ export function CaseRow({
         <span className="case-events">
           {numberFormat.format(trace.events.length)} {trace.events.length === 1 ? "event" : "events"}
         </span>
-        {worth && <span className="case-worth" title={worth.label}>{worth.value === null ? "" : amountText(worth.value)}</span>}
+        {worth && <span className="case-worth" title={worth.label}>{worth.value === null ? "" : worth.text(worth.value)}</span>}
         <span className="case-span">
           {spanTime(first, last, dateOnly, wholeMinutes, unnamed)}
           {last && last !== first ? ` → ${spanTime(last, first, dateOnly, wholeMinutes, unnamed)}` : ""}
@@ -977,7 +977,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
       {/* Round LM-C53: the cases shown as a table (one row per case), and Keep / Leave out the cases a search found. */}
       {load.status === "ready" && !pinned && filtered.length > 0 && (
         <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={orders.some((entry) => entry.value === order) ? order : "log"} orders={orders} busy={busy}
-          worth={foundWorth && foundWorth.cases ? `${amount!.label} ${amountText(foundWorth.total)} in all` : null}
+          worth={foundWorth && foundWorth.cases ? `${amount!.label} ${amountTextOf(amount!.label)(foundWorth.total)} in all` : null}
           tables={function* () { return [yield* caseTableSlices(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
             hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount })]; }}
           picker={<CaseColumnsPicker small={small} headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}
@@ -1022,7 +1022,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
             startSource={startSource}
             clock={clock}
             initiallyOpen={pinned !== null}
-            worth={worths ? { value: Number.isNaN(worths.get(trace) ?? NaN) ? null : worths.get(trace)!, label: `${amount!.label}${amountRead && `, ${amountRead}`}` } : undefined}
+            worth={worths ? { value: Number.isNaN(worths.get(trace) ?? NaN) ? null : worths.get(trace)!, text: amountTextOf(amount!.label), label: `${amount!.label}${amountRead && `, ${amountRead}`}` } : undefined}
           />
         ))}
       </ol>

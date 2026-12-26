@@ -29,6 +29,7 @@ import { handoverTable, resourceTable } from "../stat-tables";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import type { MapWho } from "../work-on-map";
+import { withUnits } from "../unit-words";
 
 // Role discovery, resource profiles, local diagnostics and the attribute
 // network: every option exposed, so it starts folded below the overview.
@@ -164,7 +165,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         </div>
         <LookalikeStepsNote kind="resource" activities={resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={mining}
           where="This table and the handovers below" />
-        {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}</li>)}</ul>}
+        {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>}
         {waits && waits.slow.length > 0 && <p className="filters-hint">Counted from the {waits.worked > 0 ? "end of the step before to the start of theirs" : "step before to theirs"}. Whoever takes longer may have more on their desk, or the harder cases.</p>}
         {waits && waits.next.length > 0 && <p className="filters-hint">What comes next is compared among cases of the same kind, by each column of the log.</p>}
         {longer.length > 0 && !waitLines.length && <p className="filters-hint resource-longer">

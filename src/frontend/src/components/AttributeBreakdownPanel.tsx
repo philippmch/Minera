@@ -23,7 +23,7 @@ import { useSliced } from "./useSliced";
 import { type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
-import { againstPlan, againstWords, caseAgainstPlan, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountValues, otherSide, pickAmount } from "../case-amounts";
+import { againstPlan, againstWords, caseAgainstPlan, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountTextOf, amountValues, otherSide, pickAmount } from "../case-amounts";
 import { wholeFlatCases } from "../flat-cases";
 import { dayDuration, longDuration, workingDuration, durationCell } from "../timing-overview";
 import { type WorkingSchedule } from "../working-hours";
@@ -32,6 +32,7 @@ import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import { cutName } from "../display-label";
 import { eventsOf } from "../lean-cases";
+import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const share = (part: number, whole: number) => {
@@ -310,10 +311,10 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       <p className="filters-hint">Steps take notably longer or shorter{filtered ? " (among these cases)" : ""} with:</p>
       <ul>
         {ownTimes.map((item) => { const { step, reason, too, when, numbers } = item; return when ? (
-          <li key={`${step}:${reason.label}`}>{weekSentence(when, activities, inWords).map((part, at) => typeof part === "string" ? part : <strong key={at}>{part.b}</strong>)}{timeKeep(item)}</li>
+          <li key={`${step}:${reason.label}`}>{weekSentence(when, activities, inWords).map((part, at) => typeof part === "string" ? withUnits(part) : <strong key={at}>{withUnits(part.b)}</strong>)}{timeKeep(item)}</li>
         ) : (
           <li key={`${step}:${reason.label}`}>
-            <span className="attribute-breakdown-step-label">{reason.short}</span>
+            <span className="attribute-breakdown-step-label">{withUnits(reason.short)}</span>
             {reason.also && <span className="attribute-breakdown-also">{` (also ${reason.also.join(", ")})`}</span>}
             {`: “${stepOfName(step)}” typically takes `}<strong>{inWords(reason.median)}</strong> ({count(reason.times)} time{reason.times === 1 ? "" : "s"}), its other times {inWords(reason.othersMedian)} ({count(reason.others)})
             <span className={reason.median > reason.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{reason.median > reason.othersMedian ? " longer" : " shorter"}</span>
@@ -332,7 +333,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       <ul>
         {byStep.map((item) => (
           <li key={`${item.kind}:${item.step}`}>
-            <span className="attribute-breakdown-step-label">{item.label.charAt(0).toUpperCase() + item.label.slice(1)}</span>
+            <span className="attribute-breakdown-step-label">{withUnits(item.label.charAt(0).toUpperCase() + item.label.slice(1))}</span>
             {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
             {": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
             <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
@@ -436,8 +437,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       </div>
       {amounts && amounts.columns.length > 0 && (
         <div className="attribute-breakdown-worth">
-          {showWorth && <p>{amount!.label}{amountReading(amounts, amount!) && ` (${amountReading(amounts, amount!)})`}: <strong>{amountText(worth.total)}</strong> in all for the {count(worth.cases)} case{worth.cases === 1 ? "" : "s"}{worth.cases < total && <> of {count(total)} that carry one</>}
-            {worth.cases > 1 && <>, typically {amountText(worth.median)} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${amountText(worth.mean)}` : ""}</>}
+          {showWorth && <p>{amount!.label}{amountReading(amounts, amount!) && ` (${amountReading(amounts, amount!)})`}: <strong>{amountTextOf(amount!.label)(worth.total)}</strong> in all for the {count(worth.cases)} case{worth.cases === 1 ? "" : "s"}{worth.cases < total && <> of {count(total)} that carry one</>}
+            {worth.cases > 1 && <>, typically {amountTextOf(amount!.label)(worth.median)} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${amountTextOf(amount!.label)(worth.mean)}` : ""}</>}
             {wholeWorth && wholeWorth.total > 0 && !amount!.difference && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {amountText(wholeWorth.total)} of all the log's cases</>}.{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
           {showWorth && plan && <p>{plan.cases < total ? `For the ${count(plan.cases)} case${plan.cases === 1 ? "" : "s"} with both, ` : ""}{plan.names.actual} comes to <strong>{amountText(plan.actual)}</strong> against {amountText(plan.planned)} of {plan.names.planned}: <strong>{againstWords(plan)}</strong>. It is more in {count(plan.more)} case{plan.more === 1 ? "" : "s"} and less in {count(plan.less)}.
             {furthest && <>{" "}{plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} {plan.far.past ? "over" : "under"} by 10% or more{plan.far.cases.length > 1 ? ", most of all " : ": "}<CaseLink id={traces[plan.far.cases[0]].case_id} from={`the cases furthest ${plan.far.past ? "over" : "under"} their ${plan.names.planned}`} /> ({againstWords(furthest)}: {amountText(furthest.actual)} against {amountText(furthest.planned)}).
@@ -458,7 +459,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               {outstanding.map((item) => (
                 <li key={`${item.level}:${item.key}:${item.step ?? ""}:${item.label}`}>
                   <button type="button" className="link-button" title={`Show ${item.key}${item.step !== null ? ` on “${activities[item.step] ?? `step ${item.step + 1}`}”` : ""}`}
-                    onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
+                    onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{withUnits(item.label)}</button>
                   {": "}<strong>{share(item.cases, total)}</strong> of these cases ({count(item.cases)}), {restText(item.cases, item.wholeCases, total, all.cases)}
                   <span className={item.share > item.wholeShare ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.share > item.wholeShare ? " more common" : " less common"}</span>
                   {standOutKeep(item, item.step)}
@@ -471,7 +472,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {combined && combined.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-combined">
           <p className="filters-hint">{combinedHead(combined)}{filtered ? " (among these cases)" : ""}:</p>
-          <ul>{combined.map((item) => <li key={causeCasesWords(item, activities)}>{causeSentence(item, activities, inWords).map((run, at) => typeof run === "string" ? run : <strong key={at}>{run.b}</strong>)}{causeKeep(item)}</li>)}</ul>
+          <ul>{combined.map((item) => <li key={causeCasesWords(item, activities)}>{causeSentence(item, activities, inWords).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{causeKeep(item)}</li>)}</ul>
         </div>
       )}
       {outcomesTold && outcomesTold.length > 0 && (
@@ -483,7 +484,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               return (
                 <li key={`${item.level}:${item.key}:${item.step}:${item.before ?? ""}:${item.label}`}>
                   <button type="button" className="link-button" title={`Show ${item.key}`}
-                    onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{item.label}</button>
+                    onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{withUnits(item.label)}</button>
                   {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
                   {": "}{movedLimit(item)[0]}<strong>{share}</strong> of the {count(outcomeCounts(item).cases)} cases{outcomeAmong(item, activities)} {outcomeDeed(item, activities)}, {others} of the {count(outcomeCounts(item).others)} others{movedLimit(item)[1]}{" "}
                   {!item.limit && !item.moved && <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}
@@ -502,7 +503,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             {longer.map((item) => (
               <li key={`${item.level}:${item.key}:${item.step ?? ""}:${item.label}`}>
                 <button type="button" className="link-button" title={`Show ${item.key}${item.step !== null ? ` on “${activities[item.step] ?? `step ${item.step + 1}`}”` : ""}`}
-                  onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
+                  onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{withUnits(item.label)}</button>
                 {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
                 {item.reached ? ", of those that get to the end: typically " : ": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
@@ -523,7 +524,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             {waits.map((item) => (
               <li key={`${item.level}:${item.key}:${item.step}:${item.direction}:${item.label}`}>
                 <button type="button" className="link-button" title={`Show ${item.key} on “${stepOf(item.step)}”`}
-                  onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
+                  onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{withUnits(item.label)}</button>
                 {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
                 {": typically "}<strong>{inWords(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
