@@ -110,6 +110,8 @@ struct SplitSource {
   std::vector<std::string_view> objects;  // ids by number
   std::vector<Id> row_event, row_object;  // by row of log.events, log.objects
   std::vector<Id> event_of, object_of;    // by relation; kNoPlace for an object the log does not list
+  // What a part is cut out by besides, once for all of its parts (number_links).
+  std::vector<Id> link_source, link_target, change_object;
 
   explicit SplitSource(const Ocel& source)
       : log(source), events(source.events.size()), object_places(source.objects.size()) {
@@ -121,14 +123,32 @@ struct SplitSource {
       objects.push_back(object_places.id(place));
     }
     for (auto& object : row_object) object = object_number[object];
-    event_of.reserve(log.relations.size());
-    object_of.reserve(log.relations.size());
-    for (std::size_t i = 0; i < log.relations.size(); ++i) {
-      const auto& relation = log.relations[i];
-      event_of.push_back(i != 0 && log.relations[i - 1].event_id == relation.event_id ? event_of.back()
-                                                                                      : events.add(relation.event_id));
-      object_of.push_back(object(relation.object_id));
-    }
+    event_of.resize(log.relations.size());
+    object_of.resize(log.relations.size());
+    detail::in_parallel_parts(log.relations.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (std::size_t i = begin; i < end; ++i) {
+        const auto& relation = log.relations[i];
+        event_of[i] = i != begin && log.relations[i - 1].event_id == relation.event_id ? event_of[i - 1]
+                                                                                       : events.find(relation.event_id);
+        object_of[i] = object(relation.object_id);
+      }
+    });
+    for (std::size_t i = 0; i < event_of.size(); ++i)
+      if (event_of[i] == ocel_ids::kNoPlace) event_of[i] = events.add(log.relations[i].event_id);
+  }
+  void number_links() {
+    link_source.resize(log.o2o.size());
+    link_target.resize(log.o2o.size());
+    detail::in_parallel_parts(log.o2o.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (std::size_t i = begin; i < end; ++i) {
+        link_source[i] = object(log.o2o[i].source_id);
+        link_target[i] = object(log.o2o[i].target_id);
+      }
+    });
+    change_object.resize(log.object_changes.size());
+    detail::in_parallel_parts(log.object_changes.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (std::size_t i = begin; i < end; ++i) change_object[i] = object(log.object_changes[i].object_id);
+    });
   }
   [[nodiscard]] Id object(const std::string& id) const {
     const auto place = object_places.find(id);
@@ -154,7 +174,7 @@ class DistinctPairs {
 
  private:
   void compact() {
-    std::sort(pairs_.begin(), pairs_.end());
+    detail::sort_in_parallel(pairs_, std::less<Pair>{});
     pairs_.erase(std::unique(pairs_.begin(), pairs_.end()), pairs_.end());
   }
   std::vector<Pair> pairs_;
@@ -203,47 +223,15 @@ struct Neighbours {
   }
 };
 
-// An OCEL without rows that keeps `log`'s globals, catalogs and reference
-// frame shape: pm4py's splits subset the frames (round DU: a sublog of an
-// XML or activity-first CSV log keeps the activity-first column order, of a
-// naive CSV log the naive dtype; black-box through write_ocel_csv and
-// filter_ocel_events_timestamp).
-Ocel empty_like(const Ocel& log) {
-  Ocel result;
-  result.globals = log.globals;
-  result.global_event_scope = log.global_event_scope;
-  result.global_object_scope = log.global_object_scope;
-  result.event_type_attributes = log.event_type_attributes;
-  result.object_type_attributes = log.object_type_attributes;
-  result.table_columns = log.table_columns;
-  result.event_activity_first = log.event_activity_first;
-  result.untyped_relations = log.untyped_relations;
-  result.untyped_o2o = log.untyped_o2o;
-  // Round EY: a subset keeps its qualifier columns' dtypes.
-  result.relation_qualifier_dtype = log.relation_qualifier_dtype;
-  result.o2o_qualifier_dtype = log.o2o_qualifier_dtype;
-  result.naive_event_time_unit = log.naive_event_time_unit;
-  result.nanosecond_event_times = log.nanosecond_event_times;
-  result.none_event_times = log.none_event_times;
-  // Round EM: the rows the reader dropped still type the frames.
-  result.event_frame_hint = log.event_frame_hint;
-  result.object_frame_hint = log.object_frame_hint;
-  result.change_frame_hint = log.change_frame_hint;
-  return result;
-}
-
 // The rows of the log that the objects flagged in `selected` keep. With
 // `rows`, at most that many events and objects with what belongs to them;
-// `counts` gets how many there are.
+// `counts` gets how many there are. The source's links have to be numbered.
 Ocel filter_objects(const SplitSource& source, const std::vector<char>& selected,
                     std::size_t rows = std::numeric_limits<std::size_t>::max(), OcelRowCounts* counts = nullptr) {
   const Ocel& log = source.log;
-  Ocel result = empty_like(log);
+  Ocel result = ocel_ids::without_rows(log);
   OcelRowCounts count;
-  const auto is_selected = [&](const std::string& id) {
-    const auto object = source.object(id);
-    return object != ocel_ids::kNoPlace && selected[object];
-  };
+  const auto is_selected = [&](Id object) { return object != ocel_ids::kNoPlace && selected[object]; };
   for (std::size_t row = 0; row < log.objects.size(); ++row)
     if (selected[source.row_object[row]] && ++count.objects <= rows) result.objects.push_back(log.objects[row]);
   std::vector<char> related(source.events.size());
@@ -267,8 +255,9 @@ Ocel filter_objects(const SplitSource& source, const std::vector<char>& selected
   std::unordered_set<std::string_view> shown_objects;
   if (!shown.empty())
     for (const auto& object : result.objects) shown_objects.insert(object.id);
-  for (const auto& relation : log.o2o) {
-    if (!is_selected(relation.source_id) || !is_selected(relation.target_id)) continue;
+  for (std::size_t i = 0; i < log.o2o.size(); ++i) {
+    if (!is_selected(source.link_source[i]) || !is_selected(source.link_target[i])) continue;
+    const auto& relation = log.o2o[i];
     ++count.object_links;
     if (shown.empty() || (result.o2o.size() < rows && shown_objects.contains(relation.source_id)))
       result.o2o.push_back(relation);
@@ -281,8 +270,9 @@ Ocel filter_objects(const SplitSource& source, const std::vector<char>& selected
     const auto& flags = shown.empty() ? related : shown;
     if (is_related(relation.source_id, flags) && is_related(relation.target_id, flags)) result.e2e.push_back(relation);
   }
-  for (const auto& change : log.object_changes)
-    if (is_selected(change.object_id) && ++count.object_changes <= rows) result.object_changes.push_back(change);
+  for (std::size_t i = 0; i < log.object_changes.size(); ++i)
+    if (is_selected(source.change_object[i]) && ++count.object_changes <= rows)
+      result.object_changes.push_back(log.object_changes[i]);
   if (counts) *counts = count;
   return result;
 }
@@ -294,7 +284,7 @@ std::vector<Ocel> filter_disjoint_objects(const SplitSource& source, const std::
                                           std::size_t sets) {
   const Ocel& log = source.log;
   std::vector<Ocel> result(sets);
-  for (auto& set : result) set = empty_like(log);
+  for (auto& set : result) set = ocel_ids::without_rows(log);
   const auto owner_of = [&](const std::string& id) {
     const auto object = source.object(id);
     return object == ocel_ids::kNoPlace ? object : owner[object];
@@ -606,8 +596,11 @@ std::vector<Pair> enrichment_inheritance_graph(
 // other. Rows repeating one event and object share one qualifier: other when
 // any of them is a middle row, else creation when one is the first row, else
 // termination (round BZ, observed black-box on pm4py's enrichment).
-void apply_lifecycle_qualifiers(Ocel& log, const EnrichmentIndex& index) {
+// `set(row, text)` takes each relation row's qualifier.
+template <class Set>
+void lifecycle_qualifiers(const EnrichmentIndex& index, const Set& set) {
   const auto& source = index.source;
+  const auto& log = source.log;
   std::vector<std::vector<std::size_t>> rows_by_object(source.objects.size());
   for (std::size_t row = 0; row < log.relations.size(); ++row) rows_by_object[source.object_of[row]].push_back(row);
   // Per event: whether a row is the first, a middle or the last row.
@@ -622,8 +615,7 @@ void apply_lifecycle_qualifiers(Ocel& log, const EnrichmentIndex& index) {
     }
     for (const auto row : rows) {
       const auto& role = roles[source.event_of[row]];
-      log.relations[row].qualifier = role.middle ? "other" : role.first ? "creation" : "termination";
-      log.relations[row].qualifier_kind = OcelQualifierKind::kStr;
+      set(row, role.middle ? "other" : role.first ? "creation" : "termination");
     }
   }
 }
@@ -647,10 +639,11 @@ namespace {
 // orientation, and the inheritance label carries the descendants edges (a
 // reference quirk). Computed triples are deduplicated among themselves only
 // and appended after the untouched original O2O rows.
-template <typename Includes>
-void append_reference_o2o(Ocel& result, const EnrichmentIndex& index,
-                          const Includes& includes,
-                          bool require_event_relations) {
+// `take(source, target, name)` gets each of them, in order; answers how many there are.
+template <typename Includes, typename Take>
+std::size_t computed_o2o(const EnrichmentIndex& index,
+                         const Includes& includes,
+                         bool require_event_relations, const Take& take) {
   // Source, target and the graph's name, whose order is this list's.
   static constexpr std::array<OcelEnrichmentGraph, 5> kByName = {
       OcelEnrichmentGraph::kCobirth, OcelEnrichmentGraph::kCodeath, OcelEnrichmentGraph::kDescendants,
@@ -690,53 +683,110 @@ void append_reference_o2o(Ocel& result, const EnrichmentIndex& index,
   if (includes(OcelEnrichmentGraph::kCodeath))
     add(enrichment_codeath_graph(index, require_event_relations),
         OcelEnrichmentGraph::kCodeath);
-  std::sort(computed.begin(), computed.end());
+  detail::sort_in_parallel(computed, std::less<>{});
+  for (const auto& [source, target, name] : computed) take(source, target, enrichment_graph_name(kByName[name]), computed.size());
+  return computed.size();
+}
+
+template <typename Includes>
+void append_reference_o2o(Ocel& result, const EnrichmentIndex& index,
+                          const Includes& includes,
+                          bool require_event_relations) {
   const auto& ids = index.source.objects;
-  result.o2o.reserve(result.o2o.size() + computed.size());
-  for (const auto& [source, target, name] : computed)
-    result.o2o.push_back({std::string(ids[source]), std::string(ids[target]), enrichment_graph_name(kByName[name])});
+  const auto before = result.o2o.size();
+  const auto computed = computed_o2o(index, includes, require_event_relations, [&](Id source, Id target, const char* name, std::size_t count) {
+    if (result.o2o.size() == before) result.o2o.reserve(before + count);
+    result.o2o.push_back({std::string(ids[source]), std::string(ids[target]), name});
+  });
   // Round EY: the computed links' texts make the O2O qualifier column str
   // (object next to typed links); without a computed link it keeps its
   // dtype (observed black-box, probe ey p/e3b.py).
-  if (!computed.empty()) result.o2o_qualifier_dtype = OcelQualifierKind::kStr;
+  if (computed != 0) result.o2o_qualifier_dtype = OcelQualifierKind::kStr;
 }
-}  // namespace
 
-Ocel enrich_ocel(const Ocel& log, const OcelEnrichmentOptions& options) {
+// The graphs an enrichment adds. An event without relations (a CSV import or a
+// classic JSON keeps it) fails the descendants, inheritance, cobirth and
+// codeath graphs as the object graph routes do (round EF; the reference raises
+// KeyError on it).
+bool enrichment_includes(const OcelEnrichmentOptions& options, OcelEnrichmentGraph graph) {
+  switch (graph) {
+    case OcelEnrichmentGraph::kInteraction: return options.include_interaction;
+    case OcelEnrichmentGraph::kDescendants: return options.include_descendants;
+    case OcelEnrichmentGraph::kInheritance: return options.include_inheritance;
+    case OcelEnrichmentGraph::kCobirth: return options.include_cobirth;
+    case OcelEnrichmentGraph::kCodeath: return options.include_codeath;
+  }
+  return false;
+}
+
+EnrichmentIndex enrichment_index_for(const Ocel& log, const OcelEnrichmentOptions& options) {
   // Round DV: both reference enrichments group the relations by event id
   // first (a degenerate relations frame raises, black-box).
   if (options.include_interaction || options.include_descendants || options.include_inheritance ||
       options.include_cobirth || options.include_codeath || options.include_lifecycle_qualifiers)
     require_ocel_relation_column(log, "ocel:eid");
-  const auto index = make_enrichment_index(log);
+  return make_enrichment_index(log);
+}
+
+// Whether the lifecycle enrichment can write its texts.
+void require_lifecycle_input(const Ocel& log) {
+  // Round DT: a reference read without relations has float64 relation
+  // columns, and the lifecycle enrichment adds a qualifier text to them.
+  if (log.relations.empty() && log.untyped_relations)
+    throw std::invalid_argument(
+        "UFuncTypeError: ufunc 'add' did not contain a loop with signature matching types (dtype('float64'), "
+        "dtype('<U2')) -> None");
+}
+}  // namespace
+
+Ocel enrich_ocel(const Ocel& log, const OcelEnrichmentOptions& options) {
+  const auto index = enrichment_index_for(log, options);
   Ocel result = log;
-  // O2O rows follow pm4py.ocel_o2o_enrichment, including its quirks. An
-  // event without relations (a CSV import or a classic JSON keeps it) fails
-  // the descendants, inheritance, cobirth and codeath graphs as the object
-  // graph routes do (round EF; the reference raises KeyError on it).
-  append_reference_o2o(result, index, [&](OcelEnrichmentGraph graph) {
-    switch (graph) {
-      case OcelEnrichmentGraph::kInteraction: return options.include_interaction;
-      case OcelEnrichmentGraph::kDescendants: return options.include_descendants;
-      case OcelEnrichmentGraph::kInheritance: return options.include_inheritance;
-      case OcelEnrichmentGraph::kCobirth: return options.include_cobirth;
-      case OcelEnrichmentGraph::kCodeath: return options.include_codeath;
-    }
-    return false;
-  }, true);
+  // O2O rows follow pm4py.ocel_o2o_enrichment, including its quirks.
+  append_reference_o2o(result, index, [&](OcelEnrichmentGraph graph) { return enrichment_includes(options, graph); }, true);
   if (options.include_lifecycle_qualifiers) {
-    // Round DT: a reference read without relations has float64 relation
-    // columns, and the lifecycle enrichment adds a qualifier text to them.
-    if (result.relations.empty() && result.untyped_relations)
-      throw std::invalid_argument(
-          "UFuncTypeError: ufunc 'add' did not contain a loop with signature matching types (dtype('float64'), "
-          "dtype('<U2')) -> None");
-    apply_lifecycle_qualifiers(result, index);
+    require_lifecycle_input(log);
+    lifecycle_qualifiers(index, [&](std::size_t row, const char* text) {
+      result.relations[row].qualifier = text;
+      result.relations[row].qualifier_kind = OcelQualifierKind::kStr;
+    });
     // Round EY: the lifecycle texts leave a str qualifier column, and a
     // frame without rows a float64 one (write_ocel2_sqlite declares it
     // REAL; observed black-box, probe ey p/e3b.py).
     result.relation_qualifier_dtype =
         result.relations.empty() ? OcelQualifierKind::kFloat : OcelQualifierKind::kStr;
+  }
+  return result;
+}
+
+Ocel preview_ocel_enrichment(const Ocel& log, const OcelEnrichmentOptions& options, std::size_t rows, OcelRowCounts& counts) {
+  const auto index = enrichment_index_for(log, options);
+  Ocel result = ocel_first_rows(log, rows);
+  counts = ocel_row_counts(log);
+  std::vector<char> shown(index.source.objects.size());
+  for (std::size_t row = 0; row < result.objects.size(); ++row) shown[index.source.row_object[row]] = 1;
+  const auto& ids = index.source.objects;
+  const auto computed = computed_o2o(
+      index, [&](OcelEnrichmentGraph graph) { return enrichment_includes(options, graph); }, true,
+      [&](Id source, Id target, const char* name, std::size_t) {
+        if (result.o2o.size() < rows && shown[source])
+          result.o2o.push_back({std::string(ids[source]), std::string(ids[target]), name});
+      });
+  counts.object_links += computed;
+  if (computed != 0) result.o2o_qualifier_dtype = OcelQualifierKind::kStr;
+  if (options.include_lifecycle_qualifiers) {
+    require_lifecycle_input(log);
+    // The relations of the first events, which are the first events' rows.
+    std::vector<std::uint32_t> position(log.relations.size(), ocel_ids::kNoPlace);
+    std::uint32_t next = 0;
+    for (std::size_t row = 0; row < log.relations.size(); ++row)
+      if (index.source.event_of[row] < result.events.size()) position[row] = next++;
+    lifecycle_qualifiers(index, [&](std::size_t row, const char* text) {
+      if (position[row] == ocel_ids::kNoPlace) return;
+      result.relations[position[row]].qualifier = text;
+      result.relations[position[row]].qualifier_kind = OcelQualifierKind::kStr;
+    });
+    result.relation_qualifier_dtype = log.relations.empty() ? OcelQualifierKind::kFloat : OcelQualifierKind::kStr;
   }
   return result;
 }
@@ -1465,7 +1515,8 @@ OcelSplitResult split_ocel(const Ocel& log, const OcelSplitOptions& options) {
     // Round DV: a degenerate relations frame (see
     // ocel_relations_frame_degenerate) fails on the event id.
     require_ocel_relation_column(log, "ocel:eid");
-    const SplitSource source(log);
+    SplitSource source(log);
+    if (options.only_part) source.number_links();
     std::vector<Id> component;
     result.candidate_count = connected_components(source, options.max_degree_centrality, component);
     if (options.only_part) {
@@ -1483,7 +1534,8 @@ OcelSplitResult split_ocel(const Ocel& log, const OcelSplitOptions& options) {
     require_ancestors_descendants_input(log, options);
     // Every object of the type is a candidate (each part holds at least its
     // own object); only the parts returned are walked (round LN).
-    const SplitSource source(log);
+    SplitSource source(log);
+    source.number_links();
     const AncestorsDescendants parts(source, options.object_type);
     result.candidate_count = parts.center.size();
     const auto returned = std::min(options.max_objects, parts.center.size());
@@ -1504,7 +1556,7 @@ OcelRowCounts ocel_row_counts(const Ocel& log) {
 }
 
 Ocel ocel_first_rows(const Ocel& log, std::size_t rows) {
-  Ocel result = empty_like(log);
+  Ocel result = ocel_ids::without_rows(log);
   const auto first = [rows](const auto& from, auto& to) {
     to.assign(from.begin(), from.begin() + static_cast<std::ptrdiff_t>(std::min(rows, from.size())));
   };
@@ -1531,7 +1583,8 @@ OcelSplitPreview preview_ocel_split(const Ocel& log, const OcelSplitOptions& opt
   else require_ancestors_descendants_input(log, options);
   OcelSplitPreview result;
   result.variant = options.variant;
-  const SplitSource source(log);
+  SplitSource source(log);
+  source.number_links();
   const auto add = [&](std::string center, const std::vector<char>& selected, std::size_t parts) {
     OcelSplitPreviewPart part;
     part.central_object = std::move(center);

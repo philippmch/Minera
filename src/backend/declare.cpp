@@ -20,6 +20,7 @@
 #include "xes_frame_activity.hpp"
 #include "xes_legacy_cell.hpp"
 #include "python_object_set.hpp"
+#include "work_cancel.hpp"
 #include "minera/timestamp.hpp"
 
 #include <algorithm>
@@ -226,7 +227,9 @@ DenseDeclareStats evaluate_dense(
   std::vector<char> in(n, 0);
   std::vector<std::size_t> present;
   OccurrenceCounts occurrences(n);
+  auto check_cancelled = detail::work_cancel_check(detail::work_cancel_hook(), 32);
   for (const auto& [trace, count] : variants) {
+    check_cancelled();
     present.clear();
     for (std::size_t i = 0; i < trace.size(); ++i) {
       auto& list = positions[trace[i]];
@@ -1133,6 +1136,7 @@ std::vector<DeclareConformance> check_declare_conformance(
     const DeclareConformanceOptions& options) {
   validate_activity_key(options.activity_key);
   std::vector<DeclareConformance> result(log.traces.size());
+  const auto* cancel = detail::work_cancel_hook();
   if (const auto reads = detail::log_reads(log); reads && reads->selects_plain_activities(options.activity_key)) {
     const auto& ways = reads->variants();
     std::vector<DeclareConformance> distinct(ways.size());
@@ -1140,7 +1144,9 @@ std::vector<DeclareConformance> check_declare_conformance(
       DeclareChecker checker(model);
       std::vector<const std::string*> labels;
       std::vector<std::uint32_t> ids;
+      auto check_cancelled = detail::work_cancel_check(cancel, 32);
       for (std::size_t v = begin; v < end; ++v) {
+        check_cancelled();
         labels.clear();
         for (auto at = reads->begin(ways[v].first_trace); at < reads->end(ways[v].first_trace); ++at)
           labels.push_back(&reads->names()[reads->steps()[at]]);
@@ -1165,7 +1171,9 @@ std::vector<DeclareConformance> check_declare_conformance(
     std::unordered_map<std::vector<std::uint32_t>, std::size_t, IdSequenceHash> checked;
     std::vector<const std::string*> labels;
     std::vector<std::uint32_t> ids;
+    auto check_cancelled = detail::work_cancel_check(cancel, 32);
     for (std::size_t t = begin; t < end; ++t) {
+      check_cancelled();
       labels.clear();
       for (const auto& event : log.traces[t].events) {
         const auto* value = resolve_event_field(event, options.activity_key);
@@ -1993,7 +2001,9 @@ DeclareModel typed_declare_model(const TypedDeclareTraces& input, const DeclareD
   std::vector<char> in(n, 0);
   std::vector<std::size_t> present;
   OccurrenceCounts occurrences(n);
+  auto check_cancelled = detail::work_cancel_check(detail::work_cancel_hook(), 32);
   for (const auto& [trace, count] : variants) {
+    check_cancelled();
     present.clear();
     for (std::size_t i = 0; i < trace.size(); ++i) {
       auto& list = positions[trace[i]];

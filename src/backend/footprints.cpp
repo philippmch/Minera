@@ -20,6 +20,7 @@
 #include "footprints/discovery_registry.hpp"
 #include "log_reads.hpp"
 #include "parallel_parts.hpp"
+#include "work_cancel.hpp"
 #include "minera/log_conversion.hpp"
 
 namespace minera {
@@ -709,14 +710,18 @@ FootprintsFitnessSummary trace_footprints_fitness(const EventLog& log, const Foo
   const std::size_t part_count = std::max<std::size_t>(1, (count + kTracesPerPart - 1) / kTracesPerPart);
   std::vector<Part> parts(part_count);
   const bool literal = literal_activity_key_flag();
+  const auto* cancel = work_cancel_hook();
   const auto run = [&](std::size_t first_part, std::size_t end_part) {
     const LiteralActivityKeyScope scope(literal);
+    auto check_cancelled = work_cancel_check(cancel, 1);
     for (std::size_t p = first_part; p < end_part; ++p) {
       auto& part = parts[p];
       const std::size_t begin = std::min(count, p * kTracesPerPart), end = std::min(count, (p + 1) * kTracesPerPart);
       std::vector<Footprint> footprints;
       try {
+        check_cancelled();
         footprints = footprints_detail::TraceByTraceFootprintsDiscovery::apply(log, parameters, begin, end);
+        check_cancelled();
         if (counts)
           for (std::size_t t = begin; t < end; ++t)
             for (auto& [pair, count] : footprints[t - begin].dfg) count *= (*counts)[t];
@@ -726,6 +731,7 @@ FootprintsFitnessSummary trace_footprints_fitness(const EventLog& log, const Foo
       }
       try {
         const auto results = check_footprints_trace_extensive(footprints, model, trace_options);
+        check_cancelled();
         for (std::size_t t = 0; t < results.size(); ++t)
           if (results[t].is_footprints_fit) part.fit += counts ? (*counts)[begin + t] : 1;
         part.traces = results.size();

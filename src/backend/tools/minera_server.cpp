@@ -96,6 +96,7 @@
 #include "../ocel_analysis_preview.hpp"
 #include "../ocel_settled.hpp"
 #include "../parallel_parts.hpp"
+#include "../work_cancel.hpp"
 #include "../polars_sort.hpp"
 #include "../pandas_diagnostics_frame.hpp"
 #include "minera/dataframe_validation.hpp"
@@ -6826,9 +6827,10 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
     std::future<minera::FootprintsAnalysis> footprints_pending;
     if (powl_beside)
       footprints_pending = std::async(std::launch::async,
-                                      [&run_footprints, &footprints_error,
+                                      [&run_footprints, &footprints_error, &cancelled,
                                        literal = minera::literal_activity_key_flag()] {
         const minera::LiteralActivityKeyScope scope(literal);
+        const minera::detail::WorkCancelScope cancel_scope(cancelled);
         try {
           return run_footprints();
         } catch (...) {
@@ -7361,6 +7363,7 @@ void mine_checked_log(const httplib::Request& request, httplib::Response& respon
     auto declare_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
                                   [&, literal = minera::literal_activity_key_flag()] {
       const minera::LiteralActivityKeyScope scope(literal);
+      const minera::detail::WorkCancelScope cancel_scope(cancelled);
       DeclareMined mined;
       // Declare keyed by a text column with gaps sorts its rule columns, a str
       // beside the gap's NaN: TypeError, its operands in an order that follows
@@ -8468,6 +8471,15 @@ std::string ocel_preview_json(std::size_t rows, const std::vector<minera::OcelRo
   return json + "]}";
 }
 
+// The log with its qualifier column back (see restore_ocel_relation_qualifier),
+// itself unless that column was dropped (round OJ: a large log is not copied).
+std::shared_ptr<const minera::Ocel> with_ocel_relation_qualifier(std::shared_ptr<const minera::Ocel> log) {
+  if (!minera::ocel_relation_column_dropped(*log, "ocel:qualifier")) return log;
+  auto restored = std::make_shared<minera::Ocel>(*log);
+  minera::restore_ocel_relation_qualifier(*restored);
+  return restored;
+}
+
 void handle_ocel_filter(const httplib::Request& request,
                         httplib::Response& response) {
   try {
@@ -8492,10 +8504,10 @@ void handle_ocel_filter(const httplib::Request& request,
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const bool exact_names=variant=="event_attribute_exact" || variant=="object_attribute_exact" ||
         variant=="timestamp_exact" || variant=="object_count_exact" || variant=="activity_type_matching_exact";
-    minera::Ocel source = *read_ocel_json(body, exact_names);
     // Round FD: the reference's filters build a new OCEL, which has a
     // qualifier column again after a temporary column dropped it.
-    minera::restore_ocel_relation_qualifier(source);
+    const auto kept_log = with_ocel_relation_qualifier(read_ocel_json(body, exact_names));
+    const auto& source = *kept_log;
     const bool positive = ocel_query_bool(request, "positive", true);
     const auto object_type = request.has_param("object_type")
                                  ? request.get_param_value("object_type")
@@ -8646,6 +8658,17 @@ std::string importable_ocel_json(
   return json;
 }
 
+// Round OJ: a log that opens can be saved in every format, up to the size a
+// file may have to be opened again (before, 128 MiB: 665,000 events were
+// refused as JSON, XML and SQLite).
+void refuse_large_ocel_download(std::size_t bytes, std::string_view format) {
+  if (bytes > kMaxOcelBytes)
+    throw std::invalid_argument("The log is " + std::to_string((bytes + (1u << 20) - 1) >> 20) + " MiB as " +
+                                std::string(format) + ", more than the " + minera::ocel_limit_text(kMaxOcelBytes) +
+                                " a file may have. Filter it to a shorter period or fewer objects first, or save it "
+                                "as SQLite, which is the smallest.");
+}
+
 void handle_ocel_sqlite(const httplib::Request& request,
                         httplib::Response& response) {
   // A private directory (mkdtemp) holds the database and its journal; it is
@@ -8689,9 +8712,8 @@ void handle_ocel_sqlite(const httplib::Request& request,
       std::ifstream input(temporary, std::ios::binary | std::ios::ate);
       if (!input) throw std::runtime_error("cannot read temporary SQLite output");
       const auto size = input.tellg();
-      constexpr auto kMaxSqliteResponseBytes = static_cast<std::streamoff>(kMaxResponseBytes);
-      if (size < 16 || size > kMaxSqliteResponseBytes)
-        throw std::invalid_argument("SQLite export exceeds the server response limit");
+      if (size < 16) throw std::runtime_error("cannot read temporary SQLite output");
+      refuse_large_ocel_download(static_cast<std::size_t>(size), "SQLite");
       std::string sqlite(static_cast<std::size_t>(size), '\0');
       input.seekg(0);
       input.read(sqlite.data(), static_cast<std::streamsize>(sqlite.size()));
@@ -8873,8 +8895,8 @@ void handle_ocel_exchange(const httplib::Request& request,
             std::ifstream input(csv_temporary / name, std::ios::binary | std::ios::ate);
             if (!input) throw std::runtime_error("cannot read OCEL CSV output");
             const auto size = input.tellg();
-            if (size < 0 || static_cast<std::size_t>(size) > kMaxResponseBytes)
-              throw std::invalid_argument("OCEL CSV output exceeds the response limit");
+            if (size < 0) throw std::runtime_error("cannot read OCEL CSV output");
+            refuse_large_ocel_download(static_cast<std::size_t>(size), "CSV");
             std::string text(static_cast<std::size_t>(size), '\0');
             input.seekg(0);
             input.read(text.data(), static_cast<std::streamsize>(text.size()));
@@ -8899,9 +8921,7 @@ void handle_ocel_exchange(const httplib::Request& request,
         content_type = "text/csv";
         filename = "ocel_objects.csv";
       }
-      constexpr std::size_t kMaxExchangeResponseBytes = kMaxResponseBytes;
-      if (payload.size() > kMaxExchangeResponseBytes)
-        throw std::invalid_argument("OCEL exchange export exceeds the response limit");
+      refuse_large_ocel_download(payload.size(), format.starts_with("json") ? "JSON" : format.starts_with("xml") ? "XML" : "CSV");
       response.set_header("Content-Disposition",
                           "attachment; filename=\"" + filename + "\"");
       response.set_content(std::move(payload), content_type);
@@ -9257,10 +9277,20 @@ void handle_ocel_enrichment(const httplib::Request& request,
     const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     // Round FD: so does an enrichment (see restore_ocel_relation_qualifier).
-    minera::Ocel enrich_source = *read_ocel_json(body);
-    minera::restore_ocel_relation_qualifier(enrich_source);
-    const auto enriched = minera::enrich_ocel(enrich_source, options);
+    const auto kept_log = with_ocel_relation_qualifier(read_ocel_json(body));
     const auto answer = ocel_preparation_answer(request);
+    // Round OJ: the app shows how many links there are and the first of them
+    // (665,000 events have 18 million, 2 GB of texts).
+    if (!answer.output && answer.preview_rows != 0 && ocel_rows(minera::ocel_row_counts(*kept_log)) > kWholeOcelRows) {
+      minera::OcelRowCounts counts;
+      const auto first = minera::preview_ocel_enrichment(*kept_log, options, answer.preview_rows, counts);
+      auto payload = minera::serialize_ocel_enrichment_json(first, options);
+      payload.pop_back();
+      response.set_content(payload + ",\"preview\":" + ocel_preview_json(answer.preview_rows, {counts}) + "}",
+                           "application/json");
+      return;
+    }
+    const auto enriched = minera::enrich_ocel(*kept_log, options);
     if (answer.output) {
       if (*answer.output != 0) throw std::invalid_argument("output expects 0 for an enrichment");
       answer_ocel_file(response, minera::serialize_ocel_json(enriched, minera::OcelJsonFormat::kStandard));
@@ -9434,7 +9464,7 @@ void handle_ocel_playout(const httplib::Request& request,
         "branching_factor_bindings", "branching_factor_activities", "max_traces", "max_states", "objects",
         "initial_marking", "final_marking",
         "objects_unique_per_trace", "event_binding", "exists_trace", "return_sequences",
-        "return_traces",
+        "return_traces", "within_seconds",
         "seed", "start", "case_interval", "event_interval", "ocpn_variant",
         "double_arc_threshold", "noise_threshold", "ocpn_annotation",
         "ocpn_disable_strict_sequence_cut", "ocpn_disable_fallthroughs",
@@ -9534,6 +9564,9 @@ void handle_ocel_playout(const httplib::Request& request,
         ocel_query_number(request, "case_interval", options.case_interval);
     options.event_interval =
         ocel_query_number(request, "event_interval", options.event_interval);
+    options.within_seconds = ocel_query_number(request, "within_seconds", options.within_seconds);
+    if (!(options.within_seconds >= 0.0 && options.within_seconds <= 120.0))
+      throw std::invalid_argument("within_seconds expects 0 to 120");
     if (options.max_bindings_per_activity == 0 ||
         !std::isfinite(options.branching_factor_transitions) ||
         options.branching_factor_transitions < 0.0 ||
@@ -10053,10 +10086,9 @@ void handle_ocel_statistics(const httplib::Request& request,
       // Round EL: naming business_hours asks for the reference's edge
       // performance, which raises on a raw time column.
       edge_options.measure_raw_times = request.has_param("business_hours");
-      auto edges = minera::edge_associations(log, edge_options);
       std::string list_sizes;
-      if (preview_rows != 0 && minera::ocel_preview::listed_entries(edges) > minera::ocel_preview::kWholeRows)
-        list_sizes = minera::ocel_preview::keep_first_entries(edges);
+      const auto edges = preview_rows != 0 ? minera::ocel_preview::first_edge_associations(log, edge_options, list_sizes)
+                                           : minera::edge_associations(log, edge_options);
       auto json = minera::serialize_ocel_statistics_json(edges);
       if (!list_sizes.empty()) {
         std::size_t count = 0;
@@ -10122,6 +10154,38 @@ void handle_ocel_description(const httplib::Request& request,
   }
 }
 
+// Whether a file can only be a log, no graph saved as JSON: another format, or JSON that begins as a log's does.
+bool is_ocel_log_file(std::string_view bytes) {
+  const auto at = bytes.find_first_not_of(" \t\r\n", bytes.starts_with("\xEF\xBB\xBF") ? 3 : 0);
+  if (at == std::string_view::npos || bytes[at] != '{') return true;
+  const auto key = bytes.find_first_not_of(" \t\r\n", at + 1);
+  if (key == std::string_view::npos || bytes[key] != '"') return false;
+  const auto name = bytes.substr(key + 1, bytes.substr(key + 1, 64).find('"'));
+  return name.starts_with("ocel:") || name == "ocelVersion" || name == "objectTypes" || name == "eventTypes" ||
+         name == "objects" || name == "events";
+}
+
+// A graph as the app and /api/ocel/discover write it, without what stands around it ("family", "variant");
+// anything else as it is (round OJ: the app's own graph file was refused as a log without objects).
+std::string saved_ocel_graph(std::string bytes, const std::string& variant) {
+  constexpr std::string_view head = "{\"family\":\"OCEL_DISCOVERY\",\"variant\":\"", result = "\",\"result\":";
+  if (!bytes.starts_with(head)) return bytes;
+  const auto quote = bytes.find('"', head.size());
+  if (quote == std::string::npos || bytes.compare(quote, result.size(), result) != 0) return bytes;
+  const auto kind = bytes.substr(head.size(), quote - head.size());
+  if (kind != variant && (kind == "etot" || kind == "ocdfg" || kind == "otg")) {
+    const auto name = [](const std::string& graph) {
+      return graph == "etot" ? "of activities and object types"
+             : graph == "otg" ? "of relations between object types" : "of activities and the flows between them";
+    };
+    throw std::invalid_argument(std::string("This file holds a graph ") + name(kind) + ", not one " + name(variant) +
+                                ". Choose the comparison that fits it, or another file.");
+  }
+  // Up to the end of the result; the text's own end closes what stood around it.
+  const auto end = bytes.find_last_of('}');
+  return bytes.substr(quote + result.size(), end - quote - result.size());
+}
+
 void handle_ocel_conformance(const httplib::Request& request,
                              httplib::Response& response) {
   try {
@@ -10178,17 +10242,27 @@ void handle_ocel_conformance(const httplib::Request& request,
           "OCEL conformance requires multipart fields log or real_graph and normative");
     }
     reject_unread_multipart_parts(request, real_mode == "graph" ? "real_graph" : "log", {"normative"});
-    const auto& real_body = ocel_request_body(request, real_mode == "graph" ? "real_graph" : "log", {"normative"});
-    const auto normative_body = form_field(request, "normative");
+    const auto& sent_body = ocel_request_body(request, real_mode == "graph" ? "real_graph" : "log", {"normative"});
+    const auto real_graph_body = real_mode == "graph" ? saved_ocel_graph(sent_body, variant) : std::string();
+    const auto& real_body = real_mode == "graph" ? real_graph_body : sent_body;
+    const auto normative_body = saved_ocel_graph(form_field(request, "normative"), variant);
     if (real_body.empty() || normative_body.empty()) {
       throw std::invalid_argument(
           "OCEL conformance requires multipart fields log or real_graph and normative");
     }
-    std::optional<minera::Ocel> real_ocel;
-    if (real_mode == "ocel") real_ocel = *read_ocel_json(real_body);
+    const auto real_ocel = real_mode == "ocel" ? read_ocel_json(real_body) : nullptr;
+    // Round OJ: a log is not read as a saved graph first.
+    const bool normative_is_log = is_ocel_log_file(normative_body);
     std::optional<minera::Ocel> normative_ocel;
     const auto normative_log = [&]() -> const minera::Ocel& {
-      if (!normative_ocel) normative_ocel = read_ocel_file(normative_body);
+      if (normative_ocel) return *normative_ocel;
+      try {
+        normative_ocel = read_ocel_file(normative_body);
+      } catch (const std::exception&) {
+        if (normative_is_log) throw;
+        throw std::invalid_argument(
+            "The other file is neither an object-centric log nor a saved graph for this comparison.");
+      }
       return *normative_ocel;
     };
     const auto alpha = ocel_conformance_query_number(request, "alpha", 1.0);
@@ -10207,7 +10281,7 @@ void handle_ocel_conformance(const httplib::Request& request,
         real_graph = minera::parse_etot_json(real_body);
       std::optional<minera::EtotGraph> graph;
       try {
-        graph = minera::parse_etot_json(normative_body);
+        if (!normative_is_log) graph = minera::parse_etot_json(normative_body);
       } catch (const std::exception&) {
         // Multipart normative inputs may also be regular OCEL documents.
       }
@@ -10254,7 +10328,7 @@ void handle_ocel_conformance(const httplib::Request& request,
         real_graph = minera::parse_otg_json(real_body);
       std::optional<minera::OtgGraph> graph;
       try {
-        graph = minera::parse_otg_json(normative_body);
+        if (!normative_is_log) graph = minera::parse_otg_json(normative_body);
       } catch (const std::exception&) {
         // Multipart normative inputs may also be regular OCEL documents.
       }
@@ -10305,7 +10379,7 @@ void handle_ocel_conformance(const httplib::Request& request,
         real_graph = minera::parse_ocdfg_json(real_body);
       std::optional<minera::OcdfgGraph> graph;
       try {
-        graph = minera::parse_ocdfg_json(normative_body);
+        if (!normative_is_log) graph = minera::parse_ocdfg_json(normative_body);
       } catch (const std::exception&) {
         // Multipart normative inputs may also be regular OCEL documents.
       }
@@ -10314,37 +10388,13 @@ void handle_ocel_conformance(const httplib::Request& request,
           payload = minera::ocdfg_conformance_json(
               minera::compare_ocdfg(*real_graph, *graph, options));
         } else {
-          minera::OcdfgDiscoveryOptions discovery;
-          // Round EI: a time column of None fails the edge performance pm4py
-          // always measures (see compare_ocdfg).
-          discovery.compute_edges_performance =
-              normative_log().none_event_times || minera::ocel_raw_event_times(normative_log());
-          discovery.activity_attribute = options.activity_attribute;
-          discovery.object_type_attribute = options.object_type_attribute;
-          payload = minera::ocdfg_conformance_json(minera::compare_ocdfg(
-              *real_graph,
-              minera::discover_ocdfg_classic_with_options(normative_log(),
-                                                          discovery),
-              options));
+          payload = minera::ocdfg_conformance_json(minera::compare_ocdfg(*real_graph, normative_log(), options));
         }
       } else if (graph) {
         payload = minera::ocdfg_conformance_json(
             minera::compare_ocdfg(*real_ocel, *graph, options));
       } else {
-        minera::OcdfgDiscoveryOptions discovery;
-        discovery.activity_attribute = options.activity_attribute;
-        discovery.object_type_attribute = options.object_type_attribute;
-        // Round EI: a time column of None fails the edge performance pm4py
-        // always measures (see compare_ocdfg), the real log first.
-        discovery.compute_edges_performance = real_ocel->none_event_times || minera::ocel_raw_event_times(*real_ocel);
-        const auto real_ocdfg = minera::discover_ocdfg_classic_with_options(*real_ocel, discovery);
-        discovery.compute_edges_performance =
-              normative_log().none_event_times || minera::ocel_raw_event_times(normative_log());
-        payload = minera::ocdfg_conformance_json(minera::compare_ocdfg(
-            real_ocdfg,
-            minera::discover_ocdfg_classic_with_options(normative_log(),
-                                                        discovery),
-            options));
+        payload = minera::ocdfg_conformance_json(minera::compare_ocdfg(*real_ocel, normative_log(), options));
       }
     }
     response.set_content(ocel_conformance_response(variant, std::move(payload)),

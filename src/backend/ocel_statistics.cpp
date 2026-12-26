@@ -1,13 +1,20 @@
 #include "minera/ocel_statistics.hpp"
+#include "ocdfg_index.hpp"
+#include "ocel_analysis_preview.hpp"
 #include "ocel_frame_types.hpp"
+#include "ocel_ids.hpp"
+#include "parallel_parts.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -110,6 +117,16 @@ double business_elapsed(double source, double target,
                                                        std::llround(target * 1e6), slots);
 }
 
+// The errors of validate_and_index, over numbers for the ids (round OJ).
+ocel_ids::Relations validated_relations(const Ocel& log) {
+  ocel_ids::Relations ids(log);
+  if (ids.events.size() != log.events.size()) throw std::invalid_argument("OCEL log contains duplicate event id");
+  if (ids.objects.size() != log.objects.size()) throw std::invalid_argument("OCEL log contains duplicate object id");
+  for (std::size_t i = 0; i < log.relations.size(); ++i)
+    if (!ids.listed(i)) throw std::invalid_argument("OCEL relation references an unknown event or object id");
+  return ids;
+}
+
 OcelLookups validate_and_index(const Ocel& log) {
   OcelLookups lookups;
   lookups.event_activities.reserve(log.events.size());
@@ -143,7 +160,7 @@ struct AssociationRow {
 
 std::vector<AssociationRow> filtered_rows(
     const Ocel& log, OcelAssociationPrefilter prefilter) {
-  (void)validate_and_index(log);
+  (void)validated_relations(log);
   std::vector<AssociationRow> rows;
   rows.reserve(log.relations.size());
   if (prefilter == OcelAssociationPrefilter::kNone) {
@@ -496,49 +513,62 @@ OcelAssociationAggregates aggregate_associations(
           association_pair_count(associations)};
 }
 
-OcelEdgeAssociations edge_associations(
-    const Ocel& log, const OcelEdgeAssociationOptions& options) {
+namespace {
+
+// Round OJ: over numbers for the events and objects, each edge on its own
+// thread, and with their ids written out only for the entries asked for: the
+// app shows ten of each list, and 665,000 events took 19 s and 2.7 GB for
+// lists of 4 million. `list_sizes` (null: every entry) gets
+// ocel_preview::keep_first_entries' text where the lists are cut.
+OcelEdgeAssociations associations_of_edges(const Ocel& log, const OcelEdgeAssociationOptions& options,
+                                           std::string* list_sizes) {
   require_ocel_relation_column(log, "ocel:eid");
   require_ocel_object_column(log, "ocel:oid");
-  const auto lookups = validate_and_index(log);
+  const auto ids = validated_relations(log);
   const auto business_slots =
       options.use_business_hours || !options.business_hour_slots.empty()
           ? normalized_business_slots(options)
           : std::vector<BusinessHourSlot>{};
-  // Relation rows per object and event: a repeated event_object row repeats
-  // the event in the object's sequence (pm4py keeps the rows, so the
-  // repeats sit next to each other and give self-edges).
-  std::map<std::string, std::map<std::string, std::size_t>> object_events;
-  for (const auto& relation : log.relations)
-    ++object_events[relation.object_id][relation.event_id];
-  std::unordered_map<std::string, const OcelEvent*> event_by_id;
-  event_by_id.reserve(log.events.size());
-  for (const auto& event : log.events) event_by_id.emplace(event.id, &event);
+  using Id = std::uint32_t;
+  using Triple = std::array<Id, 3>;  // from, to, object
 
-  std::unordered_map<std::string_view, std::vector<const OcelEvent*>> rows_by_id;
-  rows_by_id.reserve(log.events.size());
-  for (const auto& event : log.events) rows_by_id[event.id].push_back(&event);
+  // Each object's events in table order, the canonical source order. A
+  // repeated event_object row repeats the event in the object's sequence
+  // (pm4py keeps the rows, so the repeats sit next to each other and give
+  // self-edges). Every id stands once, so an event's place is its row.
+  std::vector<std::size_t> start(log.objects.size() + 1);
+  for (const auto object : ids.object_of) ++start[object + 1];
+  std::partial_sum(start.begin(), start.end(), start.begin());
+  std::vector<Id> events(log.relations.size());
+  {
+    auto next = start;
+    for (std::size_t i = 0; i < events.size(); ++i) events[next[ids.object_of[i]]++] = ids.event_of[i];
+  }
+  detail::in_parallel_parts(log.objects.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+    const auto at = [&](std::size_t object) { return events.begin() + static_cast<std::ptrdiff_t>(start[object]); };
+    for (std::size_t object = begin; object < end; ++object)
+      if (!std::is_sorted(at(object), at(object + 1))) std::sort(at(object), at(object + 1));
+  });
 
+  ocel_ids::PlaceTable activities, types;
+  std::vector<Id> activity_of(log.events.size());
+  for (std::size_t event = 0; event < activity_of.size(); ++event) activity_of[event] = activities.add(log.events[event].activity);
   OcelEdgeAssociations result;
-  // Event table order is the canonical source order. Each object asks for its
-  // own events (round MT: every object walked the whole table, minutes with
-  // 111,000 events and 56,000 objects).
-  for (const auto& [object_id, related_events] : object_events) {
-    std::vector<const OcelEvent*> sequence;
-    for (const auto& [event_id, count] : related_events)
-      if (const auto found = rows_by_id.find(event_id); found != rows_by_id.end())
-        for (const auto* event : found->second) sequence.insert(sequence.end(), count, event);
-    std::sort(sequence.begin(), sequence.end(), std::less<const OcelEvent*>{});
-    if (sequence.size() < 2) continue;
-    const auto object_type = lookups.object_types.at(object_id);
-    for (std::size_t i = 1; i < sequence.size(); ++i) {
-      const auto& source = *sequence[i - 1];
-      const auto& target = *sequence[i];
-      auto& metric = result[object_type][{source.activity, target.activity}];
-      metric.event_couples.emplace_back(source.id, target.id);
-      metric.unique_objects.push_back(object_id);
-      metric.event_objects.emplace_back(source.id, target.id, object_id);
-      metric.total_objects.emplace_back(source.id, target.id, object_id);
+  using Metric = OcelEdgeAssociations::mapped_type::mapped_type;
+  std::vector<std::vector<Triple>> pairs;                 // by edge
+  std::unordered_map<std::uint64_t, std::size_t> edge_of;  // by type and the two activities
+  std::unordered_map<const Metric*, std::size_t> edge_at;
+  for (Id object = 0; object < log.objects.size(); ++object) {
+    const std::uint64_t type = types.add(log.objects[object].type);
+    for (auto i = start[object] + 1; i < start[object + 1]; ++i) {
+      const auto from = events[i - 1], to = events[i];
+      const auto key = (type * activities.size() + activity_of[from]) * activities.size() + activity_of[to];
+      const auto [found, added] = edge_of.try_emplace(key, pairs.size());
+      if (added) {
+        pairs.emplace_back();
+        edge_at.emplace(&result[log.objects[object].type][{log.events[from].activity, log.events[to].activity}], found->second);
+      }
+      pairs[found->second].push_back({from, to, object});
     }
   }
   // Round EL: a raw time column (OcelRawTime) fails on the first pair the
@@ -546,15 +576,10 @@ OcelEdgeAssociations edge_associations(
   // (observed black-box).
   const bool raw_times = ocel_raw_event_times(log);
   if (raw_times && options.measure_raw_times) {
-    std::unordered_map<std::string_view, std::size_t> position;
-    for (std::size_t i = 0; i < log.events.size(); ++i) position.emplace(log.events[i].id, i);
-    std::optional<std::pair<std::size_t, std::size_t>> first;
-    for (const auto& [type, metrics] : result)
-      for (const auto& [activities, metric] : metrics)
-        for (const auto& [from, to] : metric.event_couples) {
-          const std::pair<std::size_t, std::size_t> key{position.at(from), position.at(to)};
-          if (!first || key < *first) first = key;
-        }
+    std::optional<std::pair<Id, Id>> first;
+    for (const auto& edge : pairs)
+      for (const auto& [from, to, object] : edge)
+        if (const std::pair<Id, Id> key{from, to}; !first || key < *first) first = key;
     if (first) {
       const auto error = ocdfg_raw_pair_error(log.events[first->first].raw_time, log.events[first->second].raw_time,
                                               options.use_business_hours);
@@ -563,107 +588,164 @@ OcelEdgeAssociations edge_associations(
   }
   // An event's time, read once for all the pairs it is in.
   struct ReadTimes {
-    bool read = false;
     std::optional<double> instant;
     std::optional<ParsedExactTimestamp> exact;
   };
-  std::vector<ReadTimes> read_times(options.use_business_hours ? 0 : log.events.size());
-  const auto times_of = [&](const OcelEvent* event) -> const ReadTimes& {
-    auto& times = read_times[static_cast<std::size_t>(event - log.events.data())];
-    if (!times.read) {
-      times.instant = parse_timestamp(event->timestamp);
-      times.exact = parse_timestamp_exact(event->timestamp);
-      times.read = true;
+  std::vector<ReadTimes> read_times;
+  if (!options.use_business_hours && !raw_times && !log.none_event_times) {
+    read_times.resize(log.events.size());
+    detail::in_parallel_parts(read_times.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (std::size_t event = begin; event < end; ++event) {
+        read_times[event].instant = parse_timestamp(log.events[event].timestamp);
+        read_times[event].exact = parse_timestamp_exact(log.events[event].timestamp);
+      }
+    });
+  }
+  const auto duration = [&](Id from_row, Id to_row) -> std::optional<double> {
+    const auto& source = log.events[from_row];
+    const auto& target = log.events[to_row];
+    // Round EH: a pair with a NaT time on either end measures 0, as
+    // pm4py's timedelta of NaT does; with business hours pm4py raises
+    // (observed black-box, as OC-DFG's EG1-3).
+    // A time column of None fails instead (Ocel::none_event_times).
+    if (log.none_event_times)
+      throw std::invalid_argument(
+          options.use_business_hours
+              ? "AttributeError: 'NoneType' object has no attribute 'replace'"
+              : "TypeError: unsupported operand type(s) for -: 'NoneType' and 'NoneType'");
+    // Round EL: a raw one (OcelRawTime) is not measured (see above).
+    if (raw_times) return std::nullopt;
+    if (ocel_frame::nat_time_text(source.timestamp) || ocel_frame::nat_time_text(target.timestamp)) {
+      if (options.use_business_hours)
+        throw std::invalid_argument("ValueError: cannot convert float NaN to integer");
+      return 0.0;
     }
-    return times;
+    if (!options.use_business_hours) {
+      // As the reference's timedelta: whole seconds exact, then the
+      // microsecond fraction (an epoch double difference loses
+      // microseconds at present-day magnitudes).
+      const auto& start_time = read_times[from_row];
+      const auto& end_time = read_times[to_row];
+      if (!start_time.instant || !end_time.instant) return std::nullopt;
+      if (start_time.exact && end_time.exact) return ocdfg_elapsed_seconds(*start_time.exact, *end_time.exact);
+      return *end_time.instant - *start_time.instant;
+    }
+    const auto from = local_wall_instant(source.timestamp);
+    const auto to = local_wall_instant(target.timestamp);
+    if (!from || !to) return std::nullopt;
+    const auto wall_from = local_wall_microseconds(source.timestamp);
+    const auto wall_to = local_wall_microseconds(target.timestamp);
+    if (wall_from && wall_to)
+      return detail::business_elapsed_seconds_microseconds(*wall_from, *wall_to, business_slots);
+    return business_elapsed(*from, *to, business_slots);
   };
-  for (auto& [type, metrics] : result) {
-    (void)type;
-    for (auto& [activities, metric] : metrics) {
-      (void)activities;
-      std::sort(metric.event_couples.begin(), metric.event_couples.end());
-      metric.event_couples.erase(
-          std::unique(metric.event_couples.begin(), metric.event_couples.end()),
-          metric.event_couples.end());
-      std::sort(metric.unique_objects.begin(), metric.unique_objects.end());
-      metric.unique_objects.erase(
-          std::unique(metric.unique_objects.begin(), metric.unique_objects.end()),
-          metric.unique_objects.end());
-      std::sort(metric.event_objects.begin(), metric.event_objects.end());
-      metric.event_objects.erase(
-          std::unique(metric.event_objects.begin(), metric.event_objects.end()),
-          metric.event_objects.end());
+
+  // The lists stand in the order of the ids' texts: numbers that order so.
+  const auto event_by_rank = ocel_ids::by_id(ids.events), object_by_rank = ocel_ids::by_id(ids.objects);
+  const auto ranks = [](const std::vector<Id>& by_rank) {
+    std::vector<Id> rank(by_rank.size());
+    for (Id i = 0; i < by_rank.size(); ++i) rank[by_rank[i]] = i;
+    return rank;
+  };
+  const auto event_rank = ranks(event_by_rank), object_rank = ranks(object_by_rank);
+  const auto event_id = [&](Id rank) -> const std::string& { return log.events[event_by_rank[rank]].id; };
+  const auto object_id = [&](Id rank) -> const std::string& { return log.objects[object_by_rank[rank]].id; };
+
+  struct Lists {
+    std::vector<std::pair<Id, Id>> couples;
+    std::vector<Id> objects;
+    std::vector<Triple> triples, all;
+  };
+  std::vector<Lists> lists(pairs.size());
+  std::vector<Metric*> metrics;  // in the order of the result
+  for (auto& [type, edges] : result)
+    for (auto& [pair, metric] : edges) metrics.push_back(&metric);
+  ocdfg_index::Tasks tasks;
+  for (auto* metric : metrics) {
+    const auto edge = edge_at.at(metric);
+    tasks.add(pairs[edge].size(), [&, metric, edge] {
+      auto& own = lists[edge];
+      own.all = std::move(pairs[edge]);
+      for (auto& [from, to, object] : own.all) {
+        from = event_rank[from];
+        to = event_rank[to];
+        object = object_rank[object];
+      }
+      std::sort(own.all.begin(), own.all.end());
       // Round EU: total_objects is find_associations_per_edge's list, which
       // keeps a triple once per pair of repeated rows (an object listed
       // three times by an event gives two self-edges, observed black-box,
       // bank d904); the performances measure the aggregated set
       // (event_objects).
-      std::sort(metric.total_objects.begin(), metric.total_objects.end());
-      metric.performance.clear();
-      metric.performance_event_couples.clear();
-      metric.performance_total_objects.clear();
-      const auto duration = [&](const std::string& source_id,
-                                const std::string& target_id)
-          -> std::optional<double> {
-        const auto source_it = event_by_id.find(source_id);
-        const auto target_it = event_by_id.find(target_id);
-        if (source_it == event_by_id.end() || target_it == event_by_id.end())
-          return std::nullopt;
-        // Round EH: a pair with a NaT time on either end measures 0, as
-        // pm4py's timedelta of NaT does; with business hours pm4py raises
-        // (observed black-box, as OC-DFG's EG1-3).
-        // A time column of None fails instead (Ocel::none_event_times).
-        if (log.none_event_times)
-          throw std::invalid_argument(
-              options.use_business_hours
-                  ? "AttributeError: 'NoneType' object has no attribute 'replace'"
-                  : "TypeError: unsupported operand type(s) for -: 'NoneType' and 'NoneType'");
-        // Round EL: a raw one (OcelRawTime) is not measured (see above).
-        if (raw_times) return std::nullopt;
-        if (ocel_frame::nat_time_text(source_it->second->timestamp) ||
-            ocel_frame::nat_time_text(target_it->second->timestamp)) {
-          if (options.use_business_hours)
-            throw std::invalid_argument("ValueError: cannot convert float NaN to integer");
-          return 0.0;
-        }
-        if (!options.use_business_hours) {
-          // As the reference's timedelta: whole seconds exact, then the
-          // microsecond fraction (an epoch double difference loses
-          // microseconds at present-day magnitudes).
-          const auto& start = times_of(source_it->second);
-          const auto& end = times_of(target_it->second);
-          if (!start.instant || !end.instant) return std::nullopt;
-          if (start.exact && end.exact) return ocdfg_elapsed_seconds(*start.exact, *end.exact);
-          return *end.instant - *start.instant;
-        }
-        const auto from = local_wall_instant(source_it->second->timestamp);
-        const auto to = local_wall_instant(target_it->second->timestamp);
-        if (!from || !to) return std::nullopt;
-        const auto wall_from = local_wall_microseconds(source_it->second->timestamp);
-        const auto wall_to = local_wall_microseconds(target_it->second->timestamp);
-        if (wall_from && wall_to)
-          return detail::business_elapsed_seconds_microseconds(*wall_from, *wall_to, business_slots);
-        return business_elapsed(*from, *to, business_slots);
-      };
-      for (const auto& couple : metric.event_couples) {
-        if (const auto value = duration(couple.first, couple.second))
-          metric.performance_event_couples.push_back(*value);
+      own.triples = own.all;
+      own.triples.erase(std::unique(own.triples.begin(), own.triples.end()), own.triples.end());
+      for (const auto& [from, to, object] : own.triples) {
+        if (own.couples.empty() || own.couples.back() != std::pair(from, to)) own.couples.emplace_back(from, to);
+        own.objects.push_back(object);
       }
-      for (const auto& triple : metric.event_objects) {
-        if (const auto value = duration(std::get<0>(triple),
-                                        std::get<1>(triple)))
-          metric.performance_total_objects.push_back(*value);
-      }
+      ocdfg_index::sort_unique(own.objects);
+      for (const auto& [from, to] : own.couples)
+        if (const auto value = duration(event_by_rank[from], event_by_rank[to]))
+          metric->performance_event_couples.push_back(*value);
+      for (const auto& [from, to, object] : own.triples)
+        if (const auto value = duration(event_by_rank[from], event_by_rank[to]))
+          metric->performance_total_objects.push_back(*value);
+      std::sort(metric->performance_event_couples.begin(), metric->performance_event_couples.end());
+      std::sort(metric->performance_total_objects.begin(), metric->performance_total_objects.end());
       // Keep the historic field as the total-object projection.
-      metric.performance = metric.performance_total_objects;
-      std::sort(metric.performance_event_couples.begin(),
-                metric.performance_event_couples.end());
-      std::sort(metric.performance_total_objects.begin(),
-                metric.performance_total_objects.end());
-      std::sort(metric.performance.begin(), metric.performance.end());
-    }
+      metric->performance = metric->performance_total_objects;
+    });
   }
+  tasks.run();
+
+  std::size_t entries = 0;
+  for (const auto& own : lists) entries += own.couples.size() + own.objects.size() + own.triples.size() + own.all.size();
+  const bool cut = list_sizes != nullptr && entries > ocel_preview::kWholeRows;
+  if (cut) {
+    std::vector<ocel_preview::ListSizes> sizes;
+    for (const auto* metric : metrics) {
+      const auto& own = lists[edge_at.at(metric)];
+      sizes.push_back({own.couples.size(), own.objects.size(), own.triples.size(), own.all.size(), metric->performance.size(),
+                       metric->performance_event_couples.size(), metric->performance_total_objects.size()});
+    }
+    *list_sizes = ocel_preview::list_sizes_json(result, sizes);
+  }
+  ocdfg_index::Tasks writing;
+  for (auto* metric : metrics) {
+    auto& own = lists[edge_at.at(metric)];
+    writing.add(cut ? 0 : own.all.size(), [&, metric] {
+      const auto fill = [&](auto& list, const auto& numbers, const auto& entry) {
+        const auto count = cut ? std::min(numbers.size(), ocel_preview::kListed) : numbers.size();
+        list.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) list.push_back(entry(numbers[i]));
+      };
+      const auto triple = [&](const Triple& value) {
+        return std::tuple(event_id(value[0]), event_id(value[1]), object_id(value[2]));
+      };
+      fill(metric->event_couples, own.couples, [&](const auto& value) { return std::pair(event_id(value.first), event_id(value.second)); });
+      fill(metric->unique_objects, own.objects, [&](Id value) { return object_id(value); });
+      fill(metric->event_objects, own.triples, triple);
+      fill(metric->total_objects, own.all, triple);
+      own = Lists{};
+      if (!cut) return;
+      for (auto* list : {&metric->performance, &metric->performance_event_couples, &metric->performance_total_objects})
+        if (list->size() > ocel_preview::kListed) list->resize(ocel_preview::kListed);
+    });
+  }
+  writing.run();
   return result;
+}
+
+}  // namespace
+
+OcelEdgeAssociations edge_associations(const Ocel& log, const OcelEdgeAssociationOptions& options) {
+  return associations_of_edges(log, options, nullptr);
+}
+
+OcelEdgeAssociations ocel_preview::first_edge_associations(const Ocel& log, const OcelEdgeAssociationOptions& options,
+                                                           std::string& list_sizes) {
+  list_sizes.clear();
+  return associations_of_edges(log, options, &list_sizes);
 }
 
 const char* ocel_statistics_variant_name(

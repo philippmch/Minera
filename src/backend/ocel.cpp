@@ -9,6 +9,7 @@
 #include "ocdfg_index.hpp"
 #include "ocel_ids.hpp"
 #include "ocel_reader_index.hpp"
+#include "ocel_rows.hpp"
 #include "ocel_xml_times.hpp"
 #include "ocpn_projection.hpp"
 #include "parallel_parts.hpp"
@@ -39,6 +40,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -2720,7 +2722,7 @@ void write_qualifier(std::ostringstream& out, const std::string& text, OcelQuali
 }
 
 // `relations` are one source object's o2o relations in log order.
-void write_o2o(std::ostringstream& out, const std::vector<const OcelO2oRelation*>& relations) {
+void write_o2o(std::ostringstream& out, std::span<const OcelO2oRelation* const> relations) {
   out << '[';
   bool first = true;
   for (const auto* relation : relations) {
@@ -3766,65 +3768,47 @@ bool ocel_reference_generated_global(std::string_view key, const OcelValue& valu
          key == "ocel:global-log.ocel:object-types";
 }
 
-bool ocel_has_unrelated_entries(const Ocel& log) {
-  std::unordered_set<std::string_view> events;
-  std::unordered_set<std::string_view> objects;
-  for (const auto& event : log.events) events.insert(event.id);
-  for (const auto& object : log.objects) objects.insert(object.id);
-  std::unordered_set<std::string_view> related_events;
-  std::unordered_set<std::string_view> related_objects;
-  for (const auto& relation : log.relations) {
-    if (!events.count(relation.event_id) || !objects.count(relation.object_id)) return true;
-    related_events.insert(relation.event_id);
-    related_objects.insert(relation.object_id);
-  }
-  if (related_events.size() != events.size() || related_objects.size() != objects.size())
-    return true;
+namespace {
+// Whether an object link, event link or object change names a missing event or object.
+bool other_rows_name_missing_ids(const Ocel& log, const ocel_ids::PlaceTable& events, const ocel_ids::PlaceTable& objects) {
   return std::any_of(log.o2o.begin(), log.o2o.end(),
                      [&](const OcelO2oRelation& relation) {
-                       return !objects.count(relation.source_id) ||
-                              !objects.count(relation.target_id);
+                       return !objects.contains(relation.source_id) || !objects.contains(relation.target_id);
                      }) ||
          std::any_of(log.e2e.begin(), log.e2e.end(),
                      [&](const OcelE2eRelation& relation) {
-                       return !events.count(relation.source_id) ||
-                              !events.count(relation.target_id);
+                       return !events.contains(relation.source_id) || !events.contains(relation.target_id);
                      }) ||
          std::any_of(log.object_changes.begin(), log.object_changes.end(),
-                     [&](const OcelObjectChange& change) {
-                       return !objects.count(change.object_id);
-                     });
+                     [&](const OcelObjectChange& change) { return !objects.contains(change.object_id); });
 }
-
-namespace {
-// Whether a relation, object link, event link or object change names a
-// missing event or object (no reader leaves one; the writers refuse it
-// themselves when they validate references).
-bool ocel_has_dangling_references(const Ocel& log) {
-  std::unordered_set<std::string_view> events, objects;
-  for (const auto& event : log.events) events.insert(event.id);
-  for (const auto& object : log.objects) objects.insert(object.id);
-  return std::any_of(log.relations.begin(), log.relations.end(),
-                     [&](const OcelRelation& relation) {
-                       return !events.count(relation.event_id) || !objects.count(relation.object_id);
-                     }) ||
-         std::any_of(log.o2o.begin(), log.o2o.end(),
-                     [&](const OcelO2oRelation& relation) {
-                       return !objects.count(relation.source_id) || !objects.count(relation.target_id);
-                     }) ||
-         std::any_of(log.e2e.begin(), log.e2e.end(),
-                     [&](const OcelE2eRelation& relation) {
-                       return !events.count(relation.source_id) || !events.count(relation.target_id);
-                     }) ||
-         std::any_of(log.object_changes.begin(), log.object_changes.end(),
-                     [&](const OcelObjectChange& change) { return !objects.count(change.object_id); });
+// Whether any of them, or a relation, does (no reader leaves one; the writers
+// refuse it themselves when they validate references).
+bool ocel_has_dangling_references(const Ocel& log, const ocel_ids::Relations& ids) {
+  for (std::size_t i = 0; i < log.relations.size(); ++i)
+    if (!ids.listed(i)) return true;
+  return other_rows_name_missing_ids(log, ids.events, ids.objects);
+}
+bool ocel_has_unrelated_entries(const Ocel& log, const ocel_ids::Relations& ids) {
+  std::vector<char> event_related(ids.events.size()), object_related(ids.objects.size());
+  for (std::size_t i = 0; i < log.relations.size(); ++i) {
+    if (!ids.listed(i)) return true;
+    event_related[ids.event_of[i]] = object_related[ids.object_of[i]] = 1;
+  }
+  const auto all = [](const std::vector<char>& flags) { return std::find(flags.begin(), flags.end(), 0) == flags.end(); };
+  return !all(event_related) || !all(object_related) || other_rows_name_missing_ids(log, ids.events, ids.objects);
 }
 }  // namespace
 
+bool ocel_has_unrelated_entries(const Ocel& log) { return ocel_has_unrelated_entries(log, ocel_ids::Relations(log)); }
+
 const Ocel& ocel_written_entries(const Ocel& log, std::optional<Ocel>& storage) {
-  if (!ocel_has_unrelated_entries(log)) return log;
-  // A dangling reference stays for the writer's own validation to refuse.
-  if (ocel_has_dangling_references(log)) return log;
+  {
+    const ocel_ids::Relations ids(log);
+    if (!ocel_has_unrelated_entries(log, ids)) return log;
+    // A dangling reference stays for the writer's own validation to refuse.
+    if (ocel_has_dangling_references(log, ids)) return log;
+  }
   storage.emplace(log);
   drop_unrelated_ocel_entries(*storage);
   return *storage;
@@ -5078,16 +5062,16 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     return utc_timestamp_text(exact->seconds, exact->nanoseconds, "Z");
   };
   const auto write_keep_unrelated = [&] {
-    std::unordered_set<std::string_view> related_events, related_objects;
-    for (const auto& relation : log.relations) {
-      related_events.insert(relation.event_id);
-      related_objects.insert(relation.object_id);
+    const ocel_ids::Relations ids(log);
+    std::vector<char> related_events(ids.events.size()), related_objects(ids.objects.size());
+    for (std::size_t i = 0; i < log.relations.size(); ++i) {
+      if (ids.event_of[i] != ocel_ids::kNoPlace) related_events[ids.event_of[i]] = 1;
+      if (ids.object_of[i] != ocel_ids::kNoPlace) related_objects[ids.object_of[i]] = 1;
     }
-    const bool unrelated =
-        std::any_of(log.events.begin(), log.events.end(),
-                    [&](const auto& event) { return !related_events.contains(event.id); }) ||
-        std::any_of(log.objects.begin(), log.objects.end(),
-                    [&](const auto& object) { return !related_objects.contains(object.id); });
+    const auto any_without = [](const std::vector<char>& flags) {
+      return std::find(flags.begin(), flags.end(), 0) != flags.end();
+    };
+    const bool unrelated = any_without(related_events) || any_without(related_objects);
     if (unrelated) out << ",\"minera:keepUnrelated\":true";
   };
   // Marks a log whose event times all share one non-zero offset (an OCEL
@@ -5157,24 +5141,13 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
 
   // Relations and O2O links indexed once by their event / source id, in log
   // order, so serialising stays linear in the log size.
-  std::unordered_map<std::string_view, std::vector<const OcelRelation*>> relations_by_event;
-  for (const auto& relation : log.relations)
-    relations_by_event[relation.event_id].push_back(&relation);
-  std::unordered_map<std::string_view, std::vector<const OcelO2oRelation*>> o2o_by_source;
-  for (const auto& relation : log.o2o) o2o_by_source[relation.source_id].push_back(&relation);
+  const ocel_rows::RowsById<OcelRelation> relations_by_event(
+      log.relations, [](const OcelRelation& relation) -> std::string_view { return relation.event_id; });
+  const ocel_rows::RowsById<OcelO2oRelation> o2o_by_source(
+      log.o2o, [](const OcelO2oRelation& relation) -> std::string_view { return relation.source_id; });
   // Each object's changes in log order, so no object rescans every change.
-  std::unordered_map<std::string_view, std::vector<const OcelObjectChange*>> changes_by_object;
-  for (const auto& change : log.object_changes) changes_by_object[change.object_id].push_back(&change);
-  const auto source_o2o = [&](std::string_view source) {
-    const auto found = o2o_by_source.find(source);
-    return found == o2o_by_source.end() ? std::vector<const OcelO2oRelation*>{} : found->second;
-  };
-  auto event_relations = [&](const OcelEvent& event) {
-    std::vector<const OcelRelation*> relations;
-    if (const auto found = relations_by_event.find(event.id); found != relations_by_event.end())
-      relations = found->second;
-    return relations;
-  };
+  const ocel_rows::RowsById<OcelObjectChange> changes_by_object(
+      log.object_changes, [](const OcelObjectChange& change) -> std::string_view { return change.object_id; });
   // "minera:relationOrder" and "minera:objectChangeOrder" (see
   // parse_ocel_json_names): written when the log order of the relations, or
   // of the changes a reader takes back, is not the order the document nests
@@ -5183,9 +5156,10 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     std::unordered_set<std::string_view> written_events;
     for (const auto* event : events) written_events.insert(event->id);
     std::vector<const OcelRelation*> nested, logged;
-    for (const auto* event : events)
-      if (const auto found = relations_by_event.find(event->id); found != relations_by_event.end())
-        nested.insert(nested.end(), found->second.begin(), found->second.end());
+    for (const auto* event : events) {
+      const auto rows = relations_by_event.of(event->id);
+      nested.insert(nested.end(), rows.begin(), rows.end());
+    }
     for (const auto& relation : log.relations)
       if (written_events.contains(relation.event_id)) logged.push_back(&relation);
     if (nested != logged) {
@@ -5210,8 +5184,8 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     std::unordered_set<std::string_view> written_objects;
     for (const auto* object : objects) {
       written_objects.insert(object->id);
-      if (const auto found = o2o_by_source.find(object->id); found != o2o_by_source.end())
-        nested_o2o.insert(nested_o2o.end(), found->second.begin(), found->second.end());
+      const auto rows = o2o_by_source.of(object->id);
+      nested_o2o.insert(nested_o2o.end(), rows.begin(), rows.end());
     }
     for (const auto& relation : log.o2o)
       if (written_objects.contains(relation.source_id)) logged_o2o.push_back(&relation);
@@ -5238,9 +5212,7 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
         if (groups.try_emplace(attribute.key).second) names.push_back(attribute.key);
         with_static.insert(attribute.key);
       }
-      std::vector<const OcelObjectChange*> changes;
-      if (const auto found = changes_by_object.find(object->id); found != changes_by_object.end())
-        changes = found->second;
+      const auto changes = changes_by_object.of(object->id);
       // Round ES: a change of an "ocel:"-prefixed field is written (its
       // static value is not), so the reader takes its first change back as
       // the static value.
@@ -5333,7 +5305,7 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     for (const auto& attribute : attrs) row.push_back(&attribute);
     return row;
   };
-  auto write_standard_attributes = [&](const std::vector<OcelAttribute>& attrs, const std::string& owner) {
+  const auto write_standard_attributes = [&](std::ostringstream& out, const std::vector<OcelAttribute>& attrs, const std::string& owner) {
     out << '[';
     bool first = true;
     for (const auto* attribute : row_of(attrs, event_frame)) {
@@ -5349,13 +5321,10 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     }
     out << ']';
   };
-  auto write_standard_o2o = [&](std::string_view source) {
-    std::vector<const OcelO2oRelation*> relations;
-    if (const auto found = o2o_by_source.find(source); found != o2o_by_source.end())
-      relations = found->second;
+  const auto write_standard_o2o = [&](std::ostringstream& out, std::string_view source) {
     out << '[';
     bool first = true;
-    for (const auto* relation : relations) {
+    for (const auto* relation : o2o_by_source.of(source)) {
       if (!first) out << ',';
       first = false;
       out << "{\"objectId\":";
@@ -5411,11 +5380,9 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     out << ",\"eventTypes\":";
     write_standard_type_table(out, event_types);
     out << ",\"events\":[";
-    bool first = true;
-    first = true;
-    for (const auto* event : events) {
-      if (!first) out << ',';
-      first = false;
+    ocel_rows::write_rows(out, events.size(), [&](std::ostringstream& out, std::size_t row) {
+      const auto* event = events[row];
+      if (row != 0) out << ',';
       out << "{\"id\":";
       write_string(out, event->id);
       out << ",\"type\":";
@@ -5425,10 +5392,10 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
       if (event->raw_time != OcelRawTime::kNone) write_raw_time(out, event->raw_time, event->timestamp);
       else write_string(out, event_time(event->timestamp));
       out << ",\"attributes\":";
-      write_standard_attributes(event->attributes, event->activity);
+      write_standard_attributes(out, event->attributes, event->activity);
       out << ",\"relationships\":[";
       bool relation_first = true;
-      for (const auto* relation : event_relations(*event)) {
+      for (const auto* relation : relations_by_event.of(event->id)) {
         if (!relation_first) out << ',';
         relation_first = false;
         out << "{\"objectId\":";
@@ -5438,12 +5405,11 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
         out << '}';
       }
       out << "]}";
-    }
+    });
     out << "],\"objects\":[";
-    first = true;
-    for (const auto* object : objects) {
-      if (!first) out << ',';
-      first = false;
+    ocel_rows::write_rows(out, objects.size(), [&](std::ostringstream& out, std::size_t row) {
+      const auto* object = objects[row];
+      if (row != 0) out << ',';
       out << "{\"id\":";
       write_string(out, object->id);
       out << ",\"type\":";
@@ -5464,9 +5430,7 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
                           ocel_frame::reference_date_value(log.object_type_attributes, object->type, *attribute));
         out << '}';
       }
-      std::vector<const OcelObjectChange*> changes;
-      if (const auto found = changes_by_object.find(object->id); found != changes_by_object.end())
-        changes = found->second;
+      const auto changes = changes_by_object.of(object->id);
       // Round EJ: in log order, as write_ocel2_json writes an object's
       // changes (observed black-box: not sorted by time).
       // A field without a static value gets no base entry: write_ocel2_json
@@ -5496,9 +5460,9 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
         out << '}';
       }
       out << "],\"relationships\":";
-      write_standard_o2o(object->id);
+      write_standard_o2o(out, object->id);
       out << '}';
-    }
+    });
     out << ']';
     if (!log.e2e.empty()) {
       out << ",\"eventRelationships\":";
@@ -5511,7 +5475,7 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
           return !ocel_reference_generated_global(global.first, global.second);
         })) {
       out << ",\"globals\":{";
-      first = true;
+      bool first = true;
       for (const auto& [key, value] : log.globals) {
         if (ocel_reference_generated_global(key, value)) continue;
         if (!first) out << ',';
@@ -5537,7 +5501,7 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
       write_order_markers(true);
     }
     out << '}';
-    return out.str();
+    return std::move(out).str();
   }
 
   OcelTypeCatalog classic_object_types;
@@ -5568,10 +5532,9 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
   }
 
   out << "{\"ocel:events\":{";
-  bool first = true;
-  for (const auto* event : events) {
-    if (!first) out << ',';
-    first = false;
+  ocel_rows::write_rows(out, events.size(), [&](std::ostringstream& out, std::size_t row) {
+    const auto* event = events[row];
+    if (row != 0) out << ',';
     write_string(out, event->id);
     out << ":{\"ocel:activity\":";
     write_string(out, event->activity);
@@ -5594,7 +5557,7 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     }
     if (!transport_markers)
       write_frame_entries(out, event->attributes, classic_event_frame, log.event_type_attributes, event->activity, true);
-    const auto relations = event_relations(*event);
+    const auto relations = relations_by_event.of(event->id);
     out << ",\"ocel:omap\":[";
     bool relation_first = true;
     for (const auto* relation : relations) {
@@ -5617,7 +5580,7 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     if (transport_markers) write_attrs(out, event->attributes);
     else write_frame_attrs(out, event->attributes, classic_event_frame, log.event_type_attributes, event->activity);
     out << '}';
-  }
+  });
   out << '}';
   // Round EO: write_ocel_json leaves out an empty type catalog (no events or
   // no objects left, observed black-box: c56_0010); the transport keeps it.
@@ -5634,10 +5597,9 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     write_e2e(out, log, false);
   }
   out << ",\"ocel:objects\":{";
-  first = true;
-  for (const auto* object : objects) {
-    if (!first) out << ',';
-    first = false;
+  ocel_rows::write_rows(out, objects.size(), [&](std::ostringstream& out, std::size_t row) {
+    const auto* object = objects[row];
+    if (row != 0) out << ',';
     write_string(out, object->id);
     out << ":{\"ocel:type\":";
     write_string(out, object->type);
@@ -5645,9 +5607,9 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     if (transport_markers) write_attrs(out, object->attributes);
     else write_frame_attrs(out, object->attributes, classic_object_frame, log.object_type_attributes, object->type);
     out << ",\"ocel:o2o\":";
-    write_o2o(out, source_o2o(object->id));
+    write_o2o(out, o2o_by_source.of(object->id));
     out << '}';
-  }
+  });
   out << '}';
   // Round EO: write_ocel_json writes no "ocel:objectChanges" for a log
   // without objects (observed black-box: c56_0010); the transport keeps it.
@@ -5729,7 +5691,7 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
     if (log.event_activity_first) out << ",\"minera:eventActivityFirst\":true";
   }
   out << '}';
-  return out.str();
+  return std::move(out).str();
 }
 
 EtotGraph discover_etot_classic(const Ocel& log) {
@@ -7875,33 +7837,47 @@ otg_frequencies(const OtgGraph& graph) {
   return result;
 }
 
-std::set<std::pair<std::string, std::string>> ocdfg_flows(
-    const OcdfgGraph& graph) {
-  std::set<std::pair<std::string, std::string>> result;
+// What the comparison of two OC-DFGs counts: each activity's events, and each
+// flow's distinct pairs of events, type by type (round OJ: counted from the
+// graph of numbers, so that two logs are compared without a copy of their ids
+// for every edge, which took 4 GB for 111,000 beside 665,000 events).
+struct OcdfgMeasures {
+  std::set<std::string> activities;
+  std::map<std::string, std::size_t> events;
+  std::map<std::pair<std::string, std::string>, std::size_t> flows;
+};
+
+OcdfgMeasures ocdfg_measures(const OcdfgGraph& graph) {
+  OcdfgMeasures result;
+  result.activities.insert(graph.activities.begin(), graph.activities.end());
+  for (const auto& [activity, metric] : graph.activities_indep) result.events.emplace(activity, metric.events.size());
   for (const auto& [object_type, edges] : graph.edges)
-    for (const auto& [flow, metric] : edges) {
-      (void)object_type;
-      (void)metric;
-      result.insert(flow);
-    }
+    for (const auto& [flow, metric] : edges) result.flows[flow] += metric.event_couples.size();
   return result;
 }
 
-std::size_t ocdfg_activity_measure(const OcdfgGraph& graph,
-                                   const std::string& activity) {
-  const auto it = graph.activities_indep.find(activity);
-  return it == graph.activities_indep.end() ? 0u : it->second.events.size();
+OcdfgMeasures ocdfg_measures(const Ocel& log, OcdfgDiscoveryOptions discovery) {
+  // Round EI: pm4py's discover_ocdfg always measures the edges, which fails
+  // on a time column of None (Ocel::none_event_times), so that log measures
+  // them here too, to raise as pm4py does.
+  discovery.compute_edges_performance = log.none_event_times || ocel_raw_event_times(log);  // round EL: raw too
+  std::optional<Ocel> projected;
+  const auto graph = discover_ocdfg(log, discovery, projected);
+  if (const auto* with_ids = std::get_if<OcdfgGraph>(&graph)) return ocdfg_measures(*with_ids);
+  const auto& numbers = std::get<ocdfg_index::Graph>(graph);
+  OcdfgMeasures result;
+  result.activities.insert(numbers.activities.begin(), numbers.activities.end());
+  for (const auto& [activity, metric] : numbers.activities_indep) result.events.emplace(activity, metric.events.size());
+  for (const auto& [object_type, edges] : numbers.edges)
+    for (const auto& [flow, metric] : edges) result.flows[flow] += metric.couples.size();
+  return result;
 }
 
-std::size_t ocdfg_flow_measure(const OcdfgGraph& graph,
-                               const std::pair<std::string, std::string>& flow) {
-  std::size_t result = 0;
-  for (const auto& [object_type, edges] : graph.edges) {
-    (void)object_type;
-    const auto it = edges.find(flow);
-    if (it != edges.end()) result += it->second.event_couples.size();
-  }
-  return result;
+OcdfgDiscoveryOptions ocdfg_selectors(const OcdfgConformanceOptions& options) {
+  OcdfgDiscoveryOptions discovery;
+  discovery.activity_attribute = options.activity_attribute;
+  discovery.object_type_attribute = options.object_type_attribute;
+  return discovery;
 }
 
 }  // namespace
@@ -8036,15 +8012,21 @@ OtgConformanceResult compare_otg(const Ocel& real,
   return compare_otg(discover_otg_classic(real), normative, options);
 }
 
-OcdfgConformanceResult compare_ocdfg(const OcdfgGraph& real,
-                                     const OcdfgGraph& normative,
-                                     const OcdfgConformanceOptions& options) {
-  const std::set<std::string> real_activities(real.activities.begin(),
-                                               real.activities.end());
-  const std::set<std::string> normative_activities(normative.activities.begin(),
-                                                    normative.activities.end());
-  const auto real_flows = ocdfg_flows(real);
-  const auto normative_flows = ocdfg_flows(normative);
+static OcdfgConformanceResult compare_ocdfg_measures(const OcdfgMeasures& real, const OcdfgMeasures& normative,
+                                                     const OcdfgConformanceOptions& options) {
+  const auto& real_activities = real.activities;
+  const auto& normative_activities = normative.activities;
+  const auto flows = [](const OcdfgMeasures& measures) {
+    std::set<std::pair<std::string, std::string>> result;
+    for (const auto& [flow, count] : measures.flows) result.insert(flow);
+    return result;
+  };
+  const auto real_flows = flows(real);
+  const auto normative_flows = flows(normative);
+  const auto measure = [](const auto& counts, const auto& key) {
+    const auto found = counts.find(key);
+    return found == counts.end() ? std::size_t{0} : found->second;
+  };
   OcdfgConformanceResult result;
   result.missing_activities = sorted_difference(normative_activities, real_activities);
   result.additional_activities = sorted_difference(real_activities, normative_activities);
@@ -8055,8 +8037,8 @@ OcdfgConformanceResult compare_ocdfg(const OcdfgGraph& real,
   all_activities.insert(normative_activities.begin(), normative_activities.end());
   std::size_t non_conforming_activities = 0;
   for (const auto& activity : all_activities) {
-    const auto real_measure = ocdfg_activity_measure(real, activity);
-    const auto normative_measure = ocdfg_activity_measure(normative, activity);
+    const auto real_measure = measure(real.events, activity);
+    const auto normative_measure = measure(normative.events, activity);
     const auto difference = static_cast<std::int64_t>(
         normative_measure >= real_measure ? normative_measure - real_measure
                                            : real_measure - normative_measure);
@@ -8071,8 +8053,8 @@ OcdfgConformanceResult compare_ocdfg(const OcdfgGraph& real,
   all_flows.insert(normative_flows.begin(), normative_flows.end());
   std::size_t non_conforming_flows = 0;
   for (const auto& flow : all_flows) {
-    const auto real_measure = ocdfg_flow_measure(real, flow);
-    const auto normative_measure = ocdfg_flow_measure(normative, flow);
+    const auto real_measure = measure(real.flows, flow);
+    const auto normative_measure = measure(normative.flows, flow);
     const auto difference = static_cast<std::int64_t>(
         normative_measure >= real_measure ? normative_measure - real_measure
                                            : real_measure - normative_measure);
@@ -8102,17 +8084,25 @@ OcdfgConformanceResult compare_ocdfg(const OcdfgGraph& real,
   return result;
 }
 
-OcdfgConformanceResult compare_ocdfg(
-    const Ocel& real, const OcdfgGraph& normative,
-    const OcdfgConformanceOptions& options) {
-  OcdfgDiscoveryOptions discovery;
-  // Round EI: pm4py's discover_ocdfg always measures the edges, which fails
-  // on a time column of None (Ocel::none_event_times), so that log measures
-  // them here too, to raise as pm4py does.
-  discovery.compute_edges_performance = real.none_event_times || ocel_raw_event_times(real);  // round EL: raw too
-  return compare_ocdfg(
-      discover_ocdfg_classic_with_options(real, discovery), normative,
-      options);
+OcdfgConformanceResult compare_ocdfg(const OcdfgGraph& real, const OcdfgGraph& normative,
+                                     const OcdfgConformanceOptions& options) {
+  return compare_ocdfg_measures(ocdfg_measures(real), ocdfg_measures(normative), options);
+}
+
+OcdfgConformanceResult compare_ocdfg(const Ocel& real, const OcdfgGraph& normative,
+                                     const OcdfgConformanceOptions& options) {
+  return compare_ocdfg_measures(ocdfg_measures(real, {}), ocdfg_measures(normative), options);
+}
+
+OcdfgConformanceResult compare_ocdfg(const OcdfgGraph& real, const Ocel& normative,
+                                     const OcdfgConformanceOptions& options) {
+  return compare_ocdfg_measures(ocdfg_measures(real), ocdfg_measures(normative, ocdfg_selectors(options)), options);
+}
+
+OcdfgConformanceResult compare_ocdfg(const Ocel& real, const Ocel& normative,
+                                     const OcdfgConformanceOptions& options) {
+  const auto measured = ocdfg_measures(real, ocdfg_selectors(options));  // its errors come first
+  return compare_ocdfg_measures(measured, ocdfg_measures(normative, ocdfg_selectors(options)), options);
 }
 
 std::string etot_conformance_json(const EtotConformanceResult& result) {

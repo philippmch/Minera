@@ -153,4 +153,38 @@ struct ObjectSequences {
   }
 };
 
+// An OCEL without rows that keeps `log`'s globals, catalogs and reference
+// frame shape: pm4py's splits subset the frames (round DU: a sublog of an
+// XML or activity-first CSV log keeps the activity-first column order, of a
+// naive CSV log the naive dtype; black-box through write_ocel_csv and
+// filter_ocel_events_timestamp).
+inline Ocel without_rows(const Ocel& log) {
+  // Names every field of an Ocel, so that a new one is not forgotten here.
+  const auto& [events, objects, relations, o2o, e2e, object_changes, globals, event_scope, object_scope, event_types,
+               object_types, table_columns, activity_first, untyped_relations, untyped_o2o, relation_dtype, o2o_dtype,
+               naive_unit, nanoseconds, none_times, event_hint, object_hint, change_hint] = log;
+  (void)events, (void)objects, (void)relations, (void)o2o, (void)e2e, (void)object_changes;
+  Ocel result;
+  result.globals = globals;
+  result.global_event_scope = event_scope;
+  result.global_object_scope = object_scope;
+  result.event_type_attributes = event_types;
+  result.object_type_attributes = object_types;
+  result.table_columns = table_columns;
+  result.event_activity_first = activity_first;
+  result.untyped_relations = untyped_relations;
+  result.untyped_o2o = untyped_o2o;
+  // Round EY: a subset keeps its qualifier columns' dtypes.
+  result.relation_qualifier_dtype = relation_dtype;
+  result.o2o_qualifier_dtype = o2o_dtype;
+  result.naive_event_time_unit = naive_unit;
+  result.nanosecond_event_times = nanoseconds;
+  result.none_event_times = none_times;
+  // Round EM: the rows the reader dropped still type the frames.
+  result.event_frame_hint = event_hint;
+  result.object_frame_hint = object_hint;
+  result.change_frame_hint = change_hint;
+  return result;
+}
+
 }  // namespace minera::ocel_ids

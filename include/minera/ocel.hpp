@@ -757,6 +757,13 @@ OcdfgConformanceResult compare_ocdfg(const OcdfgGraph& real,
 OcdfgConformanceResult compare_ocdfg(
     const Ocel& real, const OcdfgGraph& normative,
     const OcdfgConformanceOptions& options = {});
+// These two read the logs by the options' activity and object type attributes.
+OcdfgConformanceResult compare_ocdfg(
+    const OcdfgGraph& real, const Ocel& normative,
+    const OcdfgConformanceOptions& options = {});
+OcdfgConformanceResult compare_ocdfg(
+    const Ocel& real, const Ocel& normative,
+    const OcdfgConformanceOptions& options = {});
 std::string ocdfg_conformance_json(const OcdfgConformanceResult& result);
 
 enum class OcpnInductiveVariant { kLog, kDfg };

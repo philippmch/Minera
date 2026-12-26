@@ -116,9 +116,27 @@ struct Search {
   double time_limit_seconds = 0;
   std::size_t steps = 0;
   std::size_t max_events = 0;  // zero is unlimited
+  // Round OJ: from `partial_from` on the search ends with the sequences it has
+  // reached. The search goes through them in the order of the whole answer, so
+  // these are its first ones.
+  std::optional<std::chrono::steady_clock::time_point> partial_from;
+  std::uint64_t reached = 0;
+  bool stopped = false;
 
   void check_deadline() {
-    if (deadline && (++steps & 255) == 0 && std::chrono::steady_clock::now() > *deadline)
+    if (stopped || (++steps & 255) != 0) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (partial_from && now > *partial_from && reached != 0) {
+      stopped = true;
+      return;
+    }
+    if (deadline && now > *deadline && partial_from)
+      throw std::runtime_error(
+          "No complete run through the causal net was found within " +
+          std::to_string(static_cast<long long>(time_limit_seconds)) +
+          " seconds. Simulate the object-centric Petri net instead, or filter the log to fewer object types "
+          "or activities first.");
+    if (deadline && now > *deadline)
       throw std::runtime_error("OC causal net playout exceeded its " +
                                std::to_string(static_cast<long long>(time_limit_seconds)) +
                                "-second limit; lower max_bindings_per_activity or the objects");
@@ -281,26 +299,33 @@ struct Search {
   std::vector<OcCausalReferenceBinding> pool;
   std::unordered_map<std::string, std::int64_t> memo;
 
+  void reach(std::uint64_t sequences) { reached = saturating_add(reached, sequences); }
+
   std::int64_t explore() {
     bool empty = state.empty();
     for (const auto& [type, objects] : start) empty = empty && objects.empty();
     if (empty) {
       nodes.push_back({true, {}, 1, 0});
+      reach(1);
       return static_cast<std::int64_t>(nodes.size() - 1);
     }
     check_deadline();
     auto key = state_key();
-    if (const auto found = memo.find(key); found != memo.end()) return found->second;
+    if (const auto found = memo.find(key); found != memo.end()) {
+      if (found->second >= 0) reach(nodes[static_cast<std::size_t>(found->second)].sequences);
+      return found->second;
+    }
     // An activity other than START_<type> without input marker groups raises
     // as soon as the search looks for enabled bindings.
     for (const auto& activity : net->activities)
       if (activity.input_marker_groups.empty() && activity.activity.rfind("START_", 0) != 0)
         throw OcCausalReferenceError("KeyError", "'" + activity.activity + "'");
     Node node;
-    for (std::size_t index = 0; index < net->activities.size(); ++index) {
+    for (std::size_t index = 0; index < net->activities.size() && !stopped; ++index) {
       if (fired[index] >= bound) continue;
       const auto& name = net->activities[index].activity;
       for (auto& binding : bindings(index)) {
+        if (stopped) break;
         // A START binding consumes the start obligations of its objects.
         ObjectSet started;
         if (!binding.consumed && name.rfind("START_", 0) == 0) {
@@ -332,10 +357,12 @@ struct Search {
     // Every sequence from this state extends to a distinct sequence from the
     // initial state, so the initial state has at least as many events: stop
     // as soon as any state exceeds the limit.
-    if (max_events && node.events > max_events)
-      throw std::runtime_error("OC causal net playout would produce more than " +
+    if (max_events && node.events > max_events) {
+      if (partial_from) stopped = true;
+      else throw std::runtime_error("OC causal net playout would produce more than " +
                                std::to_string(max_events) +
                                " events; lower max_bindings_per_activity or the objects");
+    }
     std::int64_t id = -1;
     if (!node.edges.empty()) {
       nodes.push_back(std::move(node));
@@ -345,21 +372,24 @@ struct Search {
     return id;
   }
 
-  // Every complete sequence, in search order.
-  void run() {
+  // Every complete sequence, in search order; the first `most` of a search
+  // that was stopped.
+  void run(std::size_t most) {
     const auto root = explore();
     if (root < 0) return;
     const auto walk = [&](auto&& self, std::int64_t id) -> void {
       const auto& node = nodes[static_cast<std::size_t>(id)];
-      check_deadline();
+      if (!stopped) check_deadline();
       if (node.complete) sequences.push_back(current);
       for (const auto& [binding, child] : node.edges) {
+        if (stopped && sequences.size() >= most) return;
         current.push_back(pool[binding]);
         self(self, child);
         current.pop_back();
       }
     };
     walk(walk, root);
+    if (stopped && sequences.size() > most) sequences.resize(most);
   }
 };
 
@@ -382,7 +412,7 @@ std::chrono::steady_clock::time_point deadline_after(double seconds) {
 
 std::vector<OcCausalReferenceSequence> reference_oc_causal_net_sequences(
     const OcCausalNet& net, const std::map<std::string, std::vector<std::string>>& objects,
-    const OcCausalReferencePlayoutOptions& options) {
+    const OcCausalReferencePlayoutOptions& options, bool* partial) {
   Search search;
   search.net = &net;
   search.bound = options.max_bindings_per_activity;
@@ -407,15 +437,20 @@ std::vector<OcCausalReferenceSequence> reference_oc_causal_net_sequences(
     search.time_limit_seconds = options.time_limit_seconds;
     search.deadline = deadline_after(options.time_limit_seconds);
   }
-  search.run();
+  if (options.partial_after_seconds > 0) search.partial_from = deadline_after(options.partial_after_seconds);
+  search.run(options.partial_sequences);
+  if (partial) *partial = search.stopped;
   return std::move(search.sequences);
 }
 
 Ocel reference_oc_causal_net_playout(const OcCausalNet& net,
                                      const std::map<std::string, std::vector<std::string>>& objects,
-                                     const OcCausalReferencePlayoutOptions& options) {
+                                     const OcCausalReferencePlayoutOptions& options,
+                                     std::size_t* partial_sequences) {
   const auto started = std::chrono::steady_clock::now();
-  const auto sequences = reference_oc_causal_net_sequences(net, objects, options);
+  bool partial = false;
+  const auto sequences = reference_oc_causal_net_sequences(net, objects, options, &partial);
+  if (partial_sequences) *partial_sequences = partial ? sequences.size() : 0;
   const auto deadline = started + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                       std::chrono::duration<double>(options.time_limit_seconds));
   std::size_t steps = 0;
@@ -423,7 +458,7 @@ Ocel reference_oc_causal_net_playout(const OcCausalNet& net,
   std::set<std::string> seen;
   long long clock = 10000001;
   for (std::size_t index = 0; index < sequences.size(); ++index) {
-    if (options.time_limit_seconds > 0 && (++steps & 255) == 0 &&
+    if (!partial && options.time_limit_seconds > 0 && (++steps & 255) == 0 &&
         std::chrono::steady_clock::now() > deadline)
       throw std::runtime_error("OC causal net playout exceeded its " +
                                std::to_string(static_cast<long long>(options.time_limit_seconds)) +

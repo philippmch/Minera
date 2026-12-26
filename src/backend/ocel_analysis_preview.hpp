@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <iterator>
 #include <map>
@@ -83,15 +84,6 @@ inline void keep_first(OcelObjectTypeActivityAssociations& associations, std::si
   associations.erase(type, associations.end());
 }
 
-inline std::size_t listed_entries(const OcelEdgeAssociations& associations) {
-  std::size_t entries = 0;
-  for (const auto& [type, edges] : associations)
-    for (const auto& [activities, metric] : edges)
-      entries += metric.event_couples.size() + metric.unique_objects.size() + metric.event_objects.size() +
-                 metric.total_objects.size();
-  return entries;
-}
-
 inline std::string json_text(std::string_view text) {
   constexpr std::string_view kHex = "0123456789abcdef";
   std::string out = "\"";
@@ -111,33 +103,31 @@ inline std::string json_text(std::string_view text) {
   return out += '"';
 }
 
-// Every edge stays, with the first entries of its lists. Answers how long
-// the lists were: for each edge its object type, its two activities, and the
-// sizes of its event couples, unique objects, event objects, total objects,
-// performance, performance of the event couples and of the total objects.
-inline std::string keep_first_entries(OcelEdgeAssociations& associations) {
-  std::string sizes = ",\"list_sizes\":[";
-  bool first = true;
-  const auto cut = [&](auto& list) {
-    sizes += "," + std::to_string(list.size());
-    if (list.size() > kListed) list.resize(kListed);
-  };
-  for (auto& [type, edges] : associations)
-    for (auto& [activities, metric] : edges) {
-      if (metric.total_objects.empty()) metric.total_objects = metric.event_objects;
-      sizes += (first ? "[" : ",[") + json_text(type) + "," + json_text(activities.first) + "," + json_text(activities.second);
-      first = false;
-      cut(metric.event_couples);
-      cut(metric.unique_objects);
-      cut(metric.event_objects);
-      cut(metric.total_objects);
-      cut(metric.performance);
-      cut(metric.performance_event_couples);
-      cut(metric.performance_total_objects);
-      sizes += ']';
+// How long an edge's lists are: event couples, unique objects, event objects,
+// total objects, performance, performance of the event couples and of the
+// total objects.
+using ListSizes = std::array<std::size_t, 7>;
+
+// The sizes of each edge's lists, in the edges' order, after the edge's object
+// type and its two activities.
+inline std::string list_sizes_json(const OcelEdgeAssociations& associations, const std::vector<ListSizes>& sizes) {
+  std::string json = ",\"list_sizes\":[";
+  auto own = sizes.begin();
+  for (const auto& [type, edges] : associations)
+    for (const auto& [activities, metric] : edges) {
+      json += (own == sizes.begin() ? "[" : ",[") + json_text(type) + "," + json_text(activities.first) + "," + json_text(activities.second);
+      for (const auto size : *own) json += "," + std::to_string(size);
+      json += ']';
+      ++own;
     }
-  return sizes + "]";
+  return json + "]";
 }
+
+// edge_associations for the app (round OJ): with more than kWholeRows entries
+// every edge has the first kListed of each list, and `list_sizes` how long
+// they are (list_sizes_json); it is empty where the lists are whole.
+OcelEdgeAssociations first_edge_associations(const Ocel& log, const OcelEdgeAssociationOptions& options,
+                                             std::string& list_sizes);
 
 // The first `rows` edges and the nodes they join; nodes alone where there
 // are no edges.

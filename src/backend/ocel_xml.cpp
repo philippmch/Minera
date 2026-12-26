@@ -2,6 +2,7 @@
 
 #include "ocel_frame_types.hpp"
 #include "ocel_ids.hpp"
+#include "ocel_rows.hpp"
 #include "ocel_reader_index.hpp"
 #include "ocel_xml_times.hpp"
 #include "parallel_parts.hpp"
@@ -1626,23 +1627,6 @@ Ocel import_ocel_xml(const std::filesystem::path& path, const OcelXmlImportOptio
 
 namespace {
 
-// Per-id indexes in log order, so the writers stay linear in the log size.
-template <typename T, typename Key>
-std::unordered_map<std::string_view, std::vector<const T*>> index_by(
-    const std::vector<T>& rows, Key key) {
-  std::unordered_map<std::string_view, std::vector<const T*>> result;
-  for (const auto& row : rows) result[key(row)].push_back(&row);
-  return result;
-}
-template <typename T>
-const std::vector<const T*>& rows_of(
-    const std::unordered_map<std::string_view, std::vector<const T*>>& index,
-    std::string_view id) {
-  static const std::vector<const T*> none;
-  const auto found = index.find(id);
-  return found == index.end() ? none : found->second;
-}
-
 // The OCEL 1.0 XML global log names the reference writer computes.
 bool computed_classic_global(std::string_view key) {
   if (key.starts_with("ocel:global-event.") || key.starts_with("ocel:global-object."))
@@ -1718,11 +1702,11 @@ void write_ocel_xml_legacy(std::ostream& out, const Ocel& log, const OcelXmlExpo
     out << "    </list>\n";
   }
   out << "    <string key=\"version\" value=\"1.0\"/>\n    <string key=\"ordering\" value=\"timestamp\"/>\n  </global>\n";
-  const auto relations = index_by(log.relations, [](const OcelRelation& r) -> std::string_view { return r.event_id; });
+  const ocel_rows::RowsById<OcelRelation> relations(log.relations, [](const OcelRelation& r) -> std::string_view { return r.event_id; });
   // Round EM: with the rows the reader or writer dropped (OcelFrameHint).
   const auto event_frame = ocel_frame::event_frame(log);
   const auto object_frame = ocel_frame::object_frame(log);
-  const auto write_list = [&](std::string_view key, const auto& body, bool empty) {
+  const auto write_list = [](std::ostream& out, std::string_view key, const auto& body, bool empty) {
     if (empty) {
       out << "      <list key=\"" << key << "\"/>\n";
       return;
@@ -1778,7 +1762,8 @@ void write_ocel_xml_legacy(std::ostream& out, const Ocel& log, const OcelXmlExpo
                                       : std::vector<std::string>{"ocel:eid", "ocel:timestamp", "ocel:activity"},
              event_frame.names()))
       if (reserved_name(name) && name != "ocel:eid") fields.push_back(std::move(name));
-    for (const auto& event : log.events) {
+    ocel_rows::write_rows(out, log.events.size(), [&](std::ostream& out, std::size_t row) {
+      const auto& event = log.events[row];
       // Fields in the reference frame's column order: id, timestamp,
       // activity for a log read from JSON, activity first after XML.
       out << "    <event>\n";
@@ -1837,16 +1822,16 @@ void write_ocel_xml_legacy(std::ostream& out, const Ocel& log, const OcelXmlExpo
             }
         }
       }
-      const auto& rows = rows_of(relations, event.id);
+      const auto rows = relations.of(event.id);
       // Round ET: one element per relation row, an object related twice
       // (two qualifiers) listed twice (observed black-box, fuzz files
       // h88_0018, h88_0183: read_ocel2_sqlite keeps both rows).
-      write_list("omap", [&] {
+      write_list(out, "omap", [&] {
         for (const auto* relation : rows)
           out << "        <string key=\"object-id\" value=\"" << esc(relation->object_id) << "\"/>\n";
       }, rows.empty());
       // Round EK: in the frame's column order (observed black-box).
-      write_list("vmap", [&] {
+      write_list(out, "vmap", [&] {
         for (const auto* attribute : ocel_frame::frame_row(event.attributes, event_frame))
           if (!reserved_name(attribute->key))
             write_classic_value(out, attribute->value, attribute->key, "        ",
@@ -1857,17 +1842,18 @@ void write_ocel_xml_legacy(std::ostream& out, const Ocel& log, const OcelXmlExpo
                                 event_frame.printed_dtype(attribute->key) == ocel_frame::Dtype::kFloat64);
       }, !has_value(event.attributes));
       out << "    </event>\n";
-    }
+    });
     out << "  </events>\n";
   }
   if (log.objects.empty()) {
     out << "  <objects/>\n";
   } else {
     out << "  <objects>\n";
-    for (const auto& object : log.objects) {
+    ocel_rows::write_rows(out, log.objects.size(), [&](std::ostream& out, std::size_t row) {
+      const auto& object = log.objects[row];
       out << "    <object>\n      <string key=\"id\" value=\"" << esc(object.id)
           << "\"/>\n      <string key=\"type\" value=\"" << esc(object.type) << "\"/>\n";
-      write_list("ovmap", [&] {
+      write_list(out, "ovmap", [&] {
         for (const auto* attribute : ocel_frame::frame_row(object.attributes, object_frame))
           if (!reserved_name(attribute->key))
             write_classic_value(out, attribute->value, attribute->key, "        ",
@@ -1878,7 +1864,7 @@ void write_ocel_xml_legacy(std::ostream& out, const Ocel& log, const OcelXmlExpo
                                 object_frame.printed_dtype(attribute->key) == ocel_frame::Dtype::kFloat64);
       }, !has_value(object.attributes));
       out << "    </object>\n";
-    }
+    });
     out << "  </objects>\n";
   }
   out << "</log>\n";
@@ -1955,9 +1941,9 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
   write_standard_type_table(out, "object-types", "object-type", object_types);
   write_standard_type_table(out, "event-types", "event-type", event_types);
 
-  const auto changes = index_by(log.object_changes, [](const OcelObjectChange& c) -> std::string_view { return c.object_id; });
-  const auto o2o = index_by(log.o2o, [](const OcelO2oRelation& r) -> std::string_view { return r.source_id; });
-  const auto relations = index_by(log.relations, [](const OcelRelation& r) -> std::string_view { return r.event_id; });
+  const ocel_rows::RowsById<OcelObjectChange> changes(log.object_changes, [](const OcelObjectChange& c) -> std::string_view { return c.object_id; });
+  const ocel_rows::RowsById<OcelO2oRelation> o2o(log.o2o, [](const OcelO2oRelation& r) -> std::string_view { return r.source_id; });
+  const ocel_rows::RowsById<OcelRelation> relations(log.relations, [](const OcelRelation& r) -> std::string_view { return r.event_id; });
   // Round EK: a row's values in the frame's column order (observed
   // black-box), see ocel_frame::frame_row.
   // Round EM: with the rows the reader or writer dropped (OcelFrameHint).
@@ -1980,7 +1966,8 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
     standard_change_frame.observe_change(change);
   }
   out << (log.objects.empty() ? "  <objects/>\n" : "  <objects>\n");
-  for (const auto& object : log.objects) {
+  ocel_rows::write_rows(out, log.objects.size(), [&](std::ostream& out, std::size_t row) {
+    const auto& object = log.objects[row];
     out << "    <object id=\"" << esc(object.id) << "\" type=\""
         << esc(object.type) << "\">\n";
     std::ostringstream attributes;
@@ -1992,7 +1979,7 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
                            "1970-01-01T00:00:00Z", !attribute->text && object_date(attribute->key), true);
     // Round EJ: an object's changes in log order, as write_ocel2_xml writes
     // them (observed black-box: not sorted by time).
-    const std::vector<const OcelObjectChange*>& object_changes = rows_of(changes, object.id);
+    const auto object_changes = changes.of(object.id);
     // Like the reference, a field without a base value gets no null base
     // entry: its first change reads back as the base, as PM4Py reads its own
     // export.
@@ -2029,7 +2016,7 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
     const auto text = attributes.str();
     if (text.empty()) out << "      <attributes/>\n";
     else out << "      <attributes>\n" << text << "      </attributes>\n";
-    const auto& links = rows_of(o2o, object.id);
+    const auto links = o2o.of(object.id);
     if (!links.empty()) {
       out << "      <objects>\n";
       for (const auto* relation : links) {
@@ -2052,7 +2039,7 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
       out << "      </objects>\n";
     }
     out << "    </object>\n";
-  }
+  });
   if (!log.objects.empty()) out << "  </objects>\n";
   // A CSV log whose times share an offset is written in that offset, as
   // the reference does (see shared_nonzero_offset).
@@ -2070,7 +2057,8 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
                                 "' object has no attribute 'isoformat'");
   }
   out << (log.events.empty() ? "  <events/>\n" : "  <events>\n");
-  for (const auto& event : log.events) {
+  ocel_rows::write_rows(out, log.events.size(), [&](std::ostream& out, std::size_t row) {
+    const auto& event = log.events[row];
     out << "    <event id=\"" << esc(event.id) << "\" type=\""
         << esc(event.activity) << "\" time=\""
         // Round EG: a NaT time (an OCEL 2.0 SQLite '' or NULL) is written
@@ -2090,7 +2078,7 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
     const auto text = attributes.str();
     if (text.empty()) out << "      <attributes/>\n";
     else out << "      <attributes>\n" << text << "      </attributes>\n";
-    const auto& rows = rows_of(relations, event.id);
+    const auto rows = relations.of(event.id);
     if (rows.empty()) {
       out << "      <objects/>\n";
     } else {
@@ -2101,7 +2089,7 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
       out << "      </objects>\n";
     }
     out << "    </event>\n";
-  }
+  });
   if (!log.events.empty()) out << "  </events>\n";
   if (!log.e2e.empty()) {
     out << "  <e2e>\n";
@@ -2126,7 +2114,7 @@ void write_ocel_xml(std::ostream& out, const Ocel& input,
   out << "</log>\n";
 }
 
-std::string serialize_ocel_xml(const Ocel& log, const OcelXmlExportOptions& options) { std::ostringstream out; write_ocel_xml(out, log, options); return out.str(); }
+std::string serialize_ocel_xml(const Ocel& log, const OcelXmlExportOptions& options) { std::ostringstream out; write_ocel_xml(out, log, options); return std::move(out).str(); }
 void export_ocel_xml(const Ocel& log, const std::filesystem::path& path, const OcelXmlExportOptions& options) { std::ofstream out(path, std::ios::binary); if (!out) throw std::runtime_error("Unable to create OCEL XML: " + path.string()); write_ocel_xml(out, log, options); }
 
 }  // namespace minera

@@ -75,6 +75,11 @@ struct OcpnPlayoutOptions {
   double start = 1767225600.0;
   double case_interval = 60.0;
   double event_interval = 1.0;
+  // Round OJ: how long the causal net's reference playout may search for every
+  // sequence. Past it, it returns the first ones it has reached
+  // (OcpnPlayoutResult::partial_sequences) or, without any, throws. Zero keeps
+  // its own limit, past which it always throws.
+  double within_seconds = 0.0;
 };
 
 struct OcpnBinding {
@@ -102,6 +107,8 @@ struct OcpnPlayoutResult {
   bool return_sequences_requested = false;
   bool return_traces_requested = false;
   bool trace_exists = false;
+  // How many sequences the log holds where these are only the first ones.
+  std::size_t partial_sequences = 0;
 };
 
 // Enumerates bounded traces of each object-type workflow net and combines the

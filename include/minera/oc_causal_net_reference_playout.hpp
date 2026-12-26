@@ -70,22 +70,29 @@ struct OcCausalReferencePlayoutOptions {
   // sequence is expanded; zero is unlimited. Exceeding it throws
   // std::runtime_error.
   std::size_t max_events = 0;
+  // Round OJ: when the search has run for this long and has reached a complete
+  // sequence, or would exceed max_events, it ends with the first
+  // partial_sequences of them instead of throwing; zero never does.
+  double partial_after_seconds = 0;
+  std::size_t partial_sequences = 100;
 };
 
 // RETURN_SEQUENCES: every complete binding sequence, in search order.
+// `partial` tells whether the search ended early (partial_after_seconds).
 // objects maps each object type to its object ids.
 [[nodiscard]] std::vector<OcCausalReferenceSequence> reference_oc_causal_net_sequences(
     const OcCausalNet& net, const std::map<std::string, std::vector<std::string>>& objects,
-    const OcCausalReferencePlayoutOptions& options = {});
+    const OcCausalReferencePlayoutOptions& options = {}, bool* partial = nullptr);
 
 // The default OCEL result: every binding of an activity other than
 // START_<type> and END_<type>, sequence after sequence, as events
 // "event_<n>" one second apart from 10,000,001 seconds after the epoch,
 // with one relation per consumed obligation (an object consumed from two
 // activities is related twice; renamed "<id>_<sequence>" with
-// objects_unique_per_sequence).
+// objects_unique_per_sequence). partial_sequences gets how many sequences a
+// search that ended early gave, zero where these are all.
 [[nodiscard]] Ocel reference_oc_causal_net_playout(
     const OcCausalNet& net, const std::map<std::string, std::vector<std::string>>& objects,
-    const OcCausalReferencePlayoutOptions& options = {});
+    const OcCausalReferencePlayoutOptions& options = {}, std::size_t* partial_sequences = nullptr);
 
 }  // namespace minera

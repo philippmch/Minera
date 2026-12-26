@@ -277,6 +277,8 @@ void handle_mine_models(const httplib::Request& request, httplib::Response& resp
     try {
       mine_checked_log(request, response, run);
     } catch (...) {
+      // Whichever step was stopped part-way, the answer says why (round OJ).
+      if (cancelled()) throw minera::OperationCancelled("another log was opened meanwhile");
       if (run.footprints_error) std::rethrow_exception(run.footprints_error);
       throw;
     }

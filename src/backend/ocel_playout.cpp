@@ -1132,6 +1132,7 @@ std::string serialize_ocpn_playout_json(const OcpnPlayoutResult& result,
   write_json_string(out, ocpn_event_binding_name(binding));
   if (result.exists_trace_requested)
     out << ",\"exists_trace\":" << (result.trace_exists ? "true" : "false");
+  if (result.partial_sequences != 0) out << ",\"partial_sequences\":" << result.partial_sequences;
   if (result.return_sequences_requested) {
     out << ",\"sequences\":[";
     for (std::size_t sequence = 0; sequence < result.sequences.size(); ++sequence) {

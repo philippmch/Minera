@@ -17502,6 +17502,43 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OJ, the hundred-eighth usability round: filters on a large object-centric log answer in a second, such a log can be saved in every format, and a cancelled analysis stops
+(big logs/speed/memory line, on LM-C219). C++ and frontend.
+
+The log of rounds OH and OI again (665,000 events, 335,000 objects, 4.5 million relations). OI made it open; this round used every page of it. OI's app and the new one in Chrome, four cores, one run each, seconds and the server's highest memory:
+
+| 665,000 events | before | now |
+|---|---|---|
+| filter by object type, time, first or last events, activities, number of objects | 3.3 to 5.7 s; 2,260 to 2,530 MB | 0.6 to 1.6 s; 1,010 to 1,490 MB |
+| filter by connected objects | 45 to 58 s; 3,590 MB | 1.0 and 1.1 s; 1,610 MB |
+| split around each order | 14.1 s | 6.5 s |
+| add the relations between objects (18 million) | 8.9 s; 5,010 MB | 3.6 s; 1,250 MB |
+| times between steps (edge associations) | 19.2 s; 2,710 MB | 2.0 s; 1,170 MB |
+| flatten orders in Prepare | 5.3 s, page still for 4.3 s | 1.3 s, 0.14 s |
+| compare with another log, by flows | 7.3 s; 4,790 MB | 3.6 s; 1,570 MB |
+| save as OCEL 2.0 JSON, XML, SQLite | refused after 7 to 10 s | 4.3, 4.7, 6.3 s |
+| save as OCEL 1.0 JSON, XML | refused after 13 and 6 s | 5.0, 3.4 s |
+| save as CSV | 13.1 s | about 4 s |
+| simulate a causal net | nothing after 110 s (it ends in an error at 120) | after 10 s of search, what to choose instead |
+
+**How.**
+- *Filters* (`ocel_filter.cpp`): flags by row over the numbered relations of `ocel_ids.hpp`; the log is copied once, at the end, and only what stays. Connected objects are joined event by event (union-find) instead of building the graph of all pairs.
+- *Writers* (`ocel_rows.hpp`: `RowsById`, `write_rows`): rows are found by number and written in parts of 5,000 on up to four threads, put together in order. SQLite without a journal on disk. Saving is allowed up to 1 GiB, what may be opened again, instead of 128 MiB, and says the size and the way out above that.
+- *Edges, splits, enrichment, comparison*: numbers instead of maps by text; `preview_ocel_enrichment`, `first_edge_associations` and `compare_ocdfg(log, log)` make only what the page shows or the comparison reads. Routes no longer copy the whole log to give it back a column it already has.
+- *Causal nets.* `discover_oc_causal_net` looked each event up among all events of its objects. Playing the net out stays exponential: a log of six object types usually has no complete run within one firing per place, or too many. The page asks with `within_seconds=10`: the first (at most 100) runs, in the order of the whole answer, with their number (`partial_sequences`), or a sentence that names the Petri net. Without the parameter the route answers as before.
+- *Compare* took "a saved model graph" but refused the file the app itself saves (`KeyError: 'ocel:objects'`), as it did not look inside `{"family":"OCEL_DISCOVERY",…}`. It does now, and tells a graph of another kind, or neither a log nor a graph, in words.
+- *Flattened XES in the page* (`flattenedXesTables`): from 2 million characters on, cases are parsed 200 at a time, when a table shows them.
+- *Cancel.* `minera_server_mine_progress_tests` failed once on a busy runner (run 51955674021). The limit was right: after a cancel the Declare discovery and check and the footprints of each trace went on to their end, up to 3.6 s of CPU on two cores. They now ask (`work_cancel.hpp`: a scope for the thread, as mine options are kept with the log and must not hold a request's hook): 1.4 to 1.6 s on one, two and four cores, where the limit is about 3. The test is unchanged.
+
+**Answers that differ.** None, but for the error texts named above. A models request that another log stops says "another log was opened meanwhile" whichever step it was in.
+
+Checked: some 17,000 variants of small random logs through 30 filters, 14 writers, edges, splits, enrichments, comparisons and causal nets, old library against new, also with the sizes of all parts lowered: same rows, same error. The large log's files are byte for byte the old library's. 1,140 answers of the OCEL routes against OI's server: equal. The replay of 2,673 responses unchanged. ctest: 918 of 919 on the first run (`minera_server_review_nc_tests` wanted that sentence and got the stopped step's own; put right in `mine_models.hpp`, then it and the three beside it passed), vitest 14,585 of 14,585 before the rebase onto LM-C219 (page only) and 14,600 of 14,600 after it.
+
+Tests: `test_review_oj.cpp` (a small log 6,000 times over must give a small result 6,000 times over; first runs of a net), `test_server_review_oj.cpp`, `usability-oj.test.ts`.
+Harness: `round-oj.tgz` (README.oj).
+
+Leads for OK, biggest first: OCEL 1.0 JSON and XML are still read as a tree on one core (170 MB of JSON: 10.5 s, 2.5 GB); "split around each object" still works out all 60,000 parts to show 100 (7 s); simulating a Petri net 8.5 s and 2.5 GB, most of it discovery; the other event bindings of a causal net (advanced settings) can still run for minutes; the page holds still for half a second while it saves 400 MB, and Chrome has room for some 2 GB of files saved within a minute (the page says so now); the XES of one object type is still downloaded although it is opened by name. the same log as SQLite has 466 relations more than as JSON, as in OI (not looked into). OI's, OH's, OG's and OF's other leads stand.
+
 Round OI, the hundred-seventh usability round: an object-centric CSV opens in a fifth of the time, one kind of object becomes a log in half of it, and the relations between types can be read
 (big logs/speed/memory line, on LM-C216). C++ and frontend.
 

@@ -1,5 +1,7 @@
 #include "minera/ocel_filter.hpp"
 #include "ocel_frame_types.hpp"
+#include "ocel_ids.hpp"
+#include "parallel_parts.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -9,6 +11,7 @@
 #include <limits>
 #include <locale>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -23,20 +26,6 @@ namespace minera {
 namespace {
 
 using IdSet = std::unordered_set<std::string>;
-
-IdSet ids_of_events(const Ocel& log) {
-  IdSet ids;
-  ids.reserve(log.events.size());
-  for (const auto& event : log.events) ids.insert(event.id);
-  return ids;
-}
-
-IdSet ids_of_objects(const Ocel& log) {
-  IdSet ids;
-  ids.reserve(log.objects.size());
-  for (const auto& object : log.objects) ids.insert(object.id);
-  return ids;
-}
 
 // The reference selects with pandas isin, which compares like Python ==:
 // booleans, integers and floats meet numerically (1 == 1.0 == True), while
@@ -149,245 +138,152 @@ bool has_attribute_value(const std::vector<OcelAttribute>& attributes,
   return false;
 }
 
-void clear_all_tables(Ocel& log) {
-  log.events.clear();
-  log.objects.clear();
-  log.relations.clear();
-  log.o2o.clear();
-  log.e2e.clear();
-  log.object_changes.clear();
+// Round OJ: a filter flags the rows it selects, of one table; what follows
+// from them in the other tables is told by the ids' places, and only the rows
+// that stay are copied. Before, each filter copied the whole log (665,000
+// events with 4.5 million relations: 0.7 GB) to erase rows from it, and looked
+// each id up in sets of strings.
+using Flags = std::vector<char>;
+constexpr std::size_t kRowsEach = 20'000;  // rows a thread is worth
+
+template <typename Record, typename Predicate>
+Flags kept_rows(const std::vector<Record>& records, const Predicate& keep) {
+  Flags kept(records.size());
+  detail::in_parallel_parts(records.size(), kRowsEach, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t row = begin; row < end; ++row) kept[row] = keep(records[row]) ? 1 : 0;
+  });
+  return kept;
 }
 
-Ocel propagate_event_filter_rows(Ocel log) {
-  const auto selected_events = ids_of_events(log);
-  if (selected_events.empty()) {
-    clear_all_tables(log);
-    return log;
-  }
+template <typename Record>
+void copy_kept(const std::vector<Record>& from, const Flags& kept, std::vector<Record>& to) {
+  std::vector<std::uint32_t> rows;
+  rows.reserve(static_cast<std::size_t>(std::count(kept.begin(), kept.end(), char{1})));
+  for (std::size_t row = 0; row < kept.size(); ++row)
+    if (kept[row]) rows.push_back(static_cast<std::uint32_t>(row));
+  to.resize(rows.size());
+  detail::in_parallel_parts(rows.size(), kRowsEach, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t i = begin; i < end; ++i) to[i] = from[rows[i]];
+  });
+}
+
+using ocel_ids::kNoPlace;
+
+// By place: whether one of its rows is flagged.
+template <typename Record>
+Flags flagged_ids(const std::vector<Record>& records, const Flags& rows, const ocel_ids::PlaceTable& table) {
+  Flags ids(table.size());
+  // Every id stands once: its place is its row.
+  if (table.size() == records.size()) return rows;
+  for (std::size_t row = 0; row < records.size(); ++row)
+    if (rows[row]) ids[table.find(records[row].id)] = 1;
+  return ids;
+}
+template <typename Record>
+Flags rows_of_ids(const std::vector<Record>& records, const Flags& ids, const ocel_ids::PlaceTable& table) {
+  if (table.size() == records.size()) return ids;
+  Flags rows(records.size());
+  for (std::size_t row = 0; row < records.size(); ++row) rows[row] = ids[table.find(records[row].id)];
+  return rows;
+}
+
+bool none_kept(const Flags& rows) { return std::find(rows.begin(), rows.end(), char{1}) == rows.end(); }
+
+// The rows of `log` flagged in the first three, with the object links, event
+// links and object changes between the ids flagged in the last two. An empty
+// `event_ids` stands for a log of which nothing stays.
+Ocel copy_filtered(const Ocel& log, const ocel_ids::Relations& ids, const Flags& events, const Flags& objects,
+                   const Flags& relations, const Flags& event_ids, const Flags& object_ids) {
+  auto result = ocel_ids::without_rows(log);
+  const auto listed = [](const ocel_ids::PlaceTable& table, const Flags& flags, const std::string& id) {
+    const auto place = table.find(id);
+    return place != kNoPlace && flags[place];
+  };
+  copy_kept(log.events, events, result.events);
+  copy_kept(log.objects, objects, result.objects);
+  copy_kept(log.relations, relations, result.relations);
+  copy_kept(log.o2o, kept_rows(log.o2o, [&](const OcelO2oRelation& link) {
+              return listed(ids.objects, object_ids, link.source_id) && listed(ids.objects, object_ids, link.target_id);
+            }), result.o2o);
+  copy_kept(log.e2e, kept_rows(log.e2e, [&](const OcelE2eRelation& link) {
+              return listed(ids.events, event_ids, link.source_id) && listed(ids.events, event_ids, link.target_id);
+            }), result.e2e);
+  const auto changes = kept_rows(log.object_changes, [&](const OcelObjectChange& change) {
+    return listed(ids.objects, object_ids, change.object_id);
+  });
+  copy_kept(log.object_changes, changes, result.object_changes);
+  // Round EZ: the filtered log records the source rows it lacks in its frame
+  // hints (see ocel_frame::hint_filtered_rows).
+  if (ids.events.size() == log.events.size() && ids.objects.size() == log.objects.size())
+    ocel_frame::hint_kept_rows(log, result, events, objects, changes);
+  else
+    ocel_frame::hint_filtered_rows(log, result);
+  return result;
+}
+
+Ocel nothing_kept(const Ocel& log) {
+  auto result = ocel_ids::without_rows(log);
+  ocel_frame::hint_filtered_rows(log, result);
+  return result;
+}
+
+// The flagged events, their relations to listed objects, and those objects.
+Ocel propagate_event_filter(const Ocel& log, const Flags& events, const ocel_ids::Relations& ids) {
+  if (none_kept(events)) return nothing_kept(log);
   // Round DV: the reference selects the relations by event id once an event
   // remains (a degenerate relations frame then raises; black-box).
   require_ocel_relation_column(log, "ocel:eid");
-
-  log.relations.erase(
-      std::remove_if(log.relations.begin(), log.relations.end(),
-                     [&](const OcelRelation& relation) {
-                       return !selected_events.count(relation.event_id);
-                     }),
-      log.relations.end());
-
-  IdSet selected_objects;
-  for (const auto& relation : log.relations) {
-    selected_objects.insert(relation.object_id);
-  }
-  const auto existing_objects = ids_of_objects(log);
-  for (auto it = selected_objects.begin(); it != selected_objects.end();) {
-    if (!existing_objects.count(*it)) {
-      it = selected_objects.erase(it);
-    } else {
-      ++it;
-    }
-  }
-
-  log.relations.erase(
-      std::remove_if(log.relations.begin(), log.relations.end(),
-                     [&](const OcelRelation& relation) {
-                       return !selected_objects.count(relation.object_id);
-                     }),
-      log.relations.end());
-  log.objects.erase(
-      std::remove_if(log.objects.begin(), log.objects.end(),
-                     [&](const OcelObject& object) {
-                       return !selected_objects.count(object.id);
-                     }),
-      log.objects.end());
-  log.object_changes.erase(
-      std::remove_if(log.object_changes.begin(), log.object_changes.end(),
-                     [&](const OcelObjectChange& change) {
-                       return !selected_objects.count(change.object_id);
-                     }),
-      log.object_changes.end());
-  log.o2o.erase(
-      std::remove_if(log.o2o.begin(), log.o2o.end(),
-                     [&](const OcelO2oRelation& relation) {
-                       return !selected_objects.count(relation.source_id) ||
-                              !selected_objects.count(relation.target_id);
-      }),
-      log.o2o.end());
-  log.e2e.erase(
-      std::remove_if(log.e2e.begin(), log.e2e.end(),
-                     [&](const OcelE2eRelation& relation) {
-                       return !selected_events.count(relation.source_id) ||
-                              !selected_events.count(relation.target_id);
-                     }),
-      log.e2e.end());
-  return log;
+  const auto event_ids = flagged_ids(log.events, events, ids.events);
+  Flags relations(log.relations.size()), object_ids(ids.objects.size());
+  for (std::size_t i = 0; i < relations.size(); ++i)
+    if (ids.listed(i) && event_ids[ids.event_of[i]]) relations[i] = object_ids[ids.object_of[i]] = 1;
+  return copy_filtered(log, ids, events, rows_of_ids(log.objects, object_ids, ids.objects), relations, event_ids,
+                       object_ids);
+}
+Ocel propagate_event_filter(const Ocel& log, const Flags& events) {
+  return propagate_event_filter(log, events, ocel_ids::Relations(log));
 }
 
-Ocel propagate_object_filter_rows(Ocel log) {
-  const auto selected_objects = ids_of_objects(log);
-  if (selected_objects.empty()) {
-    clear_all_tables(log);
-    return log;
-  }
+// The flagged objects, their relations to listed events, and those events.
+Ocel propagate_object_filter(const Ocel& log, const Flags& objects, const ocel_ids::Relations& ids) {
+  if (none_kept(objects)) return nothing_kept(log);
   // Round DV: by object id once an object remains (see above).
   require_ocel_relation_column(log, "ocel:oid");
-
-  log.relations.erase(
-      std::remove_if(log.relations.begin(), log.relations.end(),
-                     [&](const OcelRelation& relation) {
-                       return !selected_objects.count(relation.object_id);
-                     }),
-      log.relations.end());
-
-  IdSet selected_events;
-  for (const auto& relation : log.relations) {
-    selected_events.insert(relation.event_id);
-  }
-  const auto existing_events = ids_of_events(log);
-  for (auto it = selected_events.begin(); it != selected_events.end();) {
-    if (!existing_events.count(*it)) {
-      it = selected_events.erase(it);
-    } else {
-      ++it;
-    }
-  }
-  log.relations.erase(
-      std::remove_if(log.relations.begin(), log.relations.end(),
-                     [&](const OcelRelation& relation) {
-                       return !selected_events.count(relation.event_id);
-                     }),
-      log.relations.end());
-  log.events.erase(
-      std::remove_if(log.events.begin(), log.events.end(),
-                     [&](const OcelEvent& event) {
-                       return !selected_events.count(event.id);
-      }),
-      log.events.end());
-  log.e2e.erase(
-      std::remove_if(log.e2e.begin(), log.e2e.end(),
-                     [&](const OcelE2eRelation& relation) {
-                       return !selected_events.count(relation.source_id) ||
-                              !selected_events.count(relation.target_id);
-                     }),
-      log.e2e.end());
-  log.o2o.erase(
-      std::remove_if(log.o2o.begin(), log.o2o.end(),
-                     [&](const OcelO2oRelation& relation) {
-                       return !selected_objects.count(relation.source_id) ||
-                              !selected_objects.count(relation.target_id);
-                     }),
-      log.o2o.end());
-  log.object_changes.erase(
-      std::remove_if(log.object_changes.begin(), log.object_changes.end(),
-                     [&](const OcelObjectChange& change) {
-                       return !selected_objects.count(change.object_id);
-                     }),
-      log.object_changes.end());
-  return log;
+  const auto object_ids = flagged_ids(log.objects, objects, ids.objects);
+  Flags relations(log.relations.size()), event_ids(ids.events.size());
+  for (std::size_t i = 0; i < relations.size(); ++i)
+    if (ids.listed(i) && object_ids[ids.object_of[i]]) relations[i] = event_ids[ids.event_of[i]] = 1;
+  return copy_filtered(log, ids, rows_of_ids(log.events, event_ids, ids.events), objects, relations, event_ids,
+                       object_ids);
+}
+Ocel propagate_object_filter(const Ocel& log, const Flags& objects) {
+  return propagate_object_filter(log, objects, ocel_ids::Relations(log));
 }
 
-Ocel propagate_relation_filter_rows(Ocel log) {
-  IdSet selected_events;
-  IdSet selected_objects;
-  for (const auto& relation : log.relations) {
-    selected_events.insert(relation.event_id);
-    selected_objects.insert(relation.object_id);
+// The flagged relations between listed events and objects, and what they name.
+Ocel propagate_relation_filter(const Ocel& log, Flags relations, const ocel_ids::Relations& ids) {
+  Flags event_ids(ids.events.size()), object_ids(ids.objects.size());
+  bool any_event = false, any_object = false;
+  for (std::size_t i = 0; i < relations.size(); ++i) {
+    if (!relations[i]) continue;
+    if (ids.event_of[i] != kNoPlace) event_ids[ids.event_of[i]] = 1, any_event = true;
+    if (ids.object_of[i] != kNoPlace) object_ids[ids.object_of[i]] = 1, any_object = true;
+    if (!ids.listed(i)) relations[i] = 0;
   }
-  if (selected_events.empty() || selected_objects.empty()) {
-    clear_all_tables(log);
-    return log;
-  }
-
-  const auto existing_events = ids_of_events(log);
-  const auto existing_objects = ids_of_objects(log);
-  for (auto it = selected_events.begin(); it != selected_events.end();) {
-    if (!existing_events.count(*it)) {
-      it = selected_events.erase(it);
-    } else {
-      ++it;
-    }
-  }
-  for (auto it = selected_objects.begin(); it != selected_objects.end();) {
-    if (!existing_objects.count(*it)) {
-      it = selected_objects.erase(it);
-    } else {
-      ++it;
-    }
-  }
-  if (selected_events.empty() || selected_objects.empty()) {
-    clear_all_tables(log);
-    return log;
-  }
-
-  log.events.erase(
-      std::remove_if(log.events.begin(), log.events.end(),
-                     [&](const OcelEvent& event) {
-                       return !selected_events.count(event.id);
-                     }),
-      log.events.end());
-  log.objects.erase(
-      std::remove_if(log.objects.begin(), log.objects.end(),
-                     [&](const OcelObject& object) {
-                       return !selected_objects.count(object.id);
-                     }),
-      log.objects.end());
-  log.relations.erase(
-      std::remove_if(log.relations.begin(), log.relations.end(),
-                     [&](const OcelRelation& relation) {
-                       return !selected_events.count(relation.event_id) ||
-                              !selected_objects.count(relation.object_id);
-      }),
-      log.relations.end());
-  log.e2e.erase(
-      std::remove_if(log.e2e.begin(), log.e2e.end(),
-                     [&](const OcelE2eRelation& relation) {
-                       return !selected_events.count(relation.source_id) ||
-                              !selected_events.count(relation.target_id);
-                     }),
-      log.e2e.end());
-  log.o2o.erase(
-      std::remove_if(log.o2o.begin(), log.o2o.end(),
-                     [&](const OcelO2oRelation& relation) {
-                       return !selected_objects.count(relation.source_id) ||
-                              !selected_objects.count(relation.target_id);
-                     }),
-      log.o2o.end());
-  log.object_changes.erase(
-      std::remove_if(log.object_changes.begin(), log.object_changes.end(),
-                     [&](const OcelObjectChange& change) {
-                       return !selected_objects.count(change.object_id);
-                     }),
-      log.object_changes.end());
-  return log;
+  if (!any_event || !any_object) return nothing_kept(log);
+  return copy_filtered(log, ids, rows_of_ids(log.events, event_ids, ids.events),
+                       rows_of_ids(log.objects, object_ids, ids.objects), relations, event_ids, object_ids);
 }
 
-// Round EZ: the filtered log records the source rows it lacks in its frame
-// hints (see ocel_frame::hint_filtered_rows).
-Ocel propagate_event_filter(Ocel log, const Ocel& source) {
-  auto result = propagate_event_filter_rows(std::move(log));
-  ocel_frame::hint_filtered_rows(source, result);
-  return result;
-}
-
-Ocel propagate_object_filter(Ocel log, const Ocel& source) {
-  auto result = propagate_object_filter_rows(std::move(log));
-  ocel_frame::hint_filtered_rows(source, result);
-  return result;
-}
-
-Ocel propagate_relation_filter(Ocel log, const Ocel& source) {
-  auto result = propagate_relation_filter_rows(std::move(log));
-  ocel_frame::hint_filtered_rows(source, result);
-  return result;
-}
-
-template <typename Record, typename Predicate>
-void filter_records(std::vector<Record>& records, Predicate&& keep) {
-  records.erase(std::remove_if(records.begin(), records.end(),
-                               [&](const Record& record) {
-                                 return !keep(record);
-                               }),
-                records.end());
+// By place: the first row an id has (Relations names the last one).
+template <typename Record>
+std::vector<std::uint32_t> first_rows(const std::vector<Record>& records, const ocel_ids::PlaceTable& table,
+                                      const std::vector<std::uint32_t>& last) {
+  if (table.size() == records.size()) return last;
+  std::vector<std::uint32_t> first(table.size());
+  for (std::size_t row = records.size(); row-- != 0;)
+    first[table.find(records[row].id)] = static_cast<std::uint32_t>(row);
+  return first;
 }
 
 IdSet string_set(const std::vector<std::string>& values) {
@@ -400,54 +296,88 @@ std::map<std::string, std::string> object_types_by_id(const Ocel& log) {
   return result;
 }
 
-std::map<std::string, std::set<std::string>> objects_by_event(
-    const Ocel& log, const std::map<std::string, std::string>& object_types) {
-  std::map<std::string, std::set<std::string>> result;
-  for (const auto& relation : log.relations) {
-    if (object_types.contains(relation.object_id)) {
-      result[relation.event_id].insert(relation.object_id);
-    }
-  }
-  return result;
-}
+// The listed objects that share events, directly or over others: by place the
+// component's number, kNoPlace for an object that shares no event with another.
+// Round OJ: joined event by event. The graph of all pairs took 45 to 60 s and
+// 3.5 GB for 665,000 events whose products come back in a tenth of them.
+struct ObjectComponents {
+  std::vector<std::uint32_t> of;
+  std::vector<std::size_t> size;  // by number
 
-std::vector<IdSet> object_interaction_components(const Ocel& log) {
-  const auto object_types = object_types_by_id(log);
-  const auto related = objects_by_event(log, object_types);
-  std::map<std::string, std::set<std::string>> adjacency;
-  for (const auto& [event_id, objects] : related) {
-    (void)event_id;
-    for (auto left = objects.begin(); left != objects.end(); ++left) {
-      auto right = left;
-      ++right;
-      for (; right != objects.end(); ++right) {
-        adjacency[*left].insert(*right);
-        adjacency[*right].insert(*left);
+  ObjectComponents(const Ocel& log, const ocel_ids::Relations& ids) : of(ids.objects.size()) {
+    std::iota(of.begin(), of.end(), 0u);
+    const auto root = [&](std::uint32_t object) {
+      while (of[object] != object) object = of[object] = of[of[object]];
+      return object;
+    };
+    std::vector<std::uint32_t> member(ids.events.size(), kNoPlace);  // one of each event's objects
+    std::unordered_map<std::string_view, std::uint32_t> unlisted;    // of an event the log does not list
+    for (std::size_t i = 0; i < ids.object_of.size(); ++i) {
+      const auto object = ids.object_of[i];
+      if (object == kNoPlace) continue;
+      auto& other = ids.event_of[i] != kNoPlace
+                        ? member[ids.event_of[i]]
+                        : unlisted.try_emplace(log.relations[i].event_id, kNoPlace).first->second;
+      if (other == kNoPlace) {
+        other = object;
+        continue;
       }
+      const auto a = root(object), b = root(other);
+      if (a != b) of[std::max(a, b)] = std::min(a, b);
+    }
+    std::vector<std::uint32_t> count(of.size()), number(of.size(), kNoPlace);
+    for (std::uint32_t object = 0; object < of.size(); ++object) ++count[of[object] = root(object)];
+    for (auto& object : of) {
+      const auto top = object;
+      if (count[top] < 2) {
+        object = kNoPlace;
+        continue;
+      }
+      if (number[top] == kNoPlace) {
+        number[top] = static_cast<std::uint32_t>(size.size());
+        size.push_back(count[top]);
+      }
+      object = number[top];
     }
   }
+  // The rows of the objects of the components flagged in `chosen`.
+  [[nodiscard]] Flags rows(const Ocel& log, const ocel_ids::Relations& ids, const Flags& chosen) const {
+    Flags selected(of.size());
+    for (std::size_t object = 0; object < of.size(); ++object)
+      selected[object] = of[object] != kNoPlace && chosen[of[object]];
+    return rows_of_ids(log.objects, selected, ids.objects);
+  }
+};
 
-  std::vector<IdSet> result;
-  IdSet seen;
-  for (const auto& [start, neighbours] : adjacency) {
-    (void)neighbours;
-    if (seen.count(start)) continue;
-    IdSet component;
-    std::vector<std::string> stack{start};
-    seen.insert(start);
-    while (!stack.empty()) {
-      const auto current = stack.back();
-      stack.pop_back();
-      component.insert(current);
-      const auto adjacency_it = adjacency.find(current);
-      if (adjacency_it == adjacency.end()) continue;
-      for (const auto& next : adjacency_it->second) {
-        if (seen.insert(next).second) stack.push_back(next);
-      }
-    }
-    if (!component.empty()) result.push_back(std::move(component));
+// The objects reached from `selected` in `level` - 1 steps over shared events,
+// in a log whose relations name listed objects alone (round OJ: event by event,
+// not over a graph of all pairs). False where an object asked for is not listed.
+bool reached_objects(const Ocel& log, const ocel_ids::Relations& ids, const IdSet& selected, std::size_t level,
+                     Flags& reached) {
+  reached.assign(ids.objects.size(), 0);
+  for (const auto& id : selected) {
+    const auto place = ids.objects.find(id);
+    if (place == kNoPlace) return false;
+    reached[place] = 1;
   }
-  return result;
+  Flags met(ids.events.size());
+  std::unordered_set<std::string_view> unlisted;  // met events the log does not list
+  for (std::size_t depth = 1; depth < level; ++depth) {
+    for (std::size_t i = 0; i < ids.object_of.size(); ++i) {
+      if (!reached[ids.object_of[i]]) continue;
+      if (ids.event_of[i] != kNoPlace) met[ids.event_of[i]] = 1;
+      else unlisted.insert(log.relations[i].event_id);
+    }
+    bool changed = false;
+    for (std::size_t i = 0; i < ids.object_of.size(); ++i) {
+      if (reached[ids.object_of[i]]) continue;
+      if (ids.event_of[i] != kNoPlace ? met[ids.event_of[i]] != 0 : unlisted.contains(log.relations[i].event_id))
+        reached[ids.object_of[i]] = 2, changed = true;
+    }
+    for (auto& flag : reached) flag = flag != 0;
+    if (!changed) break;
+  }
+  return true;
 }
 
 IdSet expand_object_ids(const Ocel& log, IdSet selected, std::size_t level) {
@@ -503,11 +433,6 @@ IdSet expand_object_ids(const Ocel& log, IdSet selected, std::size_t level) {
     if (!changed) break;
   }
   return selected;
-}
-
-Ocel filter_object_id_set(const Ocel& log, const IdSet& selected) {
-  return filter_ocel_objects(
-      log, std::vector<std::string>(selected.begin(), selected.end()), true, 1);
 }
 
 }  // namespace
@@ -989,7 +914,6 @@ Ocel filter_ocel_event_attribute(const Ocel& log, std::string_view attribute_key
   }
   // Round DV: an events frame without columns (an empty playout).
   require_ocel_event_column(log, attribute_key);
-  Ocel filtered = log;
   const auto column = ocel_numeric_column(log.events, attribute_key);
   const auto column_values = isin_values(values, column);
   const bool canonical = attribute_key == "ocel:eid" || attribute_key == "ocel:activity" || attribute_key == "ocel:timestamp";
@@ -998,7 +922,7 @@ Ocel filter_ocel_event_attribute(const Ocel& log, std::string_view attribute_key
                                : plain_filter_null_column(log, ocel_frame::event_frame(log, true), log.events, values,
                                                           std::string(attribute_key));
   const auto non_null = nulls ? without_none(column_values) : column_values;
-  filter_records(filtered.events, [&](const OcelEvent& event) {
+  const auto kept = kept_rows(log.events, [&](const OcelEvent& event) {
     // The id and activity are columns of the reference events frame, so
     // filter_ocel_event_attribute selects on them (ocel:timestamp holds
     // datetimes, which no given value equals, as a missing key matches none).
@@ -1011,7 +935,7 @@ Ocel filter_ocel_event_attribute(const Ocel& log, std::string_view attribute_key
                                                               OcelEventAttributeColumnKind::kAutomatic));
     return positive ? matches : !matches;
   });
-  return propagate_event_filter(std::move(filtered), log);
+  return propagate_event_filter(log, kept);
 }
 
 Ocel filter_ocel_event_attribute_exact(
@@ -1053,8 +977,7 @@ Ocel filter_ocel_event_attribute_exact(
   const bool nat_nulls = datetime_list == DatetimeValueList::kNullsAsNaT;
   // Round FJ: the converted array's datetimes at the column's unit.
   const auto used = nat_nulls && step > 1 ? datetimes_at_step(values, step) : values;
-  Ocel filtered = log;
-  filter_records(filtered.events, [&](const OcelEvent& event) {
+  const auto kept = kept_rows(log.events, [&](const OcelEvent& event) {
     if (datetime_list == DatetimeValueList::kNothing) return !positive;
     bool matches = false;
     const auto candidate = event_filter_scalar(event, attribute_key);
@@ -1078,7 +1001,7 @@ Ocel filter_ocel_event_attribute_exact(
     }
     return matches == positive;
   });
-  return propagate_event_filter(std::move(filtered), log);
+  return propagate_event_filter(log, kept);
 }
 
 Ocel filter_ocel_events_timestamp_exact(
@@ -1099,8 +1022,7 @@ Ocel filter_ocel_events_timestamp_exact(
     throw std::invalid_argument(std::string("TypeError: '>=' not supported between instances of '") +
                                 ocel_raw_time_type(log.events.front().raw_time) + "' and 'datetime.datetime'");
   if (reference_frame && timestamp_key != "ocel:timestamp") check_event_attribute_window_column(log, timestamp_key);
-  Ocel filtered = log;
-  filter_records(filtered.events, [&](const OcelEvent& event) {
+  const auto kept = kept_rows(log.events, [&](const OcelEvent& event) {
     const auto value = event_filter_scalar(event, timestamp_key);
     const auto* text = std::get_if<std::string>(&value);
     const auto instant = text ? parse_timestamp_exact(*text) : std::nullopt;
@@ -1110,7 +1032,7 @@ Ocel filter_ocel_events_timestamp_exact(
     return !event_filter_instant_less(*instant, lower) &&
            !event_filter_instant_less(upper, *instant);
   });
-  return propagate_event_filter(std::move(filtered), log);
+  return propagate_event_filter(log, kept);
 }
 
 Ocel filter_ocel_object_attribute(const Ocel& log,
@@ -1122,7 +1044,6 @@ Ocel filter_ocel_object_attribute(const Ocel& log,
   }
   if (attribute_key == "ocel:oid" || attribute_key == "ocel:type")
     require_ocel_object_column(log, attribute_key);
-  Ocel filtered = log;
   const auto column = ocel_numeric_column(log.objects, attribute_key);
   const auto column_values = isin_values(values, column);
   const bool canonical = attribute_key == "ocel:oid" || attribute_key == "ocel:type";
@@ -1131,7 +1052,7 @@ Ocel filter_ocel_object_attribute(const Ocel& log,
                                : plain_filter_null_column(log, ocel_frame::object_frame(log, true), log.objects, values,
                                                           std::string(attribute_key));
   const auto non_null = nulls ? without_none(column_values) : column_values;
-  filter_records(filtered.objects, [&](const OcelObject& object) {
+  const auto kept = kept_rows(log.objects, [&](const OcelObject& object) {
     // The id and type are columns of the reference objects frame.
     const bool matches =
         attribute_key == "ocel:oid" ? contains_value(values, OcelValue(object.id))
@@ -1141,7 +1062,7 @@ Ocel filter_ocel_object_attribute(const Ocel& log,
                                                                OcelObjectAttributeColumnKind::kAutomatic));
     return positive ? matches : !matches;
   });
-  return propagate_object_filter(std::move(filtered), log);
+  return propagate_object_filter(log, kept);
 }
 
 Ocel filter_ocel_object_attribute_exact(
@@ -1178,8 +1099,7 @@ Ocel filter_ocel_object_attribute_exact(
   const bool nat_nulls = datetime_list == DatetimeValueList::kNullsAsNaT;
   // Round FJ: the converted array's datetimes at the column's unit.
   const auto used = nat_nulls && step > 1 ? datetimes_at_step(values, step) : values;
-  Ocel filtered = log;
-  filter_records(filtered.objects, [&](const OcelObject& object) {
+  const auto kept = kept_rows(log.objects, [&](const OcelObject& object) {
     if (datetime_list == DatetimeValueList::kNothing) return !positive;
     const auto candidate = object_filter_scalar(object, attribute_key);
     if (nulls) {
@@ -1201,7 +1121,7 @@ Ocel filter_ocel_object_attribute_exact(
     });
     return matches == positive;
   });
-  return propagate_object_filter(std::move(filtered), log);
+  return propagate_object_filter(log, kept);
 }
 
 Ocel filter_ocel_object_types(const Ocel& log,
@@ -1218,12 +1138,11 @@ Ocel filter_ocel_object_types(const Ocel& log,
         log, std::vector<std::string>(object_ids.begin(), object_ids.end()),
         positive, level);
   }
-  Ocel filtered = log;
-  filter_records(filtered.objects, [&](const OcelObject& object) {
+  const auto kept = kept_rows(log.objects, [&](const OcelObject& object) {
     const bool matches = selected.count(object.type) != 0;
     return positive ? matches : !matches;
   });
-  return propagate_object_filter(std::move(filtered), log);
+  return propagate_object_filter(log, kept);
 }
 
 Ocel filter_ocel_objects(const Ocel& log,
@@ -1232,13 +1151,25 @@ Ocel filter_ocel_objects(const Ocel& log,
   // Round DV: a deeper level walks the relations from their event ids first.
   if (level > 1) require_ocel_relation_column(log, "ocel:eid");
   require_ocel_object_column(log, "ocel:oid");
-  auto selected = expand_object_ids(log, string_set(object_ids), level);
-  Ocel filtered = log;
-  filter_records(filtered.objects, [&](const OcelObject& object) {
-    const bool matches = selected.count(object.id) != 0;
-    return positive ? matches : !matches;
-  });
-  return propagate_object_filter(std::move(filtered), log);
+  const auto selected = string_set(object_ids);
+  const ocel_ids::Relations ids(log);
+  const auto keep = [&](const auto& matches) {
+    return kept_rows(log.objects, [&](const OcelObject& object) { return matches(object) == positive; });
+  };
+  if (level > 1) {
+    Flags reached;
+    const bool listed = std::find(ids.object_of.begin(), ids.object_of.end(), kNoPlace) == ids.object_of.end();
+    if (listed && reached_objects(log, ids, selected, level, reached)) {
+      auto rows = rows_of_ids(log.objects, reached, ids.objects);
+      if (!positive)
+        for (auto& row : rows) row = row == 0;
+      return propagate_object_filter(log, rows, ids);
+    }
+    // An id nobody lists: the graph names it.
+    const auto expanded = expand_object_ids(log, selected, level);
+    return propagate_object_filter(log, keep([&](const OcelObject& object) { return expanded.contains(object.id); }), ids);
+  }
+  return propagate_object_filter(log, keep([&](const OcelObject& object) { return selected.contains(object.id); }), ids);
 }
 
 Ocel filter_ocel_events(const Ocel& log,
@@ -1247,12 +1178,11 @@ Ocel filter_ocel_events(const Ocel& log,
   // Round DV: an events frame without columns (an empty playout).
   require_ocel_event_column(log, "ocel:eid");
   const auto selected = string_set(event_ids);
-  Ocel filtered = log;
-  filter_records(filtered.events, [&](const OcelEvent& event) {
+  const auto kept = kept_rows(log.events, [&](const OcelEvent& event) {
     const bool matches = selected.count(event.id) != 0;
     return positive ? matches : !matches;
   });
-  return propagate_event_filter(std::move(filtered), log);
+  return propagate_event_filter(log, kept);
 }
 
 Ocel filter_ocel_events_timestamp(const Ocel& log, std::string_view from,
@@ -1282,12 +1212,11 @@ Ocel filter_ocel_events_timestamp(const Ocel& log, std::string_view from,
                                 ocel_raw_time_type(log.events.front().raw_time) + "' and 'datetime.datetime'");
   // Reversed bounds select no event, so the result is an empty OCEL, as in
   // the reference.
-  Ocel filtered = log;
-  filter_records(filtered.events, [&](const OcelEvent& event) {
+  const auto kept = kept_rows(log.events, [&](const OcelEvent& event) {
     const auto instant = parse_timestamp(event.timestamp);
     return instant && *instant >= lower && *instant <= upper;
   });
-  return propagate_event_filter(std::move(filtered), log);
+  return propagate_event_filter(log, kept);
 }
 
 Ocel filter_ocel_activity_type_matching(
@@ -1302,28 +1231,25 @@ Ocel filter_ocel_activity_type_matching(
     throw std::invalid_argument(
         "UFuncTypeError: ufunc 'add' did not contain a loop with signature matching types (dtype('float64'), "
         "dtype('<U4')) -> None");
-  std::unordered_map<std::string, std::string> event_activities;
-  for (const auto& event : log.events) {
-    event_activities.emplace(event.id, event.activity);
-  }
-  std::unordered_map<std::string, std::string> object_types;
-  for (const auto& object : log.objects) {
-    object_types.emplace(object.id, object.type);
-  }
-
-  Ocel filtered = log;
-  filter_records(filtered.relations, [&](const OcelRelation& relation) {
-    const auto event_it = event_activities.find(relation.event_id);
-    const auto object_it = object_types.find(relation.object_id);
-    if (event_it == event_activities.end() || object_it == object_types.end()) {
-      return false;
+  const ocel_ids::Relations ids(log);
+  const auto event_row = first_rows(log.events, ids.events, ids.event_row);
+  const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
+  // By object place: the activities its type allows.
+  std::vector<const std::vector<std::string>*> allowed_of(ids.objects.size());
+  for (std::size_t object = 0; object < allowed_of.size(); ++object)
+    if (const auto found = allowed.find(log.objects[object_row[object]].type); found != allowed.end())
+      allowed_of[object] = &found->second;
+  Flags relations(log.relations.size());
+  detail::in_parallel_parts(relations.size(), kRowsEach, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t i = begin; i < end; ++i) {
+      if (!ids.listed(i)) continue;
+      const auto* activities = allowed_of[ids.object_of[i]];
+      relations[i] = activities != nullptr &&
+                     std::find(activities->begin(), activities->end(),
+                               log.events[event_row[ids.event_of[i]]].activity) != activities->end();
     }
-    const auto allowed_it = allowed.find(object_it->second);
-    if (allowed_it == allowed.end()) return false;
-    return std::find(allowed_it->second.begin(), allowed_it->second.end(),
-                     event_it->second) != allowed_it->second.end();
   });
-  return propagate_relation_filter(std::move(filtered), log);
+  return propagate_relation_filter(log, std::move(relations), ids);
 }
 
 std::map<std::string, std::map<std::string, std::size_t>>
@@ -1343,6 +1269,30 @@ ocel_event_object_type_counts(const Ocel& log) {
   return result;
 }
 
+namespace {
+// The events that hold each type of `minimum` at least once and as often as
+// `meets` asks, of those with a listed object.
+template <typename Minimum, typename Meets>
+Ocel keep_object_type_counts(const Ocel& log, const std::map<std::string, Minimum>& minimum, const Meets& meets) {
+  const ocel_ids::Relations ids(log);
+  const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
+  Flags event_ids(ids.events.size());
+  for (std::size_t i = 0; i < ids.event_of.size(); ++i)
+    if (ids.listed(i)) event_ids[ids.event_of[i]] = 1;
+  for (const auto& [type, least] : minimum) {
+    Flags of_type(ids.objects.size());
+    for (std::size_t object = 0; object < of_type.size(); ++object)
+      of_type[object] = log.objects[object_row[object]].type == type;
+    std::vector<std::uint32_t> count(ids.events.size());
+    for (std::size_t i = 0; i < ids.event_of.size(); ++i)
+      if (ids.listed(i) && of_type[ids.object_of[i]]) ++count[ids.event_of[i]];
+    for (std::size_t event = 0; event < count.size(); ++event)
+      if (count[event] == 0 || !meets(count[event], least)) event_ids[event] = 0;
+  }
+  return propagate_event_filter(log, rows_of_ids(log.events, event_ids, ids.events), ids);
+}
+}  // namespace
+
 Ocel filter_ocel_events_object_type_counts(
     const Ocel& log,
     const std::map<std::string, std::size_t>& minimum_counts) {
@@ -1350,25 +1300,8 @@ Ocel filter_ocel_events_object_type_counts(
   // Round FD: it groups the relations by their type (a temporary column
   // may drop it).
   require_ocel_relation_column_kept(log, "ocel:type", true);
-  const auto counts = ocel_event_object_type_counts(log);
-  IdSet selected_events;
-  for (const auto& [event_id, by_type] : counts) {
-    bool keep = true;
-    for (const auto& [object_type, minimum] : minimum_counts) {
-      const auto type_it = by_type.find(object_type);
-      if (type_it == by_type.end() || type_it->second < minimum) {
-        keep = false;
-        break;
-      }
-    }
-    if (keep) selected_events.insert(event_id);
-  }
-
-  Ocel filtered = log;
-  filter_records(filtered.events, [&](const OcelEvent& event) {
-    return selected_events.count(event.id) != 0;
-  });
-  return propagate_event_filter(std::move(filtered), log);
+  return keep_object_type_counts(log, minimum_counts,
+                                 [](std::size_t count, std::size_t minimum) { return count >= minimum; });
 }
 
 namespace {
@@ -1394,25 +1327,7 @@ Ocel filter_ocel_events_object_type_counts_exact(
   // Round FD: it groups the relations by their type (a temporary column
   // may drop it).
   require_ocel_relation_column_kept(log, "ocel:type", true);
-  const auto counts = ocel_event_object_type_counts(log);
-  IdSet selected_events;
-  for (const auto& [event_id, by_type] : counts) {
-    bool keep = true;
-    for (const auto& [object_type, minimum] : minimum_counts) {
-      const auto type_it = by_type.find(object_type);
-      if (type_it == by_type.end() ||
-          !meets_object_type_count(type_it->second, minimum)) {
-        keep = false;
-        break;
-      }
-    }
-    if (keep) selected_events.insert(event_id);
-  }
-  Ocel filtered = log;
-  filter_records(filtered.events, [&](const OcelEvent& event) {
-    return selected_events.count(event.id) != 0;
-  });
-  return propagate_event_filter(std::move(filtered), log);
+  return keep_object_type_counts(log, minimum_counts, meets_object_type_count);
 }
 
 namespace {
@@ -1421,35 +1336,18 @@ Ocel filter_ocel_lifecycle_events_per_object_type(const Ocel& log,
                                                    std::string_view object_type,
                                                    bool first) {
   require_ocel_relation_column(log, "ocel:type");
-  std::unordered_map<std::string, std::string> object_types;
-  object_types.reserve(log.objects.size());
-  for (const auto& object : log.objects) {
-    object_types.emplace(object.id, object.type);
+  const ocel_ids::Relations ids(log);
+  const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
+  constexpr auto kNone = std::numeric_limits<std::size_t>::max();
+  std::vector<std::size_t> relation_of(ids.objects.size(), kNone);  // each object's first, or last
+  for (std::size_t i = 0; i < ids.object_of.size(); ++i)
+    if (ids.object_of[i] != kNoPlace && (!first || relation_of[ids.object_of[i]] == kNone)) relation_of[ids.object_of[i]] = i;
+  Flags event_ids(ids.events.size());
+  for (std::size_t object = 0; object < relation_of.size(); ++object) {
+    if (relation_of[object] == kNone || log.objects[object_row[object]].type != object_type) continue;
+    if (const auto event = ids.event_of[relation_of[object]]; event != kNoPlace) event_ids[event] = 1;
   }
-
-  std::unordered_map<std::string, std::string> selected_by_object;
-  for (const auto& relation : log.relations) {
-    const auto type_it = object_types.find(relation.object_id);
-    if (type_it == object_types.end() || type_it->second != object_type) {
-      continue;
-    }
-    if (first) {
-      selected_by_object.emplace(relation.object_id, relation.event_id);
-    } else {
-      selected_by_object[relation.object_id] = relation.event_id;
-    }
-  }
-
-  IdSet selected_events;
-  for (const auto& [object_id, event_id] : selected_by_object) {
-    (void)object_id;
-    selected_events.insert(event_id);
-  }
-  Ocel filtered = log;
-  filter_records(filtered.events, [&](const OcelEvent& event) {
-    return selected_events.count(event.id) != 0;
-  });
-  return propagate_event_filter(std::move(filtered), log);
+  return propagate_event_filter(log, rows_of_ids(log.events, event_ids, ids.events), ids);
 }
 
 }  // namespace
@@ -1469,43 +1367,51 @@ Ocel filter_ocel_activities_connected_object_type(
   require_ocel_relation_column(log, "ocel:type");
   // Round FD: then its activity (a temporary column may drop it).
   require_ocel_relation_column_kept(log, "ocel:activity");
-  const auto object_types = object_types_by_id(log);
-  std::unordered_map<std::string, std::string> event_activities;
-  event_activities.reserve(log.events.size());
-  for (const auto& event : log.events) {
-    event_activities.emplace(event.id, event.activity);
-  }
-
-  std::unordered_set<std::string> activities;
-  for (const auto& relation : log.relations) {
-    const auto object_it = object_types.find(relation.object_id);
-    const auto event_it = event_activities.find(relation.event_id);
-    if (object_it != object_types.end() && event_it != event_activities.end() &&
-        object_it->second == object_type) {
-      activities.insert(event_it->second);
-    }
-  }
-
-  Ocel filtered = log;
-  filter_records(filtered.relations, [&](const OcelRelation& relation) {
-    const auto event_it = event_activities.find(relation.event_id);
-    return event_it != event_activities.end() &&
-           activities.count(event_it->second) != 0;
-  });
-  return propagate_relation_filter(std::move(filtered), log);
+  const ocel_ids::Relations ids(log);
+  const auto event_row = first_rows(log.events, ids.events, ids.event_row);
+  const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
+  Flags of_type(ids.objects.size()), connected(ids.events.size());
+  for (std::size_t object = 0; object < of_type.size(); ++object)
+    of_type[object] = log.objects[object_row[object]].type == object_type;
+  for (std::size_t i = 0; i < ids.event_of.size(); ++i)
+    if (ids.listed(i) && of_type[ids.object_of[i]]) connected[ids.event_of[i]] = 1;
+  std::unordered_set<std::string_view> activities;
+  for (std::size_t event = 0; event < connected.size(); ++event)
+    if (connected[event]) activities.insert(log.events[event_row[event]].activity);
+  Flags event_ids(ids.events.size()), relations(ids.event_of.size());
+  for (std::size_t event = 0; event < event_ids.size(); ++event)
+    event_ids[event] = activities.contains(log.events[event_row[event]].activity);
+  for (std::size_t i = 0; i < relations.size(); ++i)
+    relations[i] = ids.event_of[i] != kNoPlace && event_ids[ids.event_of[i]];
+  return propagate_relation_filter(log, std::move(relations), ids);
 }
+
+namespace {
+// The objects of the components that hold one of the objects flagged in `seeds`.
+Ocel keep_components_with(const Ocel& log, const ocel_ids::Relations& ids, const Flags& seeds) {
+  const ObjectComponents components(log, ids);
+  Flags chosen(components.size.size());
+  for (std::size_t object = 0; object < seeds.size(); ++object)
+    if (seeds[object] && components.of[object] != kNoPlace) chosen[components.of[object]] = 1;
+  return propagate_object_filter(log, components.rows(log, ids, chosen), ids);
+}
+}  // namespace
 
 Ocel filter_ocel_cc_object(const Ocel& log, std::string_view object_id) {
   require_ocel_relation_column(log, "ocel:eid");
   require_ocel_object_column(log, "ocel:oid");
-  IdSet selected{std::string(object_id)};
-  for (const auto& component : object_interaction_components(log)) {
-    if (component.count(std::string(object_id)) != 0) {
-      selected = component;
-      break;
-    }
+  const ocel_ids::Relations ids(log);
+  const auto object = ids.objects.find(object_id);
+  Flags seeds(ids.objects.size());
+  if (object == kNoPlace) return propagate_object_filter(log, Flags(log.objects.size()), ids);
+  seeds[object] = 1;
+  const ObjectComponents components(log, ids);
+  if (components.of[object] != kNoPlace) {
+    Flags chosen(components.size.size());
+    chosen[components.of[object]] = 1;
+    return propagate_object_filter(log, components.rows(log, ids, chosen), ids);
   }
-  return filter_object_id_set(log, selected);
+  return propagate_object_filter(log, rows_of_ids(log.objects, seeds, ids.objects), ids);  // it alone
 }
 
 Ocel filter_ocel_cc_length(const Ocel& log, std::size_t minimum_size,
@@ -1516,38 +1422,24 @@ Ocel filter_ocel_cc_length(const Ocel& log, std::size_t minimum_size,
     throw std::invalid_argument(
         "OCEL connected-component size bounds are reversed");
   }
-  IdSet selected;
-  for (const auto& component : object_interaction_components(log)) {
-    if (component.size() >= minimum_size && component.size() <= maximum_size) {
-      selected.insert(component.begin(), component.end());
-    }
-  }
-  return filter_object_id_set(log, selected);
+  const ocel_ids::Relations ids(log);
+  const ObjectComponents components(log, ids);
+  Flags chosen(components.size.size());
+  for (std::size_t i = 0; i < chosen.size(); ++i)
+    chosen[i] = components.size[i] >= minimum_size && components.size[i] <= maximum_size;
+  return propagate_object_filter(log, components.rows(log, ids, chosen), ids);
 }
 
 Ocel filter_ocel_cc_object_type(const Ocel& log, std::string_view object_type,
                                 bool positive) {
   require_ocel_object_column(log, "ocel:type");
   require_ocel_relation_column(log, "ocel:eid");
-  const auto object_types = object_types_by_id(log);
-  IdSet seeds;
-  for (const auto& [object_id, type] : object_types) {
-    const bool matches = type == object_type;
-    if (positive ? matches : !matches) seeds.insert(object_id);
-  }
-
-  IdSet selected;
-  for (const auto& component : object_interaction_components(log)) {
-    bool intersects = false;
-    for (const auto& object_id : component) {
-      if (seeds.count(object_id) != 0) {
-        intersects = true;
-        break;
-      }
-    }
-    if (intersects) selected.insert(component.begin(), component.end());
-  }
-  return filter_object_id_set(log, selected);
+  const ocel_ids::Relations ids(log);
+  const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
+  Flags seeds(ids.objects.size());
+  for (std::size_t object = 0; object < seeds.size(); ++object)
+    seeds[object] = (log.objects[object_row[object]].type == object_type) == positive;
+  return keep_components_with(log, ids, seeds);
 }
 
 Ocel filter_ocel_cc_activity(const Ocel& log, std::string_view activity) {
@@ -1555,31 +1447,12 @@ Ocel filter_ocel_cc_activity(const Ocel& log, std::string_view activity) {
   require_ocel_event_column(log, "ocel:activity");
   require_ocel_relation_column(log, "ocel:eid");
   require_ocel_object_column(log, "ocel:oid");
-  std::unordered_map<std::string, std::string> event_activities;
-  event_activities.reserve(log.events.size());
-  for (const auto& event : log.events) {
-    event_activities.emplace(event.id, event.activity);
-  }
-  IdSet seeds;
-  for (const auto& relation : log.relations) {
-    const auto event_it = event_activities.find(relation.event_id);
-    if (event_it != event_activities.end() && event_it->second == activity) {
-      seeds.insert(relation.object_id);
-    }
-  }
-
-  IdSet selected;
-  for (const auto& component : object_interaction_components(log)) {
-    bool intersects = false;
-    for (const auto& object_id : component) {
-      if (seeds.count(object_id) != 0) {
-        intersects = true;
-        break;
-      }
-    }
-    if (intersects) selected.insert(component.begin(), component.end());
-  }
-  return filter_object_id_set(log, selected);
+  const ocel_ids::Relations ids(log);
+  const auto event_row = first_rows(log.events, ids.events, ids.event_row);
+  Flags seeds(ids.objects.size());
+  for (std::size_t i = 0; i < ids.event_of.size(); ++i)
+    if (ids.listed(i) && log.events[event_row[ids.event_of[i]]].activity == activity) seeds[ids.object_of[i]] = 1;
+  return keep_components_with(log, ids, seeds);
 }
 
 }  // namespace minera

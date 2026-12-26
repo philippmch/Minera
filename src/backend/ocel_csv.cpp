@@ -5,6 +5,7 @@
 #include "minera/timestamp.hpp"
 #include "ocel_csv_object_cell.hpp"
 #include "ocel_frame_types.hpp"
+#include "ocel_rows.hpp"
 #include "ocel_ids.hpp"
 #include "ocel_reader_index.hpp"
 #include "pandas_to_datetime.hpp"
@@ -296,7 +297,7 @@ void write_row(std::ostream& out, const Row& row, char delimiter) {
 }
 
 // An object-id cell as the reference writes it: the Python list repr.
-std::string list_text(const std::vector<std::string>& ids) {
+std::string list_text(const std::vector<std::string_view>& ids) {
   std::string out = "[";
   for (std::size_t i = 0; i < ids.size(); ++i) {
     if (i != 0) out += ", ";
@@ -306,37 +307,29 @@ std::string list_text(const std::vector<std::string>& ids) {
   return out;
 }
 
-struct ObjectIndex {
-  std::map<std::string, const OcelObject*> by_id;
-  std::set<std::string> types;
-};
-
-ObjectIndex validate_objects(const Ocel& log) {
-  ObjectIndex result;
+void validate_objects(const Ocel& log) {
+  ocel_ids::PlaceTable ids(log.objects.size());
   for (const auto& object : log.objects) {
     if (object.id.empty() || object.type.empty()) {
       throw std::invalid_argument("OCEL CSV requires non-empty object ids and types");
     }
-    if (!result.by_id.emplace(object.id, &object).second) {
+    if (const auto known = ids.size(); ids.add(object.id) != known) {
       throw std::invalid_argument("duplicate OCEL object id: " + object.id);
     }
-    result.types.insert(object.type);
   }
-  return result;
 }
 
-std::map<std::string, const OcelEvent*> validate_events(const Ocel& log) {
-  std::map<std::string, const OcelEvent*> result;
+void validate_events(const Ocel& log) {
+  ocel_ids::PlaceTable ids(log.events.size());
   for (const auto& event : log.events) {
     // Round EH: an empty time is NaT, which pandas writes as an empty cell.
     if (event.id.empty() || event.activity.empty()) {
       throw std::invalid_argument("OCEL CSV requires non-empty event id and activity");
     }
-    if (!result.emplace(event.id, &event).second) {
+    if (const auto known = ids.size(); ids.add(event.id) != known) {
       throw std::invalid_argument("duplicate OCEL event id: " + event.id);
     }
   }
-  return result;
 }
 
 void check_lossy_fields(const Ocel& log, const OcelCsvExportOptions& options,
@@ -379,8 +372,8 @@ void write_event_table(std::ostream& out, const Ocel& log,
       options.delimiter == '\n' || options.delimiter == '\0') {
     throw std::invalid_argument("invalid CSV delimiter");
   }
-  const auto objects = validate_objects(log);
-  const auto events = validate_events(log);
+  validate_objects(log);
+  validate_events(log);
   check_lossy_fields(log, options, has_object_table);
 
   std::vector<std::string> event_attributes;
@@ -412,21 +405,31 @@ void write_event_table(std::ostream& out, const Ocel& log,
   // Every relation row is written, a repeated event-object pair as a
   // repeated list entry, as the reference's get_extended_table aggregates
   // the relation rows per event and type into lists.
-  std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::string>>> refs;
+  const ocel_ids::Relations ids(log);
   std::vector<std::string> types;
-  std::unordered_set<std::string> known_types;
-  for (const auto& relation : log.relations) {
-    const auto event_it = events.find(relation.event_id);
-    const auto object_it = objects.by_id.find(relation.object_id);
-    if (event_it == events.end() || object_it == objects.by_id.end()) {
-      throw std::invalid_argument("OCEL relation references an unknown id");
-    }
-    const auto& type = object_it->second->type;
-    if (known_types.insert(type).second) types.push_back(type);
-    refs[relation.event_id][type].push_back(relation.object_id);
+  ocel_ids::PlaceTable known_types;
+  const auto type_place = [&](const std::string& type) {
+    const auto place = known_types.add(type);
+    if (place == types.size()) types.push_back(type);
+    return place;
+  };
+  std::vector<std::uint32_t> type_of(ids.objects.size(), ocel_ids::kNoPlace);  // by object place: its column
+  for (std::size_t i = 0; i < log.relations.size(); ++i) {
+    if (!ids.listed(i)) throw std::invalid_argument("OCEL relation references an unknown id");
+    auto& column = type_of[ids.object_of[i]];
+    if (column == ocel_ids::kNoPlace) column = type_place(log.objects[ids.object_row[ids.object_of[i]]].type);
   }
-  for (const auto& object : log.objects)
-    if (known_types.insert(object.type).second) types.push_back(object.type);
+  for (const auto& object : log.objects) type_place(object.type);
+  // The relations event by event.
+  std::vector<std::size_t> relations_from(ids.events.size() + 1);
+  for (const auto event : ids.event_of) ++relations_from[event + 1];
+  std::partial_sum(relations_from.begin(), relations_from.end(), relations_from.begin());
+  std::vector<std::uint32_t> relation_at(log.relations.size());
+  {
+    auto next = relations_from;
+    for (std::size_t i = 0; i < relation_at.size(); ++i)
+      relation_at[next[ids.event_of[i]]++] = static_cast<std::uint32_t>(i);
+  }
 
   // The reference frame's column order (activity first after an XML read;
   // round EP: the frame's own columns where OcelFrameHint::reserved places
@@ -500,7 +503,7 @@ void write_event_table(std::ostream& out, const Ocel& log,
   for (const auto& key : event_attributes)
     naive_dates.push_back(naive_date_column_texts(log.events, dated, key, log.event_type_attributes,
                                                   [](const OcelEvent& event) -> const std::string& { return event.activity; }));
-  for (std::size_t index = 0; index < log.events.size(); ++index) {
+  ocel_rows::write_rows(out, log.events.size(), [&](std::ostream& out, std::size_t index) {
     const auto& event = log.events[index];
     Row row;
     for (const auto& [cell, at] : cells) {
@@ -519,18 +522,13 @@ void write_event_table(std::ostream& out, const Ocel& log,
         }
       }
     }
-    const auto event_it = refs.find(event.id);
-    for (const auto& type : types) {
-      if (event_it == refs.end()) {
-        row.emplace_back();
-        continue;
-      }
-      const auto type_it = event_it->second.find(type);
-      row.push_back(type_it == event_it->second.end() ? std::string{}
-                                                      : list_text(type_it->second));
-    }
+    // Each event id stands once: its place is its row.
+    std::vector<std::vector<std::string_view>> related(types.size());
+    for (auto i = relations_from[index]; i < relations_from[index + 1]; ++i)
+      related[type_of[ids.object_of[relation_at[i]]]].push_back(log.relations[relation_at[i]].object_id);
+    for (const auto& objects : related) row.push_back(objects.empty() ? std::string{} : list_text(objects));
     write_row(out, row, options.delimiter);
-  }
+  });
 }
 
 // The object table: id, type and the attributes in first-appearance order,
@@ -541,7 +539,7 @@ void write_object_table(std::ostream& out, const Ocel& log,
       options.delimiter == '\n' || options.delimiter == '\0') {
     throw std::invalid_argument("invalid CSV delimiter");
   }
-  (void)validate_objects(log);
+  validate_objects(log);
   check_lossy_fields(log, options, true);
   std::vector<std::string> attributes;
   std::unordered_set<std::string> known;
@@ -582,7 +580,7 @@ void write_object_table(std::ostream& out, const Ocel& log,
   for (const auto& key : attributes)
     naive_dates.emplace(key, naive_date_column_texts(log.objects, dated, key, log.object_type_attributes,
                                                      [](const OcelObject& object) -> const std::string& { return object.type; }));
-  for (std::size_t index = 0; index < log.objects.size(); ++index) {
+  ocel_rows::write_rows(out, log.objects.size(), [&](std::ostream& out, std::size_t index) {
     const auto& object = log.objects[index];
     Row row;
     for (const auto& key : order) {
@@ -601,7 +599,7 @@ void write_object_table(std::ostream& out, const Ocel& log,
                                                               object.type, frame.dtype(key)));
     }
     write_row(out, row, options.delimiter);
-  }
+  });
 }
 
 // Round DV: pm4py.read_ocel_csv parses the timestamp column (every row,
@@ -1556,14 +1554,14 @@ std::string serialize_ocel_csv(const Ocel& log,
                                const OcelCsvExportOptions& options) {
   std::ostringstream out;
   write_ocel_csv(out, log, options);
-  return out.str();
+  return std::move(out).str();
 }
 
 std::string serialize_ocel_objects_csv(const Ocel& log,
                                        const OcelCsvExportOptions& options) {
   std::ostringstream out;
   write_ocel_objects_csv(out, log, options);
-  return out.str();
+  return std::move(out).str();
 }
 
 void export_ocel_csv(const Ocel& input, const std::filesystem::path& event_path,

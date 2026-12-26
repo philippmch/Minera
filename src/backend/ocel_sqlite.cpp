@@ -423,34 +423,29 @@ std::string type_table_token(std::string_view value,
 }
 
 void validate_log(const Ocel& log, bool validate_references) {
-  std::set<std::string> event_ids;
-  std::set<std::string> object_ids;
-  for (const auto& event : log.events) {
-    if (event.id.empty() || !event_ids.insert(event.id).second)
-      throw std::invalid_argument("OCEL SQLite export requires unique event ids");
-  }
-  for (const auto& object : log.objects) {
-    if (object.id.empty() || !object_ids.insert(object.id).second)
-      throw std::invalid_argument("OCEL SQLite export requires unique object ids");
-  }
+  const auto unique = [](const auto& rows, const ocel_ids::PlaceTable& ids) {
+    return ids.size() == rows.size() &&
+           std::none_of(rows.begin(), rows.end(), [](const auto& row) { return row.id.empty(); });
+  };
+  const ocel_ids::Relations ids(log);
+  if (!unique(log.events, ids.events)) throw std::invalid_argument("OCEL SQLite export requires unique event ids");
+  if (!unique(log.objects, ids.objects)) throw std::invalid_argument("OCEL SQLite export requires unique object ids");
   if (!validate_references) return;
-  for (const auto& relation : log.relations) {
-    if (!event_ids.contains(relation.event_id) ||
-        !object_ids.contains(relation.object_id))
+  for (std::size_t i = 0; i < log.relations.size(); ++i)
+    if (!ids.listed(i))
       throw std::invalid_argument("OCEL SQLite event-object relation references an unknown id");
-  }
   for (const auto& relation : log.o2o) {
-    if (!object_ids.contains(relation.source_id) ||
-        !object_ids.contains(relation.target_id))
+    if (!ids.objects.contains(relation.source_id) ||
+        !ids.objects.contains(relation.target_id))
       throw std::invalid_argument("OCEL SQLite object-object relation references an unknown id");
   }
   for (const auto& relation : log.e2e) {
-    if (!event_ids.contains(relation.source_id) ||
-        !event_ids.contains(relation.target_id))
+    if (!ids.events.contains(relation.source_id) ||
+        !ids.events.contains(relation.target_id))
       throw std::invalid_argument("OCEL SQLite event-event relation references an unknown id");
   }
   for (const auto& change : log.object_changes) {
-    if (!object_ids.contains(change.object_id))
+    if (!ids.objects.contains(change.object_id))
       throw std::invalid_argument("OCEL SQLite object change references an unknown id");
   }
 }
@@ -2712,9 +2707,12 @@ void export_ocel_sqlite(const Ocel& input, const std::filesystem::path& path,
   std::filesystem::remove(path, error);
   if (error) throw std::runtime_error("cannot replace SQLite output: " + error.message());
   Database database(path, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
-                             SQLITE_OPEN_FULLMUTEX);
+                             SQLITE_OPEN_NOMUTEX);
   sqlite3* db = database.get();
-  database.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;");
+  // Round OJ: a new file that this thread alone writes and an error removes:
+  // no lock for each value, no journal on disk and no waiting for the disk.
+  database.exec("PRAGMA foreign_keys=OFF; PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; "
+                "PRAGMA cache_size=-65536; BEGIN IMMEDIATE;");
   const char* relation_qualifier_type = qualifier_column_type(log.relations, log.relation_qualifier_dtype);
   const char* o2o_qualifier_type = qualifier_column_type(log.o2o, log.o2o_qualifier_dtype);
   try {

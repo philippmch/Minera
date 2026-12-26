@@ -319,10 +319,8 @@ void test_previews() {
   check(rows_of(by_type) == 5, "the first associations by type");
 
   OcelEdgeAssociations edges;
-  auto& metric = edges["an \"order\""][{"a", "b\n"}];
-  for (int i = 0; i < 12; ++i) metric.event_couples.emplace_back("e" + std::to_string(i), "f");
-  metric.performance = {1.0, 2.0};
-  check(keep_first_entries(edges) == ",\"list_sizes\":[[\"an \\\"order\\\"\",\"a\",\"b\\u000a\",12,0,0,0,2,0,0]]" && metric.event_couples.size() == kListed,
+  edges["an \"order\""][{"a", "b\n"}];
+  check(list_sizes_json(edges, {{12, 0, 0, 0, 2, 0, 0}}) == ",\"list_sizes\":[[\"an \\\"order\\\"\",\"a\",\"b\\u000a\",12,0,0,0,2,0,0]]",
         "the sizes of an edge's lists");
   check(with_preview("{\"a\":1}", 3, {{"rows", 9}}, ",\"more\":2") == "{\"a\":1,\"preview\":{\"rows\":3,\"counts\":{\"rows\":9},\"more\":2}}", "the preview's envelope");
 }

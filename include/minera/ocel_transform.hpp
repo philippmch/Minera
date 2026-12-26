@@ -200,6 +200,10 @@ struct OcelRowCounts {
 
 // The first `rows` events and objects of a log with what belongs to them.
 [[nodiscard]] Ocel ocel_first_rows(const Ocel& log, std::size_t rows);
+// ocel_first_rows(enrich_ocel(log, options), rows) without the links between
+// (round OJ); `counts` gets the enriched log's rows.
+[[nodiscard]] Ocel preview_ocel_enrichment(const Ocel& log, const OcelEnrichmentOptions& options, std::size_t rows,
+                                           OcelRowCounts& counts);
 
 // The parts split_ocel returns (at most max_objects of them), each as its
 // table sizes and its first rows: around a busy object a part holds most of

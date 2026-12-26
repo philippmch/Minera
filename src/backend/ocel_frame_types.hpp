@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <mutex>
 #include <set>
 #include <optional>
 #include <string>
@@ -25,6 +26,7 @@
 #include "minera/filtering_common.hpp"
 #include "minera/ocel.hpp"
 #include "minera/timestamp.hpp"
+#include "parallel_parts.hpp"
 
 namespace minera::ocel_frame {
 
@@ -166,6 +168,12 @@ class Columns {
       observe(attribute.key, attribute.value, reference_date_value(catalog, owner, attribute));
   }
   void add_rows(std::size_t rows) { rows_ += rows; }
+  void register_column(const std::string& key) { register_name(key); }
+  void merge(const std::string& key, const ColumnStats& stats) {
+    const auto slot = register_name(key);
+    stats_[slot].merge(stats);
+    kept_[slot].merge(stats);
+  }
   // Round EN: a change row of `owner` (counts no row): its field's value and
   // its other cells (OcelObjectChange::cells), date values by the catalog.
   void observe_change(const OcelObjectChange& change, const OcelTypeCatalog& catalog, const std::string& owner) {
@@ -435,6 +443,15 @@ inline std::set<std::string> frame_attribute_names(const Ocel& log) {
   return names;
 }
 
+// The value kinds a frame hint records of a column's cells.
+inline unsigned char hint_kinds(const ColumnStats& stats) {
+  return static_cast<unsigned char>((stats.has_bool ? kOcelHintBool : 0) | (stats.has_int ? kOcelHintInt : 0) |
+                                    (stats.has_float ? kOcelHintFloat : 0) | (stats.has_string ? kOcelHintString : 0) |
+                                    (stats.has_naive_date ? kOcelHintNaiveDate : 0) |
+                                    (stats.has_aware_date ? kOcelHintAwareDate : 0) |
+                                    (stats.has_none ? kOcelHintNone : 0));
+}
+
 // Round EM: rows a native log never held but the reference frames were built
 // from (an OCEL 2.0 SQLite type table's rows that are no event or object of
 // their own: change rows, rows without an id, repeated ids), as an owner and
@@ -454,14 +471,6 @@ inline void hint_extra_rows(Ocel& log, const std::vector<HintRow>& extra_events,
                             const std::vector<HintRow>& extra_objects,
                             const std::vector<HintRow>& extra_change_values,
                             const std::vector<HintRow>& extra_change_rows = {}) {
-  const auto kinds_of = [](const ColumnStats& stats) {
-    return static_cast<unsigned char>((stats.has_bool ? kOcelHintBool : 0) | (stats.has_int ? kOcelHintInt : 0) |
-                                      (stats.has_float ? kOcelHintFloat : 0) |
-                                      (stats.has_string ? kOcelHintString : 0) |
-                                      (stats.has_naive_date ? kOcelHintNaiveDate : 0) |
-                                      (stats.has_aware_date ? kOcelHintAwareDate : 0) |
-                                      (stats.has_none ? kOcelHintNone : 0));
-  };
   const auto fold = [&](OcelFrameHint& hint, const OcelTypeCatalog& catalog, const std::vector<HintRow>& extra,
                         bool rows, const auto& kept_rows) {
     if (extra.empty()) return;
@@ -485,7 +494,7 @@ inline void hint_extra_rows(Ocel& log, const std::vector<HintRow>& extra_events,
     for (const auto& name : dropped.names()) {
       const auto* stats = dropped.stats(name);
       if (stats == nullptr || (stats->present == 0 && !stats->has_none && stats->nulls == 0)) continue;
-      hint.dropped.push_back({name, kinds_of(*stats), stats->present, stats->nulls});
+      hint.dropped.push_back({name, hint_kinds(*stats), stats->present, stats->nulls});
     }
     hint.dropped_rows = dropped.rows();
   };
@@ -520,14 +529,6 @@ inline void hint_none_columns(OcelFrameHint& hint, const std::vector<std::string
 // dropped rows' value kinds; see OcelFrameHint).
 template <class DropEvent, class DropObject, class DropChange>
 void hint_dropped_rows(Ocel& log, DropEvent&& drop_event, DropObject&& drop_object, DropChange&& drop_change) {
-  const auto kinds_of = [](const ColumnStats& stats) {
-    return static_cast<unsigned char>((stats.has_bool ? kOcelHintBool : 0) | (stats.has_int ? kOcelHintInt : 0) |
-                                      (stats.has_float ? kOcelHintFloat : 0) |
-                                      (stats.has_string ? kOcelHintString : 0) |
-                                      (stats.has_naive_date ? kOcelHintNaiveDate : 0) |
-                                      (stats.has_aware_date ? kOcelHintAwareDate : 0) |
-                                      (stats.has_none ? kOcelHintNone : 0));
-  };
   // all: the frame over every row (its column order); dropped: the hint's
   // dropped rows and the new ones.
   const auto record = [&](OcelFrameHint& hint, const Columns& all, Columns& dropped, std::size_t rows) {
@@ -537,7 +538,7 @@ void hint_dropped_rows(Ocel& log, DropEvent&& drop_event, DropObject&& drop_obje
     for (const auto& name : dropped.names()) {
       const auto* stats = dropped.stats(name);
       if (stats == nullptr || (stats->present == 0 && !stats->has_none && stats->nulls == 0)) continue;
-      hint.dropped.push_back({name, kinds_of(*stats), stats->present, stats->nulls});
+      hint.dropped.push_back({name, hint_kinds(*stats), stats->present, stats->nulls});
     }
     hint.dropped_rows = dropped.rows();
   };
@@ -771,6 +772,90 @@ inline void hint_subset_rows(const Ocel& source, const std::vector<Ocel*>& resul
 }
 
 inline void hint_filtered_rows(const Ocel& source, Ocel& result) { hint_subset_rows(source, {&result}); }
+
+// Round OJ: hint_filtered_rows for a result whose rows are the source's
+// flagged ones, table by table, where each event and object id stands once:
+// nothing is looked up by key, and rows are read on several threads.
+inline void hint_kept_rows(const Ocel& source, Ocel& result, const std::vector<char>& events,
+                           const std::vector<char>& objects, const std::vector<char>& changes) {
+  struct Part {
+    std::size_t begin = 0;
+    Columns all, dropped;  // the columns every row names; the dropped rows' cells
+    std::size_t rows = 0;
+  };
+  // `cells(row, cell)` calls cell(key, value, date) for each cell; `date`
+  // tells whether the cell is a datetime, asked of dropped rows alone.
+  const auto table = [&](const OcelFrameHint& seed, OcelFrameHint& hint, const std::vector<char>& kept,
+                         const auto& cells) {
+    if (std::find(kept.begin(), kept.end(), char{0}) == kept.end()) return;
+    std::vector<Part> parts;
+    std::mutex mutex;
+    detail::in_parallel_parts(kept.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      Part part;
+      part.begin = begin;
+      std::vector<const std::string*> before;  // the row before's keys: most rows name the same
+      for (std::size_t row = begin; row < end; ++row) {
+        const bool dropped = !kept[row];
+        part.rows += dropped ? 1 : 0;
+        std::size_t at = 0;
+        cells(row, [&](const std::string& key, const OcelValue& value, const auto& date) {
+          if (at == before.size()) before.push_back(nullptr);
+          if (before[at] == nullptr || *before[at] != key) part.all.register_column(key);
+          before[at++] = &key;
+          if (dropped) part.dropped.observe(key, value, date());
+        });
+      }
+      const std::lock_guard<std::mutex> lock(mutex);
+      parts.push_back(std::move(part));
+    });
+    std::sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.begin < b.begin; });
+    Columns all, dropped;
+    all.seed(seed);
+    dropped.seed(OcelFrameHint{{}, seed.dropped, seed.dropped_rows});
+    for (const auto& part : parts) {
+      for (const auto& name : part.all.names()) all.register_column(name);
+      dropped.add_rows(part.rows);
+    }
+    // In the order of the frame's columns after those the seed names.
+    for (const auto& name : all.names())
+      for (const auto& part : parts)
+        if (const auto* stats = part.dropped.stats(name); stats != nullptr) dropped.merge(name, *stats);
+    hint.columns = all.names();
+    hint.dropped.clear();
+    for (const auto& name : dropped.names()) {
+      const auto& stats = *dropped.stats(name);
+      if (stats.present == 0 && !stats.has_none && stats.nulls == 0) continue;
+      hint.dropped.push_back({name, hint_kinds(stats), stats.present, stats.nulls});
+    }
+    hint.dropped_rows = dropped.rows();
+  };
+  const auto attributes = [](const std::vector<OcelAttribute>& row, const OcelTypeCatalog& catalog,
+                             const std::string& owner, const auto& cell) {
+    for (const auto& attribute : row)
+      cell(attribute.key, attribute.value, [&] { return reference_date_value(catalog, owner, attribute); });
+  };
+  table(source.event_frame_hint, result.event_frame_hint, events, [&](std::size_t row, const auto& cell) {
+    const auto& event = source.events[row];
+    attributes(event.attributes, source.event_type_attributes, event.activity, cell);
+  });
+  table(source.object_frame_hint, result.object_frame_hint, objects, [&](std::size_t row, const auto& cell) {
+    const auto& object = source.objects[row];
+    attributes(object.attributes, source.object_type_attributes, object.type, cell);
+  });
+  // The changes that name no type have their object's.
+  std::unordered_map<std::string_view, const std::string*> type_of;
+  if (std::any_of(source.object_changes.begin(), source.object_changes.end(),
+                  [](const OcelObjectChange& change) { return change.object_type.empty(); }))
+    for (const auto& object : source.objects) type_of.emplace(object.id, &object.type);
+  table(source.change_frame_hint, result.change_frame_hint, changes, [&](std::size_t row, const auto& cell) {
+    const auto& change = source.object_changes[row];
+    const std::string* owner = &change.object_type;
+    if (owner->empty())
+      if (const auto found = type_of.find(change.object_id); found != type_of.end()) owner = found->second;
+    cell(change.field, change.value, [&] { return reference_date_value(source.object_type_attributes, *owner, change); });
+    attributes(change.cells, source.object_type_attributes, *owner, cell);
+  });
+}
 
 // Round EK: a row's attributes as the reference writers print a frame row:
 // in the frame's column order (first appearance over the rows), null cells

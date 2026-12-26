@@ -69,7 +69,9 @@ export function ocelPreparationSplitQuery(form:OcelSplitForm):string {const q=ne
 export function ocelPreparationEnrichmentQuery(form:OcelEnrichmentForm):string {const options:OcelEnrichmentOptions={};if(form.mode==='selected')options.graphs=PREPARATION_GRAPHS.filter(([id])=>form.graphs[id]).map(([id])=>id);if(form.lifecycle!=='native')options.lifecycle_qualifiers=form.lifecycle==='true';return ocelEnrichmentQuery(options);}
 export function ocelPreparationFlattenQuery(form:OcelFlattenForm):string {return ocelFlattenQuery({object_type:form.type,...(form.activity?{event_activity_attribute:form.activity}:{}),...(form.timestamp?{event_timestamp_attribute:form.timestamp}:{})});}
 
-export interface OcelPreparedTable {columns:string[];count:number;rowAt:(index:number)=>unknown[];}
+export interface OcelPreparedTable {columns:string[];count:number;rowAt:(index:number)=>unknown[];
+ /** Of a flattened log's events: whether each has an activity, without which the log cannot be opened. */
+ named?:boolean;}
 const table=(columns:string[],rows:unknown[][]):OcelPreparedTable=>({columns,count:rows.length,rowAt:index=>rows[index]});
 const obj=(value:unknown):Record<string,unknown>=>{if(!record(value))throw new Error('Native OCEL table record is invalid.');return value;};
 const array=(value:unknown):unknown[]=>{if(!Array.isArray(value))throw new Error('Native OCEL relation array is invalid.');return value;};
@@ -84,10 +86,46 @@ export function preparedOcelTables(log:Record<string,unknown>):Record<string,Oce
 const xmlAttrs=(element:Element)=>Object.fromEntries(Array.from(element.attributes).map(a=>[a.name,a.value]));
 interface XesField {kind:string;key:string|null;value:string|null;attributes:Record<string,string>;children?:XesField[];}
 function xesFields(element:Element):XesField[] {return Array.from(element.children).filter(child=>!['event','trace'].includes(child.localName)).map(child=>({kind:child.localName,key:child.getAttribute('key'),value:child.getAttribute('value'),attributes:xmlAttrs(child),...(child.children.length?{children:xesFields(child)}:{})}));}
-export function flattenedXesTables(raw:string):Record<string,OcelPreparedTable> {
+/** From this many characters on, a flattened log is read a few cases at a time, as its tables show them. */
+export const FLATTENED_WHOLE_CHARACTERS=2_000_000;
+const CASES_READ_AT_ONCE=200,ACTIVITY=' key="concept:name" value="';
+export function flattenedXesTables(raw:string,wholeUpTo=FLATTENED_WHOLE_CHARACTERS):Record<string,OcelPreparedTable> {
+ return (raw.length>wholeUpTo?casesOnDemand(raw):undefined)??wholeXesTables(raw);
+}
+// Round OJ: 200,940 events read as one document held the page for four seconds
+// to show the first rows. What stands before the first case is read at once,
+// the cases in groups when a row of theirs is asked for. Undefined where the
+// text is not written the way the backend writes it.
+function casesOnDemand(raw:string):Record<string,OcelPreparedTable>|undefined {
+ const first=raw.indexOf('<trace>'),end=raw.lastIndexOf('</log>'),root=raw.indexOf('<log'),rootEnd=raw.indexOf('>',root);
+ if(first<0||root<0||root>first||end<first||raw.includes('<!--')||raw.includes('<![CDATA['))return undefined;
+ // Where each group of cases starts, and how many cases and events stand before it.
+ const groups:{at:number;cases:number;events:number}[]=[];let cases=0,events=0,event=raw.indexOf('<event>',first),after=first,name=0,named=true;
+ for(let at=first;at>=0;at=raw.indexOf('<trace>',after)){
+  if(cases%CASES_READ_AT_ONCE===0)groups.push({at,cases,events});
+  const close=raw.indexOf('</trace>',at);if(close<0)return undefined;
+  while(event>=0&&event<close){
+   const next=raw.indexOf('<event>',event+7);events++;
+   if(name>=0&&name<event)name=raw.indexOf(ACTIVITY,event);
+   if(name<0||name>(next>=0&&next<close?next:close)||raw[name+ACTIVITY.length]==='"')named=false;
+   event=next;
+  }
+  cases++;after=close+8;
+ }
+ if(raw.slice(after,end).trim())return undefined;
+ const open=raw.slice(root,rootEnd+1),head=wholeXesTables(`${raw.slice(root,first)}</log>`);
+ let held:{group:number;tables:Record<string,OcelPreparedTable>}|undefined;
+ const rowOf=(name:'cases'|'events')=>(index:number):unknown[]=>{
+  let low=0,high=groups.length-1;while(low<high){const middle=(low+high+1)>>1;if(groups[middle][name]<=index)low=middle;else high=middle-1;}
+  if(held?.group!==low)held={group:low,tables:wholeXesTables(`${open}${raw.slice(groups[low].at,groups[low+1]?.at??end)}</log>`)};
+  const row=held.tables[name].rowAt(index-groups[low][name]);return row&&[Number(row[0])+groups[low].cases,...row.slice(1)];
+ };
+ return {events:{columns:head.events.columns,count:events,rowAt:rowOf('events'),named},cases:{columns:head.cases.columns,count:cases,rowAt:rowOf('cases')},metadata:head.metadata};
+}
+function wholeXesTables(raw:string):Record<string,OcelPreparedTable> {
  const document=new DOMParser().parseFromString(raw,'application/xml');if(document.getElementsByTagName('parsererror').length||document.documentElement.localName!=='log')throw new Error('The backend returned invalid flattened XES.');
  const traces=Array.from(document.documentElement.children).filter(child=>child.localName==='trace');const rows:unknown[][]=[];const cases=traces.map((trace,i)=>{const attrs=xesFields(trace),id=attrs.find(a=>a.key==='concept:name')?.value??'';const events=Array.from(trace.children).filter(child=>child.localName==='event');events.forEach((event,k)=>{const fields=xesFields(event);rows.push([i,id,k,fields.find(a=>a.key==='concept:name')?.value??null,fields.find(a=>a.key==='time:timestamp')?.value??null,JSON.stringify(fields)]);});return [i,id,events.length,JSON.stringify(attrs)];});
- return {events:table(['trace_position','case_id','event_position','activity','timestamp','typed_attributes_json'],rows),cases:table(['trace_position','case_id','event_count','typed_attributes_json'],cases),metadata:table(['root_attributes_json','native_log_fields_json'],[[JSON.stringify(xmlAttrs(document.documentElement)),JSON.stringify(xesFields(document.documentElement))]])};
+ return {events:{...table(['trace_position','case_id','event_position','activity','timestamp','typed_attributes_json'],rows),named:rows.every(row=>typeof row[3]==='string'&&!!row[3])},cases:table(['trace_position','case_id','event_count','typed_attributes_json'],cases),metadata:table(['root_attributes_json','native_log_fields_json'],[[JSON.stringify(xmlAttrs(document.documentElement)),JSON.stringify(xesFields(document.documentElement))]])};
 }
 export function ocelPreparedCsv(selected:OcelPreparedTable):Blob {const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[selected.columns.map(quote).join(',')];for(let i=0;i<selected.count;i++)lines.push(selected.rowAt(i).map(quote).join(','));return csvBlob([lines.join('\r\n')+'\r\n']);}
 export interface OcelPreparedOutput {position:number;central_object?:string;log:Record<string,unknown>;
@@ -121,8 +159,9 @@ export async function requestOcelPreparation(method:OcelPreparationMethod,file:F
   if(partial!==undefined){const logs=result.family==='OCEL_SPLIT'?result.logs:[result.log];const preview=preparationPreview(partial,logs.length),around=result.variant==='ANCESTORS_DESCENDANTS';logs.forEach((entry,position)=>{const log=around?obj(entry.log):entry;outputs.push({position,...(around?{central_object:String(entry.central_object)}:{}),log,counts:preview.outputs[position],tables:preparedOcelTables(log)});});}
   else if(result.family==='OCEL_SPLIT'){if(!Array.isArray(result.open_logs)||result.open_logs.length!==result.logs.length)throw new Error('Prepared OCEL opening sources do not match the returned projections.');const splitResult=result;splitResult.logs.forEach((entry,position)=>{const log=splitResult.variant==='ANCESTORS_DESCENDANTS'?obj(entry.log):entry;outputs.push({position,...(splitResult.variant==='ANCESTORS_DESCENDANTS'?{central_object:String(entry.central_object)}:{}),log,open_log:openSource(splitResult.open_logs![position]),tables:preparedOcelTables(log)});});}else outputs.push({position:0,log:result.log,open_log:openSource(result.open_log),tables:preparedOcelTables(result.log)});
  }
- const report_json=`{"family":"OCEL_PREPARATION_REPORT","request":${JSON.stringify({method,source,parameters:Object.fromEntries(new URLSearchParams(query)),query})},"response":${method==='flatten'?JSON.stringify({format:'xes',data:raw}):raw}}`;
- return {method,variant,source,raw,report_json,result,outputs,flattened,query};
+ // Made when it is saved: with a large flattened log it is the text once more.
+ const report=()=>`{"family":"OCEL_PREPARATION_REPORT","request":${JSON.stringify({method,source,parameters:Object.fromEntries(new URLSearchParams(query)),query})},"response":${method==='flatten'?JSON.stringify({format:'xes',data:raw}):raw}}`;
+ return {method,variant,source,raw,get report_json(){return report();},result,outputs,flattened,query};
 }
 // Round LN: the result panel says what the run did in words before its tables.
 export interface OcelPreparationSummary {headline:string;openLabel:string;saveLabel:string;}

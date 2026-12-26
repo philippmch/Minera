@@ -26,20 +26,39 @@ async function bind(blob:Blob,name:string):Promise<BoundFile> {return {name,size
 export interface OcelIoArtifact {name:string;blob:Blob;binding:BoundFile;preview?:string;}
 export interface OcelIoRun {mode:'import'|'export';format:OcelIoFormat;query:string;sources:Record<string,BoundFile>;report_json:string;raw?:string;result?:OcelExchangeResult|OcelSqliteResult;tables?:Record<string,OcelPreparedTable>;artifacts:OcelIoArtifact[];}
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
-async function artifact(name:string,blob:Blob):Promise<OcelIoArtifact> {return {name,blob,binding:await bind(blob,name),...(name.endsWith('.sqlite')?{}:{preview:(await blob.text()).slice(0,6000)})};}
+async function artifact(name:string,blob:Blob):Promise<OcelIoArtifact> {return {name,blob,binding:await bind(blob,name),...(name.endsWith('.sqlite')?{}:{preview:(await blob.slice(0,24_000).text()).slice(0,6000)})};}
 /** The OCEL JSON of an answer, compressed ("application/gzip") when it is over the upload limit; null when it is neither. */
 export async function ocelFileOf(response:Response):Promise<Blob|null> {
  const blob=await response.blob(),head=new Uint8Array(await blob.slice(0,2).arrayBuffer());
  return head[0]===0x7b?new Blob([blob],{type:'application/json'}):head[0]===0x1f&&head[1]===0x8b?new Blob([blob],{type:'application/gzip'}):null;
 }
+/** Beyond this size a saved log is told by its first and last bytes: read whole, 665,000 events as XML (510 MB) are more text than a browser takes, and as JSON they held the page. */
+const WHOLE_CHECK_BYTES=8*1024*1024;
+/** Whether an answer is the kind of file that was asked for. */
+export async function isOcelText(format:string,blob:Blob):Promise<boolean> {
+ const large=blob.size>WHOLE_CHECK_BYTES;const head=large?await blob.slice(0,65_536).text():await blob.text();
+ if(format.startsWith('json')){
+  if(large){const tail=await blob.slice(blob.size-64).text();return /^\s*\{\s*"(ocel:events|ocelVersion|objectTypes|events)"/.test(head)&&tail.trimEnd().endsWith('}');}
+  let value:unknown;try{value=parseNativeJson(head);}catch{return false;}
+  return record(value)&&(record(value['ocel:events'])&&record(value['ocel:objects'])||Array.isArray(value.events)&&Array.isArray(value.objects));
+ }
+ return format.startsWith('xml')?head.trimStart().startsWith('<'):!!head.trim();
+}
 async function exchangeError(response:Response):Promise<Error> {const raw=await response.text();let value:unknown;try{value=JSON.parse(raw);}catch{/* not JSON: the status says it */}return new Error(record(value)&&value.error?String(value.error):`OCEL file exchange returned ${response.status}.`);}
 export async function requestOcelIo(form:OcelIoForm,file:File,objects?:File,signal?:AbortSignal):Promise<OcelIoRun> {
+ let received=false;
+ try{return await exchange(form,file,objects,signal,()=>{received=true;});}
+ // The browser keeps finished downloads for a minute, and has room for about 2 GB of them: Chrome says then that a file "could not be read" (round OJ).
+ catch(cause){throw received&&cause instanceof DOMException&&cause.name==='NotReadableError'?new Error('The browser has no room for this file beside the large ones saved just before. Wait a minute, then save it again.'):cause;}
+}
+async function exchange(form:OcelIoForm,file:File,objects:File|undefined,signal:AbortSignal|undefined,received:()=>void):Promise<OcelIoRun> {
  const query=ocelIoQuery(form);const sources:Record<string,BoundFile>={original:await bind(file,file.name)};
  if(form.mode==='import'&&form.format==='csv'&&objects)sources.objects=await bind(objects,objects.name);
  if(signal?.aborted)throw new DOMException('File exchange cancelled','AbortError');
  const upload=new FormData();if(form.mode==='export')appendOcelLog(upload,file,file.name);else upload.append('log',file,file.name);if(sources.objects)upload.append('objects',objects!,objects!.name);
  const response=await backendFetch('/api/ocel/'+(form.format==='sqlite'?'sqlite':'io')+'?'+query,{method:'POST',body:upload,...(signal?{signal}:{})});
  if(!response.ok)throw await exchangeError(response);
+ received();
  const artifacts:OcelIoArtifact[]=[];let raw:string|undefined;let result:OcelIoRun['result'];let tables:OcelIoRun['tables'];
  if(form.mode==='import'){
   raw=await response.text();const value=parseNativeJson(raw);if(!(form.format==='sqlite'?isOcelSqliteResult(value):isOcelExchangeResult(value)))throw new Error('The backend returned an invalid imported OCEL.');result=value as NonNullable<OcelIoRun['result']>;
@@ -52,7 +71,7 @@ export async function requestOcelIo(form:OcelIoForm,file:File,objects?:File,sign
  }else{
   const blob=await response.blob();const format=form.format;const extension=format==='sqlite'?'sqlite':format.startsWith('json')?'json':format.startsWith('xml')?'xml':'csv';
   if(format==='sqlite'){if(new TextDecoder().decode(await blob.slice(0,16).arrayBuffer())!=='SQLite format 3\0')throw new Error('The backend returned an invalid SQLite file.');}
-  else {const text=await blob.text();if(format.startsWith('json')){const value=parseNativeJson(text);if(!record(value)||!(record(value['ocel:events'])&&record(value['ocel:objects'])||Array.isArray(value.events)&&Array.isArray(value.objects)))throw new Error('The backend returned invalid OCEL JSON.');}else if(format.startsWith('xml')&&!text.trimStart().startsWith('<')||format.startsWith('csv')&&!text.trim())throw new Error('The backend returned invalid OCEL text.');}
+  else if(!await isOcelText(format,blob))throw new Error(format.startsWith('json')?'The backend returned invalid OCEL JSON.':'The backend returned invalid OCEL text.');
   artifacts.push(await artifact(format==='csv_objects'?'ocel-objects.csv':'ocel-'+format+'.'+extension,blob));
  }
  const request={mode:form.mode,format:form.format,sources,query,parameters:Object.fromEntries(new URLSearchParams(query))};const outputs=artifacts.map(a=>a.binding);const report_json=`{"family":"OCEL_IO_REPORT","request":${JSON.stringify(request)},"outputs":${JSON.stringify(outputs)}${raw!==undefined?',"response":'+raw:''}}`;

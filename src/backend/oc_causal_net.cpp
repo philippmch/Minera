@@ -3,22 +3,29 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <deque>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 #include "minera/random.hpp"
 #include "minera/timestamp.hpp"
+#include "ocel_ids.hpp"
 #include "ocpn_projection.hpp"
+#include "parallel_parts.hpp"
 
 namespace minera {
 namespace {
@@ -816,60 +823,98 @@ OcCausalNet discover_marker_model(const Ocel& log,
   result.workflow_projection = discover_ocpn(log, options);
   const Ocel projected = project_ocpn_labels(log, options);
   result.object_types = result.workflow_projection.object_types;
-  std::map<std::string, std::vector<std::pair<std::string, std::string>>> by_object;
-  std::map<std::string, std::string> object_types;
-  for (const auto& object : projected.objects) {
-    object_types[object.id] = object.type;
-    by_object[object.id] = {};
+  // Round OJ: over numbers. Each event looked itself up among all events of
+  // each of its objects, minutes for a product that a tenth of 665,000 events
+  // name.
+  using Id = std::uint32_t;
+  const ocel_ids::Relations ids(projected);
+  // The events in time order: dated ones first, ties by the text and the id.
+  std::vector<std::optional<double>> times(ids.events.size());
+  detail::in_parallel_parts(times.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t event = begin; event < end; ++event)
+      times[event] = parse_timestamp(projected.events[ids.event_row[event]].timestamp);
+  });
+  std::vector<Id> rank(times.size());
+  {
+    std::vector<Id> order(times.size());
+    std::iota(order.begin(), order.end(), 0u);
+    detail::sort_in_parallel(order, [&](Id left, Id right) {
+      if (times[left] && times[right] && *times[left] != *times[right]) return *times[left] < *times[right];
+      if (times[left].has_value() != times[right].has_value()) return times[left].has_value();
+      const auto& a = projected.events[ids.event_row[left]];
+      const auto& b = projected.events[ids.event_row[right]];
+      return std::tie(a.timestamp, a.id) < std::tie(b.timestamp, b.id);
+    });
+    for (Id i = 0; i < order.size(); ++i) rank[order[i]] = i;
   }
-  std::map<std::string, const OcelEvent*> event_by_id;
-  for (const auto& event : projected.events) event_by_id[event.id] = &event;
-  std::map<std::string, std::vector<std::string>> event_objects;
-  for (const auto& relation : projected.relations)
-    if (event_by_id.contains(relation.event_id) && object_types.contains(relation.object_id))
-      event_objects[relation.event_id].push_back(relation.object_id);
-  for (auto& [event_id, objects] : event_objects) {
+  std::vector<std::vector<Id>> objects_of(ids.events.size());  // distinct
+  for (std::size_t i = 0; i < projected.relations.size(); ++i)
+    if (ids.listed(i)) objects_of[ids.event_of[i]].push_back(ids.object_of[i]);
+  std::vector<std::vector<std::pair<Id, Id>>> sequence(ids.objects.size());  // rank and row of an object's events
+  for (auto& objects : objects_of) {
     std::sort(objects.begin(), objects.end());
     objects.erase(std::unique(objects.begin(), objects.end()), objects.end());
   }
-  for (const auto& event : projected.events) {
-    for (const auto& object_id : event_objects[event.id])
-      by_object[object_id].push_back({event.id, event.activity});
+  for (Id row = 0; row < projected.events.size(); ++row) {
+    const auto event = ids.events.find(projected.events[row].id);
+    for (const auto object : objects_of[event]) sequence[object].emplace_back(rank[event], row);
   }
-  for (auto& [object_id, events] : by_object) {
-    std::stable_sort(events.begin(), events.end(), [&](const auto& left, const auto& right) {
-      const auto& a = *event_by_id.at(left.first);
-      const auto& b = *event_by_id.at(right.first);
-      const auto left_time = parse_timestamp(a.timestamp);
-      const auto right_time = parse_timestamp(b.timestamp);
-      if (left_time && right_time && *left_time != *right_time)
-        return *left_time < *right_time;
-      if (left_time.has_value() != right_time.has_value())
-        return left_time.has_value();
-      return std::tie(a.timestamp, a.id) < std::tie(b.timestamp, b.id);
-    });
-    (void)object_id;
+  // What stands before and after an event in the life of each of its objects:
+  // an activity, or the start or end of the object's type.
+  ocel_ids::PlaceTable types, labels;
+  std::deque<std::string> ends;
+  std::vector<std::pair<Id, Id>> start_end;  // by type
+  std::vector<Id> activity_of(projected.events.size());
+  for (std::size_t row = 0; row < activity_of.size(); ++row) activity_of[row] = labels.add(projected.events[row].activity);
+  struct Neighbour { Id type, before, after; };
+  std::vector<std::vector<Neighbour>> neighbours(ids.events.size());
+  for (Id object = 0; object < sequence.size(); ++object) {
+    const auto type = types.add(projected.objects[ids.object_row[object]].type);
+    if (type == start_end.size()) {
+      const auto name = std::string(types.id(type));
+      const auto start = labels.add(ends.emplace_back("START_" + name));
+      start_end.emplace_back(start, labels.add(ends.emplace_back("END_" + name)));
+    }
+    auto& events = sequence[object];
+    if (!std::is_sorted(events.begin(), events.end())) std::sort(events.begin(), events.end());
+    for (std::size_t i = 0; i < events.size(); ++i) {
+      if (i != 0 && events[i].first == events[i - 1].first) continue;  // an id listed twice: its first row
+      neighbours[ids.events.find(projected.events[events[i].second].id)].push_back(
+          {type, i == 0 ? start_end[type].first : activity_of[events[i - 1].second],
+           i + 1 == events.size() ? start_end[type].second : activity_of[events[i + 1].second]});
+    }
+    events = {};
   }
 
-  std::map<std::string, std::map<std::string, EventContext>> contexts;
-  for (const auto& event : log.events) {
-    EventContext context;
-    context.activity = event.activity;
-    for (const auto& object_id : event_objects[event.id]) {
-      const auto& object_type = object_types.at(object_id);
-      const auto& events = by_object.at(object_id);
-      const auto found = std::find_if(events.begin(), events.end(),
-                                      [&](const auto& entry) { return entry.first == event.id; });
-      if (found == events.end()) continue;
-      const auto index = static_cast<std::size_t>(found - events.begin());
-      const auto previous = index == 0 ? "START_" + object_type : events[index - 1].second;
-      const auto next = index + 1 == events.size() ? "END_" + object_type
-                                                    : events[index + 1].second;
-      ++context.inputs[{object_type, previous}];
-      ++context.outputs[{object_type, next}];
+  // The distinct contexts, each with the last event that has it.
+  std::map<std::pair<std::string_view, std::vector<std::pair<Id, Id>>>, std::size_t> distinct;
+  for (std::size_t row = 0; row < log.events.size(); ++row) {
+    const auto event = ids.events.find(log.events[row].id);
+    std::vector<std::pair<Id, Id>> key;
+    if (event != ocel_ids::kNoPlace) {
+      const auto& own = neighbours[event];
+      key.reserve(own.size() * 2);
+      for (const auto& neighbour : own) key.emplace_back(neighbour.type, neighbour.before);
+      for (const auto& neighbour : own) key.emplace_back(neighbour.type, neighbour.after);
+      const auto middle = key.begin() + static_cast<std::ptrdiff_t>(own.size());
+      std::sort(key.begin(), middle);
+      std::sort(middle, key.end());
     }
-    contexts[event.activity][context_key(context.inputs) + "#" +
-                            context_key(context.outputs)] = std::move(context);
+    distinct[{log.events[row].activity, std::move(key)}] = row;
+  }
+  std::vector<std::pair<std::size_t, const std::vector<std::pair<Id, Id>>*>> in_order;
+  for (const auto& [context, last] : distinct) in_order.emplace_back(last, &context.second);
+  std::sort(in_order.begin(), in_order.end());
+  std::map<std::string, std::map<std::string, EventContext>> contexts;
+  for (const auto& [row, key] : in_order) {
+    EventContext context;
+    context.activity = log.events[row].activity;
+    for (std::size_t i = 0; i < key->size(); ++i) {
+      const auto& [type, label] = (*key)[i];
+      ++(i < key->size() / 2 ? context.inputs : context.outputs)[{std::string(types.id(type)), std::string(labels.id(label))}];
+    }
+    contexts[context.activity][context_key(context.inputs) + "#" +
+                               context_key(context.outputs)] = std::move(context);
   }
 
   for (const auto& activity : result.workflow_projection.activities) {
@@ -1166,8 +1211,10 @@ OcpnPlayoutResult oc_causal_net_extensive_playout_result(
     reference.objects_unique_per_sequence = options.objects_unique_per_trace;
     OcpnPlayoutResult result;
     reference.time_limit_seconds = kReferenceCausalPlayoutSeconds;
+    if (options.within_seconds > 0 && options.within_seconds < kReferenceCausalPlayoutSeconds)
+      reference.time_limit_seconds = reference.partial_after_seconds = options.within_seconds;
     reference.max_events = kReferenceCausalPlayoutEvents;
-    result.log = reference_oc_causal_net_playout(net, objects, reference);
+    result.log = reference_oc_causal_net_playout(net, objects, reference, &result.partial_sequences);
     for (auto& event : result.log.events) {
       const auto label = net.activity_labels.find(event.activity);
       if (label != net.activity_labels.end()) event.activity = label->second;
