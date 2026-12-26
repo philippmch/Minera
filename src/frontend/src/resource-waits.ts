@@ -66,6 +66,8 @@ const LEAST_LOST = 0.003;
 const LEAST_WORKED = 0.01, SLOWER = 1.2;
 /** Round LM-C139: the part of somebody's longer times that must be left beside others who come from the same step, and the times of others to hold them against. */
 const STAYS = 0.5, BESIDE = 5;
+/** Round LM-C222: of somebody's times of a step, those at the moment of another step they are slow at, for the one wait to be told once. */
+const SAME_MOMENT = 0.8;
 
 function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>, systems: ReadonlySet<string>): Slices<ResourceWaits | null> {
   // Round LM-C217: the work between "Risk review started" and "Risk review finished" is no wait for whoever does it.
@@ -142,14 +144,14 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
   // Round LM-C205: nor is a radiologist who is given the large scans: held against each other are the cases with as much to do.
   if (found.length) {
     const { starts, offsets, columns } = table, counts = countsOfCases(table.amounts).flatMap(({ label, sizes }) => { const of = alikeInSize(sizes); return of ? [{ label, sizes, of }] : []; }), kinds = kindColumns(columns, people.names);
-    interface Done { who: number[]; seconds: number[]; worked: number[]; before: number[]; cases: number[]; work: Map<number, number[]>; waited: Map<number, number[]>; }
-    const asked = new Map(found.map(({ step }): [number, Done] => [step, { who: [], seconds: [], worked: [], before: [], cases: [], work: new Map(), waited: new Map() }]));
+    interface Done { who: number[]; when: number[]; seconds: number[]; worked: number[]; before: number[]; cases: number[]; work: Map<number, number[]>; waited: Map<number, number[]>; }
+    const asked = new Map(found.map(({ step }): [number, Done] => [step, { who: [], when: [], seconds: [], worked: [], before: [], cases: [], work: new Map(), waited: new Map() }]));
     let index = 0;
     yield* caseWaitPieces(table, running, measure, (at, seconds, wait) => {
       const step = asked.get(steps[at]), who = people.of[at];
       if (!step || who < 0 || apart.has(people.names[who])) return;
       while (offsets[index + 1] <= at) index++;
-      step.who.push(who); step.seconds.push(seconds); step.worked.push(seconds - (Number.isNaN(wait) ? 0 : wait)); step.cases.push(index); step.before.push(at > offsets[index] ? steps[at - 1] : -1);
+      step.who.push(who); step.when.push(table.ends[at]); step.seconds.push(seconds); step.worked.push(seconds - (Number.isNaN(wait) ? 0 : wait)); step.cases.push(index); step.before.push(at > offsets[index] ? steps[at - 1] : -1);
       if (starts && starts[at] < table.ends[at]) put(step.work, who, Math.max(0, measure(starts[at], table.ends[at])));
       if (starts && !Number.isNaN(wait)) put(step.waited, who, wait);
     });
@@ -200,6 +202,17 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
       if (!waiting.length) continue;
       slow.push({ step, weight: lost, others: inWork ? usual : waited.size ? idle : others, people: (inWork ? working : waiting).map(({ who, ...person }) => ({ name: people.names[who], ...person })), ...(inWork ? { work: true } as const : {}), ...(onlyWork ? { alone: true } as const : {}) });
       yield;
+    }
+    // Round LM-C222: "Additional info requested", written down as the review it is asked in begins, waits as long as that review by itself.
+    slow.sort((a, b) => b.weight - a.weight);
+    for (let one = slow.length - 1; one > 0; one--) {
+      const own = asked.get(slow[one].step)!, whose = new Set(slow[one].people.map(({ name }) => name));
+      const said = slow.slice(0, one).some((first) => {
+        if (first.step === slow[one].step || first.work !== slow[one].work || !samePeople(first, slow[one])) return false;
+        const done = asked.get(first.step)!, moments = new Set(done.cases.map((index, at) => `${index} ${done.when[at]}`)), at = [...own.who.keys()].filter((place) => whose.has(people.names[own.who[place]]));
+        return at.filter((place) => moments.has(`${own.cases[place]} ${own.when[place]}`)).length >= SAME_MOMENT * at.length;
+      });
+      if (said) slow.splice(one, 1);
     }
   }
   const later = yield* handsOverSlices({ table, running }, measure, apart, total);

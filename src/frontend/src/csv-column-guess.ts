@@ -95,8 +95,10 @@ const NOT_THEM = /(^|[^a-z])(?:studio|servizio|ufficio|assistenza|area|reparto|s
 /** Round LM-C141: who bought ("Buyer User ID" of Etsy's orders) did none of the steps; a "Buyer" alone is the purchaser. */
 const BOUGHT = /^buyer[ _-]+(?:user|name|id|username|login|e-?mail|country|note)/;
 const SAID_YES = /^(?:yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n[ãa]o|tak|nie|ano|ne|0|1|x)$/i;
+/** Round LM-C222: a firm that runs a network, a line or a tour ("DONOR_OPERATOR": where a telephone number comes from) is nobody who did a step. */
+const FIRM_OPERATOR = /(^|[^a-z])(?:donor|recipient|losing|gaining|network|mobile|telecom|roaming|tour|ferry|airline|charge[ _-]?point|charging)[ _-]?operator([^a-z]|$)/;
 /** Whether a column is named for a person ("Clerk", "opened_by"). */
-export const personNamed = (name: string) => !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
+export const personNamed = (name: string) => !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
 /** Round LM-C89: whether a column is named for steps by more than "name" ("Operation", not "Hostname" or "runner_name"). */
 export const surelyStep = (name: string) => stepNamed(name.replace(/name/i, ""));
 /** Round LM-C92: a place passed by, the step of a door's or a gate's records. Not "door" alone in Dutch, where it is "by": only beside results. */
@@ -296,7 +298,7 @@ const KIND_CODE = /(^|[^a-z])milestone[ _-]?(?:code|cd)$|(?:vorgangs?|schritt|st
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
 const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$|^(transitioned|moved|changed)[ _-]to$/;
 /** Round LM-C106: who did a step where no person is named: a crew, a team, a department. "Material Group" is none. */
-const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
+const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|assigned|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
 /** Round LM-C184: the companies that each do some of a case's steps ("provider" of an aircraft's turnaround). One that stays through each case is whose case it is. */
 const COMPANY_WORD = /(^|[^a-z])(?:service[ _-]?)?(?:provider|contractor|subcontractor|carrier|dienstleister|spediteur|prestataire|transporteur|proveedor|transportista|fornitore|leverancier|leverandor|firma|unternehmen|company|empresa|entreprise|societe|azienda|impresa|ditta|bedrijf|foretag|virksomhed|yritys|sirket|spolecnost|ceg)$/;
 /** Round LM-C165: the hours a shift has ("Früh", "Nachtschicht", "Late shift"), rather than its people ("Schicht A"); and cases that are people themselves. */

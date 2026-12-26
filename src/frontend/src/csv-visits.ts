@@ -7,6 +7,7 @@
 // a pause is long is read off the pauses themselves: a length hardly any of them has, with shorter ones within a case
 // and longer ones between two.
 import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
+import { joinedCaseId } from "./csv-cells";
 import { changeLogColumns } from "./csv-activity-join";
 import { caseNamed, machineNamed, numberedValues, servedIds, personNamed, subjectNamed } from "./csv-column-guess";
 import { fileRewrittenInPieces, forEachPieceOf, joinedDayClock, timeColumnRewrite } from "./csv-date-time";
@@ -31,6 +32,8 @@ const MINUTE = 60_000, DAY = 86_400_000;
 export interface VisitColumns {
   /** The column of who or what comes back; null: the table as a whole. */
   of: string | null;
+  /** Round LM-C222: the columns read together with it. */
+  with?: readonly string[];
   /** The time of each event, in one column or as a date and a time of day. */
   time: string | readonly [string, string];
   /** When the step started, where `time` is its end. */
@@ -115,7 +118,7 @@ const zoneOf = (text: string): number => { const found = /\d[ T]?\d*:\d\d(?::\d\
 
 function* comingsSlices(records: readonly string[], names: readonly string[], delimiter: string, columns: VisitColumns, step?: string): Slices<Comings> {
   const place = (name: string) => names.indexOf(name), of = columns.of === null ? -1 : place(columns.of), what = step === undefined ? -1 : place(step);
-  const time = typeof columns.time === "string" ? [place(columns.time)] : columns.time.map(place), begins = columns.start === undefined ? -1 : place(columns.start);
+  const time = typeof columns.time === "string" ? [place(columns.time)] : columns.time.map(place), begins = columns.start === undefined ? -1 : place(columns.start), beside = (columns.with ?? []).map(place);
   const text = (row: readonly string[]) => time.length > 1 ? joinedDayClock(cellOf(row, time[0]), cellOf(row, time[1])) : cellOf(row, time[0]);
   const events: { of: string; from: number; to: number; zone: number; row: number; step: string }[] = [];
   // Rows from all over the table: its first thousand may all be of days up to the twelfth.
@@ -126,7 +129,7 @@ function* comingsSlices(records: readonly string[], names: readonly string[], de
     const rows = records.slice(from, to).map((record) => csvHeaderNames(record, delimiter));
     const at = (value: string) => value ? parseStartTime(convert?.(value) ?? value, dayFirst) : NaN;
     rows.forEach((row, index) => {
-      const who = of < 0 ? "" : cellOf(row, of), said = text(row), end = at(said), start = begins < 0 ? NaN : at(cellOf(row, begins));
+      const who = of < 0 ? "" : beside.length ? joinedCaseId([of, ...beside].map((at) => cellOf(row, at))) : cellOf(row, of), said = text(row), end = at(said), start = begins < 0 ? NaN : at(cellOf(row, begins));
       // A step still running has its start alone.
       const last = Number.isFinite(end) ? end : start;
       if (of >= 0 && !who || !Number.isFinite(last)) return;

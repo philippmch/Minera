@@ -10,6 +10,7 @@ import { isXesName, wideLogText } from "../own-columns";
 import type { LogColumnNames } from "../log-csv";
 import { stepUnits } from "../csv-milestones";
 import type { JoinedFileChoice } from "../csv-activity-join";
+import { caseReadFrom } from "../csv-case-join";
 import { EACH_ROW } from "../csv-each-row";
 import { visitsText, WHOLE_TABLE } from "../csv-visits";
 import { PauseSelect } from "./PauseNotice";
@@ -43,11 +44,11 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
   /** Round LM-C62: a step's start and end column were read as two steps. */
   stepsApart = false,
   /** Round LM-C64: each step's other end reckoned from how long it took, or the time in each status read as steps. */
-  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles" | "visits" | "namesAgain">, timeColumn?: string): string {
+  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles" | "visits" | "namesAgain" | "caseWith">, timeColumn?: string): string {
   // Round LM-C93: cases made of pauses are said last, in place of the column written for them.
   if (choice?.visits) {
     const { visits, ...others } = choice, { caseColumn: _made, ...rest } = roles, read = logColumnsText(rest, startColumn, steps, stepBy, stepResource, stepsApart, others, timeColumn);
-    return `${read.replace(/\.$/, "")}; ${visitsText(choice.roles.caseColumn === WHOLE_TABLE ? null : choice.roles.caseColumn ?? null, visits.pause)}.`;
+    return `${read.replace(/\.$/, "")}; ${visitsText(choice.roles.caseColumn === WHOLE_TABLE ? null : caseReadFrom(choice) ?? null, visits.pause)}.`;
   }
   // Round LM-C217: so are cases that are the rows.
   if (choice?.roles?.caseColumn === EACH_ROW) {
@@ -172,7 +173,7 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, on
   return (
     <p className="log-columns-line">
       {before ? `${text.replace(/\.$/, "")}, as you chose for ${before}.` : text} {marks && <>{marks} </>}<button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
-      {onPause && choice?.visits && data && <> <PauseSelect key={choice.visits.pause} data={data} pause={choice.visits.pause} of={choice.roles.caseColumn === WHOLE_TABLE ? null : choice.roles.caseColumn} filtered={filtered} onApply={onPause} onRounds={onRounds} /></>}
+      {onPause && choice?.visits && data && <> <PauseSelect key={choice.visits.pause} data={data} pause={choice.visits.pause} of={choice.roles.caseColumn === WHOLE_TABLE ? null : caseReadFrom(choice)} filtered={filtered} onApply={onPause} onRounds={onRounds} /></>}
       {took && <> “{took}” looks like how long each step took: choose the columns again to have Timing read it, with its unit.</>}
       {wide && <> {wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the columns to keep…</button></>}
     </p>

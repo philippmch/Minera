@@ -7,6 +7,7 @@ import { numberFormat } from "../types";
 import type { AttributeCondition } from "../api";
 import { conditionPhrases } from "../filter-summary";
 import { cutName } from "../display-label";
+import type { OtherWords } from "../other-words";
 import type { RenamedStep } from "../renamed-midway";
 
 /** Round LM-C44: what the rows and notes call the names they rename: steps, or the resources doing them. */
@@ -177,6 +178,24 @@ export function RenamedStepsNote({ renamed, names, day, onMerge, busy = false }:
       </span>
     </div>;
   })}</>;
+}
+
+/** Round LM-C222: groups of cases that go the same way under names of their own (each site's language), with one click to read the steps as the same ones. */
+export function OtherWordsNote({ found, names, counts, onMerge, busy = false }: { found: OtherWords; names: readonly string[]; /** How often each step was done. */ counts: ReadonlyMap<string, number>; onMerge?: (groups: LookalikeSteps[]) => void; busy?: boolean }) {
+  const [dismissed, setDismissed] = useState(false), [as, setAs] = useState(0);
+  if (!onMerge || dismissed) return null;
+  const { column, groups, steps } = found, own = (at: number) => steps[0]?.[at] === undefined ? "" : `“${cutName(names[steps[0][at]])}”, “${cutName(names[steps[1][at]])}” …`;
+  const called = (at: number) => { const { values } = groups[at]; return values.length ? `${values.slice(0, 2).map((value) => `“${cutName(value)}”`).join(", ")}${values.length > 2 ? " …" : ""}` : own(at); };
+  const merge = () => onMerge(steps.map((same) => { const target = names[same[as]], others = same.map((step) => names[step]).filter((name) => name !== target); return { names: [target, ...others], target, others: others.reduce((sum, name) => sum + (counts.get(name) ?? 0), 0) }; }));
+  return <div className="lifecycle-steps-notice lookalike-steps-note reveal" role="note" aria-label="Steps that seem to be the same in other words">
+    <p><strong>{column ? <>The cases of each “{cutName(column)}” have names of their own for their steps</> : <>There are {groups.length} groups of cases with names of their own for their steps</>}</strong>, and go the same way: {steps.map((same, at) => <span key={same[0]}>{at ? "; " : ""}{same.map((step) => `“${cutName(names[step])}”`).join(" = ")}</span>)}.
+      If these are the same steps in other words or another language, read as one they can be compared and stand once on the map.</p>
+    <span className="carried-filters-actions">
+      <label className="other-words-as">Names as in <select aria-label="Names as in" value={as} onChange={(event) => setAs(Number(event.target.value))}>{groups.map((_, at) => <option key={at} value={at}>{called(at)}</option>)}</select></label>
+      <button type="button" className="lifecycle-steps-action" disabled={busy} title="Merge them in the filters (Rename or merge steps), where the merge can be changed or removed" onClick={merge}>Read them as the same steps</button>
+      <button type="button" className="btn-ghost" onClick={() => setDismissed(true)}>They are different</button>
+    </span>
+  </div>;
 }
 
 /** Round LM-C70: steps that are SAP's codes ("101", "ME21N"), with one click to call them by their words. */

@@ -17,7 +17,7 @@ import { amountText } from "./amount-text";
 import { inFull, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
 import { joinedPart, withRuns } from "./joined-parts";
-import { BY_ITSELF, A_FEW, enoughFor, FEWEST, sinceWords, SMALLEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { BY_ITSELF, A_FEW, enoughFor, errorsOfFew, FEWEST, sinceWords, SMALLEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { ascending, shareRanks } from "./sorted";
@@ -227,7 +227,9 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
         const has = usable.filter((at) => whole.cases[one * count + at] > 0), pick = (from: Float64Array) => has.map((at) => from[one * count + at]);
         const point = has.length < 4 ? null : changePoint(pick(mine.cases), pick(mine.sums), pick(mine.squares), errors, wide);
         // A few cases that happen to lie close together make their own spread small: that of both sides together counts too.
-        return point && Math.min(...point.cases) >= A_FEW && Math.abs(point.mean[1] - point.mean[0]) >= errors * Math.sqrt(varianceOf(mine, one, has) * (2 + point.cases[0] / point.cases[1] + point.cases[1] / point.cases[0])) ? { point, usable: has } : null;
+        // Round LM-C222: and an average of 22 cases needs more than one of a hundred: "Since Mar cases with Amount under 220,000 wait 5 days, 2.9 before" was luck.
+        const own = point && [has.slice(0, point.at), has.slice(point.at)].reduce((sum, side) => sum + varianceOf(mine, one, side), 0);
+        return point && Math.min(...point.cases) >= A_FEW && Math.abs(point.mean[1] - point.mean[0]) >= errorsOfFew(errors, Math.min(...point.cases)) * Math.sqrt(own!) && Math.abs(point.mean[1] - point.mean[0]) >= errors * Math.sqrt(varianceOf(mine, one, has) * (2 + point.cases[0] / point.cases[1] + point.cases[1] / point.cases[0])) ? { point, usable: has } : null;
       };
       const partedBy = (errors: number) => {
         const longer = (usable: readonly number[]) => { const found = split(usable, errors); return found && found.point.mean[1] > found.point.mean[0] ? found : null; }, shorter = split(strict, errors);

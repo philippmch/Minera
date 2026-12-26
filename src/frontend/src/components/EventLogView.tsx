@@ -29,7 +29,8 @@ import { xesStartRewrite } from "../xes-starts";
 import { FarDatesNote } from "./FarDatesNote";
 import { CarriedCasesNote, CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
-import { CodedStepsNote, LookalikeStepsNote, RenamedStepsNote } from "./StepRenameFields";
+import { CodedStepsNote, LookalikeStepsNote, OtherWordsNote, RenamedStepsNote } from "./StepRenameFields";
+import { otherWordsSlices } from "../other-words";
 import { renamedMidwaySlices } from "../renamed-midway";
 import type { LookalikeSteps } from "../step-names";
 import { dayDuration, longDuration, workingDuration } from "../timing-overview";
@@ -866,6 +867,7 @@ export function EventLogView({ data, onDropSteps, onKeepPeriod, onNearSpan, avai
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, working?.schedule.measure) : known(null), [load.status, traces, activityNames, logSpan, working], small);
   // Round LM-C152: the times read once for all that asks for them.
+  const otherWords = useSliced(function* () { return load.status === "ready" && onMergeSteps ? yield* otherWordsSlices(yield* casesOfLogSlices(traces, activityNames)) : null; }, [load.status, traces, activityNames, !onMergeSteps], small);
   const renamed = useSliced(function* () { return load.status === "ready" && onMergeSteps ? yield* renamedMidwaySlices(yield* casesOfLogSlices(traces, activityNames)) : null; }, [load.status, traces, activityNames, !onMergeSteps], small);
   const carried = useSliced(function* () { return load.status === "ready" ? yield* carriedOverSlices(yield* caseSpanSlices(yield* casesOfLogSlices(traces, activityNames), calendarSeconds)) : null; }, [load.status, traces, activityNames], small);
   const manyRounds = useManyRounds(traces, activityNames, shownLogName(data.dataset), small);
@@ -919,6 +921,7 @@ export function EventLogView({ data, onDropSteps, onKeepPeriod, onNearSpan, avai
     )}
     <CodedStepsNote activities={data.activities} column={columnNames?.activity} onName={onMergeSteps} busy={busy} />
     <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} />
+    {otherWords && <OtherWordsNote found={otherWords} names={activityNames} counts={new Map(data.activities.map(({ name, count }) => [name, count]))} onMerge={onMergeSteps} busy={busy} />}
     {renamed && <RenamedStepsNote renamed={renamed} names={activityNames} day={(time) => dayWords(clockDay(clock, time))} onMerge={onMergeSteps} busy={busy} />}
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}

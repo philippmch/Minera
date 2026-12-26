@@ -7,6 +7,7 @@
 //
 // A case that still runs may yet get to a step, and one the log's time frame cuts at its start had done some before: the
 // first count against what is told (a step is taken less often only if they all get to it yet), the second are left out.
+import { saysOutcome } from "./case-columns";
 import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
 import type { LastDone } from "./last-done";
@@ -512,6 +513,14 @@ export function* kindDeedSlices({ table, running }: Pick<LogCases, "table" | "ru
     // The periods with a quarter of an even share of its cases or more.
     const lasts = own.reduce((total, cases) => total + (cases > 0 && cases >= part.cases.length / count / 4 ? 1 : 0), 0);
     byColumn.set(part.by, [...byColumn.get(part.by) ?? [], { part, lasts }]);
+  }
+  // Round LM-C222: nor does what stands for a case until it is over: "since Sep cases with Estado “En trámite” make up 92% of all" is so of every list of tenders, as the latest are not decided yet.
+  let still = 0;
+  for (const one of running) if (one === RUNNING) still++;
+  if (still >= A_FEW) for (const { by, cases } of columns) {
+    if (begins.has(by) || !saysOutcome(by.replace(/^(?:case|event):/, ""))) continue;
+    const own = cases.reduce((sum, index) => sum + (running[index] === RUNNING ? 1 : 0), 0);
+    if (2 * own >= cases.length && 2 * own >= still) begins.add(by);
   }
   // Nor do dates: the day of the export on each of its rows is another one in the next.
   for (const [by, values] of byColumn) if (values.every(({ part }) => looksLikeDate(part.group.id))) begins.add(by);

@@ -229,3 +229,6 @@ export function eachOnce<T>(of: (text: string) => T): (text: string) => T {
     return last = found;
   };
 }
+
+/** Round LM-C222: what several columns say of a case together: "CP-001 · 2"; a row that lacks the first of them has no case, as before. */
+export const joinedCaseId = ([first, ...others]: readonly string[]): string => first.trim() ? [first, ...others].map((part) => part.trim()).filter(Boolean).join(" · ") : "";

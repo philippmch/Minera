@@ -1,0 +1,105 @@
+// Round LM-C222: a case told by several columns together.
+//
+// A charging point has two connectors, a machine several spindles, each branch numbers its tickets from 1, and an invoice's
+// number is one of its company and year. No single column names the case there: "CP-001" was read as one car charging for a
+// month, with the steps of both its connectors mixed. The case is what two columns or more say together ("CP-001 · 2").
+import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
+import type { JoinedFileChoice } from "./csv-activity-join";
+import { csvCell, joinedCaseId } from "./csv-cells";
+import { machineNamed } from "./csv-column-guess";
+import { fileRewrittenInPieces } from "./csv-date-time";
+import { comesBack, readComings, type VisitColumns } from "./csv-visits";
+
+/** Columns beside the first that can be read with it. */
+export const MOST_BESIDE = 3;
+
+/** The name of the column made of them: "charge_point_id + connector_id". */
+export function joinedCaseName(names: readonly string[], columns: readonly string[]): string {
+  const taken = new Set(names.map((name) => name.trim().toLowerCase())), plain = columns.map((name) => name.trim()).join(" + ");
+  let name = plain;
+  for (let next = 2; taken.has(name.toLowerCase()); next++) name = `${plain} (${next})`;
+  return name;
+}
+
+/** The column a log's cases are read from: the one chosen, or the one made of those chosen together. */
+export const caseReadFrom = ({ roles: { caseColumn }, caseWith }: Pick<JoinedFileChoice, "roles" | "caseWith">): string | undefined => caseColumn && caseWith?.length ? [caseColumn, ...caseWith].map((name) => name.trim()).join(" + ") : caseColumn;
+
+/** The table with a column more, what `columns` say together. */
+export async function fileWithJoinedCase(file: File, delimiter: string, columns: readonly string[]): Promise<{ file: File; column: string }> {
+  const names = csvHeaderNames(csvHeaderLine(await file.slice(0, 1 << 16).text()) ?? "", delimiter), column = joinedCaseName(names, columns), places = columns.map((name) => names.indexOf(name));
+  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, at) => {
+    const cells = csvHeaderNames(record, delimiter);
+    // A row cut short keeps the new column in its place.
+    return `${record}${delimiter.repeat(Math.max(1, at ? names.length - cells.length + 1 : 1))}${csvCell(at ? joinedCaseId(places.map((place) => cells[place] ?? "")) : column, delimiter)}`;
+  }).join("\n") + "\n");
+  return { file: written, column };
+}
+
+/** Of a table, this much is read to see whether a column parts its cases. */
+const READ = 4 << 20;
+/** Cases looked at must be this many and have this many events; the share of them with several parts, and of a case's kinds of steps each part does; parts of a case at most. */
+const FEWEST = 5, EVENTS = 4, SEVERAL = 0.6, OWN_WAY = 0.75, MOST_PARTS = 50;
+/** How unsure the next step is within the cases (bits), and how much of that may be left within the parts. */
+const UNSURE = 0.4, LEFT = 0.6;
+/** The share of the steps done again in a case, and how much of that may be left within the parts. */
+const AGAIN = 0.3, STILL_AGAIN = 1 / 3;
+/** What numbers its cases by itself, so that the same numbers come in each of them. */
+const NUMBERS_ITS_OWN = /(^|[^a-z])(site|standort|plant|werk|branch|filiale|company|bukrs|mandant|tenant|store|shop|depot|warehouse|lager|location|clinic|hospital|school|office|agency|agence|region|country|land|year|jahr|gjahr|sede|sucursal|sito)([^a-z]|$)/;
+const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
+
+/** How unsure the next step is where one is known (conditional entropy, in bits), and which share of the steps was done before. */
+function readingOf(runs: Iterable<readonly string[]>): { unsure: number; again: number } {
+  const next = new Map<string, Map<string, number>>();
+  let pairs = 0, steps = 0, again = 0, unsure = 0;
+  for (const run of runs) {
+    steps += run.length; again += run.length - new Set(run).size;
+    for (let at = 1; at < run.length; at++) { const to = next.get(run[at - 1]) ?? new Map<string, number>(); to.set(run[at], (to.get(run[at]) ?? 0) + 1); next.set(run[at - 1], to); pairs++; }
+  }
+  for (const to of next.values()) { const all = [...to.values()].reduce((sum, count) => sum + count, 0); for (const count of to.values()) unsure -= count * Math.log2(count / all); }
+  return { unsure: unsure / Math.max(1, pairs), again: again / Math.max(1, steps) };
+}
+
+/**
+ * The column that parts the cases guessed into those meant: a machine's connectors or spindles, where the steps follow each
+ * other far more surely within each, or a site, company or year that numbers its cases by itself. Each part must go
+ * (nearly) the whole way: an order's items, a case's people and rooms do not. Orders whose items do are asked about once
+ * the log is open (case-parts.ts), as an order is a case too.
+ */
+export async function guessedCaseBeside(file: File, delimiter: string, names: readonly string[], rows: readonly (readonly string[])[], roles: { caseColumn?: string; activityColumn?: string; resourceColumn?: string; lifecycleColumn?: string }, columns: Omit<VisitColumns, "of">): Promise<string | null> {
+  const { caseColumn, activityColumn } = roles, id = names.indexOf(caseColumn ?? ""), step = names.indexOf(activityColumn ?? "");
+  if (id < 0 || step < 0 || caseColumn === activityColumn) return null;
+  const thing = machineNamed(caseColumn!) || comesBack(caseColumn!) || /(^|[^a-z])(charge ?point|charger|evse|station|line|linie|unit|terminal|pump|press|oven|tank)([^a-z]|$)/.test(plain(caseColumn!).replace(/[_-]/g, " "));
+  const cell = (row: readonly string[], at: number) => (row[at] ?? "").trim(), times = new Set([columns.time, columns.start ?? []].flat());
+  const candidates = names.flatMap((name, at) => {
+    if (at === id || at === step || times.has(name) || name === roles.lifecycleColumn || !(thing || NUMBERS_ITS_OWN.test(plain(name).replace(/_/g, " ")))) return [];
+    const held = rows.map((row) => cell(row, at)).filter(Boolean), kinds = new Set(held).size;
+    // Filled in nearly everywhere, by few values that come with several cases each.
+    return held.length >= rows.length * 0.95 && kinds > 1 && kinds <= Math.max(3, held.length * 0.25) ? [{ name, at }] : [];
+  });
+  if (!candidates.length) return null;
+  const text = await (file.size <= READ ? file : file.slice(0, READ)).text(), ahead = new File([file.size <= READ ? text : text.slice(0, text.lastIndexOf("\n") + 1)], file.name);
+  const { groups } = await readComings(ahead, delimiter, { ...columns, of: caseColumn! }, activityColumn), long = groups.filter((group) => group.steps.length >= EVENTS);
+  if (long.length < FEWEST) return null;
+  const records = csvRecords(await ahead.text(), false, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
+  const whole = readingOf(long.map((group) => group.steps));
+  let best: { name: string; unsure: number } | null = null;
+  for (const { name, at } of candidates) {
+    let several = 0, ways = 0, parts = 0;
+    const runs: string[][] = [], owners = new Map<string, number>();
+    for (const group of long) {
+      const own = new Map<string, string[]>();
+      group.steps.forEach((what, place) => { const value = cell(records[group.rows[place]] ?? [], at), run = own.get(value); if (run) run.push(what); else own.set(value, [what]); });
+      for (const value of own.keys()) owners.set(value, (owners.get(value) ?? 0) + 1);
+      if (own.size > 1 && own.size <= MOST_PARTS) { const kinds = new Set(group.steps).size; several++; for (const run of own.values()) { parts++; ways += new Set(run).size / kinds; } }
+      runs.push(...own.values());
+    }
+    if (several < SEVERAL * long.length || ways < OWN_WAY * parts || owners.size > long.length * 2 && [...owners.values()].every((count) => count === 1)) continue;
+    const { unsure, again } = readingOf(runs);
+    const mixed = thing && whole.unsure >= UNSURE && unsure <= LEFT * whole.unsure, numbered = NUMBERS_ITS_OWN.test(plain(name).replace(/_/g, " ")) && whole.again >= AGAIN && again <= STILL_AGAIN * whole.again;
+    if ((mixed || numbered) && (!best || unsure < best.unsure)) best = { name, unsure };
+  }
+  return best?.name ?? null;
+}
+
+/** What the picker says of a second column found. */
+export const caseBesideText = (column: string, beside: string): string => `Each “${column}” has the steps of several “${beside}” mixed, so each of them is a case of its own: “${column}” and “${beside}” together.`;

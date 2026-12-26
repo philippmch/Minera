@@ -488,6 +488,8 @@ export interface JoinedFileChoice {
   statuses?: { columns: string[]; from: string };
   /** Round LM-C93: a new case starts after a pause of this many minutes (0: with each day), of the case column's or of the whole table. */
   visits?: { pause: number };
+  /** Round LM-C222: the columns read together with the case column, where no single one names the case. */
+  caseWith?: string[];
 }
 const joinedFiles = new WeakMap<File, JoinedFileChoice>();
 
