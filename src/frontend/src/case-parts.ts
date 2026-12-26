@@ -27,10 +27,16 @@ const MOST_PARTS = 50;
 /** "file" or "sheet" for the column Minera made of the names of files or sheets opened together (combined-log.ts, xlsx-table.ts). */
 export const partFrom = (column: string): string | undefined => /^(File|Sheet)(?: name)?$/.exec(column)?.[1].toLowerCase();
 
+/** Round LM-C221: whether the parts are numbered within their case ("00010", "00020"; 1, 2, 3), and not named by what they are ("Troponin", a material's number). */
+export const countsParts = ({ example: { parts } }: CaseParts): boolean => {
+  const numbers = parts.map((part) => /^\d{1,6}$/.test(part) ? Number(part) : NaN).sort((a, b) => a - b), [first] = numbers;
+  return first > 0 && first <= 100 && numbers.every((number) => number % first === 0 && number <= first * MOST_PARTS);
+};
+
 const partsOf = sharedSlices<CaseParts | null>();
 export const casePartSlices = (traces: readonly Trace[]): Slices<CaseParts | null> => partsOf(traces, [], () => findParts(traces));
 
-interface Tally { several: number; parts: number; again: number; another: number; atOnce: number; ways: number; beside: number; example: CaseParts["example"] | null; }
+interface Tally { several: number; parts: number; again: number; another: number; atOnce: number; ways: number; beside: number; anew: number; example: CaseParts["example"] | null; }
 
 function* findParts(traces: readonly Trace[]): Slices<CaseParts | null> {
   const every = Math.max(1, Math.ceil(traces.length / LOOKED)), looked = Math.ceil(traces.length / every), found = new Map<string, Tally>();
@@ -56,16 +62,18 @@ function* findParts(traces: readonly Trace[]): Slices<CaseParts | null> {
         parts.set(value, part);
       }
       if (parts.size < 2 || parts.size > MOST_PARTS) continue;
-      const tally = found.get(column) ?? { several: 0, parts: 0, again: 0, another: 0, atOnce: 0, ways: 0, beside: 0, example: null };
+      const tally = found.get(column) ?? { several: 0, parts: 0, again: 0, another: 0, atOnce: 0, ways: 0, beside: 0, anew: 0, example: null };
       tally.several++; tally.parts += parts.size; tally.again += again; tally.another += another; tally.atOnce += atOnce;
       const all = [...parts.values()];
       tally.ways += all.reduce((sum, { steps }) => sum + steps.size, 0);
       if (all.some((part, one) => all.some((other, place) => place !== one && other.first > part.first && other.first < part.last))) tally.beside++;
+      // Round LM-C221: Turin's job 1 came a month after Lyon's: one after the other, and yet two, as each begins as jobs do.
+      else if (partFrom(column) && all.every(({ first }) => events[first].activity === events[0].activity)) tally.anew++;
       if (parts.size > 1 && (!tally.example || parts.size === 2 && tally.example.parts.length > 2)) tally.example = { id: trace.case_id, parts: [...parts.keys()] };
       found.set(column, tally);
     }
   } });
-  const fit = [...found].filter(([, { several, parts, again, another, atOnce, ways, beside }]) => several >= Math.max(FEWEST, SEVERAL * looked) && another >= OF_ANOTHER * again && again >= several && atOnce <= AT_ONCE * again && ways >= OWN_WAY * parts && beside >= SIDE_BY_SIDE * several);
+  const fit = [...found].filter(([, { several, parts, again, another, atOnce, ways, beside, anew }]) => several >= Math.max(FEWEST, SEVERAL * looked) && another >= OF_ANOTHER * again && again >= several && atOnce <= AT_ONCE * again && ways >= OWN_WAY * parts && beside + anew >= SIDE_BY_SIDE * several);
   // Of an item's number and its material the one that tells the parts apart in more cases, and more of them.
   const [best] = fit.sort(([, a], [, b]) => b.parts - a.parts || b.another / b.again - a.another / a.again);
   if (!best) return null;

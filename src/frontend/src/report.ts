@@ -265,7 +265,10 @@ const ROOM_WAIT = 0.03;
 const ROOM_BESIDE = 0.02;
 /** Round LM-C151: the value whose cases lose most time by waiting longer at one place than the others, where that is much. */
 export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "waitingLonger" | "summary">, farLost = FAR_LOST, longLost = WAIT_LOST): WaitStandOut | undefined {
-  const all = summary ? summary.mean * summary.count : 0, lost = (item: WaitStandOut) => item.cases * (item.median - item.othersMedian);
+  // Round LM-C221: Spanish callers wait longer until they are answered or hang up: two places a call can go to, and one wait.
+  const from = ({ direction, step, neighbour }: WaitStandOut) => direction === "before" ? neighbour : step, own = (item: WaitStandOut) => item.cases * (item.median - item.othersMedian);
+  const lost = (item: WaitStandOut) => own(item) + (from(item) === null ? [] : item.further ?? []).filter((other) => from(other) === from(item) && own(other) > 0).reduce((sum, other) => sum + own(other), 0);
+  const all = summary ? summary.mean * summary.count : 0;
   return waitingLonger.filter((item) => lost(item) >= (item.median >= FAR_WAIT * item.othersMedian ? farLost : longLost) * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
     .reduce<WaitStandOut | undefined>((best, item) => best && lost(best) >= lost(item) ? best : item, undefined);
 }

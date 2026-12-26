@@ -35,6 +35,7 @@ import { tellsWhenStarted } from "./when-started";
 import { zeroIsUnset } from "./zero-unset";
 import { marksSlices } from "./marked-steps";
 import { namesCases } from "./restarted-numbers";
+import { casePartSlices, countsParts } from "./case-parts";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
 import { FEWEST_APART, type CaseTexts, type ReadColumns } from "./coded-cases";
@@ -967,6 +968,11 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   // take longer is that they went through it.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && namesCases(traces, entry.key)) entry.restates = "case";
+  // Round LM-C221: nor is the number an item has on its order: "15% of the cases with Position “00010” …" is told of every order's first item.
+  if (result.some((entry) => entry.level === "event" && !entry.perCase && !entry.restates && !entry.dates)) {
+    const parts = yield* casePartSlices(traces), counted = parts && countsParts(parts) ? result.find(({ level, key }) => level === "event" && key === parts.column) : undefined;
+    if (counted && !counted.restates) counted.restates = "case";
+  }
   // Round LM-C92: a step's time on hold is part of how long its case took.
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index], 1000))) entry.restates = "duration";
@@ -3890,6 +3896,8 @@ function* waitsByValue({ steps, width, columns }: EventCodes, ats: Int32Array, b
   return byStep;
 }
 
+/** Of the widest gap between two waits of a value, the part another must have to come before it. */
+const NEARLY_AS_WIDE = 0.75;
 /**
  * Round LM-C116: the first `limit` values of `sorted`, each with the other places its cases wait longer (or shorter)
  * at: urgent samples are quicker at every step, and four lines that said so left room for one other finding.
@@ -3900,7 +3908,18 @@ function oneLineAValue(sorted: readonly WaitStandOut[], limit: number): WaitStan
     const id = item.onStep ? item.label + item.direction : JSON.stringify([item.level, item.key, item.value, item.median > item.othersMedian]), line = lines.get(id);
     if (line) line.push(item); else if (lines.size < limit) lines.set(id, [item]);
   }
-  return [...lines.values()].map(([item, ...others]) => others.length ? { ...item, further: others.slice(0, FURTHER_WAITS) } : item);
+  return [...lines.values()].map((line) => {
+    const lead = weightiest(line), others = line.filter((item) => item !== lead);
+    return others.length ? { ...lead, further: others.slice(0, FURTHER_WAITS) } : lead;
+  });
+}
+/**
+ * Round LM-C221: the place a line begins with: one belt's bags wait 16 minutes to be sorted, the others 4, and the few checked a second time
+ * wait 17 instead of 4. The line began with these 365, so what 3,900 wait for was held to be too little for the log's first lines.
+ */
+function weightiest(line: readonly WaitStandOut[]): WaitStandOut {
+  const [first] = line, gap = (item: WaitStandOut) => item.median - item.othersMedian, lost = (item: WaitStandOut) => item.cases * Math.abs(gap(item));
+  return line.reduce((best, item) => gap(item) * gap(first) > 0 && Math.abs(gap(item)) >= NEARLY_AS_WIDE * Math.abs(gap(first)) && lost(item) >= (best === first ? 2 : 1) * lost(best) && item !== best ? item : best, first);
 }
 /** The further places of a line in words, each wait beside the others': "from “Received” to “Prepared” (7 hours, the others 20 hours)". */
 export const furtherWaitWords = ({ further }: WaitStandOut, activities: readonly string[], duration: (seconds: number) => string): string =>

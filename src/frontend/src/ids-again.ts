@@ -3,6 +3,7 @@
 // A bag's tag, a number plate, a bed or an invoice number that starts over with each year stands for one case after the
 // other. Three of 2,400 bags read as one journey of 83 days: "On the carousel" was where most time went by, and the
 // longest wait led from there to "Checked in". The cases of such a log are over, and long after begin as a case does.
+import { casePartSlices, partFrom } from "./case-parts";
 import { csvCell } from "./csv-cells";
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { eventTimes } from "./attribute-breakdown";
@@ -30,6 +31,9 @@ const againOf = sharedSlices<IdsAgain | null>();
 export const idsAgainSlices = (traces: readonly Trace[], activities: readonly ActivityStat[]): Slices<IdsAgain | null> => againOf(traces, [], () => findAgain(traces, activities));
 
 function* findAgain(traces: readonly Trace[], activities: readonly ActivityStat[]): Slices<IdsAgain | null> {
+  // Round LM-C221: numbers that each of several files gave out are told of there (case-parts.ts).
+  const parts = yield* casePartSlices(traces);
+  if (parts && partFrom(parts.column)) return null;
   const cases = traces.length;
   const starts = activities.map(({ start_count }) => start_count >= BEGIN * cases), ends = activities.map(({ end_count, count }, step) => !starts[step] && end_count > 0 && (end_count >= END * cases || end_count >= OWN_END * count));
   if (!starts.includes(true) || !ends.includes(true)) return null;

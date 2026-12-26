@@ -31,8 +31,87 @@ function tellsSteps(name: string, values: readonly string[]): boolean {
   if (values.filter(looksLikeDate).length >= values.length * 0.5) return false;
   const texts = new Set(values);
   if (texts.size < Math.min(MANY_TEXTS, values.length * 0.2) || values.filter((value) => /\p{L}{2,}\s+\S/u.test(value) && value.length <= 300 && !/\n/.test(value)).length < values.length * 0.6) return false;
-  const kinds = kindsAmong(values, stepsOf(texts));
+  const kinds = kindsAmong(values, stepsOf(texts)) ?? kindsAmong(values, unnamed(namedReading(texts)));
   return kinds !== null && kinds * 3 <= texts.size;
+}
+
+/** What stands for the person a text names. */
+const WHO = "…";
+/** Words a name follows: the first ones only ever one of who did it. */
+const BY = "by|from|von|durch|par|por|da|door", TOWARDS = "to|against|for|with|of|an|gegen|für|mit|à|contre|pour|contra|para|per|aan|tegen|voor";
+const LEADS = new RegExp(`(?<=\\s)(${BY}|${TOWARDS})\\s+(?=\\p{Lu})`, "giu"), LEADS_BY = new RegExp(`^(?:${BY})$`, "i");
+/** Words of a name at most, those that stand between two names, and how many different names a place has where any may stand. */
+const NAME_WORDS = 6, NAME_AND = /^(?:\s*,|\s+(?:and|und|et|y|e|en|&))\s+(?=\p{Lu})/u, MANY_NAMES = 5;
+const NAME_WORD = /\s*(?:(\p{Lu}[\p{L}\d.'’&-]*)|(&|of|de|del|della|der|den|van|von|du|la|le)(?=\s+\p{Lu}))/uy;
+/** Where the name that begins at `from` ends: "City of Salem", "R. Alvarez", "Harbor Summit & Co". */
+function nameEnd(step: string, from: number): number {
+  let end = from;
+  for (let words = 0; words < NAME_WORDS; words++) {
+    NAME_WORD.lastIndex = end;
+    const word = NAME_WORD.exec(step);
+    if (!word || !words && !word[1]) break;
+    end = NAME_WORD.lastIndex;
+    // "Acme Corp." ends a sentence, "R." and "St." do not.
+    if (/.{3}\.$/.test(word[1] ?? "")) return end - 1;
+  }
+  return end;
+}
+/** The place a name stands at: how the text begins, and the words before it. */
+const placeOf = (step: string, lead: RegExpExecArray) => { const words = step.slice(0, lead.index).trim().split(/\s+/); return [...words.slice(0, 2), ...words.slice(-2), lead[1].toLowerCase()].join(" "); };
+
+interface Names { known: ReadonlySet<string>; places: ReadonlySet<string> }
+/**
+ * Round LM-C221: the names in steps that are still too many. A court's docket says "COMPLAINT against Hall, filed by Garcia",
+ * "SUMMONS issued as to Hall", "MOTION to Dismiss by Hall": the parties are others in every case and stand in several places,
+ * so no text differs from another in one word only, and 2,900 entries were 1,281 steps. A name stands behind "by" and at
+ * another place too ("Dismiss" and "Compel" never stand behind "by"); where many of them stand, any may.
+ */
+function namesAmong(steps: ReadonlySet<string>): Names {
+  const behind = new Map<string, { by: boolean; places: Set<string> }>();
+  for (const step of steps) for (const lead of step.matchAll(LEADS)) {
+    const from = lead.index + lead[0].length, name = step.slice(from, nameEnd(step, from));
+    if (name.length < 2) continue;
+    const found = behind.get(name) ?? { by: false, places: new Set<string>() };
+    if (LEADS_BY.test(lead[1])) found.by = true;
+    found.places.add(placeOf(step, lead));
+    behind.set(name, found);
+  }
+  const known = new Set([...behind].filter(([, { by, places }]) => by && places.size > 1).map(([name]) => name)), at = new Map<string, { names: number; known: number }>();
+  for (const [name, { places }] of behind) for (const place of places) { const count = at.get(place) ?? { names: 0, known: 0 }; count.names++; if (known.has(name)) count.known++; at.set(place, count); }
+  return { known, places: new Set([...at].filter(([place, { names, known: sure }]) => names >= MANY_NAMES && (sure >= names * 0.3 || LEADS_BY.test(place.slice(place.lastIndexOf(" ") + 1)))).map(([place]) => place)) };
+}
+/** What a text says in brackets at its end: "(Attachments: # 1 Exhibit A)(Rogers, James) (Entered: 08/31/2025)". */
+const ASIDE = /(?:\s*\([^()]*\)[\s.]*)+$/;
+const plainText = (text: string) => { const own = text.trim().replace(REPLY, "") || text.trim(); return own.replace(ASIDE, "") || own; };
+interface NamedReading { varying: ReadonlySet<string>; names: Names }
+function namedReading(texts: Iterable<string>): NamedReading {
+  const said = new Set([...texts].map((text) => stepOf(plainText(text)))), names = namesAmong(said), without = withoutNames(names);
+  return { varying: varyingSteps([...said].map(without).filter(Boolean)), names };
+}
+/** Each text without these names, and without what it ends with in brackets. */
+function unnamed({ varying, names }: NamedReading): (text: string) => string {
+  const without = withoutNames(names), merged = mergedBy(varying);
+  return (text) => { const step = without(stepOf(plainText(text))); return ((step && merged(step).step) || plainText(text)).replace(BEGINS_VARYING, ""); };
+}
+function withoutNames(names: Names): (step: string) => string {
+  return (step) => {
+    let out = "", at = 0;
+    for (const lead of step.matchAll(LEADS)) {
+      if (lead.index < at) continue;
+      const from = lead.index + lead[0].length;
+      let end = nameEnd(step, from);
+      if (end === from || !names.known.has(step.slice(from, end)) && !names.places.has(placeOf(step, lead))) continue;
+      // The point of "Corp." goes with it where the sentence goes on, and so does whoever else is named: "by Acme Corp., Delta LLC and John Hall".
+      const abbreviated = () => { if (/^\.(?=,|\s+\p{Ll})/u.test(step.slice(end, end + 9))) end++; };
+      abbreviated();
+      for (let more = NAME_AND.exec(step.slice(end)); more; more = NAME_AND.exec(step.slice(end))) { const next = end + more[0].length; end = Math.max(next, nameEnd(step, next)); abbreviated(); }
+      out += `${step.slice(at, lead.index)}${lead[1]} ${WHO}`; at = end;
+    }
+    // "Order denied. Signed by …" is "Order denied", "Summons issued as to …" is "Summons issued".
+    // "… Hall served on 03/04" begins a sentence with one.
+    const left = `${out}${step.slice(at)}`.replace(/(?<=[.;]\s+)\p{Lu}[^.;]*/gu, (sentence) => { const end = nameEnd(sentence, 0); return names.known.has(sentence.slice(0, end)) ? `${WHO}${sentence.slice(end)}` : sentence; });
+    return left.replace(new RegExp(`(?:[,;.]?\\s+(?:(?:signed|filed|entered|submitted|as)\\s+)*(?:${BY}|${TOWARDS})\\s+…[…\\s.,;]*)+$`, "iu"), "").replace(/(?:\s*[,;.]\s*(?:signed|filed|entered|submitted)|\s+as)+$/i, "").replace(/…(?:[\s.,;]*…)+/g, WHO).trim() || step;
+  };
 }
 
 /** How many kinds of step texts come down to, or null where most do not come back: comments people write do not. */
@@ -52,13 +131,14 @@ export function recurringSteps(texts: readonly string[]): ((text: string) => str
 /** Round LM-C120: "RE: ", "FW: ", "AW: " before a mail's subject. */
 const REPLY = /^(?:(?:re|fwd?|aw|wg|antw|doorst|tr|rv|sv|vs)\s*(?:\[\d+\])?:\s*)+/i;
 
+const BEGINS_VARYING = /^…[\s:;,.\-–]*(?=\p{L}{2})/u;
 /** Each text without its changing values, learned from `texts`; as it is where nothing would be left. */
 const stepsOf = (texts: Iterable<string>): (text: string) => string => stepsBy(varyingAmong(texts));
 const varyingAmong = (texts: Iterable<string>) => varyingSteps([...texts].map((text) => stepOf(text.trim().replace(REPLY, ""))).filter(Boolean));
 function stepsBy(varying: ReadonlySet<string>): (text: string) => string {
   const merged = mergedBy(varying);
   // The number a text begins with ("SHOP-224: fix typo") leaves nothing behind.
-  return (text) => { const own = text.trim().replace(REPLY, "") || text.trim(), step = stepOf(own); return ((step && merged(step).step) || own).replace(/^…[\s:;,.\-–]*(?=\p{L}{2})/u, ""); };
+  return (text) => { const own = text.trim().replace(REPLY, "") || text.trim(), step = stepOf(own); return ((step && merged(step).step) || own).replace(BEGINS_VARYING, ""); };
 }
 
 /**
@@ -79,8 +159,6 @@ export function aboutTexts(texts: readonly string[]): ((text: string) => string)
   return best ? (text) => { for (const match of text.matchAll(NAMED)) { const own = idIn(match); if (own.kind === best[0] && tells(own)) return own.id; } return ""; } : null;
 }
 
-/** What stands for the person a text names. */
-const WHO = "…";
 /**
  * Round LM-C133: the texts of a table in which most name the person of their own row ("Acknowledged by Tom Reiter."
  * beside an agent "Tom Reiter", PagerDuty), and the column of the persons. A team of four made such a step four, and
@@ -144,10 +222,10 @@ const textsJob = tableJob("texts", ({ delimiter, index }: { delimiter: string; i
 });
 
 /** How a column's texts are read: what changes in them, whether they are subjects of mails, and some that tell what they are about. */
-interface StepReading { varying: ReadonlySet<string>; mail: boolean; first: readonly string[] }
-function stepReader({ varying, mail, first }: StepReading) {
+interface StepReading { varying: ReadonlySet<string>; /** Round LM-C221: the people and firms they name. */ names?: Names; mail: boolean; first: readonly string[] }
+function stepReader({ varying, names, mail, first }: StepReading) {
   // "Order … received" of a mail about order 4711 is what was done with it.
-  const about = aboutTexts(first), told = stepsBy(varying);
+  const about = aboutTexts(first), told = names ? unnamed({ varying, names }) : stepsBy(varying);
   return { about, steps: eachOnce(about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told) };
 }
 const stepColumnsJob = tableJob("step columns", ({ delimiter, index, column, aboutColumn, reading }: { delimiter: string; index: number; column: string; aboutColumn: string; reading: StepReading }) => {
@@ -179,9 +257,14 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
     return texts.size < MOST_TEXTS;
   });
   texts.delete("");
-  const reading: StepReading = { varying: varyingAmong(texts), mail: REPLY_OF.test(plain(names[index])), first: rows.map((row) => (row[index] ?? "").trim()).filter(Boolean) };
-  const { about, steps } = stepReader(reading), kinds = new Set([...texts].map(steps));
-  if (kinds.size > Math.max(MOST_STEPS * 2, 2) || kinds.size * 3 > texts.size) return null;
+  let reading: StepReading = { varying: varyingAmong(texts), mail: REPLY_OF.test(plain(names[index])), first: rows.map((row) => (row[index] ?? "").trim()).filter(Boolean) };
+  let { about, steps } = stepReader(reading), kinds = new Set([...texts].map(steps));
+  const tooMany = () => kinds.size > MOST_STEPS * 2 || kinds.size * 3 > texts.size;
+  if (tooMany()) {
+    reading = { ...reading, ...namedReading(texts) };
+    ({ about, steps } = stepReader(reading)); kinds = new Set([...texts].map(steps));
+    if (tooMany()) return null;
+  }
   let column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
   let aboutColumn = `${names[index].trim()} (id)`;

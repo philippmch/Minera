@@ -20,9 +20,11 @@ import { isHl7Name } from "./hl7-log";
 import { isMailName, joinedMails } from "./message-lines";
 import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
 import { nameJsonSource } from "./json-table";
-import { fileCasesText, fileColumnName, markFileCases, ownParts, tablesByFile } from "./csv-file-cases";
+import { fileCaseName, fileCasesText, fileColumnName, markFileCases, ownParts, tablesByFile } from "./csv-file-cases";
 import { markSheetLayout, periodName, stepTab, tabColumn } from "./sheet-layout";
 import { rowHash } from "./row-hash";
+import { withElements } from "./xes-text";
+import { xmlEscape, xmlUnescape } from "./xes-starts";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
@@ -57,6 +59,8 @@ export interface CombinedLog {
   fileCases?: string;
   /** Round LM-C81: files beside them that hold something else. */
   left?: string[];
+  /** Round LM-C221: XES: the attribute that says which file a case or its events are from, and what the files are called there. */
+  from?: {column: string; names: readonly string[]; events?: boolean};
   /** Round LM-C128: files with nothing in them. */
   empty?: string[];
 }
@@ -243,6 +247,19 @@ async function headsOf(tables: readonly File[]): Promise<Array<{header: string; 
 /** What files of one export are told apart by where their names say nothing of their rows: a part, a copy, a version. */
 const PART_WORDS = /(?:^|[^\p{L}])(?:part|parts|teil|chunk|split|page|seite|file|datei|export|copy|kopie|download|batch|version|final|new|old|neu|alt|v|and|more)(?=$|[^\p{L}])/giu;
 
+/** Round LM-C221: a number behind one of these is the place's own ("plant 1", "store_12"), not that of a part. */
+const PLACE = /(?:^|[^\p{L}])(plant|site|store|shop|branch|office|clinic|hospital|ward|depot|warehouse|factory|location|region|area|district|zone|station|line|terminal|team|unit|department|dept|werk|standort|filiale|niederlassung|lager|klinik|abteilung|linie|usine|magasin|agence|entrep[ôo]t|equipe|équipe|planta|tienda|sucursal|almac[ée]n|sede|stabilimento|negozio|magazzino|filial|vestiging|winkel|butik|zak[łl]ad|sklep|oddzia[łl])[\s_.#-]*(\d{1,4})(?=$|[^\p{L}\d])/iu;
+
+/** What each file is called among the others, and whether the names tell places apart: "Lyon", "North", "Plant 2". */
+function placesOf(given: readonly File[]): string[] | null {
+  const numbered = given.map(({ name }) => PLACE.exec(fileCaseName(name))), kinds = new Set(numbered.map((found) => found?.[1].toLowerCase()));
+  if (numbered.every(Boolean) && kinds.size === 1 && new Set(numbered.map((found) => found![2])).size === given.length && !given.some(({ name }) => periodName(fileCaseName(name))))
+    return numbered.map((found) => `${found![1].charAt(0).toUpperCase()}${found![1].slice(1)} ${found![2]}`);
+  const names = ownParts(given.map(({ name }) => name)), words = names.map((name) => name.replace(PART_WORDS, " ").replace(/[^\p{L}]+/gu, " ").trim().toLowerCase());
+  // "events" and "events extra": the second is more of the first.
+  return names.some(periodName) || words.some((word, at) => word.length < 2 || words.some((other, index) => index !== at && `${other} `.startsWith(`${word} `))) ? null : names;
+}
+
 /**
  * Round LM-C220: a file for each site, shop or team ("repairs_north.csv", "repairs_south.csv") says on none of its rows
  * where they are from. The column to say it in, as for the sheets of a workbook, and what each file is called there; null
@@ -250,9 +267,8 @@ const PART_WORDS = /(?:^|[^\p{L}])(?:part|parts|teil|chunk|split|page|seite|file
  */
 function filesColumn(given: readonly File[], read: readonly ExportPart[]): { column: string; names: string[] } | null {
   if (given.length < 2) return null;
-  const names = ownParts(given.map(({ name }) => name)), words = names.map((name) => name.replace(PART_WORDS, " ").replace(/[^\p{L}]+/gu, " ").trim().toLowerCase());
-  // "events" and "events extra": the second is more of the first.
-  if (names.some(periodName) || words.some((word, at) => word.length < 2 || words.some((other, index) => index !== at && `${other} `.startsWith(`${word} `)))) return null;
+  const names = placesOf(given);
+  if (!names) return null;
   const seen = new Set<number>();
   let again = 0, all = 0;
   for (const { rows } of read) { const own = rows.map((row) => rowHash(row.join("\u0001"))); for (const hash of own) { all++; if (seen.has(hash)) again++; } for (const hash of own) seen.add(hash); }
@@ -528,14 +544,22 @@ function oneTrace(earlier: string, block: string): {trace: string; alike: number
   return {trace: latestHead(joinedTrace(earlier, added.map(({event}) => event)), latest, other), alike, replaced: false};
 }
 
-async function combinedXes(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal): Promise<File> {
-  const traces: string[] = [], byCase = new Map<string, number>(), info: CombinedLog = {files: [], duplicates: 0, joinedCases: 0, kind: "xes"};
+/** Round LM-C221: the attributes of a trace, and those of its events, that Minera would name a file in. */
+const keysOf = (trace: string) => new Set([...trace.matchAll(ATTRIBUTE)].map(found => found[2].toLowerCase()));
+
+/**
+ * `tagged`: what each file is called and the attribute to say it in, on each event. Sites that each number their cases
+ * from 1 share the numbers: only the events can say where they are from, so that the cases can be kept apart (case-parts.ts).
+ */
+async function combinedXes(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal, tagged?: {column: string; names: readonly string[]}): Promise<File> {
+  const traces: string[] = [], origin: number[] = [], places = tagged ? null : placesOf(given), byCase = new Map<string, number>(), info: CombinedLog = {files: [], duplicates: 0, joinedCases: 0, kind: "xes"};
   const versions = new Set<string>();
   let head = "", tail = "</log>\n";
   for (let index = 0; index < opened.length; index += 1) {
     let rows = 0;
     const joined = new Set<string>();
-    const shell = await sampledXesFile(opened[index], (id, block) => {
+    const shell = await sampledXesFile(opened[index], (id, whole) => {
+      const block = tagged ? whole.replace(EVENT_BLOCK, event => event.endsWith("</event>") ? withElements(event, [["string", tagged.column, tagged.names[index]]]) : event) : whole;
       const events = block.match(EVENT_BLOCK) ?? [];
       rows += events.length;
       // A trace without a name of its own (an id from its place in the file) is never joined.
@@ -552,6 +576,7 @@ async function combinedXes(given: readonly File[], opened: readonly File[], name
       } else {
         if (named && !byCase.has(id)) byCase.set(id, traces.length);
         traces.push(block);
+        origin.push(index);
       }
       return false;
     }, opened[index].name);
@@ -564,6 +589,19 @@ async function combinedXes(given: readonly File[], opened: readonly File[], name
     info.files.push({name: given[index].name, rows});
   }
   if (versions.size) info.versions = versions.size;
+  if (tagged) info.from = {...tagged, events: true};
+  // Round LM-C221: "Lyon.xes" and "Turin.xes": each case says its site, as the rows of tables do since round LM-C220.
+  // Files that hold events of each other, or go on with each other's cases, are parts of one export.
+  if (places && !versions.size && info.duplicates <= 0.02 * info.files.reduce((sum, {rows}) => sum + rows, 0)) {
+    const keys = keysOf(traces.slice(0, 50).join("")), says = ["File", "File name", "Case file"].find(key => !keys.has(key.toLowerCase()));
+    // Another attribute may say it already ("Site: Lyon" on each case of Lyon.xes).
+    const said = opened.every((_, index) => { const own = traces.filter((_, at) => origin[at] === index).slice(0, 50); return own.length > 0 && own.every(trace => [...trace.matchAll(ATTRIBUTE)].some(([element, , key]) => key !== "concept:name" && xmlUnescape(DATE_VALUE.exec(element)?.[2] ?? "").trim().toLowerCase() === places[index].toLowerCase())); });
+    if (says && !said) {
+      if (info.joinedCases) return combinedXes(given, opened, name, signal, {column: says, names: places});
+      traces.forEach((trace, at) => { traces[at] = trace.replace(/<trace\b[^>]*>/, tag => `${tag}<string key="${says}" value="${xmlEscape(places[origin[at]])}"/>`); });
+      info.from = {column: says, names: places};
+    }
+  }
   const result = new File([head, ...traces.flatMap(trace => [trace, "\n"]), tail], name, {type: "application/xml"});
   combined.set(result, info);
   return result;
@@ -605,5 +643,5 @@ function combinedText(log: CombinedLog, left: readonly string[]): string {
   if (log.kind === "lines" || log.kind === "messages" || log.kind === "mails") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : log.kind}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
-  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${log.fileCases ? ` ${log.fileCases}` : ""}${versions}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
+  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${log.fileCases ? ` ${log.fileCases}` : ""}${log.from ? ` Which file ${log.from.events ? "an event" : "a case"} is from (${log.from.names.slice(0, 3).map(name => `“${name}”`).join(", ")}${log.from.names.length > 3 ? ` and ${count(log.from.names.length - 3)} more` : ""}) is in “${log.from.column}”.` : ""}${versions}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
 }
