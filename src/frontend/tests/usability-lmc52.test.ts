@@ -82,7 +82,7 @@ describe("a person's or group's work on the Process map (round LM-C52)", () => {
     expect(html).toContain(">Keep their cases</button>");
     const none = renderToStaticMarkup(createElement(MapWorkNote, { focus: { who: { kind: "event", key: "org:group" }, value: "Hardware", serial: 1 },
       work: workOnMap(traces, { kind: "event", key: "org:group" }, "Hardware"), load: { status: "ready", traces }, stepNames: names, onClear: () => {} }));
-    expect(none).toContain("Group <strong>Hardware</strong> did none of the steps");
+    expect(none).toContain("Staff group <strong>Hardware</strong> did none of the steps");
   });
   it("offers Map and Over time on each resource and each group", () => {
     const html = renderToStaticMarkup(createElement(Resources, { data, onShowOnMap: () => {}, onShowOverTime: () => {} }));

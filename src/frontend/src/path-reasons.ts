@@ -78,9 +78,9 @@ const NOT_COMPARED = new Set(["concept:name", "time:timestamp", "lifecycle:trans
 
 const calendar: SpanMeasure = (start, end) => (end - start) / 1000;
 
-/** XES' organisational keys in words ("Resource" for org:resource); other columns by their own names. */
+/** XES' organisational keys in words ("Resource" for org:resource, round LM-C214: "Staff group" for org:group, as many logs have a "group" of their own cases beside it); other columns by their own names. */
 export function columnWords(key: string): string {
-  const words: Record<string, string> = { "org:resource": "Resource", "org:group": "Group", "org:role": "Role" };
+  const words: Record<string, string> = { "org:resource": "Resource", "org:group": "Staff group", "org:role": "Role" };
   return words[key] ?? key;
 }
 

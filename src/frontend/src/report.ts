@@ -19,6 +19,8 @@ import { shareText } from "./share-words";
 import { amountLines, comparisonSentences, durationFigures, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import { FILTER_NAMES } from "./case-groups";
 import { answersNote } from "./asked-after";
+import { type HandsGroup, handsGroupWords, isHandsGroup } from "./hands-group";
+import { stepRounds, type StepRun, stepRuns } from "./step-runs";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
@@ -30,7 +32,7 @@ import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
-import { numberFigures, numberLine, numberRow, numberSentence, type NumberStandOut } from "./numbers-by-value";
+import { numberFigures, numberLine, numberRow, numberSentence, roundsDeed, type NumberStandOut } from "./numbers-by-value";
 import { sameWords } from "./step-pace";
 import { paceSentence, slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
@@ -162,6 +164,8 @@ export interface ReportFindings {
   ownApprovals?: { result: RuleResult; often: OftenBroken | null } | null;
   /** Round LM-C114: whom the finished cases wait for. */
   resourceWaits?: ResourceWaits | null;
+  /** Round LM-C214: the teams that those are whom a step waits for longer. */
+  handsGroups?: readonly HandsGroup[];
   map: ReportPicture | null;
   /** "24 of 116 paths, the busiest": what the map leaves off. */
   mapNote: string | null;
@@ -269,21 +273,21 @@ const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/;
 /** Round LM-C147: the letters of a step's name in a line that has the path only by the way. */
 const SHORT_NAME = 48;
 
-/** A path in words, the steps between left out where it is long, a step several times in a row said once; `brief`: names as long as sentences cut. */
+/** A path in words, the steps between left out where it is long, a step several times in a row, or steps that go round together, said once; `brief`: names as long as sentences cut. */
 export function pathWords(names: readonly string[], most = 12, brief = false): string {
   // Two Arabic names beside each other are one run read from the right, the arrow between them with it: the second step stood first. A mark after the arrow parts them.
   const arrow = names.some((name) => RIGHT_TO_LEFT.test(name)) ? " \u200e→\u200e " : " → ";
-  const runs: { name: string; times: number }[] = [];
-  for (const name of names) {
-    const last = runs[runs.length - 1];
-    if (last?.name === name) last.times++; else runs.push({ name, times: 1 });
-  }
-  const cut = (name: string) => brief ? cutName(name, SHORT_NAME) : name;
-  const words = runs.map((run) => run.times > 1 ? `${cut(run.name)} (${run.times}×)` : cut(run.name));
+  const cut = (name: string) => brief ? cutName(name, SHORT_NAME) : name, same = (one: number, other: number) => names[one] === names[other];
+  const said = ({ at, times }: StepRun) => times > 1 ? `${cut(names[at])} (${times}×)` : cut(names[at]);
+  // Round LM-C214: "(Proof uploaded → Comments sent) 3×", not the two over and over until the rest is left out.
+  const words = stepRounds(stepRuns(names.length, same), same).flatMap(({ runs, times }) => times > 1 ? [`(${runs.map(said).join(arrow)}) ${times}×`] : runs.map(said));
   if (words.length <= most) return words.join(arrow);
   const head = Math.ceil((most - 1) / 2), tail = most - 1 - head;
   return [...words.slice(0, head), `… ${words.length - head - tail} more …`, ...words.slice(-tail)].join(arrow);
 }
+
+/** "for “Result checked”" where the cases come to it from different steps, "from “Analysed” to “Result checked”" else. */
+const waitFor = (item: WaitStandOut, names: readonly string[]) => item.neighbour === null && item.direction === "before" ? `for “${names[item.step]}”` : waitWords(item, names);
 
 /** Round LM-C149: whether the steps (or waits) that hold the time all take about as long as each other: a table of them, or the first of them, says nothing. */
 export function evenTimes(times: readonly { share: number; median: number }[]): { shortest: number; longest: number } | null {
@@ -477,7 +481,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C173: that one recruiter's CVs wait three times as long was only "1 more in the report".
   const farBehind = slow && holding[0].people[0].typical >= FAR_LONGER * holding[0].others ? { kind: "longer" } as const : {};
   if (then) tell({ view: "timing", part: WEEK_PART, ...farBehind }, weekSentence(then, activityNames, duration));
-  else if (slow) tell({ view: "resources", ...farBehind }, slow);
+  // Round LM-C214: the two doctors a review waits for longer are the group in the north, which had a line of its own.
+  const team = slow && !then ? f.handsGroups?.find(({ step }) => step === holding[0].step) : undefined;
+  if (!then && slow) tell({ view: "resources", ...farBehind }, team ? [...slow, handsGroupWords(team, holding[0].people.length)] : slow);
   // Round LM-C146: a surgeon whose operations take twice as long holds up no case of a week, but the theatre: held against the time all work.
   const worked = f.stepDurations.reduce((sum, { total }) => sum + total, 0);
   // Round LM-C205: held against as many pieces, a quarter longer is enough: a press at 1.45 times the others' stood in the report alone, below that printing takes 2.6 minutes for every 100 sheets.
@@ -497,7 +503,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (next) tell({ view: "resources", ...(next.less && next.people.every(({ times }) => times === 0) ? { kind: "minor" } as const : farMoreOften(next) ? { kind: "longer" } as const : {}) }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
   // Round LM-C173: that loans rated 5 take a day and the others a week is that they are refused, told already. Round LM-C177: and one portal's bookings are not quicker, but cancelled.
   const endsSooner = (item: DurationStandOut) => Boolean(board && item.median < item.othersMedian && toldOfEnds(board, { ...item, step: item.step ?? -1 }));
-  const value = mainDifference(withoutLongerParts(f.longer, combined).filter((item) => !endsSooner(item) && !item.ends)), [step] = f.byStep;
+  const main = mainDifference(withoutLongerParts(f.longer, combined).filter((item) => !endsSooner(item) && !item.ends && !isHandsGroup(team, item))), [step] = f.byStep;
+  // Round LM-C214: "Cases with Instrument “GC-2” take longer" stood beside the wait of those with “GC-2” or “GC-4”, as if the second were none of them.
+  const value = main && !main.row.values && f.waitingLonger.some(({ key, level, row, median, othersMedian }) => key === main.key && level === main.level && row.values?.includes(main.value) && (median > othersMedian) === (main.median > main.othersMedian)) ? undefined : main;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.
   // Round LM-C172: nor is that "cases that start on a Friday take 8.1 days, the others 6.3" told, and not that those with one category take 8.8.
   const whole = f.weekTimes?.[0]?.kind === "case" ? f.weekTimes[0] : undefined, opensWith = (item: DurationStandOut) => apart(item) >= FAR_LONGER || Boolean(whole && Math.abs(item.median - item.othersMedian) >= Math.abs(whole.median[0] - whole.median[1]));
@@ -510,7 +518,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const opens = value !== undefined && (opensWith(value) || lostAt !== undefined && longestHeld({ ...f, waitingLonger: [lostAt] }, FAR_LOST, longStanding(value) ? FAR_LOST : WAIT_LOST) !== undefined);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
   // Round LM-C168: nor that the loans of one advisor wait longer for an offer, right after that the offers wait longer for that advisor.
-  const waitsUntold = slow ? f.waitingLonger.filter(({ step, direction, neighbour, value: whose, row }) => !((direction === "before" ? step : neighbour) === holding[0].step && (row.values ?? [whose]).every((one) => holding[0].people.some(({ name }) => sameName(one, name))))) : f.waitingLonger;
+  const waitsUntold = slow ? f.waitingLonger.filter(({ step, direction, neighbour, key, value: whose, row, onStep }) => !((direction === "before" ? step : neighbour) === holding[0].step && (row.values ?? [whose]).every((one) => holding[0].people.some(({ name }) => sameName(one, name)))) && !(onStep && isHandsGroup(team, { step, key, value: whose }))) : f.waitingLonger;
   const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
   const held = longestHeld({ ...f, waitingLonger: waitsApart });
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
@@ -522,13 +530,15 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const thirdHeld = !held && alsoHeld ? longestHeld(besideWait(alsoHeld), ROOM_LOST, ROOM_WAIT) ?? longestHeld(samePlace(alsoHeld), ROOM_LOST, ROOM_WAIT) : undefined;
   // Round LM-C212: a wait that has its place there with room is told with the cases it makes longer: neither line stood there, each left to the other.
   const amongFirst = value !== undefined && (opens || apart(value) >= NOTABLY_LONGER || lostAt !== undefined && lostAt === alsoHeld);
+  // Round LM-C214: what makes agencies' designs take longer is that they go round five times, not a wait from the first comments to the approval.
+  const goesRound = value && f.numbers?.find((item) => item.rounds !== undefined && item.label === value.label && (item.figure > item.othersFigure) === (value.median > value.othersMedian));
   if (value) tell(amongFirst && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
-    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${lostAt ? ` Most of that is the wait ${lostAt.neighbour === null && lostAt.direction === "before" ? `for “${activityNames[lostAt.step]}”` : waitWords(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
+    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
   ]);
   // Round LM-C189: nor the wait that has just been named as what makes these cases longer: it stood below them once more.
   const told = (item: WaitStandOut | undefined) => item !== undefined && (item === lostAt || value && opens && (value.label === item.label || Boolean(value.within)));
   for (const [at, item] of [held, alsoHeld, thirdHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [
-    "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitWords(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
+    "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitFor(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
   // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.
   // Round LM-C204: that painting takes 42 minutes for each part comes after a machine that is slower at the same number of them.
@@ -619,7 +629,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (f.endMarks?.length) tell(null, [`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
   // Round LM-C200: that one line's batches lose twice as much as the others', and the night shift's; what a case is given is for the report.
   const written = items.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
-  const [most, besides] = (f.numbers ?? []).filter((item) => item.result && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
+  const [most, besides] = (f.numbers ?? []).filter((item) => item.result && item !== goesRound && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
   if (most) tell({ view: "log", kind: most.kind !== "adds" && farOff(most) ? "longer" : "here" }, numberSentence(most));
   if (besides) tell({ view: "log", kind: "here" }, numberSentence(besides));
   // Round LM-C196: a rule of the process is no news, but where nothing else is told of what cases differ by (58 grants, those of 50,000 or more to the board) it is what there is to say.

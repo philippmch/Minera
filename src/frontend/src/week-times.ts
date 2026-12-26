@@ -103,6 +103,8 @@ const MONTHS = 4, IN_A_MONTH = 3, MOST_MONTHS = 0.75;
 const LONGER = 1.25;
 /** Of how much longer it takes somebody then, how much less it must be with the others for it to be told of that one, and how much there may be for it to be told of that one alone. */
 const LESS = 0.5, ALONE = 0.25;
+/** Round LM-C214: the times one of the others needs on either side to be held against their own. */
+const OF_ANOTHER = 8;
 /** Six hours, or two days, with less than this share of what is done are a pause. */
 const PAUSE = 0.05;
 /** Work, or a wait, this long (seconds) may lie over a pause. */
@@ -408,9 +410,27 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     const [longer, rest] = [ours, sides].map((both) => both.map((side) => side.length ? median(side.all()) : NaN) as [number, number]);
     // Round LM-C159: there are many more values than people, and one of them is by luck a little worse at the end of the month than all are.
     if (!(rest[0] - rest[1] <= (item.night || what.who >= staff ? ALONE : LESS) * (longer[0] - longer[1])) || item.night && sides.some((side) => side.length < FEWEST)) continue;
+    if (what.who < staff && !(alikeOthers(what.who, all, places, window, lasted) <= LESS * (longer[0] - longer[1]))) continue;
     others.set(item, rest);
     if (rest[0] - rest[1] <= ALONE * (longer[0] - longer[1])) alone.add(sameTimes(from, step, window.unit));
     yield;
+  }
+  /**
+   * Round LM-C214: how much longer it takes the typical one of the others then, each held against their own other times. "17 hours with Sven
+   * where “Design started” is between 13:00 and 17:00, 6.4 at other times; with the others 18 hours then and 22 otherwise" was so with all
+   * four designers but the one who takes 24 hours at any time, and whose times stood among the others' other ones.
+   */
+  function alikeOthers(who: number, all: Times, places: ArrayLike<number>, window: WeekWindow, lasted: ArrayLike<number>): number {
+    const each = new Map<number, [Numbers, Numbers]>();
+    for (let place = 0; place < lasted.length; place++) {
+      const other = doer(all.done[place]);
+      if (other < 0 || other === who) continue;
+      const own = each.get(other) ?? each.set(other, [numberList(), numberList()]).get(other)!;
+      own[inside(window, places[all.at[place]]) ? 0 : 1].push(lasted[place]);
+    }
+    const gaps = [...each.values()].filter((sides) => sides.every(({ length }) => length >= OF_ANOTHER)).map(([then, otherwise]) => median(then.all()) - median(otherwise.all()));
+    // Of one other nothing is known that the figures of the others do not say.
+    return gaps.length < 2 ? -Infinity : median(Float64Array.from(gaps));
   }
   /**
    * Round LM-C204: "“Pick” typically takes 25 minutes between 7:00 and 19:00, 14 at other times": what was missing is picked early the next morning, and

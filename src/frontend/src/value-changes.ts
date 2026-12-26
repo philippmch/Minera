@@ -60,6 +60,8 @@ const ERRORS = 4.5, PART_ERRORS = 4.5, TIMES = 3, AMOUNTS = 1;
  * waited 3 days too until July. It is one question of a few: `SPLITS` places to part the periods for each such part.
  */
 const SPLITS = 10, ERRORS_SINCE = 3;
+/** Round LM-C214: and the part of what sets them apart from the others that must have come or gone since then: agencies that waited 5 days, then 4.5, the others 2.2, have always waited longer. */
+const SET_APART = 1 / 3;
 /** The part of what a typical case takes a time must have changed by to be told. */
 const LEAST_PART = 0.02;
 /** Places in the process looked at: those the cases spend most time at. */
@@ -236,6 +238,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
         weight = Math.abs(gap - beside) / Math.sqrt(variance + varianceOf(rest, one, before) + varianceOf(rest, one, since) || 1e-12);
         // As for durations: the others changed less than half as much, and by less beyond chance.
         if (Math.sign(gap) * beside >= 0.5 * Math.abs(gap) || weight < BY_ITSELF) continue;
+        if (!sure && Math.abs(gap) < SET_APART * Math.max(...[before, since].map((side) => Math.abs(meanOf(mine, one, side) - meanOf(rest, one, side))))) continue;
       }
       if (part?.sameWork?.(since[0]) === false) continue;
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;

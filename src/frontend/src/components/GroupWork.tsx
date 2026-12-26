@@ -12,8 +12,8 @@ import { useSliced } from "./useSliced";
 import type { MapWho } from "../work-on-map";
 
 const SHOWN = 10;
-/** XES's standard group and role keys read as words ("org:group" as "Group"). */
-const columnLabel = (key: string) => key === "org:group" ? "Group" : key === "org:role" ? "Role" : key;
+/** XES's standard group and role keys read as words ("org:group" as "Staff group"). */
+const columnLabel = (key: string) => key === "org:group" ? "Staff group" : key === "org:role" ? "Role" : key;
 const count = (n: number) => numberFormat.format(n);
 const share = (part: number, whole: number) => whole > 0 ? `${part / whole >= 0.1 || part === 0 ? Math.round(part / whole * 100) : Math.round(part / whole * 1000) / 10}%` : "—";
 

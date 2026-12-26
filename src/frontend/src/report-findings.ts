@@ -1,6 +1,7 @@
 // Round LM-C65: everything a report says, worked out as the views do it, in
 // slices (slices.ts) so a big log's report does not hold the page.
 
+import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
 import { shownEndMarks } from "./end-marks";
 import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, type SpanMeasure } from "./attribute-breakdown";
@@ -224,7 +225,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   rest ??= yield* others();
   const { people, hands, changes } = differences.further.changes ? differences.further : yield* foundOf({ ...byPeople, changes: rest.changes }, asked);
   return {
-    ...first, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, ownerEnds: oneOwnerLog(data.resources) ? (yield* ownerEndSlices(asked)).ends : null,
+    ...first, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], ownerEnds: oneOwnerLog(data.resources) ? (yield* ownerEndSlices(asked)).ends : null,
     ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };

@@ -122,7 +122,7 @@ describe("the step that brought cases to their end", () => {
 
 describe("words", () => {
   it("name XES' own columns, but not within quotation marks", () => {
-    expect(withUnits("Cases with org:group “Group 1” on “Check” and case:org:role “A2” take longer")).toBe("Cases with Group “Group 1” on “Check” and Role “A2” take longer");
+    expect(withUnits("Cases with org:group “Group 1” on “Check” and case:org:role “A2” take longer")).toBe("Cases with Staff group “Group 1” on “Check” and Role “A2” take longer");
     expect(withUnits("The cost:total of cases with Kind “org:group”")).toBe("The Total cost of cases with Kind “org:group”");
     expect(withUnits("my_org:group2 and org:groups")).toContain("org:groups");
   });

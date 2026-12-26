@@ -16,6 +16,32 @@ export function stepRuns(count: number, same: (one: number, other: number) => bo
   return runs;
 }
 
+/** Round LM-C214: runs that come again and again together: `runs[from]` to `runs[to - 1]`, `times` times one after the other. */
+export interface StepRound { runs: readonly StepRun[]; times: number; }
+
+/** The most runs that make up one round. */
+const LONGEST_ROUND = 6;
+/**
+ * Round LM-C214: the runs of a path, those that go round together as one. A design went "Proof uploaded → Comments sent → Proof
+ * uploaded → Comments sent → …" five times over, of which a line had room for the first two and the last. Of what may go round
+ * from a step on, what takes up the most of the path does, and the shorter round where two take up as much.
+ */
+export function stepRounds(runs: readonly StepRun[], same: (one: number, other: number) => boolean): StepRound[] {
+  const rounds: StepRound[] = [], alike = (one: StepRun, other: StepRun | undefined) => other !== undefined && one.times === other.times && same(one.at, other.at);
+  for (let from = 0; from < runs.length;) {
+    let length = 1, times = 1;
+    for (let own = 2; own <= LONGEST_ROUND && from + 2 * own <= runs.length; own++) {
+      let more = 0;
+      while (alike(runs[from + more], runs[from + more + own])) more++;
+      const again = Math.floor(more / own) + 1;
+      if (again > 1 && again * own > length * times) { length = own; times = again; }
+    }
+    rounds.push({ runs: runs.slice(from, from + length), times });
+    from += length * times;
+  }
+  return rounds;
+}
+
 /** `step`: the one that most cases have several times in a row; `cases`: how many have any; `paths`: the paths left if each run counts once. */
 export interface RepeatedPaths { step: number; cases: number; paths: number; }
 

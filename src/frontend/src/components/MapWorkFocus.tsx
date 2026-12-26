@@ -7,8 +7,8 @@ import { TraceLoadNote } from "./TraceLoadNote";
 
 const EMPTY = { activities: [], edges: [], variants: [] } as unknown as MineraExport;
 
-/** XES's standard group and role keys read as words ("org:group" as "Group"), as the groups panel names them. */
-export const whoColumnLabel = (key: string) => key === "org:group" ? "Group" : key === "org:role" ? "Role" : key;
+/** XES's standard group and role keys read as words ("org:group" as "Staff group"), as the groups panel names them. */
+export const whoColumnLabel = (key: string) => key === "org:group" ? "Staff group" : key === "org:role" ? "Role" : key;
 
 /** Round LM-C52: a person's or group's work read on the cases for the Process map (the cases load only when asked for). */
 export function useWorkOnMap(data: MineraExport | null, focus: MapFocusRequest | null, hidden: ReadonlySet<number> | undefined) {

@@ -109,7 +109,7 @@ describe("a step that comes several times in a row", () => {
 
   it("stands in a path once, with how often", () => {
     expect(drawn(["Created", "Saved", "Saved", "Saved", "Published"])).toBe("Created → Saved ×3 → Published");
-    expect(drawn(["Created", "Saved", "Created", "Saved"])).toBe("Created → Saved → Created → Saved");
+    expect(drawn(["Created", "Saved", "Created", "Saved"])).toBe("Created → Saved ×2"); // Round LM-C214: a round of two steps
     expect(drawn(["Created", ...Array<string>(500).fill("Saved"), "Published"])).toBe("Created → Saved ×500 → Published");
   });
 

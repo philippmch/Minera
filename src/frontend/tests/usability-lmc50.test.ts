@@ -101,11 +101,11 @@ describe("work between groups (round LM-C50)", () => {
     const html = renderToStaticMarkup(createElement(GroupWorkPanel, { data: { ...flat, traces: undefined } as unknown as MineraExport }));
     expect(html).toContain("pick a column");
   });
-  it("reads XES's org:group as Group", () => {
+  it("reads XES's org:group as Staff group", () => {
     const xes = traces.map((trace) => ({ ...trace, events: trace.events.map((entry) => ({ ...entry, attributes: { "org:group": entry.attributes?.["Assignment Group"] ?? "" } })) }));
     const html = renderToStaticMarkup(createElement(GroupWorkPanel, { data: { ...data, traces: xes, event_attributes: [{ key: "org:group", events: 12, distinct_values: 3, values: [] }] } as unknown as MineraExport, onKeepCases: () => {} }));
-    expect(html).toContain("Group (3 values)");
-    expect(html).toContain("cases handed from Group “Service Desk” to “Network”");
+    expect(html).toContain("Staff group (3 values)");
+    expect(html).toContain("cases handed from Staff group “Service Desk” to “Network”");
   });
 });
 

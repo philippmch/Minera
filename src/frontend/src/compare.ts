@@ -26,6 +26,7 @@ import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
 import { keepsRange } from "./number-bands";
 import { numberList, type Numbers } from "./number-list";
 import { numberBesideSentence, numberInSheet, numbersBesideSlices, numbersBesideWords, type NumberBeside } from "./numbers-by-value";
+import { stepTimesSlices } from "./rounds";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
@@ -515,7 +516,9 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     .sort((a, b) => gapOf(b.cases) - gapOf(a.cases));
   const kinds = yield* kindSlices(table, sides, by, missing), next = yield* nextStepSlices(table, sides, running), hands = by === "resource" || by === "systems" ? [] : yield* whoDidSlices(table, sides, by !== null && Boolean(table.columns?.has(by)));
   yield* ownSteps(table, sides, kinds, shares);
-  const numbers = yield* numbersBesideSlices(table, sides, by);
+  // Round LM-C214: every design had its proof uploaded more than once; that agencies' go round five times and the others' three is what sets them apart.
+  // Of a step done twice at most, how many do it more than once says the same more plainly.
+  const rounds = yield* stepTimesSlices({ table, running: running ?? new Uint8Array(table.ids.length) }), numbers = yield* numbersBesideSlices(table, sides, by, rounds.filter(({ times }) => times.some((time) => time > 2)), names);
   yield* timesBySize(table, sides, by, measure, times);
   const far = by !== null && PICKED_FAR.has(by) ? null : yield* farSlices(table, sides, running, measure);
   const endings = endsOf(last, [open[0], open[1]], [cases[0], cases[1]]), behind = endings.early || byEnd(by) || far ? null : endsBehind(endings, durations, lasts, together), ended = behind === null ? endings : { ...endings, behind };
@@ -787,7 +790,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Round LM-C114: what is asked for again is sent again, but for the few cases that end there: about as many of both, told once.
   const again: StepShare[][] = [], together = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= Math.max(0.15 * Math.max(count, y[side]), 0.01 * compared.groups[side].cases));
   // Round LM-C176: "0% of them do “In progress” more than once" of those that never come to it says nothing of its own.
-  for (const step of compared.steps.filter((step) => step.notableAgain && step.step !== options.given && step.cases[0] > 0).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases))) {
+  // Round LM-C214: nor where it is told how often each does it.
+  const inRounds = new Set(numbers.flatMap(({ round = [] }) => round));
+  for (const step of compared.steps.filter((step) => step.notableAgain && step.step !== options.given && step.cases[0] > 0 && !inRounds.has(step.step)).sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases))) {
     const same = again.find(([first]) => together(first.again, step.again));
     if (same) { if (same.length < 2) same.push(step); }
     else if (again.length < 2 && !told.some(([{ cases }]) => alike(cases, step.again)) && !ways.some(({ cases }) => together(cases, step.again))) again.push([step]);
@@ -796,7 +801,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     { b: share(steps[0].again[0], a.cases) }, ` of them do `, ...[...steps].sort((x, y) => inOrder(x.step, y.step)).flatMap(({ step }, place): ComparisonText[] => [...(place ? [" and "] : []), { b: `“${names[step]}”` }]), ` more than once, ${share(steps[0].again[1], b.cases)} of ${others}.`,
   ]);
   const [path] = compared.paths;
-  if (!told.length && !theirs.size && !again.length && !ways.length && !endsTold && !byEnd && !(byStep && compared.steps.some((step) => step.notable && echoes(step.cases, [a.cases, b.cases])))) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
+  if (!told.length && !theirs.size && !again.length && !inRounds.size && !ways.length && !endsTold && !byEnd && !(byStep && compared.steps.some((step) => step.notable && echoes(step.cases, [a.cases, b.cases])))) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
     ? `They go through the same steps about as often, but not in the same order.` : `They go through the same steps about as often as ${others}.`]);
   // "over 99%" and "under 1%" begin a sentence like any other word.
   return out.map(([run, ...rest]) => [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest]);

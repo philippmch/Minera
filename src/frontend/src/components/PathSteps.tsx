@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { stepRuns } from "../step-runs";
+import { stepRounds, type StepRun, stepRuns } from "../step-runs";
 
 /** Round MU: a path longer than this shows its first and last steps with how many lie between. */
 export const PATH_STEPS_SHOWN = 60;
@@ -18,33 +18,46 @@ export function pathStepsShown(count: number, full = false): { first: number; la
 
 /**
  * The steps of a path in order, a long one with its middle left out ("… 13,195 more steps …").
- * Round LM-C213: a step that comes several times in a row stands there once, with how often ("Saved ×4").
+ * Round LM-C213: a step that comes several times in a row stands there once, with how often ("Saved ×4"). Round LM-C214: so do
+ * steps that go round together: "(Proof uploaded → Comments sent) ×5".
  */
 export function PathSteps({ count, nameOf, full = false }: { count: number; nameOf: (index: number) => string; full?: boolean }) {
-  const names = Array.from({ length: count }, (_, index) => nameOf(index));
-  const runs = stepRuns(count, (one, other) => names[one] === names[other]);
-  const { first, last, hidden } = pathStepsShown(runs.length, full);
-  const hiddenSteps = hidden > 0 ? runs[runs.length - last].at - runs[first].at : 0;
-  const step = ({ at, times }: { at: number; times: number }) => {
-    const name = names[at], often = times.toLocaleString("en-US");
+  const names = Array.from({ length: count }, (_, index) => nameOf(index)), same = (one: number, other: number) => names[one] === names[other];
+  const rounds = stepRounds(stepRuns(count, same), same);
+  const { first, last, hidden } = pathStepsShown(rounds.length, full);
+  const hiddenSteps = hidden > 0 ? rounds[rounds.length - last].runs[0].at - rounds[first].runs[0].at : 0;
+  const often = (times: number) => times.toLocaleString("en-US"), arrow = <span className="variant-arrow">→</span>;
+  const step = ({ at, times }: StepRun, place: number) => {
+    const name = names[at];
     return (
       <Fragment key={at}>
-        {at > 0 && <span className="variant-arrow">→</span>}
-        <span className="variant-step" title={times > 1 ? `${name}, ${often} times in a row` : name}>{name}</span>
-        {times > 1 && <span className="variant-times">×{often}</span>}
+        {place > 0 && arrow}
+        <span className="variant-step" title={times > 1 ? `${name}, ${often(times)} times in a row` : name}>{name}</span>
+        {times > 1 && <span className="variant-times">×{often(times)}</span>}
       </Fragment>
     );
   };
+  const round = ({ runs, times }: (typeof rounds)[number]) => (
+    <Fragment key={runs[0].at}>
+      {runs[0].at > 0 && arrow}
+      {times === 1 ? runs.map(step) : (
+        <span className="variant-round" title={`These ${runs.length} steps ${often(times)} times one after the other`}>
+          {runs.map(step)}
+          <span className="variant-times">×{often(times)}</span>
+        </span>
+      )}
+    </Fragment>
+  );
   return (
     <>
-      {runs.slice(0, first).map(step)}
+      {rounds.slice(0, first).map(round)}
       {hidden > 0 && (
         <>
-          <span className="variant-arrow">→</span>
+          {arrow}
           <span className="variant-more">… {hiddenSteps.toLocaleString("en-US")} more {hiddenSteps === 1 ? "step" : "steps"} …</span>
         </>
       )}
-      {runs.slice(runs.length - last).map(step)}
+      {rounds.slice(rounds.length - last).map(round)}
     </>
   );
 }

@@ -29,6 +29,7 @@ import { middleOf } from "./timing-overview";
 import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 import { namedWithUnit } from "./unit-words";
+import type { StepTimes } from "./rounds";
 import { stepsAddSlices } from "./what-steps-add";
 import { givenNumber, withoutUnset } from "./zero-unset";
 
@@ -51,6 +52,8 @@ export interface NumberStandOut {
   others: number;
   othersFigure: number;
   mean: boolean;
+  /** Round LM-C214: the number is how many times a case does this step. */
+  rounds?: string;
   /** Round LM-C202: the figures are by the quantity made. */
   per?: PerQuantity;
   /** The cases with the value, by their places in the log. */
@@ -80,7 +83,7 @@ const spacedName = (key: string) => key.replace(/^\w+:/u, "").replace(/(\p{Ll})(
 export const comesOfWork = (key: string): boolean => saysBilled(key) || RESULT.test(spacedName(key)) && !/(?:^|[^\p{L}])(?:codes?|types?|reasons?|ids?|no|class|category|art|grund)\s*$/iu.test(spacedName(key));
 
 /** One number of the log: what each case, or each step of it, carries (NaN: nothing). */
-interface Measured { id: string; label: string; result: boolean; score: boolean; values: Float64Array; /** Round LM-C202: `values` are by the quantity: the scrap of each part made, not of the order. */ by?: ByQuantity; /** Round LM-C207: what the steps came to: a repair is not made because the cost is high. */ paid?: boolean; }
+interface Measured { id: string; label: string; result: boolean; score: boolean; values: Float64Array; /** Round LM-C202: `values` are by the quantity: the scrap of each part made, not of the order. */ by?: ByQuantity; /** Round LM-C207: what the steps came to: a repair is not made because the cost is high. */ paid?: boolean; /** Round LM-C214: the step whose times the values are, and those it goes round with. */ rounds?: string; round?: readonly number[]; }
 /** Those of single steps: whose each is, at which place among the case's events, and of which step. */
 interface OfSteps extends Measured { cases: Int32Array; events: Int32Array; steps: Int32Array; }
 
@@ -115,7 +118,7 @@ const compares = (entry: AttributeBreakdown): boolean => !entry.dates && !entry.
   && (!entry.numeric || ORDERED.test(spacedName(entry.key)) || amountKind(entry.key) === null && !shareNamed(entry.key));
 
 /** The numbers whose values go with others of the log's columns, those that come of the work first. */
-export function* numberStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], runningSlices?: () => Slices<ArrayLike<number>>): Slices<NumberStandOut[]> {
+export function* numberStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], runningSlices?: () => Slices<ArrayLike<number>>, timesSlices?: () => Slices<StepTimes[]>): Slices<NumberStandOut[]> {
   const size = traces.length, fewest = fewestOf(size), breakdowns = tellingColumns(columns), restated = new Set(columns.filter(({ restates }) => restates).map(({ level, key }) => `${level}:${key}`));
   if (size < 2 * fewest) return [];
   const ofCases: Measured[] = [], ofSteps: OfSteps[] = [], amounts = yield* amountsOfLogSlices(traces, activities), sizes = quantitiesOf(amounts);
@@ -138,7 +141,9 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   }
   const first = (a: Measured, b: Measured) => Number(b.result) - Number(a.result);
   ofCases.sort(first); ofSteps.sort(first);
-  const looked = [...ofCases.slice(0, NUMBERS), ...ofSteps.slice(0, NUMBERS)];
+  // Round LM-C214: how often a case goes round is a number that comes of the work too.
+  const rounds = roundsOf(timesSlices ? yield* timesSlices() : [], activities);
+  const looked = [...ofCases.slice(0, NUMBERS), ...ofSteps.slice(0, NUMBERS), ...rounds];
   if (!looked.length) return [];
 
   // What the cases are told apart by: a value each, one on a step, or whether they go through one.
@@ -165,7 +170,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   for (const item of looked) {
     yield;
     const own = "steps" in item ? item as OfSteps : null, places = placesOf(item.values, own?.steps ?? null);
-    const groups = own ? yield* groupsOfSteps(traces, varying, own) : [...whole.filter(({ column, late }) => column !== item.id && !late), ...item.result && !ofSteps.some(({ id }) => id === item.id) ? onSteps : []];
+    const groups = own ? yield* groupsOfSteps(traces, varying, own) : [...whole.filter(({ column, late }) => column !== item.id && !late), ...item.result && !ofSteps.some(({ id }) => id === item.id) ? item.rounds === undefined ? onSteps : onSteps.filter((group) => besideRound(group, item)) : []];
     for (const group of groups) asked += compared(group, places, fewest);
     tests.push({ item, groups, caseOf: own?.cases ?? null, places });
   }
@@ -209,7 +214,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
       const figures = figuresOf(item, group.of, value);
       // Those accepted are all but those refused: told of the ones that lie further apart.
       const mirrored = figures && told.some((other) => other.from === item && Math.sign(other.figure - other.othersFigure) !== Math.sign(gap) && (other.times + figures.times) >= 0.95 * (figures.times + figures.others) && (other.times + figures.times) <= 1.05 * (figures.times + figures.others));
-      if (figures && !mirrored && Math.sign(figures.figure - figures.othersFigure) === Math.sign(gap)) told.push({ id: item.id, name: item.label, result: item.result, label: group.labels[value], kind: group.kind, steps: caseOf !== null, ...figures, ...(item.by ? { per: item.by.per } : {}), ids: casesWith(group.of, value, item.values, caseOf), from: item });
+      if (figures && !mirrored && Math.sign(figures.figure - figures.othersFigure) === Math.sign(gap)) told.push({ id: item.id, name: item.label, result: item.result, label: group.labels[value], kind: group.kind, steps: caseOf !== null, ...figures, ...(item.by ? { per: item.by.per } : {}), ...(item.rounds === undefined ? {} : { rounds: item.rounds }), ids: casesWith(group.of, value, item.values, caseOf), from: item });
     }
   }
   // One number said twice, by its case and by its steps or in another unit, is one finding.
@@ -225,14 +230,19 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
 }
 
 /** Round LM-C201: a number the cases of two groups carry: how many of each do, and what those typically have. */
-export interface NumberBeside { id: string; name: string; result: boolean; mean: boolean; per?: PerQuantity; cases: readonly [number, number]; figures: readonly [number, number]; /** The two differ beyond chance, and by enough to be told. */ notable: boolean; }
+export interface NumberBeside { id: string; name: string; result: boolean; mean: boolean; per?: PerQuantity; cases: readonly [number, number]; figures: readonly [number, number]; /** The two differ beyond chance, and by enough to be told. */ notable: boolean; /** Round LM-C214: the number is how many times a case does this step, one of those of the round. */ rounds?: string; round?: readonly number[]; }
+
+/** Round LM-C214: how often a case goes round goes with who began it, and with what other steps are done with; that the first of six was of another kind than the later ones says nothing of the six. */
+const besideRound = ({ column, kind }: Group, { round = [] }: Measured): boolean => { const [key, step] = column.split("\u0000"); return kind === "value" && (key === "org:resource" || !round.includes(Number(step))); };
+/** Round LM-C214: how often cases go round, as a number that comes of the work. */
+const roundsOf = (times: readonly StepTimes[], activities: readonly string[]): Measured[] => times.map(({ step, times: values, round }) => ({ id: `rounds:${step}`, label: `Times “${activities[step]}”`, result: true, score: false, values, rounds: activities[step], round }));
 
 /**
  * Round LM-C201: whoever kept the batches of Line 3 read that they take as long as the others, and not that they lose two
  * and a half times as much: Compare told of a number only once it was picked to be added up. Every number of the two groups
  * (`sides`: 1 and 2) side by side, those that come of the work first; `by` is the column the groups are told apart by.
  */
-export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, "amounts" | "columns" | "ids">, sides: Uint8Array, by: string | null): Slices<NumberBeside[]> {
+export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, "amounts" | "columns" | "ids">, sides: Uint8Array, by: string | null, rounds: readonly StepTimes[] = [], names: readonly string[] = []): Slices<NumberBeside[]> {
   const looked: Measured[] = [], sizes = quantitiesOf(amounts);
   for (const column of amounts?.columns ?? []) {
     const kind = amountKind(column.label), result = comesOfWork(column.label);
@@ -247,6 +257,7 @@ export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, 
   }
   // Then amounts and quantities, then the other numbers ("Seats"), as they come.
   looked.sort((a, b) => Number(b.result) - Number(a.result) || (amountKind(b.label) ? 1 : 0) - (amountKind(a.label) ? 1 : 0));
+  looked.push(...roundsOf(rounds, names));
   const size = ids.length, group: Group = { column: "", kind: "through", labels: ["", ""], of: Int32Array.from(sides, (side) => side === 1 ? 1 : side === 2 ? 0 : -1) };
   const counts = [0, 0], errors = errorsAmong(looked.length), out: (NumberBeside & { from: Measured })[] = [];
   for (const side of sides) if (side) counts[side - 1]++;
@@ -259,13 +270,14 @@ export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, 
     const [found] = figures.telling ? furthest(group.of, group, placesOf(values, null), null, size, errors, fewest) : [];
     const notable = found !== undefined && Math.sign(found.gap) === Math.sign(figures.figure - figures.othersFigure);
     // The waste in kilograms and in euros is one finding.
-    out.push({ id: item.id, name: item.label, result: item.result, mean: figures.mean, ...(item.by ? { per: item.by.per } : {}), cases: [figures.times, figures.others], figures: [figures.figure, figures.othersFigure], notable: notable && !out.some((other) => other.notable && alike(other.from.values, item.values)), from: item });
+    out.push({ id: item.id, name: item.label, result: item.result, mean: figures.mean, ...(item.by ? { per: item.by.per } : {}), cases: [figures.times, figures.others], figures: [figures.figure, figures.othersFigure], notable: notable && !out.some((other) => other.notable && alike(other.from.values, item.values)), ...(item.rounds === undefined ? {} : { rounds: item.rounds, round: item.round }), from: item });
   }
   return out.map(({ from: _from, ...item }) => item);
 }
 
 /** "They have higher Waste: typically 7.3 kg, the cases the filters leave out 2.85 kg." */
-export function numberBesideSentence({ name: label, mean, per, figures: [figure, othersFigure] }: NumberBeside, others: string): (string | { b: string })[] {
+export function numberBesideSentence({ name: label, mean, per, figures: [figure, othersFigure], rounds }: NumberBeside, others: string): (string | { b: string })[] {
+  if (rounds !== undefined) return ["They do ", { b: `“${rounds}” ${figure > othersFigure ? "more" : "less"} often` }, `: ${roundsWords(figure)} on average, ${others} ${roundsWords(othersFigure)}.`];
   const item = { name: label, mean, per, figure, othersFigure }, { name, typical, others: theirs } = numberFigures(item);
   return ["They have ", { b: higher(item, name) }, `: ${typical}, ${others} ${theirs}.`];
 }
@@ -507,9 +519,15 @@ function addsWords(item: NumberStandOut, most: number, times: boolean): (string 
 
 const higher = ({ figure, othersFigure }: Pick<Told, "figure" | "othersFigure">, name: string) => `${NO_ARTICLE.test(name) ? "" : "a "}${figure > othersFigure ? "higher" : "lower"} ${name}`;
 
+/** Round LM-C214: "5.4 times": how often a case does a step, on average. */
+const roundsWords = (value: number): string => { const said = numberWords("", true)(value); return said === "1" ? "once" : `${said} times`; };
+/** "do “Proof uploaded” more often: 5.4 times on average, the others 3.4 times". */
+export const roundsDeed = ({ rounds, figure, othersFigure }: Pick<NumberStandOut, "rounds" | "figure" | "othersFigure">): string => `do “${rounds}” ${figure > othersFigure ? "more" : "less"} often: ${roundsWords(figure)} on average, the others ${roundsWords(othersFigure)}`;
+
 /** "**Line “Line 3”**: higher Waste, typically 7.3 kg (503 cases), the others 2.85 kg (997)": one of a list, as the durations are told. */
 export function numberLine(item: NumberStandOut): (string | { b: string })[] {
   if (item.kind === "adds") return addsWords(item, 5, true);
+  if (item.rounds !== undefined) return [{ b: item.label }, `: “${item.rounds}” ${roundsWords(item.figure)} a case on average (${item.times.toLocaleString("en-US")} cases), the others ${roundsWords(item.othersFigure)} (${item.others.toLocaleString("en-US")})`];
   const { name, typical, others } = numberFigures(item), label = item.kind === "through" ? item.label.charAt(0).toUpperCase() + item.label.slice(1) : item.label;
   return [{ b: label }, `: ${higher(item, name)}, ${typical} (${item.times.toLocaleString("en-US")} ${item.steps ? "steps" : "cases"}), the others ${others} (${item.others.toLocaleString("en-US")})`];
 }
@@ -517,6 +535,7 @@ export function numberLine(item: NumberStandOut): (string | { b: string })[] {
 /** "Cases with **Line “Line 3”** have higher Waste: typically 8.2 kg, the others 3.3 kg." */
 export function numberSentence(item: NumberStandOut): (string | { b: string })[] {
   if (item.kind === "adds") return [...addsWords(item, 4, false), "."];
+  if (item.rounds !== undefined) return ["Cases with ", { b: item.label }, ` ${roundsDeed(item)}.`];
   const { name, typical, others } = numberFigures(item);
   return [item.kind === "through" ? "Cases " : item.steps ? "Steps with " : "Cases with ", { b: item.label }, ` have ${higher(item, name)}: ${typical}, the others ${others}.`];
 }

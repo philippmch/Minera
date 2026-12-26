@@ -71,16 +71,19 @@ function* findPairs(table: FlatCases): Slices<StepPair[]> {
   const kin = kinship(table.names), found: (StepPair & { kin?: boolean })[] = [];
   for (let to = 0; to < count; to++) {
     if (holds[to] < FEWEST || back[to] >= SENDS_BACK * holds[to]) continue;
-    let best = -1, own = -1;
+    let best = -1, own = -1, follows = false;
     const nearer = (from: number, than: number) => than < 0 || away[from * count + to] / before[from * count + to] < away[than * count + to] / before[than * count + to];
     for (let from = 0; from < count; from++) {
       const cell = from * count + to;
       if (from === to || before[cell] < ALWAYS * holds[to]) continue;
+      if (right[cell] >= RIGHT_AFTER * holds[to]) follows = true;
       if (nearer(from, best)) best = from;
       if (kin[cell] > 0 && (own < 0 || kin[cell] > kin[own * count + to] || kin[cell] === kin[own * count + to] && nearer(from, own))) own = from;
     }
     if (own >= 0 && own !== best && right[own * count + to] < RIGHT_AFTER * holds[to]) found.push({ from: own, to, kin: true });
-    if (best >= 0 && right[best * count + to] < RIGHT_AFTER * holds[to]) found.push({ from: best, to });
+    // Round LM-C214: a proof goes to the customer and comes back with comments until it is approved, right after a proof: the last one, though the
+    // first comments came later than the first proof. "8 days from “Comments sent” to “Approved”" was how long all the rounds took.
+    if (best >= 0 && !follows) found.push({ from: best, to });
   }
   if (!found.length) return found;
   // What comes in between must go on beside them: done before already, or as well after the second one. A step now and
