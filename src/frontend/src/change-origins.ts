@@ -93,41 +93,57 @@ function* newStepOrigin({ offsets, steps, names, ids }: LogCases["table"], sides
   return found && part / gap >= MOST ? [{ deed: found.deed, more: gap > 0, part, of: part / gap, ...(gap > 0 ? {} : { gone: true as const }) }] : [];
 }
 
+/** Round OB: what a change may come from; the steps' own only where something can come from them. */
+export type ToldCause = Pick<ShareChange, "deed"> & Partial<Pick<ShareChange, "replaces" | "instead">>;
+function* causesOf(told: readonly ToldCause[], table: LogCases["table"]): Slices<Cause[]> {
+  const causes: Cause[] = [];
+  for (const { deed, replaces, instead } of told) causes.push({ deed, does: yield* deedSlices(deed, table), ...(replaces && instead ? { replaces: instead.step, did: yield* deedSlices({ kind: "through", step: instead.step }, table) } : {}) });
+  return causes;
+}
+const sidesOf = ({ of }: CasePeriods, usable: (period: number) => boolean, since: number, counts: (index: number) => boolean) =>
+  numbersOf(Int8Array, of.length, (_, index) => of[index] < 0 || !usable(of[index]) || !counts(index) ? -1 : of[index] < since ? 0 : 1);
+/** A change in what cases do, with its origins among these. */
+function* shareOrigins(change: ShareChange, values: Float64Array, counts: (index: number) => boolean, among: readonly Cause[], when: CasePeriods): Slices<ShareChange> {
+  const { group } = change, own = yield* originsOf(values, sidesOf(when, (at) => change.periods[at].usable, change.at, (index) => counts(index) && (!group || group.holds(index))), among, NAMED);
+  return explained(own) ? { ...change, origins: own } : change;
+}
+/** Dearer freight is what goes further: that orders of one range of it are others than they were is no finding beside that. */
+const isOwn = (ranges: ReadonlySet<CaseGroup>) => ({ group, origins }: { group: CaseGroup | null; origins?: readonly ChangeOrigin[] }) => !(group && ranges.has(group) && explained(origins ?? []));
+
+/** The targets kept more or less often with where that comes from: apart from the rest, which is the same whatever the targets are. */
+export function* targetOriginsSlices(targets: readonly ShareChange[], told: readonly ToldCause[], { table }: Pick<LogCases, "table">, when: CasePeriods, results: readonly TargetResult[], ranges: ReadonlySet<CaseGroup>): Slices<readonly ShareChange[]> {
+  if (!told.length) return targets;
+  const causes = yield* causesOf(told, table), kept: ShareChange[] = [];
+  for (const change of targets) {
+    const { deed } = change, result = deed.kind === "target" ? results.find(({ target }) => target === deed.target) : undefined;
+    kept.push(result ? yield* shareOrigins(change, numbersOf(Float64Array, result.met, (met) => met === MET ? 1 : 0), (index) => result.met[index] !== OPEN && result.met[index] !== NOT_FOR, causes, when) : change);
+  }
+  return kept.filter(isOwn(ranges));
+}
+
 /** The findings with where each comes from: which cases come (`kinds`), or what more of them do (`steps`); and the origins of the whole log's longer or shorter cases. */
-export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?: readonly ShareChange[]; ends?: readonly ShareChange[]; kinds: readonly ShareChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; parts: readonly PartChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[] }>(changes: Changes, { table }: Pick<LogCases, "table">, when: CasePeriods, periods: GroupOverview | null, results: readonly TargetResult[], { amounts, measure, ranges }: ChangeSources): Slices<Changes & { whole: readonly ChangeOrigin[] }> {
-  const { of, seconds } = when, size = of.length, kinds: Cause[] = [], steps: Cause[] = [], whole = periods?.change;
-  for (const { deed } of changes.kinds) kinds.push({ deed, does: yield* deedSlices(deed, table) });
-  if (whole || changes.targets.length || changes.parts.length || changes.times.length) for (const { deed, replaces, instead } of changes.steps) steps.push({ deed, does: yield* deedSlices(deed, table), ...(replaces && instead ? { replaces: instead.step, did: yield* deedSlices({ kind: "through", step: instead.step }, table) } : {}) });
+export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?: readonly ShareChange[]; ends?: readonly ShareChange[]; kinds: readonly ShareChange[]; steps: readonly ShareChange[]; parts: readonly PartChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[] }>(changes: Changes, { table }: Pick<LogCases, "table">, when: CasePeriods, periods: GroupOverview | null, { amounts, measure, ranges }: ChangeSources): Slices<Changes & { whole: readonly ChangeOrigin[]; causes?: readonly ToldCause[] }> {
+  const { seconds } = when, whole = periods?.change, own = isOwn(ranges);
   // Round LM-C115: "2.1 days of that come from more cases that go through without a person."
-  const turned: Cause[] = [];
-  for (const { deed } of [...changes.order ?? [], ...changes.ends ?? []]) turned.push({ deed, does: yield* deedSlices(deed, table) });
-  const alone = changes.alone ? [{ deed: changes.alone.deed, does: yield* deedSlices(changes.alone.deed, table) }] : [], causes = [...kinds, ...alone, ...turned, ...steps];
-  if (!causes.length) return { ...changes, whole: [] };
-  const sidesOf = (usable: (period: number) => boolean, since: number, counts: (index: number) => boolean) =>
-    numbersOf(Int8Array, size, (_, index) => of[index] < 0 || !usable(of[index]) || !counts(index) ? -1 : of[index] < since ? 0 : 1);
+  const before = [...changes.kinds, ...(changes.alone ? [changes.alone] : []), ...changes.order ?? [], ...changes.ends ?? []].map(({ deed }): ToldCause => ({ deed }));
+  const told = [...before, ...changes.steps.map(({ deed, replaces, instead }): ToldCause => ({ deed, ...(replaces && instead ? { replaces, instead } : {}) }))];
+  const causes = yield* causesOf(whole || changes.parts.length || changes.times.length ? told : before, table), kinds = causes.slice(0, changes.kinds.length);
+  if (!causes.length) return { ...changes, whole: [], ...(told.length ? { causes: told } : {}) };
   const timed = (index: number) => !Number.isNaN(seconds[index]);
 
   let origins: readonly ChangeOrigin[] = [];
   if (periods && whole) {
     const counted = new Set(periods.rows.filter((row) => !row.unfinished).map((row) => row.from)), since = when.periods.findIndex((period) => period.from === whole.from);
     if (since > 0) {
-      const sides = sidesOf((at) => counted.has(when.periods[at].from), since, timed);
+      const sides = sidesOf(when, (at) => counted.has(when.periods[at].from), since, timed);
       origins = yield* originsOf(seconds, sides, causes, NAMED);
       if (!origins.length) origins = yield* newStepOrigin(table, sides, changes.steps, null, since, whole.mean[1] - whole.mean[0], whole.reasons.map(({ time, gap }) => ({ ...timeOf(periods, time), gap })));
     }
   }
-  const share = function* (change: ShareChange, values: Float64Array, counts: (index: number) => boolean, among: readonly Cause[]): Slices<ShareChange> {
-    const { group } = change, own = yield* originsOf(values, sidesOf((at) => change.periods[at].usable, change.at, (index) => counts(index) && (!group || group.holds(index))), among, NAMED);
-    return explained(own) ? { ...change, origins: own } : change;
-  };
-  const told: ShareChange[] = [], kept: ShareChange[] = [], slower: PartChange[] = [];
-  for (const change of changes.steps) told.push(kinds.length ? yield* share(change, Float64Array.from(yield* deedSlices(change.deed, table)), () => true, kinds) : change);
-  for (const change of changes.targets) {
-    const result = change.deed.kind === "target" ? results.find(({ target }) => change.deed.kind === "target" && target === change.deed.target) : undefined;
-    kept.push(result ? yield* share(change, numbersOf(Float64Array, result.met, (met) => met === MET ? 1 : 0), (index) => result.met[index] !== OPEN && result.met[index] !== NOT_FOR, causes) : change);
-  }
+  const shares: ShareChange[] = [], slower: PartChange[] = [];
+  for (const change of changes.steps) shares.push(kinds.length ? yield* shareOrigins(change, Float64Array.from(yield* deedSlices(change.deed, table)), () => true, kinds, when) : change);
   for (const change of changes.parts) {
-    const sides = sidesOf((at) => change.periods[at].usable, change.at, (index) => timed(index) && change.group.holds(index));
+    const sides = sidesOf(when, (at) => change.periods[at].usable, change.at, (index) => timed(index) && change.group.holds(index));
     let own = yield* originsOf(seconds, sides, causes.filter(({ deed }) => deed.kind !== "of" || deed.group !== change.group), NAMED);
     if (!own.length) own = yield* newStepOrigin(table, sides, changes.steps, change.group, change.at, change.mean[1] - change.mean[0], change.reasons ?? []);
     slower.push(own.length ? { ...change, origins: own } : change);
@@ -136,15 +152,13 @@ export function* withOriginsSlices<Changes extends { alone?: ShareChange; order?
   const value = function* (change: ValueChange, among: readonly Cause[]): Slices<ValueChange> {
     if (!among.length) return change;
     const ranks = yield* changeRankSlices(change, { table }, amounts, measure), { group } = change;
-    const own = yield* originsOf(ranks, sidesOf((at) => change.periods[at].usable, change.at, (index) => !Number.isNaN(ranks[index]) && (!group || group.holds(index))), among.filter(({ deed }) => deed.kind !== "of" || deed.group !== group), NAMED);
+    const own = yield* originsOf(ranks, sidesOf(when, (at) => change.periods[at].usable, change.at, (index) => !Number.isNaN(ranks[index]) && (!group || group.holds(index))), among.filter(({ deed }) => deed.kind !== "of" || deed.group !== group), NAMED);
     return explained(own) ? { ...change, origins: own } : change;
   };
   const times: ValueChange[] = [], worth: ValueChange[] = [];
   for (const change of changes.times) times.push(yield* value(change, causes));
   for (const change of changes.amounts) worth.push(yield* value(change, kinds));
-  // Dearer freight is what goes further: that orders of one range of it are others than they were is no finding beside that.
-  const own = ({ group, origins: from }: { group: CaseGroup | null; origins?: readonly ChangeOrigin[] }) => !(group && ranges.has(group) && explained(from ?? []));
   // Round LM-C129: how long cases take with a step in another's place is said where they are said to take longer for it.
   const said = [...origins, ...slower.flatMap(({ origins: from }) => from ?? [])], once = (change: ShareChange): ShareChange => change.replaces && change.takes && said.some(({ deed }) => deed === change.deed) ? { ...change, takes: null } : change;
-  return { ...changes, whole: origins, steps: told.filter(own).map(once), targets: kept.filter(own), parts: slower.filter(own), times: times.filter(own), amounts: worth };
+  return { ...changes, whole: origins, steps: shares.filter(own).map(once), parts: slower.filter(own), times: times.filter(own), amounts: worth, causes: told };
 }

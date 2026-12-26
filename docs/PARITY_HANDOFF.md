@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–NZ (2026-11-05 to 2026-12-25, cloud container)
+## Review-fix loop, rounds T–OB (2026-11-05 to 2026-12-26, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,47 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round OB, the hundredth usability round: a step marked as an end, working hours or a target set on a big log are answered in about half the time
+(big logs/speed/memory line, on LM-C194). Frontend only.
+
+LM-C194's page and the new one, same server, four cores, nothing else running, one run each, seconds until all of "In short" is back on the Event log; each about 11 s after
+the log's last finding, as whoever has read them presses something; big is 3,142,882 events, claims has 943,141:
+
+| | before | now |
+|---|---|---|
+| claims: "… is an end too" | 11.7 | 4.2 |
+| claims: a target set on Timing, then the Event log | 5.2 | 3.0 |
+| claims: working hours on Timing, then the Event log | 14.9 | 5.3 |
+| big: "… is an end too" | 26.4 | 14.5 |
+| big: a target set on Timing, then the Event log | 13.1 | 7.4 |
+| big: working hours on Timing, then the Event log | 38.2 | 21.2 |
+| big: the lists under "Cases by attribute" after "… is an end too" | 12.0 to 14.2 | 14.4 |
+| big: Timing itself after working hours | 1.9 | 4.0 |
+
+The last two are the price on 3 million events: the helper threads now begin at once and share the cores with what the page works out itself. The highest memory is as before (claims 1.5 to 1.7 GB, big 3.9 to 4.1 GB).
+
+**Not found again** (`WHATEVER` in `finding-help.ts`): every change of the marks or hours made new settings, and with them every finding was asked for anew. Cases and people's work go by neither, the columns, the waits
+by value, the queues and the growing waits not by the marks: a question goes to the first settings that are the same in what it depends on. The outcomes look as if they did not go by the hours, but carry the
+median and mean of their row: they are not in the table.
+
+**A target** (`withTargets` in `log-changes.ts`, `targetOriginsSlices` in `change-origins.ts`): only the finding "kept less often since" goes by it, and all that changed in the log was worked out again, on the page, as
+helper threads know of no targets. What changed is now found once without them, with what a change may come from beside it (`LogChanges.causes`), and the targets are added: 2.3 -> 0.24 s on claims. So helper
+threads also find what changed in a log that has a target already when it is opened.
+
+**The threads begin at once** (`useAskAhead`): they were asked when the page came to a finding, 4 to 6 s after the click on claims, with nothing to do until then. Those of a log under 1.5 million events stay for a
+minute instead of 8 s, as reading the cases again took them 1 to 2 s. Who waits for them to be done (`helpersDone`, a log's models) does not wait for that minute.
+
+Found on the way: "who waits longest" (`resource-waits.ts`) was kept by the number of running cases, so that a mark that ends as many cases as another could have shown the answer of before; it goes by the cases now.
+
+Same answers: 1,800 findings of 599 random logs with a change midway, and 901 of 300 more on LM-C194, without, with one and with two targets, equal but for the new field; claims with five sets of targets too; the text of the Event log on claims and big the same
+after each of the three. vitest 14,264 of 14,264 and `tsc` clean on exactly this code; no C++.
+
+Tests: `usability-ob.test.ts` (what is used again is the same whatever the marks and hours, each finding is asked for once more only where it can be another, how long the threads stay, targets beside what is known).
+Harness: `round-ob.tgz` (README.ob; `ob_end.js` marks a step and takes it back, `ob_flow.js` sets a target or hours on Timing and goes to the Event log, `bench/fz.ts` compares random logs, `bench/tgt.ts` targets on a captured log).
+
+Leads for OC, biggest first: after a rename all is still worked out anew (9 s on claims, 22 s on big), as the page gets new cases: the times, people and columns of the old ones could be taken over where only names differ;
+a target on big still takes 7.4 s, no longer for what changed: not looked into; a second rename on big 8.6 s; "activity and lifecycle" on claims.xes 6.3 s; NZ's leads on PRIPEL's release, "Open these cases" and Clustering stand.
 
 Round OA, the ninety-ninth usability round: renaming or merging a step on a big log takes a third of the time or less and no longer doubles the server's memory, and every action on a large XES log is quicker
 (big logs/speed/memory line, on LM-C192). C++, one optional field in the page.

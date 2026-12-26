@@ -56,8 +56,8 @@ const FEWEST_EVENTS = 150_000;
  * Four threads at once are no quicker than three on four cores: a third helper from eight on.
  */
 const HELPERS = 2, CORES_FOR_THREE = 8, FEWEST_CORES = 4, LEAST_MEMORY = 8;
-/** Helpers with nothing to do let go of their cases after this (ms). */
-const IDLE_MS = 8_000;
+/** Helpers with nothing to do let go of their cases after this (ms). Round OB: of a log of a million events two hold a quarter of a gigabyte, and whoever looks at it presses something again: they stay a minute. */
+const IDLE_MS = 8_000, IDLE_MS_SMALLER = 60_000, SMALLER = 1_500_000;
 /** And are done, as far as anyone can tell, after this. */
 const SOON_MS = 1_000;
 
@@ -77,6 +77,16 @@ interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | n
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
 /** What each helper does first; one without work takes the other's. Round NL: how long the steps take comes after what needs no columns: with their values numbered (event-codes.ts) it takes half as long. */
 const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "week", "people", "hands", "through", "late", "queues", "growing", "steps", "longer", "outcomes", "combined"], ["columns", "changes", "combined", "outcomes", "waits", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues", "growing"], ["changes", "week", "through", "late", "queues", "growing", "people", "hands", ...BY_CASES, "steps", "longer"]];
+/**
+ * Round OB: what is found whatever is said of the log: with a step marked as an end or other working hours all
+ * was found anew, also what cannot come out otherwise. Every finding goes by the steps' names, the log's span, its clock and the amounts picked.
+ */
+export const WHATEVER: Partial<Record<FindingJob, readonly ("hours" | "endMarks")[]>> = {
+  cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"],
+};
+/** What the answer to a question depends on, as a text; the clock apart. */
+const goesBy = ({ names, logSpan, hours, endMarks, picks }: FindingSettings, job: FindingJob): string =>
+  JSON.stringify([names, logSpan, picks, WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || endMarks]);
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
 const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "combined", "longer", "waits"];
@@ -101,6 +111,8 @@ class Crew {
   /** The settings by which the page counts the columns, or did. */
   private byPage = new Set<number>();
   private ends: (() => void)[] = [];
+  /** Whether they have had nothing to do for a moment already. */
+  private idling = false;
 
   constructor(public log: HelpedLog) {}
 
@@ -137,9 +149,15 @@ class Crew {
     return place >= 0 ? place : this.known.push({ key, are, columns: undefined }) - 1;
   }
 
+  /** The first settings with which this finding is the same. */
+  private settingsFor(job: FindingJob, are: FindingSettings): number {
+    const own = this.settingsOf(are), by = goesBy(are, job);
+    return this.known.findIndex((other, place) => place === own || sameClock(other.are.clock, are.clock) && goesBy(other.are, job) === by);
+  }
+
   /** The finding as asked before, or put in line now; null without helpers. `hires`: starts them again for it. */
   ask(job: FindingJob, are: FindingSettings, hires = false): Ask | null {
-    const settings = this.settingsOf(are), key = `${settings}/${job}`, known = this.asks.get(key);
+    const settings = this.settingsFor(job, are), key = `${settings}/${job}`, known = this.asks.get(key);
     if (known) return known;
     if (!(hires ? this.hire() : this.helpers.length)) return null;
     let resolve!: () => void;
@@ -154,7 +172,7 @@ class Crew {
 
   /** Takes a finding back that no helper has begun; whether there was one. */
   takeBack(job: FindingJob, are: FindingSettings): boolean {
-    const settings = this.settingsOf(are), ask = this.waiting.find((other) => other.job === job && other.settings === settings);
+    const settings = this.settingsFor(job, are), ask = this.waiting.find((other) => other.job === job && other.settings === settings);
     if (!ask) return false;
     this.waiting = this.waiting.filter((other) => other !== ask);
     ask.settle(null);
@@ -211,9 +229,9 @@ class Crew {
   /** Asks for all there is to find; whether anybody finds it. */
   askAll(are: FindingSettings): boolean {
     const settings = this.settingsOf(are), columns = this.columnsBy(settings);
-    this.ahead.add(settings);
+    this.ahead = new Set([settings]);
     // With other settings than before, what nobody has begun with those is not asked for any more.
-    for (const old of this.waiting.filter((other) => other.settings !== settings && other.settings !== columns && !BY_CASES.includes(other.job))) this.drop(old);
+    for (const old of this.waiting.filter((other) => other.settings !== this.settingsFor(other.job, are) && other.settings !== columns && !BY_CASES.includes(other.job))) this.drop(old);
     const asked = AHEAD.map((job) => this.ask(job, are, true));
     // Those the page counts are taken once they are there.
     if (this.known[columns].columns !== undefined || !this.reading && !this.byPage.has(columns) && this.ask("columns", this.known[columns].are)?.answer) this.byColumns(settings);
@@ -249,12 +267,13 @@ class Crew {
   /** Lets the helpers go once they have had nothing to do for a while; what they answered is kept. */
   private rest(): void {
     clearTimeout(this.idle);
-    if (this.helpers.length && this.resting()) this.idle = setTimeout(() => { this.over(); this.idle = setTimeout(() => this.letGo(), IDLE_MS - SOON_MS); }, SOON_MS);
+    this.idling = false;
+    if (this.helpers.length && this.resting()) this.idle = setTimeout(() => { this.over(); this.idle = setTimeout(() => this.letGo(), (this.log.event_count < SMALLER ? IDLE_MS_SMALLER : IDLE_MS) - SOON_MS); }, SOON_MS);
   }
-  private over(): void { const ends = this.ends; this.ends = []; for (const end of ends) end(); }
-  /** Once the helpers have had nothing to do for a moment, or are gone; null where they are gone already. */
+  private over(): void { this.idling = true; const ends = this.ends; this.ends = []; for (const end of ends) end(); }
+  /** Once the helpers have had nothing to do for a moment, or are gone; null where that is so already. */
   done(): Promise<void> | null {
-    return this.helpers.length ? new Promise<void>((resolve) => { this.ends.push(resolve); }) : null;
+    return this.helpers.length && !this.idling ? new Promise<void>((resolve) => { this.ends.push(resolve); }) : null;
   }
 
   private fail(why: string): void {

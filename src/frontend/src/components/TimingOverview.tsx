@@ -20,6 +20,7 @@ import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, useSys
 import { caseEndingSlices, caseEndWordSlices, leaversNote, reachedEnd } from "../open-cases";
 import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { SheetTable } from "../sheet-export";
+import { useAskAhead } from "./useAskAhead";
 import { useSliced } from "./useSliced";
 import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
@@ -133,6 +134,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const [marks] = useSystemMarks(shownLogName(data.dataset)), { systems, outsiders } = useMemo(() => { const all = (data.resources?.resources ?? []).map((resource) => resource.name); return { systems: systemsAmong(all, marks), outsiders: outsideAmong(all, marks) }; }, [data.resources, marks]);
   const alone = function* (cases: LogCases) { return systems.length || marks[""] ? yield* aloneChangeSlices(yield* systemWorkSlices(cases, systems, marks[""] === true, clock, measure, outsiders), cases, clock, measure) : null; };
   const wanted = { traces, activities: activityNames, logSpan, measure: schedule?.measure };
+  useAskAhead(load.status === "ready", wanted);
   const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases), wanted) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   // Round LM-C118: and what comes of the cases that waited long.

@@ -33,7 +33,7 @@ export interface FindingsAsked {
 const TOLD = 5;
 
 // The columns are the same objects as long as nothing about them changed (attributeBreakdownSlices), in a list of the view's own.
-const keyOf = ({ breakdowns, activities, logSpan, measure }: FindingsAsked) => [activities.join("\u0000"), logSpan?.[0], logSpan?.[1], measure ?? calendarSeconds, shownEndMarks(), ...breakdowns];
+const keyOf = ({ breakdowns, activities, logSpan, measure }: FindingsAsked, marks: readonly string[] | null = shownEndMarks()) => [activities.join("\u0000"), logSpan?.[0], logSpan?.[1], measure ?? calendarSeconds, marks, ...breakdowns];
 const endingsOf = ({ traces, activities, logSpan, measure }: FindingsAsked) => caseEndingSlices(traces, activities, logSpan ?? null, measure);
 
 /** Round NH: by a helper thread, where the log has one and it goes by the same columns (`own` where that does not matter). */
@@ -73,8 +73,8 @@ export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> =>
     return yield* combinedCauseSlices(asked.traces, cases, asked.breakdowns, clock, asked.measure ?? calendarSeconds);
   }));
 
-/** The values whose cases wait longer or shorter at a step. */
-export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }),
+/** The values whose cases wait longer or shorter at a step: whichever steps are marked as an end. */
+export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }, null),
   () => byHelper("waits", asked, () => waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure)));
 
 /** Whether all but the times a finding is told of are of the one who is slow at some hours or days: of two robots, the other one is the quicker. */

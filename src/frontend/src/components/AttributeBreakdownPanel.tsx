@@ -9,7 +9,6 @@ import {
   renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
-import { askAhead } from "../finding-help";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
@@ -19,6 +18,7 @@ import { otherNumbersWords } from "../numbers-in-order";
 import { endedOtherwiseWords } from "../ended-otherwise";
 import { whereLongerWords } from "../where-longer";
 import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
+import { useAskAhead } from "./useAskAhead";
 import { useSliced } from "./useSliced";
 import { type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
@@ -128,7 +128,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C94: what the cases are worth, added up for each value.
   const amounts = useSliced(() => amountsOfLogSlices(traces, activities), [traces, activities], small, "next"), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
   // Round NH: a big log's helper threads begin with what is found out below while its amounts are read.
-  useEffect(() => { askAhead({ traces, activities, logSpan, measure }); }, [traces, activities, logSpan, measure]);
+  useAskAhead(true, { traces, activities, logSpan, measure });
   const counted = useSliced(function* () { return amounts && (yield* attributeBreakdownSlices(traces, { measure, lists, amounts: worths })); }, [traces, measure, lists, amounts, worths], small, "next");
   const worth = useMemo(() => worths && amountFigures(worths), [worths]);
   const wholeAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined;
