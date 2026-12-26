@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <iomanip>
 #include <iterator>
 #include <limits>
@@ -1029,10 +1030,13 @@ std::string serialize_ocel_heterogeneous_graph_json(
 namespace {
 
 // Round OI: the flattening as traces made one by one: `take(count, events, make)` gets their number, `events(t)`, how
-// many events the t-th has, and `make(t)`, the trace, which any thread may ask for. The whole flattened log of 233,000 items takes more memory than the log it is
-// made from, so whoever writes it as text asks for a few traces at a time.
-template <typename Take>
-void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Take& take) {
+// many events the t-th has, and `make(t)`, the trace, which any thread may ask for. The whole flattened log of 233,000
+// items takes more memory than the log it is made from, so whoever writes it as text asks for a few traces at a time.
+// No template: MSVC did not find OcelEvent's members in the lambdas of one (error C2039).
+using EventsOfTrace = std::function<std::size_t(std::size_t)>;
+using MakeTrace = std::function<Trace(std::size_t)>;
+using TakeTraces = std::function<void(std::size_t, const EventsOfTrace&, const MakeTrace&)>;
+void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const TakeTraces& take) {
   const auto all_whitespace = [](std::string_view value) {
     return !value.empty() && std::all_of(
         value.begin(), value.end(), [](unsigned char character) {
@@ -1285,7 +1289,8 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
     Trace trace = make_trace(object);
     trace.events.reserve(end - begin);
     for (auto i = begin; i < end; ++i) {
-      const auto& source = log.events[event_row(sequences.relation[i])];
+      const OcelEvent& source = log.events[event_row(sequences.relation[i])];
+      const std::string& activity = source.activity;
       Event event;
       event.case_id = object->id;
       event.input_order = input_order[i];
@@ -1299,10 +1304,10 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
         place(event, "ocel:timestamp", OcelValue(source.timestamp), true, ocel_frame::Dtype::kDatetime,
               date_attribute("ocel:timestamp", source.timestamp));
       }
-      place(event, "ocel:activity", OcelValue(source.activity), false, ocel_frame::Dtype::kObject,
-            EventAttribute{"ocel:activity", source.activity, AttributeKind::kString});
+      place(event, "ocel:activity", OcelValue(activity), false, ocel_frame::Dtype::kObject,
+            EventAttribute{"ocel:activity", activity, AttributeKind::kString});
       for (const auto& attribute : source.attributes) {
-        const bool date = !attribute.text && ocel_frame::declared_date(log.event_type_attributes, source.activity, attribute.key);
+        const bool date = !attribute.text && ocel_frame::declared_date(log.event_type_attributes, activity, attribute.key);
         auto converted = convert_attribute(attribute, date);
         if (!converted) continue;
         place(event, attribute.key, attribute.value, date, event_columns.dtype(attribute.key), std::move(converted));
@@ -1330,7 +1335,7 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
 EventLog flatten_ocel_to_event_log(const Ocel& log,
                                    const OcelFlattenOptions& options) {
   EventLog result;
-  flatten_traces(log, options, [&](std::size_t count, const auto&, const auto& make) {
+  flatten_traces(log, options, [&](std::size_t count, const EventsOfTrace&, const MakeTrace& make) {
     result.traces.resize(count);
     detail::in_parallel_parts(count, 2'000, [&](std::size_t begin, std::size_t end) {
       for (auto t = begin; t < end; ++t) result.traces[t] = make(t);
@@ -1345,7 +1350,7 @@ std::string flatten_ocel_to_xes(const Ocel& log, const OcelFlattenOptions& optio
   constexpr std::string_view kEnd = "</log>\n";
   const auto head = empty.size() - kEnd.size();
   std::string text = empty.substr(0, head);
-  flatten_traces(log, options, [&](std::size_t count, const auto& events, const auto& make) {
+  flatten_traces(log, options, [&](std::size_t count, const EventsOfTrace& events, const MakeTrace& make) {
     // Part p is of the traces [bounds[p], bounds[p + 1]), of some 10,000 events.
     constexpr std::size_t kEvents = 10'000;
     std::vector<std::size_t> bounds{0};
