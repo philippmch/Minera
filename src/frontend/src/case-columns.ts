@@ -5,7 +5,7 @@
 
 import { onlyOffsets } from "./zoned-times";
 import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
-import { leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
+import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { codedColumn } from "./event-codes";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -131,6 +131,9 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
   // the shipments that were not invoiced yet alone: Compare said "2: 33%, 49% of the others" of 35 cases. What some cases have
   // in one of the two rows is looked for in all rows of the others.
   for (const [key, column] of byKey.event) if (column && column.cases < size) yield* valuesBetween(traces, key, (index) => column.of[index] === NO_VALUE, (index, value) => put("event", key, value, index, true));
+  // Round LM-C203: and the grade of a return, which stands in the row of its inspection only: Compare had no such kind of cases at all.
+  // It is no `late` one: the machine a part waited for did not come of the wait.
+  for (const key of keysBetween(traces)) if (!byKey.event.has(key)) yield* valuesBetween(traces, key, () => byKey.event.get(key) !== null, (index, value) => { put("event", key, value, index, true); const column = byKey.event.get(key); if (column) column.late = 0; });
   const columns = new Map<string, CaseColumn>();
   for (const [id, column] of found) {
     if (!column) continue;
@@ -146,6 +149,18 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
   }
   return columns;
 }
+
+/** The columns named in the rows between a case's first and last one, of a sample of the cases. */
+function keysBetween(traces: readonly Trace[]): Set<string> {
+  const keys = new Set<string>(), every = Math.max(1, Math.floor(traces.length / SAMPLED));
+  for (let index = 0; index < traces.length; index += every) {
+    const { events } = traces[index];
+    for (let at = 1; at < events.length - 1; at++) { const own = columnsOf(events[at]); if (own) for (const key in own) keys.add(key); }
+  }
+  return keys;
+}
+/** Cases asked for the names of their columns. */
+const SAMPLED = 2_000;
 
 /** Tells the last value of a column in the rows of each case asked for, and before it one that differs, where there is one. */
 function* valuesBetween(traces: readonly Trace[], key: string, asked: (index: number) => boolean, tell: (index: number, value: string) => void): Slices<void> {

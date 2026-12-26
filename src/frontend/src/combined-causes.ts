@@ -24,6 +24,7 @@
 // payment plans agreed for 9 instalments or more and 800 or more 40% are broken, of the others 10%, and as most cases never agree on a plan
 // that was lost among all cases. The other way round, that most orders with a discount of 25% go through "Approved" is only that they are asked for.
 import { caseValues, compareMedians, countsUp, OWNER_KEY, itemColumns, restatesSpan, rowsOfCases, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
+import { countsPieces, onlyLarger } from "./by-size";
 import { cameOfCases, saysOutcome } from "./case-columns";
 import { comesOfWork } from "./numbers-by-value";
 import { columnGrouping } from "./case-groups";
@@ -109,6 +110,8 @@ const MOST_GAPS = 4;
 const MOST_WORK = 8;
 /** By how many standard errors more a gap must differ, as few columns are asked (or by as many more as if so many times as many were), and the two together from what they add up to. */
 const SURER = 0.75, MOST_LOOKED = 20, ADDED = 3;
+/** Round LM-C203: so many times as many of the larger cases come to a step, for it to grow with the size. */
+const GROWS = 1.2;
 /** Round LM-C169: columns that change within the cases, the values one may have, the steps of each looked at, and how many of them are looked at beside another thing. */
 const MOST_CHANGING = 8, MOST_VALUES = 60, MOST_PLACES = 4, MOST_PAIRED = 5;
 /** A value (nearly) all of whose cases go on to a step says what came of the one it stands at ("Fail"), or where they are sent. */
@@ -811,7 +814,10 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   // Round LM-C198: also the steps that nearly all cases take: a sample of too little blood is never measured, so "30% of the cases with Analyser “Cobas B” and
   // volume_ml of 2 or more go through “Re-measured”, 6% of the others with Analyser “Cobas B”" was only the analyser.
   const gatesOf = function* (): Slices<number[][]> { return gates ??= yield* comesAfterSlices(start, did, Int32Array.from(read.over.keys()).filter((index) => read.over[index] === 1), steps.length, ALWAYS); };
+  let sameSteps: Int32Array | undefined;
+  const pathsOf = function* (): Slices<Int32Array> { return sameSteps ??= yield* stepSets(read); };
   let gates: number[][] | undefined, office: [{ measure: SpanMeasure } | null] | undefined;
+  const pieces = facets.flatMap(({ numbers, picks }) => { const [first] = picks; return numbers && first?.cause.kind === "value" && countsPieces(first.cause.key, numbers) ? [numbers] : []; });
   const asKinds = facets.filter(({ at, people, number }) => !at && !people && !number);
   // Round LM-C183: where the works do all the street lights, the two say the same: the column's value, which a filter can keep, before who does it.
   const rank = ({ a, b, weight }: Candidate) => weight * ([a, b].some(({ at, moment }) => at && !moment) ? BY_WHOM : 1);
@@ -844,6 +850,12 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       const before = only === undefined ? gateOf[step] ?? (again[step] ? undefined : (yield* gatesOf())[step].find((gate) => !again[gate])) : undefined, there = before === undefined ? undefined : countSides(side, overAt(before), does);
       if (there && (Math.min(...there.cases) >= FEWEST_BOTH ? !apartThere(there) : onlyComesTo(there.cases, cases))) continue;
       if (!together(shares[0], shares[1], shares[2], shares[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors)) || cases[0] < PLENTY && !beyondLuck(held[0], cases[0], held[1] + held[2] + held[3], cases[1] + cases[2] + cases[3], errors + (causes.some(ofADay) ? SURER : 0))) continue;
+      // Round LM-C203: "with carrier “Polar” and boxes of 18 or more": that carrier's boxes get warm more often, and each of them as often in a small delivery
+      // as in a large one. So with "destination “Hospital”", whose deliveries are the large ones, by the column that counts the boxes, and with a large invoice.
+      // Where the cases of the others come to it no more often for being larger, it is not the size alone.
+      const less = shares[0] < shares[3], isAsked = (index: number) => over[index] === 1 && side[index] >= 0, both = (index: number) => side[index] === 0;
+      const grows = (alone: number) => less ? 1 - shares[alone] >= GROWS * (1 - shares[3]) : shares[alone] >= GROWS * shares[3];
+      if (([[a, b, other, 1], [b, a, own, 2]] as const).some(([facet, beside, range, alone]) => grows(alone) && (facet.numbers && pieces.includes(facet.numbers) ? [facet.numbers] : pieces).some((numbers) => onlyLarger(numbers, does, (index) => isAsked(index) && within(range, beside.of[index]), both, less)))) continue;
       // Round LM-C180: "Nights under 3" where it is those of two nights alone, and one night is like the others.
       if (([[a, own], [b, other]] as const).some(([facet, range]) => facet.few && range.from !== range.to && Array.from({ length: facet.bins }, (_, bin) => bin).some((bin) => {
         if (!within(range, bin)) return false;
@@ -887,7 +899,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
         if (worked && of(0) < longer * Math.max(of(1), of(2))) continue;
       }
       if (to === null && restRuns(side, over)) continue;
-      if (to === null && onlyItsEnd(table, side, logsOf(way!))) continue;
+      if (to === null && (onlyItsEnd(table, side, logsOf(way!)) || onlyItsEnd(table, side, logsOf(way!), yield* pathsOf()))) continue;
       if (onlyOtherMonths(waits.map((wait) => Number.isNaN(wait) ? 0 : wait), side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), periods)) continue;
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), logsOf(way!))) continue;
       // Who operates also closes: of how long the operation takes that is told, not who closes.
@@ -966,12 +978,13 @@ const ALIKE = 0.1;
  * Round LM-C179: whether the cases of both take no longer than those of one of the two alone that end the same way. Half of the
  * quotes from 200 on are refused, and what is refused is over soon: "Cases with Warranty “no” and Cost under 210 typically take
  * 5.9 days, the others with Warranty “no” 3" was about how they end, which is told by itself.
+ * Round LM-C203: `paths`: or no longer than those that go through the same steps: large deliveries of one carrier take a day, as they are more often put in quarantine.
  */
-function onlyItsEnd({ offsets, steps }: Pick<LogCases["table"], "offsets" | "steps">, side: Int8Array, logs: Float64Array): boolean {
+function onlyItsEnd({ offsets, steps }: Pick<LogCases["table"], "offsets" | "steps">, side: Int8Array, logs: Float64Array, paths?: Int32Array): boolean {
   const ends = new Map<number, { cases: number[]; sums: number[] }>(), cases = [0, 0, 0], sums = [0, 0, 0];
   side.forEach((place, index) => {
     if (place < 0 || place > 2 || Number.isNaN(logs[index]) || offsets[index] === offsets[index + 1]) return;
-    const step = steps[offsets[index + 1] - 1], end = ends.get(step) ?? { cases: [0, 0, 0], sums: [0, 0, 0] };
+    const step = paths ? paths[index] : steps[offsets[index + 1] - 1], end = ends.get(step) ?? { cases: [0, 0, 0], sums: [0, 0, 0] };
     end.cases[place]++; end.sums[place] += logs[index]; cases[place]++; sums[place] += logs[index];
     ends.set(step, end);
   });
@@ -980,6 +993,16 @@ function onlyItsEnd({ offsets, steps }: Pick<LogCases["table"], "offsets" | "ste
     for (const end of ends.values()) if (end.cases[0] && end.cases[place] >= SAME_KIND) { beside += end.cases[0]; gap += end.cases[0] * (end.sums[0] / end.cases[0] - end.sums[place] / end.cases[place]); }
     return beside >= BESIDE_KIND * cases[0] && gap / beside < LEFT_KIND * (sums[0] / cases[0] - sums[place] / cases[place]);
   });
+}
+
+/** Each case's number for the steps it goes through, of those not all cases take: the same for the same ones. */
+function* stepSets({ size, start, did }: Read): Slices<Int32Array> {
+  const sets = new Int32Array(size), known = new Map<string, number>();
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    const key = did.slice(start[index], start[index + 1]).sort().join(","), own = known.get(key);
+    if (own === undefined) known.set(key, sets[index] = known.size); else sets[index] = own;
+  } });
+  return sets;
 }
 
 /** Whether more of the others still run than of the cases of both: theirs that are over are the short ones. */

@@ -112,6 +112,8 @@ const EXPLAINS = 0.5, LOOKED_AT = 4_000;
 const PAUSES = Array.from({ length: 13 }, (_, at) => 12 + 8 * at), WRITTEN_DOWN = 3600;
 /** The log's working hours are true to an hour or so: counted in them, a wait is longer by this much of a working day. */
 const HALF_A_DAY = 0.5;
+/** Round LM-C203: and by the hour a case comes to a step by so much of one: what is left over in the evening is done in the first hours of the next morning. */
+const WHOLE_DAY = 0.75;
 /** What must be left of a difference among cases of one kind, how many of those inside must have others beside them there, and how sure it must be. */
 const LEFT = 0.5, BESIDE = 0.5, SURE = 3;
 /** Taken week by week, how sure it must be; of a few weeks, how alike they must be (1: the same each time). */
@@ -348,7 +350,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     for (const unit of units) {
       const paused = pauses(unit, until);
       // By the day alone: what comes late in the day is done some time the next morning, which no working hours tell.
-      for (const seconds of paused && unit === "day" ? [calendar, counted ??= inOffice()] : [calendar]) {
+      // Round LM-C203: but where it takes a working day more, the hour does tell: what is handed in after 15:00 misses the round of the next morning.
+      for (const seconds of paused && unit !== "month" ? [calendar, counted ??= inOffice()] : [calendar]) {
         if (!seconds) continue;
         // Round LM-C142: work of minutes is over before a pause; only what often lasts over the night is longer for that.
         // Round LM-C144: so are waits of minutes. What is left over in the evening is a few of all, but most of those then.
@@ -363,7 +366,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
           const [own, others] = [true, false].map((side) => median(seconds.filter((_, place) => inside(best.window, asked.places[place]) === side)));
           // Round LM-C156: a supplier's answer that takes three days whatever the week takes fewer working hours over a weekend: that is the weekend's doing.
           const [thenAll, elseAll] = byHours ? [true, false].map((side) => median(calendar.filter((_, place) => inside(best.window, asked.places[place]) === side))) : [1, 0];
-          if (thenAll >= elseAll && own >= LONGER * others && own - others >= (byHours ? HALF_A_DAY * office!.dayHours * 3600 : 60) && !((byHours || working) && byCalendar(asked, working ? elapsed() : calendar, best.window, working ? measure : office!.measure) >= EXPLAINS * (own - others))) found.push({ best, weight: best.weight, asked, seconds, office: byHours, what, ...(night ? { night } : {}) });
+          if (thenAll >= elseAll && own >= LONGER * others && (!byHours || unit !== "hour" || others >= 60) && own - others >= (byHours ? (unit === "hour" ? WHOLE_DAY : HALF_A_DAY) * office!.dayHours * 3600 : 60) && !((byHours || working) && byCalendar(asked, working ? elapsed() : calendar, best.window, working ? measure : office!.measure) >= EXPLAINS * (own - others))) found.push({ best, weight: best.weight, asked, seconds, office: byHours, what, ...(night ? { night } : {}) });
         }
         break;
       }

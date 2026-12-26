@@ -131,7 +131,9 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   // the others 6%" and "two of the others go on in 95%, the rest of them in 80%" are the same: the wider one is told of each step.
   const widest = new Map<number, HandsNext & { weight: number }>(), most = new Map<number, number>();
   for (const { step, weight } of told) most.set(step, Math.max(most.get(step) ?? 0, weight));
-  for (const item of told) if (item.weight >= 0.5 * most.get(item.step)! && (!widest.has(item.step) || apartBy(item) > apartBy(widest.get(item.step)!))) widest.set(item.step, item);
+  // Round LM-C203: of two ways as far apart the one the others seldom take: that the parts Boehm paints are painted again, not that they are put together less often.
+  const rather = (item: HandsNext, other: HandsNext) => Math.abs(apartBy(item) - apartBy(other)) <= AS_FAR * apartBy(other) && Math.min(usualOf(item), usualOf(other)) <= SELDOM ? usualOf(item) < usualOf(other) : apartBy(item) > apartBy(other);
+  for (const item of told) if (item.weight >= 0.5 * most.get(item.step)! && (!widest.has(item.step) || rather(item, widest.get(item.step)!))) widest.set(item.step, item);
   const nextTold = [...widest.values()].sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ weight: _, ...item }): HandsNext => item);
   return yield* ownSlices(yield* laterSlices(nextTold));
 
@@ -435,6 +437,10 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
 
 /** How far apart the shares of a finding are. */
 const apartBy = ({ people: doers, others }: HandsNext) => Math.abs(doers.reduce((total, { times }) => total + times, 0) / doers.reduce((total, doer) => total + doer.of, 0) - others.times / others.of);
+
+const usualOf = ({ others }: HandsNext) => others.times / others.of;
+/** Two differences of shares this near each other are the same one, and a way so few of the others' go on is an exception. */
+const AS_FAR = 0.1, SELDOM = 0.2;
 
 /** Calls `visit` with each step a case comes to, who did it, what comes after it and which step came before. */
 type Walk = (visit: (index: number, step: number, who: number, thens: readonly number[], before?: number) => void) => Slices<void>;

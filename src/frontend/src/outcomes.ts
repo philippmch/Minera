@@ -23,7 +23,8 @@ import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
 import { limitRow } from "./limit-sides";
 import { forOneSide, limitText, movedWords, MOVING, partsFew, type StepLimit } from "./step-limits";
-import { itemColumns, requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
+import { caseValues, itemColumns, requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
+import { bySizeAlone, countsPieces, rateOfPieces } from "./by-size";
 import { cameOfCases } from "./case-columns";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
@@ -100,6 +101,8 @@ const SURELY = 0.3;
 const LEFT = 0.5;
 /** Round LM-C175: values of a column at most that says what kind a case is, cases with other amounts a kind needs to be held against, the part of a range's cases that must be of such kinds, and what is left of a difference that is theirs. */
 const KINDS = 20, SAME_KIND = 5, BESIDE_KIND = 0.6, LEFT_KIND = 0.4;
+/** Round LM-C203: what is left of the weight of a finding that larger cases come to a step more often, where each of their pieces does as often as any. */
+const ONLY_MORE = 0.4;
 /** Round LM-C176: how a column says no more than whether something was done. */
 const YES_NO = /^\s*(yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n[ãa]o|0|1|x)\s*$/i;
 /** Round LM-C197: the one of the two that says it is not so. */
@@ -245,6 +248,9 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     found.push(...own.filter((item) => !decidedEnds.length || amongSameEnds(item, decidedEnds)).filter(({ step, row }) => !decided.has(step) && row === (oddOne(column, step, own) ?? row)));
   }
   for (const item of found.filter((item) => item.column.entry.list && besideItsList(item))) found.splice(found.indexOf(item), 1);
+  // Round LM-C203: what only more pieces bring is told after what is different about them.
+  const sized = yield* sizesOf();
+  for (const item of found) if (sized.has(item.step) && sized.get(item.step)!.column === item.column) item.weight *= ONLY_MORE;
   found.sort((a, b) => b.weight - a.weight);
   const further = new Map<Found, Found>(), told: Found[] = [], also = new Map<Found, string[]>(), more = new Map<Found, Found[]>(), side = (item: Found) => Math.sign(item.held * (item.column.all - item.cases) - (item.column.allHeld[item.step] - item.held) * item.cases);
   for (const item of found) {
@@ -256,13 +262,13 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (line) { const list = more.get(line) ?? []; if (list.length < MORE && !list.some(({ row }) => row === item.row) && line.step === item.step && side(line) === side(item)) more.set(line, [...list, item]); continue; }
     // Round LM-C119: the app's requests are assessed less often, and withdrawn more often.
     const own = told.find((other) => other.column === item.column && other.row === item.row);
-    if (own && !further.has(own) && apart(item) >= FURTHER && !together(own.step, item.step) && !byMonth(item) && standsWithout(item, own)) { further.set(own, item); continue; }
+    if (own && !further.has(own) && apart(item) >= FURTHER && !together(own.step, item.step) && !byMonth(item) && standsWithout(item, own) && !byItsSize(item)) { further.set(own, item); continue; }
     if (told.length === limit) continue;
     // What is said of a value once, on a line of its own or on another's, is enough.
     if (told.some((other) => [other, ...more.get(other) ?? []].some(({ column, row }) => column === item.column && row === item.row))) continue;
     const twin = told.find((other) => sameCases(other, item));
     if (twin) { const list = also.get(twin) ?? []; if (list.length < 3 && !list.includes(labelOf(item))) also.set(twin, [...list, labelOf(item)]); continue; }
-    if (!byMonth(item) && stands(item) && !byItsKind(item)) {
+    if (!byMonth(item) && stands(item) && !byItsKind(item) && !byItsSize(item)) {
       told.push(item); withAlike(item);
       // That those of level 3 are discharged more often is that those of 4 and 5 leave, told after it.
       for (const other of told.filter((other) => other !== item && other.column === item.column)) if (standsWithout(other, other) === false) { told.splice(told.indexOf(other), 1); more.delete(other); further.delete(other); also.delete(other); }
@@ -678,7 +684,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
    * of "yes" and "no" is no kind: it may only say that the step was taken.
    */
   function byItsKind({ column, row, step, held, cases }: Found): boolean {
-    if (!column.entry.values[row].band) return false;
+    if (!column.entry.values[row].band || sized.get(step)?.column === column) return false;
     const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases);
     return read.some((kind) => {
       if (kind === column || kind.entry.values.some(({ band }) => band) || kind.entry.values.length > KINDS || !(found.some((other) => other.column === kind && other.step === step) || decides.get(kind)?.has(step) && isKind(kind))) return false;
@@ -695,6 +701,43 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (both.reduce((sum, [, own]) => sum + own, 0) < BESIDE_KIND * cases) return false;
       return both.reduce((sum, [others, own, theirs, ours]) => sum + (ours / own - theirs / others) * own * others / (own + others), 0) / weighed * Math.sign(gap) < LEFT_KIND * Math.abs(gap);
     });
+  }
+  /** Round LM-C203: the steps found that cases come to the more often the more pieces they have, each piece as often as any other, with the column that counts them. */
+  function* sizesOf(): Slices<Map<number, { column: Column; numbers: Float64Array; does: Uint8Array }>> {
+    const out = new Map<number, { column: Column; numbers: Float64Array; /** Whether each case comes to it, or, where the larger ones do so less often, does not. */ does: Uint8Array }>(), counting: { column: Column; numbers: Float64Array }[] = [];
+    if (!found.length) return out;
+    for (const column of read) {
+      if (!column.entry.numeric) continue;
+      const valueOf = caseValues(traces, column.entry), numbers = numbersOf(Float64Array, size, (_, index) => { const value = column.of[index] < 0 ? null : valueOf(index); return value ? Number(value) : NaN; });
+      if (countsPieces(column.entry.key, numbers)) counting.push({ column, numbers });
+      yield;
+    }
+    if (counting.length) for (const step of new Set(found.map((item) => item.step))) {
+      const does = goThrough(step);
+      for (const counted of [does, does.map((one) => 1 - one)]) {
+        const own = counting.find(({ column, numbers }) => rateOfPieces(numbers, counted, (index) => column.of[index] >= 0) !== null);
+        if (own) { out.set(step, { ...own, does: counted }); break; }
+      }
+      yield;
+    }
+    return out;
+  }
+  /** Round LM-C203: whether a value's cases come to a step more, or less, often only as they have more pieces, or fewer: a hospital's deliveries are the large ones. */
+  function byItsSize(item: Found): boolean {
+    const { column, row, step } = item, by = sized.get(step);
+    if (!by || by.column === column) return false;
+    // Of another number that goes up with the pieces (what they cost) no range is told where one is only that.
+    if (column.entry.values[row].band && found.some((other) => other !== item && other.column === column && other.step === step && onlyItsSize(other))) return true;
+    return onlyItsSize(item);
+  }
+  function onlyItsSize({ column, row, step, cases }: Found): boolean {
+    const by = sized.get(step)!;
+    const rate = rateOfPieces(by.numbers, by.does, (index) => column.of[index] >= 0 && column.of[index] !== row);
+    if (rate === null) return false;
+    const alone = bySizeAlone(rate, by.numbers, (index) => column.of[index] === row), counted = [0, 0];
+    by.does.forEach((one, index) => { if (one && column.of[index] >= 0) counted[Number(column.of[index] === row)]++; });
+    const gap = counted[1] / cases - counted[0] / (column.all - cases);
+    return alone.cases >= 0.9 * cases && (counted[1] / cases - alone.expected / alone.cases) * Math.sign(gap) < LEFT_KIND * Math.abs(gap);
   }
   /** Round LM-C176: whether a limit that is not kept by all ("92% of the jobs under 600 are inspected") stands for a kind of case that decides the step for every case. */
   function byItsKindAlone({ key, step, cases, held, others, othersHeld }: OutcomeStandOut): boolean {
