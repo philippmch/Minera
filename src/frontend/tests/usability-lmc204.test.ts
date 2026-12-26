@@ -47,7 +47,7 @@ describe("a step's time by the piece", () => {
     expect(tom.reason.same!.of).toBe("Lines");
     expect(tom.reason.median / tom.reason.othersMedian).toBeGreaterThan(1.45);
     expect(tom.reason.median / tom.reason.othersMedian).toBeLessThan(1.75);
-    expect(plainText(slowWorkSentence(tom, STEPS, minutes))).toMatch(/^“Picked” typically takes longer with Tom \(\d+ minutes\) than with the others who do it \(\d+ minutes\), at the same Lines \(\d+\)\.$/);
+    expect(plainText(slowWorkSentence(tom, STEPS, minutes))).toMatch(/^“Picked” typically takes longer with Tom \(\d+ minutes\) than with the others who do it \(\d+ minutes\), at the same number of Lines \(\d+\)\.$/);
   });
   it("says so under Why? too, with the larger orders' times beside the smaller ones'", () => {
     const [first, ...others] = stepDurationReasons(orders(1.6), STEPS, 1, SOURCE);

@@ -17,6 +17,7 @@
 // that it also works for a log opened earlier.
 
 import { lateEntrySlices } from "./late-entries";
+import { otherEndSlices } from "./other-ends";
 import { endSteps, shownEndMarks } from "./end-marks";
 import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
@@ -402,7 +403,7 @@ export function runningCaseSlices(table: FlatCases, end: number | null = null): 
 const markRunningOf = sharedSlices<Uint8Array>();
 
 function* markRunning(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
-  const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
+  const { lastStep, lastTime, ending, withStep, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
   for (let step = 0; step < count; step++) {
     if (!ending[step] || usual[step] || !waits[step].length) continue;
     within[step] = usualWait(waits[step]);
@@ -413,8 +414,10 @@ function* markRunning(table: FlatCases, end: number | null = null): Slices<Uint8
     const step = lastStep[index], waited = logEnd - lastTime[index];
     if (step < 0 || Number.isNaN(within[step])) continue;
     running[index] = waited <= within[step] ? RUNNING : STOPPED;
-    if (running[index] === STOPPED) stopped.push({ index, step, waited });
   }
+  // Round LM-C207: a machine not worth repairing is over once it is handed back, though the others are paid after that.
+  const { offsets, steps, names } = table, over = yield* otherEndSlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep, usual, (index) => running[index] === STOPPED);
+  for (let index = 0; index < size; index++) if (over?.[index]) running[index] = 0; else if (running[index] === STOPPED) stopped.push({ index, step: lastStep[index], waited: logEnd - lastTime[index] });
   for (const index of yield* stillUsualSlices(table, stopped)) running[index] = RUNNING;
   // Round LM-C187: and those whose last step has started and not ended, whether cases usually end there or not.
   const unended = yield* unendedSlices(table, logEnd);
@@ -522,7 +525,7 @@ function* lastStepsOf(table: FlatCases, end: number | null) {
   });
   // Round LM-C107: a case with a late entry after its end is over.
   yield* lateEntrySlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep);
-  return { lastStep, lastTime, ending, usual: endSteps(names, ending, withStep), waits, logEnd };
+  return { lastStep, lastTime, ending, withStep, usual: endSteps(names, ending, withStep), waits, logEnd };
 }
 
 /** Round LM-C69: for a workbook's list of cases, how each did against the targets. */

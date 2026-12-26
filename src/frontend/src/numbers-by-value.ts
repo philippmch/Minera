@@ -14,6 +14,7 @@ import { amountKind, amountsOfLogSlices, amountText, amountTextOf, amountValues,
 import { RUNNING } from "./case-target";
 import { errorsAmong, fewestOf } from "./chance";
 import { givenAtTheEnd } from "./given-late";
+import { paidForSteps } from "./paid-for";
 import { NO_VALUE, saysBilled } from "./case-columns";
 import { cellAt } from "./lean-cases";
 import { numbersOf } from "./number-list";
@@ -75,7 +76,7 @@ const spacedName = (key: string) => key.replace(/^\w+:/u, "").replace(/(\p{Ll})(
 export const comesOfWork = (key: string): boolean => saysBilled(key) || RESULT.test(spacedName(key)) && !/(?:^|[^\p{L}])(?:codes?|types?|reasons?|ids?|no|class|category|art|grund)\s*$/iu.test(spacedName(key));
 
 /** One number of the log: what each case, or each step of it, carries (NaN: nothing). */
-interface Measured { id: string; label: string; result: boolean; score: boolean; values: Float64Array; /** Round LM-C202: `values` are by the quantity: the scrap of each part made, not of the order. */ by?: ByQuantity; }
+interface Measured { id: string; label: string; result: boolean; score: boolean; values: Float64Array; /** Round LM-C202: `values` are by the quantity: the scrap of each part made, not of the order. */ by?: ByQuantity; /** Round LM-C207: what the steps came to: a repair is not made because the cost is high. */ paid?: boolean; }
 /** Those of single steps: whose each is, at which place among the case's events, and of which step. */
 interface OfSteps extends Measured { cases: Int32Array; events: Int32Array; steps: Int32Array; }
 
@@ -115,9 +116,9 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   if (size < 2 * fewest) return [];
   const ofCases: Measured[] = [], ofSteps: OfSteps[] = [], amounts = yield* amountsOfLogSlices(traces, activities), sizes = quantitiesOf(amounts);
   for (const column of amounts.columns) {
-    const kind = amountKind(column.label), result = comesOfWork(column.label);
+    const kind = amountKind(column.label), [level, key] = column.id.split(/:(.*)/su), paid = paidForSteps(traces, { level: level as "case" | "event", key }), result = paid || comesOfWork(column.label);
     if (column.against || column.sides || column.running || restated.has(column.id) || !kind && !result || kind === 2 && amounts.currencies.length > 1) continue;
-    const measured = { id: column.id, label: column.label, result, score: SCORE.test(spacedName(column.label)) };
+    const measured = { id: column.id, label: column.label, result, paid, score: SCORE.test(spacedName(column.label)) };
     ofCases.push(sized({ ...measured, values: amountValues(column, { how: column.likely ?? (result && column.added ? "added" : "last") }) }, sizes));
     if (column.added && column.id.startsWith("event:")) {
       const own = yield* stepNumbers(traces, column.id.slice("event:".length));
@@ -170,13 +171,14 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
     for (const group of groups) {
       yield;
       // Round LM-C206: a surgery is not made because the bill is high: that is what it adds to it.
-      if (group.kind === "through" && !saysBilled(item.label) && setsApart(item.by?.parts ?? item.values, group.of)) continue;
+      if (group.kind === "through" && !item.paid && setsApart(item.by?.parts ?? item.values, group.of)) continue;
       let left: Int32Array | null = null;
       // The value furthest from the others, and one more of the column that stands out without it as well.
       for (let turn = 0; turn < OF_COLUMN; turn++) {
         const of: Int32Array = left ?? group.of, [best] = furthest(of, group, places, caseOf, size, errors, fewest);
         if (!best) break;
-        found.push({ group, ...best });
+        // Round LM-C207: that horses weigh more than dogs, and a truck carries more than a van, is what those are. What accidents cost beside other claims is not known by their name.
+        if (item.result || group.kind !== "value" || amountKind(item.label) === 2 || !setsApart(item.values, of.map((value) => value < 0 ? -1 : Number(value === best.value)), OF_ITSELF)) found.push({ group, ...best });
         left = of.map((value) => value === best.value ? -1 : value);
       }
     }
@@ -185,10 +187,13 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
     const sampled = Float64Array.from(kept, (at) => places[at]), columnsRead = new Map<Group, Int32Array>();
     const standing = ({ group, value }: (typeof found)[number]): Standing => { let values = columnsRead.get(group); if (!values) columnsRead.set(group, values = Int32Array.from(kept, (at) => group.of[at])); return { column: group.column, values, value }; };
     const out = yield* standIns(found, sampled, standing), months = Int32Array.from(kept, (at) => starts[caseOf ? caseOf[at] : at]);
+    // Round LM-C207: "Repaired" and "Paid" are the same cases, and one finding.
+    const through: Int32Array[] = [];
     for (const one of found.filter((other) => !out.has(other)).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap))) {
       const { group, value, gap } = one, read = standing(one).values;
       yield;
       if (onlyOtherMonths(sampled, read.map((other) => other < 0 ? -1 : Number(other === value)), months)) continue;
+      if (group.kind === "through") { if (through.some((other) => sameCases(other, group.of))) continue; through.push(group.of); }
       const figures = figuresOf(item, group.of, value);
       // Those accepted are all but those refused: told of the ones that lie further apart.
       const mirrored = figures && told.some((other) => other.from === item && Math.sign(other.figure - other.othersFigure) !== Math.sign(gap) && (other.times + figures.times) >= 0.95 * (figures.times + figures.others) && (other.times + figures.times) <= 1.05 * (figures.times + figures.others));
@@ -358,14 +363,23 @@ function furthest(of: Int32Array, { labels, kind }: Group, places: Float64Array,
   return found.sort((a, b) => Math.abs(Math.abs(b.gap) - Math.abs(a.gap)) > 0.02 ? Math.abs(b.gap) - Math.abs(a.gap) : a.count - b.count);
 }
 
+/** Whether (nearly) the same cases go through two steps. */
+function sameCases(a: Int32Array, b: Int32Array): boolean {
+  let both = 0, either = 0;
+  for (let at = 0; at < a.length; at++) if (a[at] >= 0 && b[at] >= 0 && a[at] + b[at] > 0) { either++; both += a[at] * b[at]; }
+  return both >= 0.95 * either;
+}
+
 /** Round LM-C202: a repair is made from 8 defects on, and damage reported where there is any: that those cases have more of it is what the step is for. */
-function setsApart(values: Float64Array, of: Int32Array): boolean {
+function setsApart(values: Float64Array, of: Int32Array, most = 0.8): boolean {
   const sides = [0, 1].map((side) => inOrder(values.filter((value, at) => of[at] === side && !Number.isNaN(value)))), [rest, own] = sides;
   if (!own.length || !rest.length) return false;
   const at = (list: Float64Array, share: number) => list[Math.floor(share * (list.length - 1))];
   // Some that have as much of it are still on their way to the step.
-  return at(own, 0.02) > at(rest, 0.8) || at(own, 0.98) < at(rest, 0.2);
+  return at(own, 0.02) > at(rest, most) || at(own, 0.98) < at(rest, 1 - most);
 }
+/** The part of the others' numbers that all of a value's must lie beyond to say only what the value is. */
+const OF_ITSELF = 0.98;
 
 /** What those with the value typically carry and what the others do; null where the two are too close to be told. */
 function figuresOf(measured: Measured, of: Int32Array, value: number): Figures | null {

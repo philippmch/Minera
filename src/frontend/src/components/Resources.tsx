@@ -139,7 +139,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration), worked = waits && workedSentence(waits, all, duration);
   const workLines = slowWorkers(slowWork ?? []).filter(({ step, reason }) => !waits?.slow.some((item) => item.work && item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())))
     .map((item) => item.when ? weekSentence(item.when, activityNames, duration) : slowWorkSentence(item, activityNames, duration));
-  const waitLines = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []), ...(worked ? [worked] : []), ...(mostWaited && !oneOwner ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration), ...(waits?.larger ?? []).map((item) => largerJobsSentence(item, all, activityNames, duration)), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
+  const waitLines = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []), ...(worked ? [worked] : []), ...(mostWaited && !oneOwner ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration, slowWork ?? []), ...(waits?.larger ?? []).map((item) => largerJobsSentence(item, all, activityNames, duration)), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
 
   const handovers = network.handovers
     .map((h) => ({

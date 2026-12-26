@@ -27,6 +27,7 @@ import { caseValues, compareMedians, countsUp, OWNER_KEY, itemColumns, restatesS
 import { countsPieces, onlyLarger } from "./by-size";
 import { cameOfCases, saysOutcome } from "./case-columns";
 import { comesOfWork } from "./numbers-by-value";
+import { paidForSteps } from "./paid-for";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
 import { beyondLuck, errorsAmong } from "./chance";
@@ -143,9 +144,9 @@ interface Read { size: number; steps: number[]; /** Round LM-C171: those some ca
 
 export function* combinedCauseSlices(traces: readonly Trace[], { table, running, later }: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
   if (traces.length < 3 * FEWEST) return [];
-  const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !cameOfCases(entry, traces.length) && entry.key !== OWNER_KEY).slice(0, 60);
+  const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !cameOfCases(entry, traces.length) && !paidForSteps(traces, entry) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
-  const facets = yield* facetSlices(traces, columns, itemColumns(tellingColumns(breakdowns).filter((entry) => !cameOfCases(entry, traces.length)), traces.length, FEWEST, MOST_TAGS), table, clock), changing = yield* changingSlices(traces, breakdowns, table, facets);
+  const facets = yield* facetSlices(traces, columns, itemColumns(tellingColumns(breakdowns).filter((entry) => !cameOfCases(entry, traces.length) && !paidForSteps(traces, entry)), traces.length, FEWEST, MOST_TAGS), table, clock), changing = yield* changingSlices(traces, breakdowns, table, facets);
   yield* pacedWays(read, facets);
   const { told, lacking } = yield* gapSlices(traces, columns, table, read, facets.filter(({ at }) => !at));
   const all = [...facets, ...lacking, ...changing.slice(0, MOST_PAIRED), ...yield* momentFacetSlices(table, read, clock)], pairs = yield* pairSlices(all, read, table, clock), alone = yield* aloneSlices(changing, facets, pairs, read, table);

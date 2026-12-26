@@ -37,6 +37,7 @@ import { casesOfLogSlices } from "./flat-cases";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import { fewLeave, leftAlong, LONGEST_WAY } from "./how-far";
 import { lateEntrySlices } from "./late-entries";
+import { otherEndSlices } from "./other-ends";
 import { numbersOf } from "./number-list";
 import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
@@ -329,6 +330,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const lastOnes = endSteps(activities, ending, withStep);
   // The cases stopping early (at the end side only), gathered beside those cut short.
   const early: number[] = [], earlyCount = new Uint32Array(steps);
+  let over: Uint8Array | null = null;
   // The wait within which 95 % of the cases going on from (coming to) a step do so, for the steps most cases go on from (come to).
   const usualWaits = (counts: Uint32Array, are: Uint8Array, waits: number[][]) => numbersOf(Float64Array, steps, (_, step) => counts[step] && !are[step] && waits[step].length ? usualWait(waits[step]) : NaN);
   /** `still`: those longer there than that, as cases of their kind are. */
@@ -337,7 +339,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     for (let c = 0; c < traces.length; c++) {
       const [step, time] = edges[c];
       if (last && unended?.[c]) { ids.push(traces[c].case_id); if (step >= 0 && step < steps) standing[step]++; continue; }
-      if (step < 0 || step >= steps || Number.isNaN(within[step])) continue;
+      if (step < 0 || step >= steps || Number.isNaN(within[step]) || last && over?.[c]) continue;
       if (distance(time) <= within[step] || still?.has(c)) { ids.push(traces[c].case_id); count[step]++; }
       else if (last) { early.push(c); earlyCount[step]++; }
     }
@@ -347,14 +349,17 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   };
   yield;
   const earlyWithin = usualWaits(ending, lastOnes, after), long: { index: number; step: number; waited: number }[] = [];
-  lasts.forEach(([step, time], index) => { if (step >= 0 && step < steps && !unended?.[index] && end - time > earlyWithin[step]) long.push({ index, step, waited: end - time }); });
+  // Round LM-C207: cases of one kind may be over at a step the others go on from.
+  over = yield* otherEndSlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep, lastOnes, (c) => !unended?.[c] && end - lasts[c][1] > earlyWithin[lasts[c][0]]);
+  yield;
+  lasts.forEach(([step, time], index) => { if (step >= 0 && step < steps && !unended?.[index] && !over?.[index] && end - time > earlyWithin[step]) long.push({ index, step, waited: end - time }); });
   const still = long.length ? yield* stillUsualSlices(yield* casesOfLogSlices(traces, activities), long) : undefined;
   const atEnd = side(lasts, ending, lastOnes, after, earlyWithin, (time) => end - time, end, true, still);
   yield;
   const atStart = side(firsts, starting, beginSteps, before, usualWaits(starting, beginSteps, before), (time) => time - start, start, false);
   yield;
   const length = measure ?? calendarSeconds;
-  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases, unended) : null;
+  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases, unended, over) : null;
   yield;
   if (stopped) { const along = dropOffs(traces, activities, early, lasts, lastOnes, withStep, unended); if (along) stopped.along = along; }
   yield;
@@ -387,7 +392,7 @@ function* stillAtSlices(traces: readonly Trace[], activities: readonly string[],
 }
 
 function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], usual: string[], lasts: Array<[number, number]>, ends: Uint8Array,
-  length: (from: number, to: number) => number, farCases: ReadonlySet<string>, unended: Uint8Array | null): StoppedCases | null {
+  length: (from: number, to: number) => number, farCases: ReadonlySet<string>, unended: Uint8Array | null, over: Uint8Array | null): StoppedCases | null {
   const marked = new Uint8Array(traces.length);
   for (const c of early) marked[c] = 1;
   const ids: string[] = [], stopped: number[] = [], finished: number[] = [], others: number[] = [];
@@ -403,7 +408,7 @@ function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], 
     if (marked[c]) { stopped.push(duration); continue; }
     others.push(duration);
     const step = lasts[c][0];
-    if (step >= 0 && step < ends.length && ends[step] && !unended?.[c]) finished.push(duration);
+    if (step >= 0 && step < ends.length && (ends[step] || over?.[c]) && !unended?.[c]) finished.push(duration);
   }
   const finishedCount = finished.length;
   // Round LM-C94: where next to no case gets to an end (visits to a site, a machine's alarms), there is none to stop short of.

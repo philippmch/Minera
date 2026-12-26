@@ -78,17 +78,17 @@ const SAMPLED = 400, COLUMNS = 8;
 
 /** "paymentAmount", "NET_VALUE", "Order value (EUR)" as words. */
 const wordsOf = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}%]+/u).filter(Boolean);
-const MONEY = /^(?:money|mrr|acv|tcv|gmv|amounts?|amt|costs?|prices?|revenues?|sales|turnover|totals?|subtotal|sum|fees?|expenses?|payments?|paid|budget|worth|raised|funding|invested|investment|charges?|premium|salary|spend|cash|fines?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|金額|金额|сумма|стоимость|tutar|částka|összeg|summa|suma|(?:\p{L}*(?:betrag|betrags|preis|preise|kosten|summe|umsatz|umsätze|erlös|erlöse|gebühr|gebühren|honorar|warenwert|auftragswert|bestellwert|nettowert|bruttowert|rechnungswert|gesamtwert|prämie|prämien|entschädigung|entschädigungen|erstattung|erstattungen|rückstellung|rückstellungen|bedrag|belopp|beløp|beløb|kostnad|kostnader))|(?:schadens?|kredit|darlehens|förder)höhe|(?:auftrags|bestell|kredit|darlehens|finanzierungs|förder)volumen|provision|reserves?|indemnity|indemnit[ée]s?|indemnización|incurred|payouts?|refunds?|settlements?|commissions?|presupuestos?|presupuestado|preventivo|orçamento|honorarios|montants?|co[uû]ts?|prix|importes?|precio|costes?|costos?|valor|bedrag|bedragen|kosten|prijs|importo|prezzo|costo|kwota|wartość|cena|belopp|beløb|beløp)$/u;
+const MONEY = /^(?:money|mrr|acv|tcv|gmv|amounts?|amt|costs?|prices?|revenues?|sales|turnover|totals?|subtotal|sum|fees?|expenses?|payments?|paid|budget|worth|raised|funding|invested|investment|charges?|premium|salary|spend|cash|fines?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|金額|金额|сумма|стоимость|tutar|částka|összeg|summa|suma|(?:\p{L}*(?:betrag|betrags|preis|preise|kosten|summe|umsatz|umsätze|erlös|erlöse|gebühr|gebühren|honorar|warenwert|auftragswert|bestellwert|nettowert|bruttowert|rechnungswert|gesamtwert|prämie|prämien|entschädigung|entschädigungen|erstattung|erstattungen|rückstellung|rückstellungen|bedrag|belopp|beløp|beløb|kostnad|kostnader))|(?:schadens?|kredit|darlehens|förder)höhe|(?:auftrags|bestell|kredit|darlehens|finanzierungs|förder)volumen|provision|reserves?|indemnity|indemnit[ée]s?|indemnización|incurred|payouts?|refunds?|settlements?|commissions?|presupuestos?|presupuestado|preventivo|orçamento|honorarios|montants?|co[uû]ts?|prix|importes?|precio|costes?|costos?|valor|bedrag|bedragen|kosten|prijs|importo|prezzo|costo|kwota|wartość|cena|belopp|beløb|beløp|valore|valori|oner[ei]|imponibile|totale|canone|spes[ae]|cuotas?|pre[çc]os?|custos?|loyers?|miete|kaution|rent|koszty?|náklady|värde|pris|priser|omzet|omkostninger|arvo|hinta|maksu|fiyatı?|tutarı|iznos|cijena|költség|valoare|preț|\p{L}*(?:金額|金额|価格|价格|売上高?|금액|가격))$/u;
 /** "Value" may be a sensor's: only beside a word that says of what ("Order value", "Net value"). */
 const VALUE = /^(?:value|wert)$/u, VALUE_OF = /^(?:net|gross|order|invoice|contract|purchase|deal|claim|case|item|total|po|document|transaction|asset|goods|estimated|expected|opportunity|project|insured|loan|policy|repair|quote|offer|shipment|customer|netto|brutto|eur|usd|gbp|chf)$/u;
 /** Round LM-C95: "Brutto", "Net" as a column of its own (PayPal, payroll); beside another word ("Gross weight") that one tells. */
-const ALONE = /^(?:gross|net|brutto|netto|bruto|neto|brut|soll|haben)$/u;
+const ALONE = /^(?:eur|usd|gbp|chf|pln|sek|nok|dkk|czk|huf|brl|jpy|inr|cny|aud|cad|gross|net|brutto|netto|bruto|neto|brut|soll|haben)$/u;
 /** Round LM-C111: what somebody earns a year is no amount of a case: 3,600 applicants' salaries add up to nothing. What is paid out ("Net salary", "Salary paid") is. */
-const PAY = /^(?:salary|salaries|wage|jahresgehalt|gehalt|salaire|salario|salaris)$/u, PAID_OUT = /^(?:net|gross|netto|brutto|paid|monthly)$/u;
+const PAY = /^(?:salary|salaries|wage|jahresgehalt|gehalt|salaire|salario|salaris|salário|ordenado|sueldo|stipendio|wynagrodzenie|\p{L}*lohn|lön|månadslön|lønn|løn|wages|earnings?)$/u, PAID_OUT = /^(?:net|gross|netto|brutto|paid|monthly)$/u;
 const QUANTITY = /^(?:quantity|quantities|qty|units|pieces|pcs|weight|volume|hours|effort|\p{L}*(?:menge|stückzahl|gewicht|stunden|aufwand)|anzahl|quantité|cantidad|aantal|quantità)$/u;
 /** Adding these up says nothing: a measurement or a questionnaire's score (round LM-C99), one unit's price, a share, an average, a limit, a number that names something. */
 const NO_SUM = /^(?:hourly|daily|weekly|monthly|per|pro|each|unit|rate|rates|ratio|percent|percentage|pct|%|prozent|avg|average|mean|median|scores?|ratings?|punktzahl|temp|temperatures?|temperatur|pressure|druck|humidity|feuchte|speed|geschwindigkeit|voltage|spannung|ph|pulse|puls|bpm|bmi|spo|phq|gad|mmse|moca|gcs|sofa|nps|csat|min|max|minimum|maximum|limit|threshold|target|exchange|discount|interest|tax|vat|mwst|ust|steuersatz|index|factor|mileage|odometer|kilometerstand|laufleistung|kilométrage|kilometraje|chilometraggio|einzelpreis|stückpreis|einheitspreis|durchschnitt\p{L}*)$/u;
-const NAMES = /^(?:at|ts|type|typ|kind|class|category|block|lot|epoch|timestamp|id|ids|uid|uuid|guid|parent|no|nr|num|number|nummer|numéro|numero|code|codes|room|bed|zimmer|raum|bett|plant|werk|site|centres?|centers?|centros?|centri|org|organi[sz]ation|office|group|region|district|team|department|dept|element|object|branch|filiale|standort|store|warehouse|depot|lager|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|build|release|revision|latitude|longitude|lat|lon|lng|breitengrad|längengrad|laengengrad|latitud|longitud|latitudine|longitudine|breedtegraad|lengtegraad|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|step|status|flag|documents?|dokument|beleg|belegnummer|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
+const NAMES = /^(?:at|ts|type|typ|kind|class|category|block|lot|epoch|timestamp|id|ids|uid|uuid|guid|parent|no|nr|num|number|nummer|numéro|numero|code|codes|room|bed|zimmer|raum|bett|plant|werk|site|centres?|centers?|centros?|centri|org|organi[sz]ation|office|group|region|district|team|department|dept|element|object|branch|filiale|standort|store|warehouse|depot|lager|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|build|release|revision|latitude|longitude|lat|lon|lng|breitengrad|längengrad|laengengrad|latitud|longitud|latitudine|longitudine|breedtegraad|lengtegraad|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|step|status|flag|document|dokument|beleg|belegnummer|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
 /** Round LM-C113: SAP's columns of numbers that name something: a company code "1000", a plant, a fiscal year, a vendor. */
 const SAP_KEY = /^(?:mandt|bukrs|werks|gjahr|vkorg|vtweg|spart|ekorg|ekgrp|kokrs|gsber|kostl|prctr|hkont|saknr|lifnr|kunnr|matnr|ebeln|ebelp|vbeln|posnr|belnr|buzei|aufnr|banfn|bnfpo|bwart|lgort|objnr|vgbel|vgpos|cpudt|cputm)$/u;
 /** Amounts that come one by one, each on its own event. */
@@ -158,11 +158,22 @@ function differences(found: readonly { column: AmountColumn; kind: Kind }[]): { 
 }
 
 type Kind = 0 | 1 | 2;
+const TIME = /^(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|tage?|wochen?|monate?|jahre?|stunden|minuten|time|zeit)$/u;
+/** What a name says there are so many of, by its words: ["pages"] of "Number of pages"; null for one that says so of nothing. */
+function countedThings(words: readonly string[]): readonly string[] | null {
+  const [first = "", second = ""] = words;
+  if (words.length > 2 && /^(?:number|no|nr|num|count)$/u.test(first) && second === "of") return words.slice(2);
+  if (words.length > 1 && /^(?:num|nbr|n)$/u.test(first) && /[^su]s$/u.test(words[words.length - 1])) return words.slice(1);
+  return words.length > 1 && /^counts?$/u.test(words[words.length - 1]) ? words.slice(0, -1) : null;
+}
 /** 2 for money, 1 for a quantity, 0 for another number; null for one that names something or cannot be added up. */
 export function amountKind(label: string): Kind | null {
   const words = wordsOf(label);
   // Round LM-C114: "is_customer_notified" is yes or no, whatever number says it.
   if (words.some((word) => NO_SUM.test(word) || SAP_KEY.test(word)) || words.length > 1 && /^(?:is|has|was)$/u.test(words[0])) return null;
+  // Round LM-C207: "Number of pages", "num_items", "No. of boxes" and "Line count" say how many, whatever of; "Number of days" is how long.
+  const things = countedThings(words);
+  if (things) return things.some((word) => TIME.test(word)) ? null : things.some((word) => QUANTITY.test(word)) ? 1 : 0;
   // "Cost code" and "Payment no", but "Line total": the last word, before any unit in brackets, is what the column is.
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
   // Round LM-C180: "Cost centre" was added up to 6,193,800; it is written "Centre de coûts" and "Centro de coste", too.
@@ -172,6 +183,9 @@ export function amountKind(label: string): Kind | null {
   const long = own.some((word) => /^(?:time|duration|zeit|dauer)$/u.test(word));
   if (long && (/[([](?:days?|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|tagen?|stunden|std|minuten|sekunden)[)\]]\s*$/iu.test(label) || !own.some((word) => MONEY.test(word) && !/^(?:totals?|sum|summe)$/u.test(word)))) return null;
   if (own.length === 1 && ALONE.test(end)) return 2;
+  // Round LM-C207: "Total pallets" are no money, "Total sales", "Order total" and "Total (EUR)" are.
+  if (/^totals?$/u.test(own[0] ?? "") && own.length > 1 && !own.slice(1).some((word) => MONEY.test(word) || ALONE.test(word) || VALUE.test(word)) && (QUANTITY.test(end) || /[^su]s$/u.test(end))) return QUANTITY.test(end) ? 1 : 0;
+  if (end === "size" && /^(?:deal|loan|contract|ticket|claim)$/u.test(own[own.length - 2] ?? "")) return 2;
   if (words.some((word) => MONEY.test(word)) || (words.some((word) => VALUE.test(word)) && words.some((word) => VALUE_OF.test(word)))) return 2;
   if (words.some((word) => QUANTITY.test(word))) return 1;
   // Round LM-C206: a clinic's "Bill" and "Vet bill".

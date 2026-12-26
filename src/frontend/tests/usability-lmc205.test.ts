@@ -116,7 +116,7 @@ describe("work by the piece", () => {
     const traces = jobs(), names = ["Check artwork", "Print"];
     const data = { dataset: "jobs.csv", trace_count: traces.length, event_count: 2 * traces.length, edges: [], traces, resources: { resources: [] }, activities: names.map((name, step) => ({ name, count: traces.length, start_count: step ? 0 : traces.length, end_count: step ? traces.length : 0, rework_cases: 0 })), variants: [{ activities: [0, 1], count: traces.length }] } as unknown as MineraExport;
     const lines = inShort(wholly(reportFindingSlices({ data, traces, working: { on: false, text: "" }, map: null, mapNote: null } as never))).shown.map(({ text }) => plainText(text));
-    expect(lines.filter((line) => line.includes("Press 3")).join()).toMatch(/“Print” typically takes longer with .*Press 3.*at the same Sheets/);
+    expect(lines.filter((line) => line.includes("Press 3")).join()).toMatch(/“Print” typically takes longer with .*Press 3.*at the same number of Sheets/);
   });
 });
 

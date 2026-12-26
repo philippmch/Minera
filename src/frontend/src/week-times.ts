@@ -45,6 +45,7 @@ import type { LogCases } from "./over-time";
 import { startPeriods } from "./same-months";
 import { numberList, placeList, numbersOf, type Numbers, type Places } from "./number-list";
 import { slowHandsSentences, type SlowHands } from "./resource-waits";
+import { slowWorkers, slowWorkSentence, type StepDurationStandOut } from "./path-reasons";
 import { shareOfCases, shareText } from "./share-words";
 import { hours as hoursCell, type SheetCell, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -835,10 +836,15 @@ export const slowOnlyThen = ({ step, people, others, work, after }: SlowHands, w
   // Round LM-C159: or who does it on a Tuesday only.
   : week.find((item) => item.kind === "days" ? !work && item.step === step && item.by?.name.trim().toLowerCase() === people[0].name : (item.kind === "work" || item.kind === "wait") && (item.kind === "work") === Boolean(work) && (item.kind === "work" ? item.step : item.to) === step && item.by?.name.trim().toLowerCase() === people[0].name && item.median[1] <= LONGER * others);
 
-/** What is said of those who keep a step waiting: with when, where that is only at some hours or on some days. */
-export function slowHandsLines(slow: readonly SlowHands[], week: readonly WeekFinding[], resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[][] {
-  const then = new Map(slow.map((item) => [item, slowOnlyThen(item, week)]));
-  return [...slowHandsSentences(slow.filter((item) => !then.get(item)), resources, names, duration), ...[...new Set(then.values())].flatMap((item) => item ? [weekSentence(item, names, duration)] : [])];
+/**
+ * What is said of those who keep a step waiting: with when, where that is only at some hours or on some days.
+ * Round LM-C207: `work`: what stands out in the steps' own times. Where those are held against each other at one count, that is
+ * said here as well: "takes longer with Bruna (3.1 hours) than with the others who do it (2.1 hours), at the same Documents (13)".
+ */
+export function slowHandsLines(slow: readonly SlowHands[], week: readonly WeekFinding[], resources: readonly string[], names: readonly string[], duration: (seconds: number) => string, work: readonly StepDurationStandOut[] = []): ComparisonText[][] {
+  const then = new Map(slow.map((item) => [item, slowOnlyThen(item, week)])), alike = slowWorkers(work).filter(({ reason, when }) => reason.same && !when);
+  const heldOf = (item: SlowHands) => item.work && !then.get(item) && item.people.length === 1 ? alike.find(({ step, reason, too }) => reason.value.trim().toLowerCase() === item.people[0].name && (step === item.step || too?.some((other) => other.step === item.step))) : undefined;
+  return [...slowHandsSentences(slow.filter((item) => !then.get(item) && !heldOf(item)), resources, names, duration), ...[...new Set(slow.map(heldOf))].flatMap((item) => item ? [slowWorkSentence(item, names, duration)] : []), ...[...new Set(then.values())].flatMap((item) => item ? [weekSentence(item, names, duration)] : [])];
 }
 
 /** The cases inside, as a filter names them. */

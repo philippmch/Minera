@@ -26,6 +26,7 @@ import { forOneSide, limitText, movedWords, MOVING, partsFew, type StepLimit } f
 import { caseValues, itemColumns, requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { bySizeAlone, countsPieces, rateOfPieces } from "./by-size";
 import { cameOfCases } from "./case-columns";
+import { paidForSteps } from "./paid-for";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
 import { beyondLuck, errorsAmong, fewestOf } from "./chance";
@@ -143,10 +144,10 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   if (finished < SMALLEST) return [];
   const endings = names.map((_, step) => step).filter((step) => last[step] >= ENDS * finished), ends = new Set(endings.length > 1 ? endings : []);
   const asked = names.map((_, step) => step).filter((step) => through[step] >= holders && finished - through[step] >= holders).sort((a, b) => Number(ends.has(b)) - Number(ends.has(a)) || through[b] - through[a]).slice(0, MOST_STEPS);
-  const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !cameOfCases(entry, size)).slice(0, MOST_COLUMNS);
+  const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !cameOfCases(entry, size) && !paidForSteps(traces, entry)).slice(0, MOST_COLUMNS);
   // Round LM-C192: 28% of the tickets with the tag "refund" are reopened, 7% of the others, was said nowhere: a case has several tags, so
   // each of a list's items is a column of its own, whose others are all that do not hold it, also those with no tag at all.
-  columns.push(...itemColumns(tellingColumns(breakdowns).filter((entry) => !cameOfCases(entry, size)), size, fewest));
+  columns.push(...itemColumns(tellingColumns(breakdowns).filter((entry) => !cameOfCases(entry, size) && !paidForSteps(traces, entry)), size, fewest));
   if (!asked.length || !columns.length) return [];
 
   // Which of the asked steps each finished case goes through, one after another.

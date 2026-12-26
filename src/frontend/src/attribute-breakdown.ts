@@ -11,7 +11,8 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, readsAsMeasure } from "./measures";
-import { saysBilled, saysOutcome } from "./case-columns";
+import { saysOutcome } from "./case-columns";
+import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
 import { casesOfLogSlices } from "./flat-cases";
@@ -24,7 +25,7 @@ import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
-import { countsWork, withoutPrices } from "./case-counts";
+import { countsWork, pricedBySize, withoutPrices } from "./case-counts";
 import { fromTheNumber } from "./limit-sides";
 import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBandsOf, type NumberBand } from "./number-bands";
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
@@ -2575,7 +2576,7 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
 export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>, leftOff?: () => Slices<ReadonlySet<string> | null>): Slices<DurationStandOut[]> {
   // Round LM-C206: what a case was billed follows from what was done in it, which its steps tell. How long a high bill waits to be paid is told by the waits.
-  const breakdowns = tellingColumns(columns).filter((entry) => !givenAtTheEnd(traces, entry) && !saysBilled(entry.key));
+  const breakdowns = tellingColumns(columns).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));
   if (all.length < 2 * DURATION_CASES) return [];
@@ -2639,7 +2640,9 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   yield* leaveOutWaits(traces, found, breakdowns, durationsOf, measure);
   // Round LM-C205: translations with a fee of 400 or more take longer as they have more words.
   const unpriced = new Set(withoutPrices(traces, found, breakdowns, (item) => `${item.step ?? ""}`));
-  for (let at = found.length - 1; at >= 0; at--) if (!unpriced.has(found[at])) found.splice(at, 1);
+  // Round LM-C207: nor by their price where the count itself does not stand out.
+  const bySize = pricedBySize(traces, breakdowns, durationsOf);
+  for (let at = found.length - 1; at >= 0; at--) if (!unpriced.has(found[at]) || found[at].step === null && bySize(found[at])) found.splice(at, 1);
   if (running && found.some((item) => item.step === null)) yield* leaveOutRunning(traces, found, breakdowns, yield* running(), durationsOf);
   const left = leftOff && found.some((item) => item.step === null) ? yield* leftOff() : null;
   if (left) yield* leaveOutLeavers(traces, found, breakdowns, left, durationsOf);
@@ -3227,7 +3230,7 @@ export interface WaitStandOut {
  * (where-longer.ts). `finding` gives a case's time and whether it has the value; null for one that is not looked at.
  */
 function* placed<T extends { key: string; level: "case" | "event"; label: string; within?: PlacedTimes }>(traces: readonly Trace[], items: readonly T[], breakdowns: readonly AttributeBreakdown[], finding: (item: T) => Omit<TimedFinding, "column"> | null): Slices<T[]> {
-  const entries = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked && !saysOutcome(entry.key));
+  const entries = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked && !saysOutcome(entry.key) && !paidForSteps(traces, entry));
   if (!items.length || !entries.length) return [...items];
   const asked: { item: T; finding: TimedFinding }[] = [];
   for (const item of items) { const found = finding(item); if (found) asked.push({ item, finding: { ...found, column: `${item.level}:${item.key}` } }); yield; }
@@ -3896,7 +3899,8 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     const compared = apart(all, part) ? compareMedians(all, part) : null;
     if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(item.median - item.othersMedian)) kept.push({ ...item, ...compared, neighbour: way });
   });
-  return kept;
+  // Round LM-C207: a repair that cost little is one not worth doing: which way its case came says how long the wait was, not the cost.
+  return kept.filter((item) => item.neighbour !== null || item.direction !== "before" || !paidForSteps(traces, item));
 }
 
 /** Round LM-C108: the wait at an event: where other steps go on beside the one it waits for (step-spans.ts), the time from that one's first time in the case. */

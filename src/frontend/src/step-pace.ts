@@ -93,7 +93,7 @@ const HOW_MANY = /(?:quantity|qty|size|volume|count|menge|anzahl|stückzahl|grö
 export const scaleOf = ({ each, usual }: Pick<Pace, "each" | "usual">) => each >= 60 ? 1 : [10_000, 1000, 100, 10].find((times) => times <= 0.7 * usual) ?? 1;
 /** What a column counts: "Teile" of "Anzahl Teile", "pages" of "Nombre de pages", "words" of "Word count"; for a name that says no more than how many, "pieces of the Quantity". */
 function countedWords(name: string, one: boolean): string {
-  const things = /^(?:anzahl(?: der)?|(?:number|no\.?|nr\.?|count|qty\.?|quantity) of|#(?: of)?|nombre (?:de |d['’])|nb\.? (?:de |d['’])?|n[uú]mero de|n\.? ?[ºo°]\.? de|cantidad de|numero di|n\.? ?° di|quantità di|n[uú]mero d[eo]s?|quantidade de|aantal|antall?|liczba|ilość|počet|кол-во|количество|число) ?(\p{L}.*)$/iu.exec(name)?.[1];
+  const things = /^(?:anzahl(?: der)?|(?:number|no\.?|nr\.?|count|qty\.?|quantity) of|#(?: of)?|nombre (?:de |d['’])|nb\.? (?:de |d['’])?|n[uú]mero de|n\.? ?[ºo°]\.? de|cantidad de|numero di|n\.? ?° di|quantità di|n[uú]mero d[eo]s?|quantidade de|qtde?\.?(?: de)?|cant\.?(?: de)?|aantal|antall?|liczba|ilość|počet|кол-во|количество|число) ?(\p{L}.*)$/iu.exec(name)?.[1] ?? /^(?:num|nbr|n)[ _](\p{L}.*s)$/iu.exec(name)?.[1];
   if (things) return `${one ? "of the " : ""}${things}`;
   const counted = /^(\p{L}+) counts?$/iu.exec(name)?.[1].toLowerCase();
   return counted ? `${one ? "of the " : ""}${counted}${counted.endsWith("s") ? "" : "s"}` : `${HOW_MANY.test(name) ? one ? "piece " : "pieces " : ""}of the ${name}`;
@@ -105,5 +105,10 @@ export function paceWords({ of, each, besides, usual }: Pace, duration: (seconds
   const what = unit ? `every ${many ? `${many} ` : ""}${unit}` : short ? scale === 1 ? "each" : `every ${many}` : `${scale === 1 ? "each" : `every ${many}`} ${countedWords(namedWithUnit(of).name, scale === 1)}`;
   return `${duration(each * scale)} for ${what}${besides >= BESIDES * (besides + each) && besides >= 60 && besides >= 2 * each ? ` and ${duration(besides)} besides` : ""}`;
 }
-/** ", at the same Anzahl Teile (3)": what the two times compared have in common. */
-export const sameWords = ({ of, usual }: { of: string; usual: number }): string => `, at the same ${namedWithUnit(of).name} (${namedWithUnit(of).say(usual.toLocaleString("en-US", { maximumFractionDigits: 1 }))})`;
+/** Round LM-C207: a name that says what is counted and not that it is a number: "Lines", "pallets". */
+const THINGS = /^(?!(?:number|num|nbr|n|no|nr|count|qty|quantity|nombre|nb|cantidad|numero|número|quantidade) )[\p{L}][\p{L} _-]*(?<![sui])s$/iu;
+/** ", at the same Anzahl Teile (3)", "at the same number of pallets (9)": what the two times compared have in common. */
+export function sameWords({ of, usual }: { of: string; usual: number }): string {
+  const { name, say } = namedWithUnit(of);
+  return `, at the same ${THINGS.test(name) && !unitOf(of) && !HOW_MANY.test(name) ? "number of " : ""}${name} (${say(usual.toLocaleString("en-US", { maximumFractionDigits: 1 }))})`;
+}
