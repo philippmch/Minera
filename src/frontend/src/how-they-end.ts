@@ -27,6 +27,7 @@ import type { SheetTable } from "./sheet-export";
 import { shareOfCases, shareText } from "./share-words";
 import { leaverSlices } from "./how-far";
 import { inChunks, type Slices } from "./slices";
+import { tellsWhenStarted } from "./when-started";
 
 /** Cases that are over, and how many of them end each way. */
 export interface EndRow { name: string; over: number; cases: readonly number[]; }
@@ -164,6 +165,7 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     if (!item.column || item.lacking || saysOutcome(item.label)) continue;
     const crossing = yield* crossed(item);
     if (crossing.several > SEVERAL * size) continue;
+    if (periods.length && item.groups.some(({ period }) => period) && tellsWhenStarted(size, (index) => crossing.group[index], (index) => table.offsets[index] < table.offsets[index + 1] ? table.ends[table.offsets[index]] : NaN)) continue;
     read.push({ item, crossing });
     looked += crossing.over.filter((cases) => cases >= FEWEST && over - cases >= FEWEST).length * width;
   }

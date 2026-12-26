@@ -15,6 +15,7 @@ import { clockDay, clockText, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
+import { saidOverOf } from "./said-over";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 import { hasMonths, hourAndDay, monthPlace, WEEKDAYS as LONG_WEEKDAYS, weekUnits } from "./week-times";
@@ -34,6 +35,8 @@ export interface CaseGroup {
   whole?: true;
   /** Round LM-C114: the numbers of a range. */
   band?: NumberBand;
+  /** Round LM-C208: a month, a year or the like of a column of dates. */
+  period?: true;
 }
 
 /** Something the cases are told apart by. */
@@ -348,9 +351,12 @@ export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: 
   const size = ids.length, end = new Int32Array(size).fill(-1), counts = new Int32Array(names.length);
   // Round LM-C199: where nearly all are closed, by what they did before that.
   const closing = closingStep({ names, offsets, steps, ids }, (index) => running[index] !== RUNNING);
+  // Round LM-C208: those declined by that, not by the call that is closed a minute later.
+  const said = closing === null ? wholly(saidOverOf({ names, offsets, steps, ids })) : null;
   let open = 0;
   for (let index = 0; index < size; index++) {
     if (running[index] === RUNNING) { open++; continue; }
+    if (said && said[index] >= 0) { counts[end[index] = said[index]]++; continue; }
     const last = beforeClosing(offsets, steps, index, closing);
     if (last > offsets[index]) counts[end[index] = steps[last - 1]]++;
   }
@@ -443,11 +449,12 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
 
 function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Grouping | null {
   const { key, level } = entry;
-  const rows = entry.values.filter((row) => row.cases < traces.length);
+  const rows = entry.values.filter((row) => row.cases < traces.length), every = (level === "case" || entry.perCase) && entry.cases === traces.length;
   // Round NK: whether a case is in a group goes by what was remembered of it, too.
   const groups = rows.map((row, place): CaseGroup => {
-    return { id: row.value, cases: row.cases, ...(row.band ? { band: row.band } : {}), holds: (index) => of(index).includes(place),
-      name: { short: row.label, words: `cases with ${key} ${row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
+    return { id: row.value, cases: row.cases, ...(row.band ? { band: row.band } : {}), ...(row.period ? { period: true as const } : {}), holds: (index) => of(index).includes(place),
+      // Round LM-C208: "EMPTY" is what the export writes where there is none.
+      name: { short: row.label, words: every && saysNothing(row.value) ? `cases without ${key}` : `cases with ${key} ${row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
   });
   const without = traces.length - entry.cases;
   if (groups.length && without > 0) groups.push({ id: NO_VALUE_GROUP, cases: without, name: { short: `No ${key}`, words: `cases without ${key}` },
@@ -570,11 +577,19 @@ function ruleGrouping(rules: readonly RuleResult[], names: readonly string[]): G
   return groups.length ? { id: RULES, label: "The rules they break", column: false, groups } : null;
 }
 
+/** Round LM-C208: without the cases some step of which has no value: nearly all have one of "EMPTY", which is no part of a log. */
+function saidParts(grouping: Grouping | null, { level, perCase }: AttributeBreakdown): Grouping | null {
+  if (!grouping || level === "case" || perCase || !grouping.groups.some(({ id }) => saysNothing(id))) return grouping;
+  let count = 0;
+  const { placesOf } = grouping, place = grouping.groups.map(({ id }) => saysNothing(id) ? -1 : count++);
+  return { ...grouping, groups: grouping.groups.filter((_, at) => place[at] >= 0), ...(placesOf ? { placesOf: (index, into) => placesOf(index, (at) => { if (place[at] >= 0) into(place[at]); }) } : {}) };
+}
+
 /** Round LM-C102: the parts of a log a change may be in: the cases with a column's value, through a step, or a person's. */
 export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[]): Slices<Grouping[]> {
   const found: (Grouping | null)[] = [];
   // A date's values are periods themselves, and so are those of an intake or a fiscal year.
-  for (const entry of tellingColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY) { found.push(columnGrouping(traces, entry)); yield; }
+  for (const entry of tellingColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY) { found.push(saidParts(columnGrouping(traces, entry), entry)); yield; }
   const steps = stepGrouping(cases);
   // The groups by a step repeated come after these: placesOf goes on naming the right ones.
   if (steps) found.push({ ...steps, groups: steps.groups.filter((group) => group.id.startsWith("through:")) });

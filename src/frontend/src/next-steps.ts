@@ -16,6 +16,8 @@ export interface NextShare {
   /** Cases of each group that go on from `from` right to `to` at least once, of those that come to it. */
   cases: Pair<number>;
   of: Pair<number>;
+  /** Round LM-C208: others come to `to` later on, by way of other steps: these go there at once. */
+  straight?: true;
   notable: boolean;
 }
 
@@ -27,13 +29,16 @@ const EITHER_WAY = 0.1;
 /** The ways of a step that are more often one beside it than this are no ways on from it. */
 const BESIDE = 0.1;
 
+/** Round LM-C208: whether so many more come to a step at all (`share`) than right after another one that "go on to" would mislead. */
+export const goesLater = (atOnce: number, share: number): boolean => share - atOnce > Math.max(0.03, 0.15 * atOnce);
+
 export const nextGap = ({ cases, of }: Pick<NextShare, "cases" | "of">): number => cases[0] / of[0] - cases[1] / of[1];
 
 /** For every step with several ways on, the share of the cases that take each, the widest difference first. Round LM-C114: a case that still waits at a step (`running`) has not gone any way yet, and does not count there. */
 export function* nextStepSlices({ names, offsets, steps, ids }: FlatCases, sides: CaseSides, running: Uint8Array | null = null): Slices<NextShare[]> {
   const count = names.length, size = count * count;
   if (count < 2 || count > MOST_STEPS) return [];
-  const reach = [new Int32Array(count), new Int32Array(count)], next = [new Int32Array(size), new Int32Array(size)], before = new Int32Array(size);
+  const reach = [new Int32Array(count), new Int32Array(count)], next = [new Int32Array(size), new Int32Array(size)], before = new Int32Array(size), later = [new Int32Array(size), new Int32Array(size)];
   // The last case a step, or one right after the other, was counted for.
   const seen = new Int32Array(count).fill(-1), taken = new Int32Array(size).fill(-1), own: number[] = [];
   yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) {
@@ -42,7 +47,7 @@ export function* nextStepSlices({ names, offsets, steps, ids }: FlatCases, sides
     own.length = 0;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       const step = steps[at];
-      if (seen[step] !== index) { seen[step] = index; reach[side][step]++; for (const earlier of own) before[earlier * count + step]++; own.push(step); }
+      if (seen[step] !== index) { seen[step] = index; reach[side][step]++; for (const earlier of own) { before[earlier * count + step]++; later[side][earlier * count + step]++; } own.push(step); }
       if (at + 1 === offsets[index + 1] || steps[at + 1] === step) continue;
       const way = step * count + steps[at + 1];
       if (taken[way] !== index) { taken[way] = index; next[side][way]++; }
@@ -59,7 +64,7 @@ export function* nextStepSlices({ names, offsets, steps, ids }: FlatCases, sides
     const taking = (to: number) => next[0][from * count + to] + next[1][from * count + to];
     const ways = names.map((_, to) => to).filter((to) => taking(to) >= Math.max(1, A_WAY * all));
     if (ways.length < 2 || ways.some((to) => taking(to) >= BESIDE * all && beside(from, to))) continue;
-    for (const to of ways) if (!beside(from, to)) found.push({ from, to, cases: [next[0][from * count + to], next[1][from * count + to]], of, notable: false });
+    for (const to of ways) if (!beside(from, to)) found.push({ from, to, cases: [next[0][from * count + to], next[1][from * count + to]], of, ...(of.some((come, side) => goesLater(next[side][from * count + to] / come, later[side][from * count + to] / come)) ? { straight: true as const } : {}), notable: false });
   }
   const errors = errorsAmong(found.length);
   for (const way of found) way.notable = sharesApart(way.cases[0], way.of[0], way.cases[1], way.of[1], errors);

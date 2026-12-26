@@ -20,7 +20,7 @@ import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 
 /** What a case does or does not: goes through a step, does it more than once, or keeps a target; round LM-C105: or is one with a column's value; round LM-C115: or goes through without staff (system-work.ts; `words`: "without a person"), or does `step` before `then`; round LM-C123: or goes no further than a step (`ends`). */
-export type CaseDeed = { kind: "ends"; step: number; /** Nearly every case that comes to the step ends there: "end with", not "go no further than". */ last?: boolean } | { kind: "order"; step: number; then: number } | { kind: "alone"; words: string; holds: (index: number) => boolean } | { kind: "through"; step: number } | { kind: "again"; step: number; /** Round LM-C138: so many times or more, where most do it more than once anyway (three reviews); not given: more than once. */ times?: number } | { kind: "next"; /** Round LM-C138: of the cases that come to `after`, those that go right on to `step` (onward-changes.ts). */ step: number; after: number } | { kind: "target"; target: CaseTarget } | { kind: "of"; group: CaseGroup };
+export type CaseDeed = { kind: "ends"; step: number; /** Nearly every case that comes to the step ends there: "end with", not "go no further than". */ last?: boolean } | { kind: "order"; step: number; then: number } | { kind: "alone"; words: string; holds: (index: number) => boolean } | { kind: "through"; step: number } | { kind: "again"; step: number; /** Round LM-C138: so many times or more, where most do it more than once anyway (three reviews); not given: more than once. */ times?: number } | { kind: "next"; /** Round LM-C138: of the cases that come to `after`, those that go right on to `step` (onward-changes.ts). */ step: number; after: number; /** Round LM-C208: others come to it later on, so that it is said that these go there at once. */ straight?: true } | { kind: "target"; target: CaseTarget } | { kind: "of"; group: CaseGroup };
 
 /** Round LM-C105: what part of a change comes from more (or fewer) cases doing something else since then, in the change's own measure. */
 export interface ChangeOrigin { deed: CaseDeed; /** Round LM-C129: the step whose place the deed's took. */ replaces?: number; more: boolean; part: number; /** Of the whole change; over 1 where something else went the other way. */ of: number; /** Round LM-C137: a step none of them goes through any more: the times to and from it say nothing more. */ gone?: true; }
@@ -641,6 +641,8 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
 /** "more than once", "3 times or more". */
 export const againWords = ({ times = 2 }: { times?: number }): string => times > 2 ? `${times} times or more` : "more than once";
 const endWords = ({ last }: { last?: boolean }) => last ? "end with" : "go no further than";
+/** Round LM-C208: "go straight on to “Payment”", where as many more come to it after another step. */
+export const onTo = ({ straight }: { straight?: true }, verb = "go"): string => `${verb} ${straight ? "straight " : ""}on`;
 const quoted = (step: number, names: readonly string[]) => `“${names[step] ?? "?"}”`;
 /** Of cases of one kind, that they are of another: "have Order type “Corrective”". */
 const kindDone = ({ words }: GroupName): string => words.startsWith("cases with ") ? words.replace("cases with ", "have ") : `are ${words}`;
@@ -648,7 +650,7 @@ const kindDone = ({ words }: GroupName): string => words.startsWith("cases with 
 /** "more cases with Channel “Broker”", "fewer cases going through “Quick check”". */
 export function originWords({ deed, more, replaces }: Pick<ChangeOrigin, "deed" | "more" | "replaces">, names: readonly string[]): string {
   if (replaces !== undefined && deed.kind === "through") return `${quoted(deed.step, names)} in place of ${quoted(replaces, names)}`;
-  const what = deed.kind === "of" ? deed.group.name.words : deed.kind === "target" ? "cases" : deed.kind === "alone" ? `cases that go through ${deed.words}` : deed.kind === "order" ? `cases with ${quoted(deed.step, names)} before ${quoted(deed.then, names)}` : deed.kind === "ends" ? `cases that ${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `cases going through ${quoted(deed.step, names)}` : deed.kind === "next" ? `cases going on from ${quoted(deed.after, names)} to ${quoted(deed.step, names)}` : `cases doing ${quoted(deed.step, names)} ${againWords(deed)}`;
+  const what = deed.kind === "of" ? deed.group.name.words : deed.kind === "target" ? "cases" : deed.kind === "alone" ? `cases that go through ${deed.words}` : deed.kind === "order" ? `cases with ${quoted(deed.step, names)} before ${quoted(deed.then, names)}` : deed.kind === "ends" ? `cases that ${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `cases going through ${quoted(deed.step, names)}` : deed.kind === "next" ? `cases ${onTo(deed, "going")} from ${quoted(deed.after, names)} to ${quoted(deed.step, names)}` : `cases doing ${quoted(deed.step, names)} ${againWords(deed)}`;
   return `${more ? "more" : "fewer"} ${what}`;
 }
 
@@ -694,7 +696,7 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
     const take: ComparisonText[] = takes && duration ? [" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others: ${duration(takes[0])} on average since then, the others ${duration(takes[1])}.`] : [];
     return { head: [`${sinceWords(since)} `, { b: `${deed.group.name.words} make up ${none(share(1))}` }, ` of all, ${none(share(0))} before.`], rest: [...where, ...take], why: [...where, ...take] };
   }
-  const what = deed.kind === "order" ? "" : deed.kind === "of" ? kindDone(deed.group.name) : deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `go through ${deed.words}` : deed.kind === "ends" ? `${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : deed.kind === "next" ? `that come to ${quoted(deed.after, names)} go on to ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} ${againWords(deed)}`;
+  const what = deed.kind === "order" ? "" : deed.kind === "of" ? kindDone(deed.group.name) : deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `go through ${deed.words}` : deed.kind === "ends" ? `${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : deed.kind === "next" ? `that come to ${quoted(deed.after, names)} ${onTo(deed)} to ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} ${againWords(deed)}`;
   // Round LM-C115: "Since Jun 2025 “Blood tests ordered” comes before “Seen by physician” in all cases with both steps, in none before."
   if (deed.kind === "order") {
     const [then, now] = ([0, 1] as const).map((side) => { const text = share(side); return text === "0%" ? "no" : text === "100%" ? "all" : `${text} of the`; });
@@ -725,7 +727,7 @@ export function shareChangeCases({ deed, group, since, cases, held }: ShareChang
   const more = held[1] / cases[1] > held[0] / cases[0], of = group?.name.words ?? "cases", when = sinceWords(since).replace("Since", "since");
   if (deed.kind === "of") return group ? `${of} that ${kindDone(deed.group.name)} ${when}` : `${deed.group.name.words} ${when}`;
   if (deed.kind === "order") return `cases with ${quoted(deed.step, names)} before ${quoted(deed.then, names)} ${when}`;
-  const what = deed.kind === "target" ? `that ${more ? "" : "do not "}${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `${more ? "" : "not "}going through ${deed.words}` : deed.kind === "ends" ? `${more ? "" : "not "}ending with ${quoted(deed.step, names)}` : deed.kind === "through" ? `${more ? "going" : "not going"} through ${quoted(deed.step, names)}` : deed.kind === "next" ? `${more ? "" : "not "}going on from ${quoted(deed.after, names)} to ${quoted(deed.step, names)}` : `${more ? "doing" : "not doing"} ${quoted(deed.step, names)} ${againWords(deed)}`;
+  const what = deed.kind === "target" ? `that ${more ? "" : "do not "}${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `${more ? "" : "not "}going through ${deed.words}` : deed.kind === "ends" ? `${more ? "" : "not "}ending with ${quoted(deed.step, names)}` : deed.kind === "through" ? `${more ? "going" : "not going"} through ${quoted(deed.step, names)}` : deed.kind === "next" ? `${more ? "" : "not "}${onTo(deed, "going")} from ${quoted(deed.after, names)} to ${quoted(deed.step, names)}` : `${more ? "doing" : "not doing"} ${quoted(deed.step, names)} ${againWords(deed)}`;
   return `${of} ${what} ${when}`;
 }
 

@@ -29,6 +29,7 @@ import { middleOf } from "./timing-overview";
 import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 import { namedWithUnit } from "./unit-words";
+import { stepsAddSlices } from "./what-steps-add";
 
 export interface NumberStandOut {
   /** The column of the number. */
@@ -38,7 +39,9 @@ export interface NumberStandOut {
   result: boolean;
   /** The value it goes with: "Line “Line 3”", "Operator “Berg” on “Baking”", or a step the cases go through. */
   label: string;
-  kind: "value" | "through";
+  kind: "value" | "through" | "adds";
+  /** Round LM-C208: of `adds`, what each step adds to what a case comes to, the most first; the figures are those of the first. */
+  adds?: readonly { name: string; amount: number; each: boolean; cases: number }[];
   /** Whether single steps are compared, each with a number of its own, not whole cases. */
   steps: boolean;
   /** How many have the value, and what they typically carry (`mean`: on average, where the numbers are few and small). */
@@ -168,8 +171,15 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   const errors = errorsAmong(asked), told: (NumberStandOut & { from: Measured })[] = [];
   for (const { item, groups, caseOf, places } of tests) {
     const found: { group: Group; value: number; gap: number }[] = [];
+    // Round LM-C208: what the steps came to is told by what each adds, not step by step.
+    const adds = item.paid && !caseOf && !item.by ? yield* stepsAddSlices(traces, item.values, activities.length, fewest) : null;
+    if (adds) {
+      const ids = numbersHeld(traces, item.values, adds[0].step);
+      told.push({ id: item.id, name: item.label, result: true, label: `going through “${activities[adds[0].step]}”`, kind: "adds", adds: adds.map(({ step, ...one }) => ({ name: activities[step], ...one })), steps: false, times: adds[0].cases, figure: adds[0].amount, others: 0, othersFigure: 0, mean: false, ids, from: item });
+    }
     for (const group of groups) {
       yield;
+      if (adds && group.kind === "through") continue;
       // Round LM-C206: a surgery is not made because the bill is high: that is what it adds to it.
       if (group.kind === "through" && !item.paid && setsApart(item.by?.parts ?? item.values, group.of)) continue;
       let left: Int32Array | null = null;
@@ -417,6 +427,10 @@ function casesWith(of: Int32Array, value: number, values: Float64Array, caseOf: 
   return Int32Array.from(ids);
 }
 
+/** The cases with a number that go through a step. */
+const numbersHeld = (traces: readonly Trace[], values: Float64Array, step: number): Int32Array =>
+  Int32Array.from(Array.from(values, (value, index) => Number.isNaN(value) || !traces[index].events.some(({ activity }) => activity === step) ? -1 : index).filter((index) => index >= 0));
+
 /** Whether two numbers put the cases in (nearly) the same order. */
 function alike(a: Float64Array, b: Float64Array): boolean {
   const both: number[] = [];
@@ -455,16 +469,26 @@ export function numberFigures(item: Told): { name: string; typical: string; othe
   return { name, typical: `${item.mean ? "on average" : "typically"} ${say(item.figure)}${item.per ? perWords(item.per) : ""}`, others: say(item.othersFigure) };
 }
 
+/** "**“Part ordered” adds about 120 EUR** to the Cost of a case, “Second repair” 80 EUR and “Repaired” 62 EUR": two figures of each, as they are averages. */
+function addsWords(item: NumberStandOut, most: number, times: boolean): (string | { b: string })[] {
+  const { name, say } = wordsFor(item), adds = item.adds!, shown = adds.slice(0, adds.length > most ? most - 1 : most), more = adds.length - shown.length;
+  const about = (amount: number) => say(Number(amount.toPrecision(2))), held = ({ each, cases }: (typeof adds)[number]) => `${each ? " each time" : ""}${times ? ` (${cases.toLocaleString("en-US")} cases)` : ""}`;
+  return [{ b: `“${shown[0].name}” adds about ${about(shown[0].amount)}` }, `${held(shown[0])} to the ${name} of a case`,
+    ...shown.slice(1).map((one, at) => `${!more && at === shown.length - 2 ? at ? " and" : ", and" : ","} “${one.name}” ${about(one.amount)}${held(one)}`), ...(more ? [` and ${more} more steps less`] : [])];
+}
+
 const higher = ({ figure, othersFigure }: Pick<Told, "figure" | "othersFigure">, name: string) => `${NO_ARTICLE.test(name) ? "" : "a "}${figure > othersFigure ? "higher" : "lower"} ${name}`;
 
 /** "**Line “Line 3”**: higher Waste, typically 7.3 kg (503 cases), the others 2.85 kg (997)": one of a list, as the durations are told. */
 export function numberLine(item: NumberStandOut): (string | { b: string })[] {
+  if (item.kind === "adds") return addsWords(item, 5, true);
   const { name, typical, others } = numberFigures(item), label = item.kind === "through" ? item.label.charAt(0).toUpperCase() + item.label.slice(1) : item.label;
   return [{ b: label }, `: ${higher(item, name)}, ${typical} (${item.times.toLocaleString("en-US")} ${item.steps ? "steps" : "cases"}), the others ${others} (${item.others.toLocaleString("en-US")})`];
 }
 
 /** "Cases with **Line “Line 3”** have higher Waste: typically 8.2 kg, the others 3.3 kg." */
 export function numberSentence(item: NumberStandOut): (string | { b: string })[] {
+  if (item.kind === "adds") return [...addsWords(item, 4, false), "."];
   const { name, typical, others } = numberFigures(item);
   return [item.kind === "through" ? "Cases " : item.steps ? "Steps with " : "Cases with ", { b: item.label }, ` have ${higher(item, name)}: ${typical}, the others ${others}.`];
 }
@@ -473,6 +497,6 @@ export function numberStandOutTable(items: readonly NumberStandOut[]): SheetTabl
   return {
     name: "Numbers by value",
     columns: [{ header: "Number" }, { header: "With" }, { header: "Compared" }, { header: "Counted", kind: "count" }, { header: "Figure" }, { header: "Theirs" }, { header: "Others", kind: "count" }, { header: "The others'" }],
-    rows: items.map((item) => [numberInSheet(item), item.label, item.steps ? "steps" : "cases", item.times, item.mean ? "average" : "median", Number(item.figure.toPrecision(6)), item.others, Number(item.othersFigure.toPrecision(6))]),
+    rows: items.flatMap((item): (string | number | null)[][] => item.adds ? item.adds.map(({ name, amount, each, cases }) => [numberInSheet(item), `going through “${name}”`, "cases", cases, each ? "adds each time" : "adds", Number(amount.toPrecision(6)), null, null]) : [[numberInSheet(item), item.label, item.steps ? "steps" : "cases", item.times, item.mean ? "average" : "median", Number(item.figure.toPrecision(6)), item.others, Number(item.othersFigure.toPrecision(6))]]),
   };
 }

@@ -41,7 +41,7 @@ describe("round LM-C190: what the cases that come to a step go on to, by when th
     const [change] = planted.changes.onward ?? [];
     expect(change?.reached).toBe(3);
     const told = plainText(shareChangeSentence(change, NAMES, longDuration));
-    expect(told).toMatch(/^Since (Aug|Sep) 2025 \d\d% of the cases that come to “Reminder” go on to “(Paid|Order)”, \d\d% before\.?$/);
+    expect(told).toMatch(/^Since (Aug|Sep) 2025 \d\d% of the cases that come to “Reminder” go straight on to “(Paid|Order)”, \d\d% before\.?$/);
     expect(periodsBy(change, NAMES)).toBe("when they came to “Reminder”");
     expect(periodsBy({}, NAMES)).toBe("when they started");
   });

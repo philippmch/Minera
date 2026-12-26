@@ -552,7 +552,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         <div className="attribute-breakdown-standout attribute-breakdown-numbers">
           <p className="filters-hint">Some numbers are notably higher or lower with{part ? " (among these cases)" : ""}:</p>
           <ul>{numbers.map((item) => <li key={`${item.id}:${item.steps}:${item.label}`}>{numberLine(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
-            {item.ids.length < total && keepCases(`cases ${item.kind === "through" ? "" : "with "}${item.label}`, item.ids.length, () => Array.from(item.ids, (index) => traces[index].case_id))}</li>)}</ul>
+            {item.ids.length < total && keepCases(`cases ${item.kind === "value" ? "with " : ""}${item.label}`, item.ids.length, () => Array.from(item.ids, (index) => traces[index].case_id))}</li>)}</ul>
         </div>
       )}
       <div className="filter-chips attribute-breakdown-keys" role="tablist" aria-label="Column">

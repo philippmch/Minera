@@ -15,6 +15,7 @@ import type { LogClock } from "./log-clock";
 import { UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { changesOf, wide, type CaseDeed, type ShareChange } from "./share-changes";
+import { goesLater } from "./next-steps";
 import { inChunks, type Slices } from "./slices";
 
 /** Cases that come to a step at least, and the part of all of them at most: of a step nearly all come to, what follows is told as a step of all cases. */
@@ -92,7 +93,12 @@ export function* onwardChangeSlices({ table: { names, offsets, steps, ids, ends 
     for (const change of yield* searched(place, by.when, (index) => by.stands[index] === 1, false)) { found.push({ ...change, reached: asked[place] }); reached.set(found.at(-1)!, by); }
   }
   const kept: ShareChange[] = [];
-  for (const change of found) if (!told.some((other) => says(other, change, periodIn(change))) && (yield* comeThere(change))) kept.push(change);
+  for (const change of found) {
+    if (told.some((other) => says(other, change, periodIn(change)))) continue;
+    const come = yield* comeThere(change);
+    // Round LM-C208: under 1% of the fines are paid right after the notice, 23% later on: "go on to “Payment”" had it that nobody pays.
+    if (come) kept.push(comeLater(change, come) ? { ...change, deed: { ...change.deed as CaseDeed & { kind: "next" }, straight: true } } : change);
+  }
   return kept.sort((a, b) => clear(b) - clear(a)).filter((change, at, sorted) => sorted.findIndex(({ deed }) => (deed as Way).step === (change.deed as Way).step) === at).slice(0, TOLD);
 
   /** What the cases that come to a step go on to more or less often since some period. */
@@ -179,9 +185,10 @@ export function* onwardChangeSlices({ table: { names, offsets, steps, ids, ends 
 
   /**
    * Round LM-C140: whether more, or fewer, of them come to the step at all from there on. With a second opinion put in
-   * front of every denial none goes on to the denial any more, and as many are denied as before.
+   * front of every denial none goes on to the denial any more, and as many are denied as before. The shares that come to it
+   * before and since, or null where they are as they were.
    */
-  function* comeThere(change: ShareChange): Slices<boolean> {
+  function* comeThere(change: ShareChange): Slices<readonly [number, number] | null> {
     const { deed, group, at, periods, cases, held } = change, { after, step } = deed as Way, all = [0, 0], come = [0, 0], by = reached.get(change), of = by?.when.of ?? when.of;
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       const period = of[index];
@@ -193,7 +200,7 @@ export function* onwardChangeSlices({ table: { names, offsets, steps, ids, ends 
       for (event++; event < offsets[index + 1]; event++) if (steps[event] === step) { come[side]++; break; }
     } });
     const gap = held[1] / cases[1] - held[0] / cases[0];
-    return all[0] > 0 && all[1] > 0 && (come[1] / all[1] - come[0] / all[0]) / gap >= STAYS;
+    return all[0] > 0 && all[1] > 0 && (come[1] / all[1] - come[0] / all[0]) / gap >= STAYS ? [come[0] / all[0], come[1] / all[1]] : null;
   }
 }
 
@@ -202,6 +209,9 @@ function says({ deed, at }: ShareChange, change: ShareChange, since: number): bo
   const own = change.deed as Way, named = "step" in deed ? [deed.step, ...(deed.kind === "order" ? [deed.then] : [])] : [];
   return Math.abs(at - since) <= 1 && named.some((step) => step === own.after || step === own.step);
 }
+
+/** Whether notably more of the cases come to the step at all than go there at once. */
+const comeLater = ({ cases, held }: ShareChange, come: readonly [number, number]): boolean => come.some((share, side) => goesLater(held[side] / cases[side], share));
 
 /** How far beyond chance a change is. */
 function clear({ cases, held }: ShareChange): number {

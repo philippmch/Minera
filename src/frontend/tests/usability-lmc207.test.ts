@@ -63,7 +63,7 @@ describe("what a case cost", () => {
     const traces = repairs("Cost"), columns = attributeBreakdowns(traces);
     expect(wholly(outcomeStandOutSlices(traces, wholly(logCasesSlices(traces, names, null)), columns))).toEqual([]);
     expect(durationStandOuts(traces, columns, names).filter(({ key }) => key === "Cost")).toEqual([]);
-    expect(wholly(numberStandOutSlices(traces, columns, names)).map(({ name, label }) => `${name}: ${label}`)).toEqual(["Cost: going through “Part ordered”", "Cost: going through “Second repair”"]);
+    expect(wholly(numberStandOutSlices(traces, columns, names)).map(({ name, label, adds }) => `${name}: ${label}, ${adds?.map(({ name }) => name).join(", ")}`)).toEqual(["Cost: going through “Part ordered”, Part ordered, Second repair"]);
   });
   it("still says from which cost on an order is approved", () => {
     const traces = orders(), found = wholly(outcomeStandOutSlices(traces, wholly(logCasesSlices(traces, ["Ordered", "Approved", "Approved by director", "Changed", "Paid"], null)), attributeBreakdowns(traces)));

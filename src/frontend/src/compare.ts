@@ -781,8 +781,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     .filter(({ to, cases, of }) => ![...ended, ...(behind ? [behind] : [])].some((end) => end.step === to && of.every((come, side) => Math.abs(cases[side] / come - end.cases[side] / over[side]) <= 0.1)));
   // Round LM-C177: nor from a step nearly all of both come to: that more of them go on to "Cancelled" is that more end with it.
   const endToo = (to: number) => behind?.step === to || ended.some(({ step }) => step === to);
-  for (const { from, to, cases, of } of ways.filter(({ from, to }) => !(endToo(to) && throughAll(from)))) out.push([
-    { b: share(cases[0], of[0]) }, ` of those that come to “${names[from]}” go on to `, { b: `“${names[to]}”` }, `, ${share(cases[1], of[1])} of ${others}.`,
+  for (const { from, to, cases, of, straight } of ways.filter(({ from, to }) => !(endToo(to) && throughAll(from)))) out.push([
+    { b: share(cases[0], of[0]) }, ` of those that come to “${names[from]}” go ${straight ? "straight " : ""}on to `, { b: `“${names[to]}”` }, `, ${share(cases[1], of[1])} of ${others}.`,
   ]);
   // Round LM-C114: what is asked for again is sent again, but for the few cases that end there: about as many of both, told once.
   const again: StepShare[][] = [], together = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= Math.max(0.15 * Math.max(count, y[side]), 0.01 * compared.groups[side].cases));
@@ -900,7 +900,7 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
     { name: "Steps taken", columns: [{ header: "Step" }, { header: `Cases, ${one}`, kind: "count" }, { header: `Cases, ${two}`, kind: "count" }, { header: `Share, ${one}`, kind: "percent" }, { header: `Share, ${two}`, kind: "percent" },
       { header: "Beyond chance" }, { header: `More than once, ${one}`, kind: "percent" }, { header: `More than once, ${two}`, kind: "percent" }],
       rows: compared.steps.map((step) => [names[step.step], step.cases[0], step.cases[1], step.cases[0] / a.cases, step.cases[1] / b.cases, step.notable || step.notableAgain ? "yes" : "no", step.again[0] / a.cases, step.again[1] / b.cases]) },
-    ...(compared.next.length ? [{ name: "What comes next", columns: [{ header: "From" }, { header: "On to" }, ...[one, two].flatMap((name) => [{ header: `Cases that come to it, ${name}`, kind: "count" as const }, { header: `Go on to it, ${name}`, kind: "count" as const }, { header: `Share, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],
+    ...(compared.next.length ? [{ name: "What comes next", columns: [{ header: "From" }, { header: "On to" }, ...[one, two].flatMap((name) => [{ header: `Cases that come to it, ${name}`, kind: "count" as const }, { header: `Go straight on to it, ${name}`, kind: "count" as const }, { header: `Share, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],
       rows: compared.next.map(({ from, to, cases, of, notable }) => [names[from], names[to], of[0], cases[0], cases[0] / of[0], of[1], cases[1], cases[1] / of[1], notable ? "yes" : "no"]) }] : []),
     { name: "Common paths", columns: [{ header: "Path" }, { header: `Cases, ${one}`, kind: "count" }, { header: `Cases, ${two}`, kind: "count" }, { header: `Share, ${one}`, kind: "percent" }, { header: `Share, ${two}`, kind: "percent" }],
       rows: compared.paths.map((path) => [path.steps.map((step) => names[step]).join(" → "), path.cases[0], path.cases[1], path.cases[0] / a.cases, path.cases[1] / b.cases]) },

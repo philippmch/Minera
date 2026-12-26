@@ -30,6 +30,7 @@ import { fromTheNumber } from "./limit-sides";
 import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBandsOf, type NumberBand } from "./number-bands";
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
+import { tellsWhenStarted } from "./when-started";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
 import { FEWEST_APART, type CaseTexts, type ReadColumns } from "./coded-cases";
@@ -2576,6 +2577,11 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
 export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>, leftOff?: () => Slices<ReadonlySet<string> | null>): Slices<DurationStandOut[]> {
   // Round LM-C206: what a case was billed follows from what was done in it, which its steps tell. How long a high bill waits to be paid is told by the waits.
+  const source = logStartSource(traces), monthsOfStart = (entry: AttributeBreakdown): boolean => {
+    if (!entry.dates || !(entry.level === "case" || entry.perCase) || !entry.values.length) return false;
+    const place = new Map(entry.values.flatMap(({ period }, at) => (period?.members ?? []).map((value): [string, number] => [value, at]))), valueOf = caseValues(traces, entry);
+    return tellsWhenStarted(traces.length, (index) => place.get(valueOf(index) ?? "") ?? -1, (index) => caseSpan(traces[index], source)?.first ?? NaN);
+  };
   const breakdowns = tellingColumns(columns).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));
@@ -2646,6 +2652,13 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   if (running && found.some((item) => item.step === null)) yield* leaveOutRunning(traces, found, breakdowns, yield* running(), durationsOf);
   const left = leftOff && found.some((item) => item.step === null) ? yield* leftOff() : null;
   if (left) yield* leaveOutLeavers(traces, found, breakdowns, left, durationsOf);
+  // Round LM-C208: a deadline, a start and an end in December are one thing, that these cases came then: the date that says it of the most cases tells it.
+  const saidBy = new Map(breakdowns.filter((entry) => entry.dates && found.some((item) => item.step === null && item.key === entry.key && item.level === entry.level) && monthsOfStart(entry))
+    .map((entry) => [`${entry.level}:${entry.key}`, found.reduce((sum, item) => item.step === null && item.key === entry.key && item.level === entry.level ? sum + item.cases : sum, 0)]));
+  if (saidBy.size > 1) {
+    const [most] = [...saidBy].sort((a, b) => b[1] - a[1])[0];
+    for (let at = found.length - 1; at >= 0; at--) { const id = `${found[at].level}:${found[at].key}`; if (found[at].step === null && saidBy.has(id) && id !== most) found.splice(at, 1); }
+  }
   // A value written on one step only is named once, with its step.
   const sameCases = (item: DurationStandOut) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.median}`;
   const onStep = new Set(found.filter((item) => item.step !== null).map(sameCases));

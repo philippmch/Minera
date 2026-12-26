@@ -430,7 +430,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
     const covering = variantsCovering(data, 0.8);
-    tell({ view: "dfg", kind: "path", part: "Variants" }, top.count > 1 ? [
+    // Round LM-C208: "2% of the cases take the most common path; 76 of the 96 different paths cover 80%" is that nearly each has its own.
+    if (top.count > 1 && top.count < 0.05 * data.trace_count && data.variants.length >= 0.5 * data.trace_count) tell({ view: "dfg", kind: "path", part: "Variants" }, [
+      { b: "Most cases take a path of their own" }, `: ${count(data.variants.length)} different ones for ${count(data.trace_count)} cases, and no more than ${count(top.count)} take the same.`,
+    ]);
+    else tell({ view: "dfg", kind: "path", part: "Variants" }, top.count > 1 ? [
       { b: `${shareText(top.count, data.trace_count)} of the cases` }, ` take the most common path (${pathWords(names, 8, true)})`,
       // Round LM-C148: not "2 of the 2 different paths cover all cases".
       data.variants.length === 2 ? "; the others all take the same other path."
@@ -605,7 +609,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C200: that one line's batches lose twice as much as the others', and the night shift's; what a case is given is for the report.
   const written = items.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   const [most, besides] = (f.numbers ?? []).filter((item) => item.result && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
-  if (most) tell({ view: "log", kind: farOff(most) ? "longer" : "here" }, numberSentence(most));
+  if (most) tell({ view: "log", kind: most.kind !== "adds" && farOff(most) ? "longer" : "here" }, numberSentence(most));
   if (besides) tell({ view: "log", kind: "here" }, numberSentence(besides));
   // Round LM-C196: a rule of the process is no news, but where nothing else is told of what cases differ by (58 grants, those of 50,000 or more to the board) it is what there is to say.
   const rule = f.outcomes?.find(({ limit, moved }) => limit && !moved);
@@ -932,7 +936,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
     ] : []),
     ...(next.length ? [
       { kind: "subheading" as const, text: "What comes next" },
-      { kind: "text" as const, small: true, text: ["Of the cases that come to a step, the share that go on to another, where the two differ beyond chance."] },
+      { kind: "text" as const, small: true, text: ["Of the cases that come to a step, the share that go on to another right after it, where the two differ beyond chance."] },
       { kind: "table" as const, columns: [{ header: "From" }, { header: "On to" }, ...heads], rows: next.map(({ from, to, cases, of }) => [steps[from], steps[to], shareCell(cases[0], of[0]), shareCell(cases[1], of[1])]) },
     ] : []),
   ];
