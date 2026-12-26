@@ -1031,8 +1031,18 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
   return ["Cases ", ...runs, `${also} typically ${to === null ? "take" : "wait"} `, { b: duration(median) }, `${to === null ? "" : ` from “${names[from!]}” to “${names[to]}”`}; ${alone ? `${others(0)} ${duration(alone[0].median)}, ${others(1)} ${duration(alone[1].median)}` : `the others ${duration(othersMedian)}`}.${mostly ? ` Most of that is ${mostly.from === null ? `“${names[mostly.to!]}” itself` : `the wait from “${names[mostly.from]}” to “${names[mostly.to!]}”`}: ${duration(mostly.median)}, the others ${duration(mostly.othersMedian)}.` : ""}`];
 }
 
+/** Round LM-C195: how far apart two limits of one column may lie and be the same: a pair says "of 123 or more" where the value beside it says 120. */
+const SAME_LIMIT = 0.1;
+/** The number a label such as "Amount of 1,200 or more" or "Amount under 1,200" ends its range at. */
+const limitIn = (words: string) => Number(/-?\d[\d,]*(?:\.\d+)?/.exec(words)?.[0].replace(/,/g, "") ?? NaN);
+/** Whether a cause is this range of its column, or one that begins (or ends) about where it does. */
+function saysRange({ key, sought }: Cause & { kind: "value" }, label: string): boolean {
+  if (!sought || "value" in sought || sought.years || !label.startsWith(`${key} `)) return false;
+  const words = label.slice(key.length + 1), up = "from" in sought, mine = up ? sought.from : sought.below, limit = limitIn(words);
+  return (up ? /^(of .+ or more|over \S+)$/ : /^(under|up to) \S+$/).test(words) && Math.abs(limit - mine) <= SAME_LIMIT * Math.abs(mine);
+}
 /** Whether a cause is the value of this label, or (round LM-C184) one of the values it joins. */
-const saysValue = (cause: Cause, label: string): boolean => cause.kind === "value" && (`${cause.key} ${cause.words}` === label || cause.sought !== undefined && "or" in cause.sought && cause.words.split(" or ").some((words) => `${cause.key} ${words}` === label));
+const saysValue = (cause: Cause, label: string): boolean => cause.kind === "value" && (`${cause.key} ${cause.words}` === label || saysRange(cause, label) || cause.sought !== undefined && "or" in cause.sought && cause.words.split(" or ").some((words) => `${cause.key} ${words}` === label));
 
 /** Whether a finding about one value, one person or one weekday says a part of this one: that the technician's repairs fail their test more often, or those of the model. */
 export const saysPartOf = ({ causes, comes }: CombinedCause, step: number, part: { label: string } | { name: string } | { day: number }): boolean =>

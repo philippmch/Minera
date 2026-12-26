@@ -315,7 +315,7 @@ const SOME_OF_THEM = 0.1;
 const FAR_APART = 0.3;
 /** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
 const TIMES_APART = 4, APART = 0.2;
-const farApart = ({ held, cases, others, othersHeld, alone }: NonNullable<CombinedCause["comes"]>): boolean => {
+const farApart = ({ held, cases, others, othersHeld, alone }: Pick<NonNullable<CombinedCause["comes"]>, "held" | "cases" | "others" | "othersHeld" | "alone">): boolean => {
   const share = held / cases, beside = alone ? Math.max(...alone.map((side) => side.held / side.cases)) : othersHeld / others;
   return Math.abs(share - beside) >= FAR_APART || share - beside >= APART && share >= TIMES_APART * beside;
 };
@@ -469,8 +469,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const next = f.resourceWaits?.next.filter((item) => !toldOfThen(f.combined, item)).find(({ step, people: [first], others, then }) => Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
     // Round LM-C168: of whoever has their cases from start to end it is said what comes of these.
     && !(f.outcomes ?? []).some(({ row, step: comes, twin }) => ([comes, twin].includes(then) || rightAfter(step, comes)) && sameName(row.value, first.name)));
+  // Round LM-C195: 30% of one technician's test runs are done again, 5% of the others': that stood below which step takes the most work, and so in the report alone.
+  const farMoreOften = ({ less, people: [first], others }: NonNullable<typeof next>) => !less && farApart({ held: first.times, cases: first.of, othersHeld: others.times, others: others.of });
   // Round LM-C192: that nobody approves an order after the last of its approvers is their part in the process, and for the report.
-  if (next) tell({ view: "resources", ...(next.less && next.people.every(({ times }) => times === 0) ? { kind: "minor" } as const : {}) }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
+  if (next) tell({ view: "resources", ...(next.less && next.people.every(({ times }) => times === 0) ? { kind: "minor" } as const : farMoreOften(next) ? { kind: "longer" } as const : {}) }, handsNextSentence(next, (data.resources?.resources ?? []).map(({ name }) => name), activityNames));
   // Round LM-C173: that loans rated 5 take a day and the others a week is that they are refused, told already. Round LM-C177: and one portal's bookings are not quicker, but cancelled.
   const endsSooner = (item: DurationStandOut) => Boolean(board && item.median < item.othersMedian && toldOfEnds(board, { ...item, step: item.step ?? -1 }));
   const value = mainDifference(withoutLongerParts(f.longer, combined).filter((item) => !endsSooner(item) && !item.ends)), [step] = f.byStep;

@@ -15,6 +15,9 @@ import { keepStepsTogether } from "./csv-step-marks";
 
 /** The part of the events that must repeat before the file's rows are compared, and be said. */
 const ENOUGH = 0.02;
+/** Round LM-C195: or so many of them, and this part: 67 of 13,284 rows held twice gave a log 21 paths instead of 14, and nothing was said. Not of a big log, whose file would be read once more (75 MB take some three seconds) for a few rows. */
+const SOME_ROWS = 10, SOME_PART = 0.002, NOT_BIG = 500_000;
+const enough = (again: number, all: number) => again > 0 && (again >= all * ENOUGH || all <= NOT_BIG && again >= SOME_ROWS && again >= all * SOME_PART);
 
 /** Whether enough events happen again at the same moment in the same case (what a repeated row looks like once opened). */
 export const repeatsEvents = (traces: TimedCases): boolean => wholly(repeatsEventSlices(traces));
@@ -49,7 +52,7 @@ export function* repeatsEventSlices(traces: TimedCases): Slices<boolean> {
       }
     }
   });
-  return again > 0 && again >= events * ENOUGH;
+  return enough(again, events);
 }
 
 const rowsOf = (text: string) => csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1);
@@ -62,7 +65,7 @@ export async function doubledRows(file: File): Promise<{ again: number; rows: nu
   return { again: rows - seen.size, rows };
 }
 
-export const worthSaying = ({ again, rows }: { again: number; rows: number }) => again > 0 && again >= rows * ENOUGH;
+export const worthSaying = ({ again, rows }: { again: number; rows: number }) => enough(again, rows);
 
 /** The table with each row once, the first of those alike; `apart` is the file as picked, to go back to. */
 export async function fileWithRowsOnce(file: File, apart: File): Promise<File> {

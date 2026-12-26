@@ -76,7 +76,7 @@ const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/
 /** Round LM-C80: words written together ("listAfter") are looked at apart as well. */
 const hinted = (name: string, pattern: RegExp) => pattern.test(folded(name)) || /[a-z\d][A-Z]/.test(name) && pattern.test(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
 /** Round LM-C134: people called for their profession ("Mechaniker", "Underwriter", "Perito"), as offices head the column. */
-const PROFESSION = /(^|[^a-z])(?:mechaniker|mechanic|apotheker|pharmacist|anwalt|(?:ae|a)nwaltin|rechtsanwalt|lawyer|attorney|solicitor|paralegal|notar|berater|beraterin|consultant|advisor|adviser|underwriter|coordinator|koordinator|analyst|analista|analyste|inspecteur|inspectrice|ingenieur|engineer|perito|operario|relator|laborant|laborantin|prufer|pruferin|gutachter|bibliothekar|librarian|teacher|lehrer|tutor|trainer|instructor|kassierer|verkaufer|installateur|elektriker|electrician|plumber|fitter|picker|packer|packerin|kommissionierer|disponent|vyridil[a]?|abogado|avocat|avvocato|advocaat|notaire|notario|conseiller|adviseur|consulente|tecnicien|mecanicien|meccanico|mecanico|caseworker|case[ _-]?worker|processor|usr)([^a-z]|$)/;
+const PROFESSION = /(^|[^a-z])(?:editor|manager|keeper|producer|(?:copy)?writer|journalist|designer|illustrator|photographer|cook|chef|curator|restorer|redakteur|redakteurin|grafiker|grafikerin|fotograf|fotografin|koch|kochin|restaurator|restauratorin|mechaniker|mechanic|apotheker|pharmacist|anwalt|(?:ae|a)nwaltin|rechtsanwalt|lawyer|attorney|solicitor|paralegal|notar|berater|beraterin|consultant|advisor|adviser|underwriter|coordinator|koordinator|analyst|analista|analyste|inspecteur|inspectrice|ingenieur|engineer|perito|operario|relator|laborant|laborantin|prufer|pruferin|gutachter|bibliothekar|librarian|teacher|lehrer|tutor|trainer|instructor|kassierer|verkaufer|installateur|elektriker|electrician|plumber|fitter|picker|packer|packerin|kommissionierer|disponent|vyridil[a]?|abogado|avocat|avvocato|advocaat|notaire|notario|conseiller|adviseur|consulente|tecnicien|mecanicien|meccanico|mecanico|caseworker|case[ _-]?worker|processor|usr)([^a-z]|$)/;
 /** Round LM-C141: who bought ("Buyer User ID" of Etsy's orders) did none of the steps; a "Buyer" alone is the purchaser. */
 const BOUGHT = /^buyer[ _-]+(?:user|name|id|username|login|e-?mail|country|note)/;
 /** Whether a column is named for a person ("Clerk", "opened_by"). */
@@ -113,8 +113,9 @@ const MILESTONE_WORD = /(^|[^a-z])(?:milestone|meilenstein|jalon|hito|mijlpaal)(
 /** Round LM-C183: "Arbejdsordre", "Kundeordre" of Danish and Norwegian files, not the French "Ordre" of a list. */
 /** Round LM-C145: "linkedid" of Asterisk's call events, which all legs of a call share. */
 /** Round LM-C143: "URN", the unique reference number of British offices. */
+/** Round LM-C195: not "Redakteurin". */
 /** Round LM-C118: "N° retour", "Nº pedido", "№ заказа", "Numéro de colis". Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
-const CASE_HINT = /case|^pidm$|[a-z]{4}s?ordre(?:nr|nummer)?$|(?:execution|correlation|linked)id$|fall|vorgang|akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
+const CASE_HINT = /case|^pidm$|[a-z]{4}s?ordre(?:nr|nummer)?$|(?:execution|correlation|linked)id$|fall|vorgang|(?<!red|char)akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
 /** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
@@ -186,7 +187,7 @@ const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|
  * Round LM-C69: what a step is called in more languages ("Činnost", "İşlem", "Tevékenység", "作業", "活动"). In those the
  * column of who did it was taken for the step, as neither was known and names are the longer texts.
  */
-const STEP_WORD = /(^|[^a-z])(aktion|andamento|movimentacao|tramitacao|(?:proces|werk)?stap|processtap|proces?steg|procestrin|cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
+const STEP_WORD = /(^|[^a-z])(arbeitsgang|aktion|andamento|movimentacao|tramitacao|(?:proces|werk)?stap|processtap|proces?steg|procestrin|cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
 /** Round LM-C137: how far the work is, or whether it is done, where a column called "Bearbeitung" says that. */
 const WORK_STATE = /^\W*(ja|nein|offen|neu|laufend|lauft|aktiv|begonnen|gestartet|beendet|abgeschlossen|erledigt|fertig|wartet|wartend|zuruckgestellt|storniert|abgebrochen|manuell|automatisch|in (bearbeitung|arbeit|prufung)|nicht .*)\W*$/;
 /** Round LM-C69: and who did it. Round LM-C114: "Quittiert von", "Ändrad av", a "Rep Name". Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". Round LM-C113: "Ausgeführt von", "Freigegeben von". Round LM-C115: "Referent", vTiger's "Whodid", "Кем изменено". */
@@ -426,6 +427,10 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     guess.activityColumn ??= phases.name;
   }
   guess.caseColumn ??= linkedCase(columns, rows.length);
+  // Round LM-C195: the "Event name" beside a "Task" is what the tasks are for (a concert, a fair), not what happened.
+  const what = guess.caseColumn ? undefined : columns.find(column => column.name === suggested.activityColumn && /^(?:event|activity|project|process)[ _-]?(?:name|title)$/.test(folded(column.name).trim()));
+  const doing = what && columns.find(column => column !== what && surelyStep(column.name) && column.distinct > 1 && column.distinct * 2 <= what.distinct && column.dates < column.filled * 0.5 && column.filled >= rows.length * 0.9 && !within(rows, what.index, column.index));
+  if (what && doing && saysTheRest(what, columns, rows, doing.name)) { guess.caseColumn = what.name; guess.activityColumn = doing.name; }
   const taken = () => new Set(Object.values(guess).filter((value): value is string => !!value));
   const free = () => columns.filter(column => !taken().has(column.name) && column.filled > 0);
   // Round LM-C139: "Ende" is when the holiday ends that was asked for, where "Aktion am" stands beside "Aktion".
@@ -530,7 +535,13 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C88: under a subject's name or with numbered values, ahead of columns that say nothing, never of an id's.
     const numbered = (column: ColumnProfile) => rows.filter(row => NUMBERED.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
     const pieces = names.filter(name => hinted(name, PART_OF_TIME)).length > 1;
-    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) || hinted(column.name, THING_NAME) ? -1 : (aboutSubject(column.name) && !KIND_OF_CASE.test(folded(column.name).trim()) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
+    // Round LM-C195: a magazine's "Article" or a new "Product" on its way to the shop is the case where all else the rows say (its section,
+    // its length) stays the same for each and nothing else comes back: its five lengths were the cases. In a shop's clicks the visits differ.
+    // Whoever does the steps may go by a name of their own ("Produktmanager", "Auditor"): then by theirs.
+    const byName = new Set(repeating.filter(column => personNamed(column.name) || column.distinct <= column.filled * 0.5 && !hinted(column.name, NO_PERSON) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))));
+    const toldBy = repeating.filter(column => column.filled >= most * 0.9 && !byName.has(column) && !surelyStep(column.name) && !hinted(column.name, AMOUNT_NAME) && !hinted(column.name, PART_OF_TIME) && saysTheRest(column, repeating.filter(other => !byName.has(other)), rows, guess.activityColumn));
+    const things = toldBy.filter(column => hinted(column.name, THING_NAME));
+    const plain = (column: ColumnProfile) => hinted(column.name, PART_OF_TIME) && (pieces || !/(year|month|week|day|jahr|monat|woche|tag)$/.test(folded(column.name))) && column.numbers >= column.filled * 0.9 ? -3 : hinted(column.name, AMOUNT_NAME) || hinted(column.name, THING_NAME) && !things.includes(column) ? -1 : (aboutSubject(column.name) && !KIND_OF_CASE.test(folded(column.name).trim()) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
     // Two or three values over a table ("Web", "Branch") are kinds of cases, not cases.
     const few = (column: ColumnProfile) => column.distinct <= 3 && column.filled >= 40 && !whichCase(column.name) ? 2 : 0;
     // Round LM-C101: a "state" that stays for a while in a machine's readings is what each machine goes through, not the case.
@@ -542,7 +553,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const kind = (column: ColumnProfile) => KIND_OF_CASE.test(folded(column.name).trim()) && column.distinct <= 20 && column.filled >= 40 ? 2 : 0;
     // Round LM-C184: nor is what each of more others has one of ("aircraft" of a turnaround's "flight"): three types were the cases, and the
     // flights their steps. The others are the likelier cases for it, whatever they are called, where their rows differ in some text.
-    const wholes = repeating.filter(column => column.distinct * 1.5 <= column.filled && column.filled >= most * 0.9 && !personNamed(column.name) && !surelyStep(column.name) && !measured(column) && ![AMOUNT_NAME, PART_OF_TIME, THING_NAME, MACHINE_WORD, PLACE_WORD].some(words => hinted(column.name, words)) &&
+    const wholes = repeating.filter(column => column.distinct * 1.5 <= column.filled && column.filled >= most * 0.9 && !personNamed(column.name) && !surelyStep(column.name) && !measured(column) && ![AMOUNT_NAME, PART_OF_TIME, ...(things.includes(column) ? [] : [THING_NAME]), MACHINE_WORD, PLACE_WORD].some(words => hinted(column.name, words)) &&
       columns.some(step => step !== column && step.filled > 0 && step.numbers < step.filled * 0.5 && step.dates < step.filled * 0.5 && step.distinct <= step.filled * 0.5 && !within(rows, column.index, step.index)));
     // Nor whose case it is where nearly everybody has one ("Customer" or "E-mail" beside "Donation").
     const whose = (column: ColumnProfile) => PERSON_CASE.test(folded(column.name)) || rows.filter(row => /^\S+@\S+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
@@ -552,8 +563,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C111: the number of a run under its plain name ("job" 22001 beside "host_name"), not where it ran.
     const run = (column: ColumnProfile) => /^(?:job|run|build|execution|deployment)$/.test(folded(column.name).trim()) && rows.every(row => /^\d*$/.test((row[column.index] ?? "").trim()));
     // Round LM-C118: nor who did the steps, beside what they were done for: one person's rows stand together in a log sorted by time ("Opérateur" beside "N° retour").
-    const about = repeating.some(column => !personNamed(column.name) && column.distinct >= 5 && column.filled >= most * 0.9 && (whichCase(column.name) || plain(column) > 0));
-    const doer = (column: ColumnProfile) => about && (personNamed(column.name) || hinted(column.name, COMPANY_WORD)) && !whichCase(column.name) ? 3 : 0;
+    const about = repeating.some(column => !personNamed(column.name) && column.distinct >= 5 && column.filled >= most * 0.9 && (whichCase(column.name) || plain(column) > 0)) || toldBy.length > 0;
+    const doer = (column: ColumnProfile) => about && (byName.has(column) || hinted(column.name, COMPANY_WORD)) && !whichCase(column.name) ? 3 : 0;
     // Round LM-C134: nor what a row says was done, and half a name only where nothing else is.
     const says = (column: ColumnProfile) => SAYS_WHAT.test(folded(column.name).trim()) && column.distinct <= Math.max(20, column.filled * 0.2) || NAME_PART.test(folded(column.name).trim())
       // Round LM-C139: nor one of a few named stages ("programStageName") beside what comes back far more often apart.
@@ -711,6 +722,16 @@ function stepOfItsOwn(rows: readonly string[][], index: number, marks: number): 
   for (const row of rows) { const id = (row[index] ?? "").trim(); if (id) seen.set(id, [...seen.get(id) ?? [], stepMark(row[marks] ?? "")]); }
   const several = [...seen.values()].filter(held => held.length > 1);
   return several.length >= seen.size * 0.5 && several.every(held => held.length === 2 && held.includes("start") && held.includes("complete"));
+}
+
+/**
+ * Round LM-C195: whether all that comes back in a table, but for its steps and people, stays the same for each value of a column: the
+ * section and the length of a magazine's "Article", the hall and the guests of a venue's "Event name".
+ */
+function saysTheRest(column: ColumnProfile, columns: readonly ColumnProfile[], rows: readonly string[][], step: string | undefined): boolean {
+  if (column.distinct < 5 || column.distinct * 1.5 > column.filled || personNamed(column.name)) return false;
+  const others = columns.filter(other => other !== column && other.name !== step && other.distinct > 1 && other.distinct < other.filled && other.dates < other.filled * 0.5 && other.clock < other.filled * 0.5 && !personNamed(other.name) && !surelyStep(other.name));
+  return others.length > 0 && others.every(other => other.distinct * 1.5 <= column.distinct && within(rows, column.index, other.index));
 }
 
 /** Whether every value of a column goes with one value of another. */
