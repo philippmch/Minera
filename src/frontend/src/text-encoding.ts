@@ -235,7 +235,8 @@ function pairFit(cells: readonly Uint8Array[], pairs: (typeof PAIRS)[number]): n
       high++;
       if (pairs.single?.(cell[i])) { all++; common += 0.4; continue; }
       const lead = cell[i], trail = cell[++i];
-      if (trail >= 0x80) high++;
+      // Round LM-C223: also where the second byte is one of ASCII ("ライン"): counted as none, a factory's list in Shift JIS read worse than as Russian.
+      high++;
       all++;
       if (pairs.everyday(lead, trail)) common++;
       if (pairs.needs?.(lead, trail)) needed++;

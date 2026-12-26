@@ -371,6 +371,17 @@ export function isEventTable(names: readonly string[], rows: readonly string[][]
   return new Set(values).size < values.length;
 }
 
+/** How many times the cases of the table that describes them an event table's own must be. */
+const MORE_CASES = 3;
+/** The cases an event table has of its own (its case, step and time are told, each case comes back), beside the column that leads elsewhere; else none. */
+function ownCases(table: ParsedTable, link: string): number {
+  const { caseColumn, activityColumn, timestampColumn } = guessCsvRoles(table.names, table.rows.slice(0, 200));
+  if (!caseColumn || !activityColumn || !timestampColumn || caseColumn === link) return 0;
+  const at = table.names.indexOf(caseColumn), step = table.names.indexOf(activityColumn), ids = new Set<string>(), steps = new Set<string>();
+  for (const row of table.rows) { if (row[at]) ids.add(row[at]); if (row[step]) steps.add(row[step]); }
+  return steps.size > 1 && steps.size * MORE_CASES < ids.size && ids.size * 2 <= table.rows.length ? ids.size : 0;
+}
+
 const freeName = (taken: ReadonlySet<string>, candidates: readonly string[]) => candidates.find((name) => !taken.has(plain(name))) ?? `${candidates[0]} (log)`;
 // "+01:00", "+0100", or PostgreSQL's "08:00:00+01".
 const OFFSET = /(?:z|[+-]\d{2}:?\d{2}|(?:\d{2}:){2}\d{2}(?:\.\d+)?([+-]\d{2}))$/i;
@@ -412,6 +423,9 @@ function* stepTablesSlices(tables: readonly ParsedTable[]): Slices<StepTablesLog
   const best = yield* bestLinks(sources);
   if (!best) return null;
   const { root, links } = best, own = "table" in root ? root.table : -1;
+  // Round LM-C223: scans of parcels ("Sendung", "Vorgang", "Zeit", "Depot") beside a list of depots with the day each
+  // opened: the depots describe the scans. Their 40 numbers were taken for the cases, of 8 years each.
+  if (own >= 0 && sources.some((_, at) => at !== own && links[at] && ownCases(sources[at].table, links[at]!.column) > MORE_CASES * sources[own].table.rows.length)) return null;
   const used = sources.map((source, at) => links[at] !== null && gives(source));
 
   // The steps' names, told apart by their table where two are alike.

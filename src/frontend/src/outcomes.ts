@@ -242,6 +242,14 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases * others / (cases + others));
       own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (2 * column.allHeld[step] <= column.all ? ends.has(asked[step]) ? RARER : RARER_STEP : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
     }
+    // Round LM-C223: so is it where several values share a step: that all stories on politics and on business go through “Legal review”, and no others,
+    // stood in place of what is different about politics, half of which go back to the author. Where there is nothing else to tell of the column it stays.
+    const large = Array.from(column.cases, (_, row) => row).filter((row) => column.cases[row] >= fewest && !column.unsure.has(row));
+    const shared = large.length < 3 || large.reduce((sum, row) => sum + column.cases[row], 0) < ALWAYS * column.all ? [] : asked.flatMap((name, step) => {
+      const shares = large.map((row) => column.held[row * asked.length + step] / column.cases[row]);
+      return !ends.has(name) && shares.every((share) => share >= ALWAYS || share <= NEVER) && Math.max(...shares) >= ALWAYS && Math.min(...shares) <= NEVER ? [step] : [];
+    });
+    if (own.some(({ step }) => !decided.has(step) && !shared.includes(step))) for (const step of shared) decided.add(step);
     // A column that decides how cases end mostly says how they ended ("Decision"). Round LM-C182: but what is eaten at a table is
     // paid last, and all else handed over: that one app's orders are cooked again six times as often as the others handed over still tells something.
     const decidedEnds = [...decided].filter((step) => ends.has(asked[step]));

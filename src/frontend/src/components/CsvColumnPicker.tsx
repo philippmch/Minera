@@ -2,7 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import {MINE_AHEAD_FROM, type MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
@@ -216,7 +216,25 @@ export function ownColumnRoles(names: readonly string[], rows: readonly string[]
   const step = guessed.activityColumn === undefined ? -1 : names.indexOf(guessed.activityColumn);
   const meant = step < 0 ? undefined : names.slice(own).find((_, at) => codeNameColumn(["code", "code text"], rows.map(row => [row[step] ?? "", row[own + at] ?? ""]), "code") !== undefined);
   if (meant !== undefined) guessed.activityColumn = meant;
+  if (guessed.resourceColumn !== undefined) guessed.resourceColumn = namesOfPeople(names, rows, own, names.indexOf(guessed.resourceColumn)) ?? guessed.resourceColumn;
   return Object.fromEntries(CSV_PICKER_ROLES.map(role => [role.key, guessed[role.key] ?? ""]));
+}
+
+/** Round LM-C223: "A07" did a ticket's steps, and the list of agents opened with it calls that one Kim: the added column that has one name for each number, and no two numbers under one name. */
+function namesOfPeople(names: readonly string[], rows: readonly string[][], own: number, who: number): string | undefined {
+  const ids = rows.map(row => (row[who] ?? "").trim());
+  if (who < 0 || !ids.some(Boolean) || ids.some(id => id && !/\d/.test(id))) return undefined;
+  return names.slice(own).find((name, at) => {
+    if (!/(?:^|[^a-z])(?:name|nom|nombre|nome|naam|navn|namn|login)$/i.test(name.trim().replace(/([a-z])([A-Z])/g, "$1 $2")) && !personNamed(name)) return false;
+    const called = new Map<string, string>();
+    for (const [index, row] of rows.entries()) {
+      const id = ids[index], text = (row[own + at] ?? "").trim();
+      if (!id) continue;
+      if (!text || /\d/.test(text) || (called.get(id) ?? text) !== text) return false;
+      called.set(id, text);
+    }
+    return called.size > 1 && new Set(called.values()).size === called.size;
+  });
 }
 
 /** Round LM-C12: the roles to start from: those named in `initial` as given ("" for none), the others guessed. */

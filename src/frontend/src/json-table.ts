@@ -437,6 +437,8 @@ const csvCell = (cell: string) => /[",\r\n]|^\s|\s$/.test(cell) ? `"${cell.repla
 export class GrowingCsvWriter {
   readonly names: string[] = [];
   private readonly index = new Map<string, number>();
+  /** The names records stand under ("courier" of "courier.company"): an order without one says null there, which is no column of its own. */
+  private readonly nested = new Set<string>();
   private readonly parts: Array<{ text: string; width: number }> = [];
   private pending: string[] = [];
   private pendingLength = 0;
@@ -444,9 +446,9 @@ export class GrowingCsvWriter {
   private pendingWidth = Number.POSITIVE_INFINITY;
   rows = 0;
   record(fields: Map<string, string>): void {
-    for (const key of fields.keys()) if (!this.index.has(key)) { this.index.set(key, this.names.length); this.names.push(key); }
+    for (const [key, value] of fields) if (!this.index.has(key) && !(value === "" && this.nested.has(key))) { this.index.set(key, this.names.length); this.names.push(key); nests(key, this.nested); }
     const cells = new Array<string>(this.names.length).fill("");
-    for (const [key, value] of fields) cells[this.index.get(key)!] = csvCell(value);
+    for (const [key, value] of fields) { const at = this.index.get(key); if (at !== undefined) cells[at] = csvCell(value); }
     const text = cells.join(",") + "\n";
     this.pending.push(text);
     this.pendingLength += text.length;
@@ -487,8 +489,12 @@ function padded(text: string, width: number): string {
 class Columns {
   readonly names: string[] = [];
   private readonly seen = new Set<string>();
-  add(fields: Map<string, string>): void { for (const key of fields.keys()) if (!this.seen.has(key)) { this.seen.add(key); this.names.push(key); } }
+  private readonly nested = new Set<string>();
+  add(fields: Map<string, string>): void { for (const [key, value] of fields) if (!this.seen.has(key) && !(value === "" && this.nested.has(key))) { this.seen.add(key); this.names.push(key); nests(key, this.nested); } }
 }
+
+/** Round LM-C223: the names before each dot of a column ("a" and "a.b" of "a.b.c"). */
+function nests(name: string, into: Set<string>): void { for (let dot = name.indexOf("."); dot > 0; dot = name.indexOf(".", dot + 1)) into.add(name.slice(0, dot)); }
 
 /** Each line of a JSON Lines file, as text with its line number, read piece by piece. */
 async function* fileLines(file: Blob, signal?: AbortSignal): AsyncGenerator<[string, number]> {

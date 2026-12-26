@@ -123,6 +123,8 @@ const LEFT = 0.5, BESIDE = 0.5, SURE = 3;
 const AGAIN = 4, SO_OFTEN = 0.85;
 /** Two steps this much alike (or each other's opposite) are one finding. */
 const ALIKE = 0.8;
+/** Round LM-C223: the part of the cases that must come to one of two steps, and not to both, for the one to be told instead of the other. */
+const INSTEAD = 0.95;
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** A step has days of its own where at most so many days of the week hold this share of it, on this many dates, and at most the other share of what comes before it. */
 /** Of the month: days in a row that hold it, and months it is done in. */
@@ -470,7 +472,28 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   // Where a wait told accounts for most of it, that cases take longer then is no second finding.
   const gapOf = ({ seconds, asked: { places }, best: { window } }: Candidate) => mean(seconds!.filter((_, place) => inside(window, places[place]))) - mean(seconds!.filter((_, place) => !inside(window, places[place])));
   const kept = told.filter((item) => item.what.kind !== "case" || !told.some((other) => (other.what.kind === "wait" || other.what.kind === "work") && (item.best.window.unit === "month" && other.best.window.unit === "month" || overlap(other.best.window, item.best.window) >= 0.5) && gapOf(other) * other.asked.cases.length / item.asked.cases.length >= 0.5 * gapOf(item)));
-  return [...ownDays, ...kept.map((item): WeekFinding => {
+  /**
+   * Round LM-C223: "97% of the cases that start between 12:00 and 21:00 go through “accepted_at” and “delivered_at”, 78% of the others" left it to
+   * the reader that those from 21:00 on are cancelled. Where nearly every case comes to one of two steps, the rarer one is told, at the time it comes more often.
+   */
+  function byTheRarer(item: Candidate): Candidate {
+    const { what, best: { window, cases: [own, rest], held }, asked: { places, does, cases } } = item, size = cases.length;
+    if (what.kind !== "step" || what.at !== undefined || window.unit === "month" || held[0] + held[1] <= size / 2) return item;
+    const instead = asked.filter((step) => step !== what.step).map((step) => ({ step, does: Uint8Array.from(cases, (index) => Number(steps.subarray(offsets[index], offsets[index + 1]).includes(step))) }))
+      .map((other) => ({ ...other, all: other.does.reduce((sum, one) => sum + one, 0), either: other.does.reduce((sum, one, place) => sum + Number(one !== does[place]), 0) })).filter(({ all, either }) => 2 * all < size && either >= INSTEAD * size);
+    if (!instead.length) return item;
+    const other = instead.reduce((best, one) => last[one.step] > last[best.step] ? one : best), inHeld = other.does.reduce((sum, one, place) => sum + (one && inside(window, places[place]) ? 1 : 0), 0), heldNow: [number, number] = [inHeld, other.all - inHeld];
+    if (heldNow[0] * rest >= heldNow[1] * own) return { ...item, asked: { ...item.asked, does: other.does }, what: { kind: "step", step: other.step }, best: { ...item.best, held: heldNow } };
+    // The other side of the window, without the hours nothing begins in.
+    const width = PLACES[window.unit], there = new Float64Array(width);
+    for (const place of places) there[place]++;
+    let from = (window.from + window.length) % width, length = width - window.length;
+    while (length > 1 && !there[from]) { from = (from + 1) % width; length--; }
+    while (length > 1 && !there[(from + length - 1) % width]) length--;
+    if (length > (window.unit === "hour" ? HOURS : DAYS)[1]) return item;
+    return { ...item, asked: { ...item.asked, does: other.does }, what: { kind: "step", step: other.step }, best: { ...item.best, window: { unit: window.unit, from, length }, cases: [rest, own], held: [heldNow[1], heldNow[0]] } };
+  }
+  return [...ownDays, ...kept.map(byTheRarer).map((item): WeekFinding => {
     const { best: { window, cases, held }, asked: { places, cases: of }, seconds, what } = item, rest = others.get(item);
     const own = (_: number, place: number) => inside(window, places[place]), base = { window, cases, ids: Int32Array.from(new Set(of.filter(own))), ...(item.office ? { dayHours: office!.dayHours } : {}) };
     if (what.kind === "step") { const twin = what.at === what.step ? undefined : firstTwin(table, what.step); return { ...base, ...what, held, ...(twin === undefined ? {} : { twin }), ...lastThere(table, what.step) }; }

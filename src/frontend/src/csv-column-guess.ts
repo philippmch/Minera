@@ -763,7 +763,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     guess.resourceColumn ??= notDates().find(column => STATION.test(folded(column.name).trim()) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index)
       && guess.activityColumn !== undefined && !within(rows, names.indexOf(guess.activityColumn), column.index)
       && !rows.some(row => UNIT_OF_AMOUNT.test(folded(row[column.index] ?? "").trim())))?.name;
-    guess.resourceColumn ??= notDates().find(column => hinted(column.name, COMPANY_WORD) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
+    // Round LM-C223: "courier.company" of a list with a row an order did not place, cook and bring it.
+    const comeBack = caseIndex >= 0 && new Set(rows.map(row => row[caseIndex] ?? "")).size <= 0.9 * rows.length;
+    if (comeBack) guess.resourceColumn ??= notDates().find(column => hinted(column.name, COMPANY_WORD) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
     // Round LM-C117: the "provider" of a visit is who saw the patient; elsewhere it is a company or a program.
     if (names.some(name => /patient|visit|encounter|appointment/i.test(name))) guess.resourceColumn ??= notDates().find(column => /(^|[^a-z])provider(?:[ _-]?(?:name|id))?$/i.test(column.name.trim()) && column.distinct > 1)?.name;
     if (!guess.resourceColumn) delete guess.resourceColumn;
@@ -904,7 +906,7 @@ export function peopleValues(values: readonly string[]): boolean {
 }
 
 /** Places and things whose names look like people's ("New York", "Mona Lisa"). */
-const NO_PERSON = /(^|[^a-z])(city|town|place|location|ort|stadt|ville|ciudad|citta|street|strasse|address|adresse|country|region|site|product|produkt|item|artikel|model|title|titel|company|firma|vendor|supplier|lieferant|customer|kunde|client|account|carrier|warehouse|lager|source|program|software|app|application)([^a-z]|$)/;
+const NO_PERSON = /(^|[^a-z])(city|town|place|location|ort|stadt|ville|ciudad|citta|street|strasse|address|adresse|country|region|site|product|produkt|item|artikel|model|title|titel|company|firma|vendor|supplier|lieferant|customer|kunde|client|account|carrier|warehouse|lager|restaurant|shop|store|hotel|merchant|branch|filiale|source|program|software|app|application)([^a-z]|$)/;
 /** A program that writes a log, but in a clinic's tables who saw the patient. */
 const PROVIDER = /(^|[^a-z])provider([^a-z]|$)/, CLINIC = /patient|visit|encounter|appointment/i;
 /**
@@ -915,6 +917,8 @@ const PROVIDER = /(^|[^a-z])provider([^a-z]|$)/, CLINIC = /patient|visit|encount
 function peopleBeside(names: readonly string[], rows: readonly string[][], caseColumn: string | undefined): Set<string> {
   const caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn), found = new Set<string>();
   if (caseIndex < 0 || rows.length < 20) return found;
+  // Round LM-C223: in a table of one row a case, cases go from nobody to nobody: the restaurant of an order cooked, fetched and brought it.
+  if (new Set(rows.map(row => row[caseIndex] ?? "")).size > 0.9 * rows.length) return found;
   const begins = (index: number) => {
     const seen = new Set<string>(), first = new Map<string, number>();
     for (const row of rows) { const id = row[caseIndex] ?? "", value = (row[index] ?? "").trim(); if (!seen.has(id)) { seen.add(id); first.set(value, (first.get(value) ?? 0) + 1); } }

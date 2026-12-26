@@ -57,9 +57,28 @@ const whoColumn = ({ names, rows }: { names: readonly string[]; rows: readonly s
 function eventsByValue({ names, rows }: Sample, roles: Roles | null): boolean {
   if (!roles || rows.length < 20) return false;
   const [cases, steps] = roles.map((role) => { const at = names.indexOf(role); return rows.map((row) => (row[at] ?? "").trim()).filter(Boolean); });
-  return new Set(cases).size <= 0.6 * cases.length && new Set(steps).size <= Math.min(60, steps.length / 5) && new Set(steps).size > 1;
+  // Round LM-C223: the customers beside a list of what they did are no events of their segment: a case has no hundred of them.
+  return new Set(cases).size <= 0.6 * cases.length && new Set(cases).size * MOST_EVENTS >= cases.length && new Set(steps).size <= Math.min(60, steps.length / 5) && new Set(steps).size > 1;
 }
 const NEARLY_ALL = 0.75;
+/** Rows a case has on average at most in a table that is one of events by its values alone. */
+const MOST_EVENTS = 40;
+
+/**
+ * Round LM-C223: whether one of two tables lists the things a column names, once each, and the other names them again and again: customers and what
+ * they did. Put under one header, the customers' segments stood among the subscriptions' numbers.
+ */
+function describesTheOther(base: { keys: readonly string[]; rows: readonly string[][] }, table: Sample): boolean {
+  const own = keysOf(table.names);
+  return base.keys.some((key, at) => {
+    const place = own.indexOf(key);
+    if (place < 0) return false;
+    const sides = [base.rows.map((row) => row[at]), table.rows.map((row) => row[place])].map((values) => values.map((value) => (value ?? "").trim()).filter(Boolean));
+    if (sides.some((values) => values.length < 20 || values.every(looksLikeDate))) return false;
+    const [once, again] = sides.map((values) => new Set(values).size / values.length);
+    return Math.max(once, again) === 1 && Math.min(once, again) <= 0.6;
+  });
+}
 
 /**
  * Round LM-C121: "What" for "Step": the column that holds what the base's does, whatever it is called: the same steps, orders
@@ -89,6 +108,7 @@ function namesIn(base: { keys: string[]; names: string[]; roles: Roles; rows: re
     own = own === undefined ? isEventTable(table.names, table.rows) || base.byValue && eventsByValue(table, rolesOf(table)) ? rolesOf(table) : null : own;
     const index = own ? table.names.indexOf(own[at]) : sameValues(base, table, at);
     if (index < 0 || base.keys.includes(keys[index])) return null;
+    if (at === 0 && describesTheOther(base, table)) return null;
     renamed.push([table.names[index], role]);
     keys[index] = key;
   }

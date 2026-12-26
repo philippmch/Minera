@@ -273,6 +273,12 @@ export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "wa
     .reduce<WaitStandOut | undefined>((best, item) => best && lost(best) >= lost(item) ? best : item, undefined);
 }
 
+/** Round LM-C223: whether two findings are of one wait, whichever of its two steps each is told at. */
+function sameWaitOf(one: WaitStandOut, other: WaitStandOut): boolean {
+  const [[from, to], [otherFrom, otherTo]] = [one, other].map(({ step, direction, neighbour }) => direction === "before" ? [neighbour, step] : [step, neighbour]);
+  return from === otherFrom && to === otherTo;
+}
+
 /** The part of the cases' time one wait must take for the others to be held against what is left. */
 const MOST_OF_ALL = 0.5;
 /**
@@ -567,7 +573,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
   const held = longestHeld({ ...f, waitingLonger: waitsApart });
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
-  const besideWait = (first: WaitStandOut) => ({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== first.key && (item.step !== first.step || item.direction !== first.direction) && item.step !== (first.neighbour ?? -1)) });
+  // Round LM-C223: orders of one restaurant are ready after 26 minutes, the others' after 12: that was silent for the wait one courier begins from there, as if it were the same one.
+  const besideWait = (first: WaitStandOut) => ({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== first.key && !(item.step === first.step && item.direction === first.direction) && !sameWaitOf(item, first)) });
   // Round LM-C219: with room, held against the time beside the one wait that takes most of it.
   const roomy = (among: typeof f) => { const beside = besideTheLongest(among); return longestHeld(beside, ROOM_LOST, beside === among ? ROOM_WAIT : ROOM_BESIDE); };
   const alsoHeld = held ? longestHeld(besideWait(held)) ?? (besideTheLongest(f) === f ? undefined : roomy(besideWait(held))) : roomy({ ...f, waitingLonger: waitsApart });
