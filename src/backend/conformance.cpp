@@ -497,13 +497,14 @@ class Replayer {
     bool per_call = false;   // an invalid arc weight: check arc by arc as before
     std::vector<InputCheck> checks;
   };
+  using PlaceNameRanks = std::shared_ptr<const std::vector<std::size_t>>;
   struct ForwardConfiguration {
     detail::ReplayMarkingKeys initial_keys;
     detail::ReplayMarkingKeys final_keys;
     std::vector<std::size_t> final_key_places;  // the places among final_keys
     std::vector<std::size_t> initial_order;
     std::vector<std::string> place_names;
-    std::vector<std::size_t> place_name_rank;  // by slot: rank among the distinct names
+    PlaceNameRanks place_name_rank;  // by slot: rank among the distinct names
     PetriTransitionNameList transition_names;
     detail::CleaningComponents components;
   };
@@ -1090,29 +1091,26 @@ class Replayer {
   clean_firing_sequence(
       const std::vector<std::optional<std::size_t>>& trace,
       bool* capped = nullptr) const {
-    Marking marking = initial_marking();
+    // The markings are read where the step caches keep them.
+    const Marking* marking = &initial_;
     std::vector<std::vector<std::size_t>> steps;
     steps.reserve(trace.size() + 1);
     for (const auto& step : trace) {
       if (!step || transitions_by_activity_[*step].empty()) {
         return std::nullopt;
       }
-      const Step& result = cached_step(marking, *step);
+      const Step& result = cached_step(*marking, *step);
       if (capped && result.capped) *capped = true;
       if (result.missing != 0) return std::nullopt;
-      marking = result.marking;
+      marking = &result.marking;
       steps.push_back(result.fired);
     }
-    const Step& finish = cached_finish(marking);
+    const Step& finish = cached_finish(*marking);
     if (capped && finish.capped) *capped = true;
     if (finish.missing != 0) return std::nullopt;
-    marking = finish.marking;
-    if (!marking_covers(marking, final_)) return std::nullopt;
-    for (std::size_t place = 0; place < marking.size(); ++place) {
-      marking[place] -= final_[place];
-    }
-    for (const auto& tokens : marking) {
-      if (tokens > 0) return std::nullopt;
+    if (!marking_covers(finish.marking, final_)) return std::nullopt;
+    for (std::size_t place = 0; place < finish.marking.size(); ++place) {
+      if (finish.marking[place] > final_[place]) return std::nullopt;
     }
     steps.push_back(finish.fired);
     return steps;
@@ -1554,7 +1552,7 @@ class Replayer {
       const auto* name = std::get_if<std::string>(&place.name.value);
       result.place_names.push_back(name ? *name : "detached:" + std::to_string(place.id));
     }
-    result.place_name_rank = detail::name_ranks(result.place_names);
+    result.place_name_rank = std::make_shared<const std::vector<std::size_t>>(detail::name_ranks(result.place_names));
     result.transition_names = detail::replay_transition_names(
         options.nullable_transition_names, options.transition_names, net_);
     detail::validate_forward_transition_name_order(result.transition_names);
@@ -1659,7 +1657,7 @@ class Replayer {
       const detail::ReplayMarkingKeys& target_keys,
       const std::vector<std::string>& place_names,
       const TokenReplayOptions& options,
-      const std::vector<std::size_t>* place_name_rank = nullptr) const {
+      const PlaceNameRanks* place_name_rank = nullptr) const {
     if (!has_supplied_hidden_paths(options)) {
       // The structural search trees are the net's, not the marking's: grow
       // them once per replayer instead of once per routing query.
@@ -1684,6 +1682,8 @@ class Replayer {
       // and over (every variant through the same model part: BPIC 2012's
       // Inductive net spent most of its 8 s replay listing the same paths).
       // Answers are shared, so a cleared cache leaves callers' copies intact.
+      // The cache holds on to the ranks, so the same address is the same list
+      // (round OG: comparing 46,059 of them was a quarter of a replay).
       if (ranked_path_cache_rank_ != *place_name_rank) {
         ranked_path_cache_.clear();
         ranked_path_cache_steps_ = 0;
@@ -1694,8 +1694,11 @@ class Replayer {
           found != ranked_path_cache_.end())
         return found->second;
       auto paths = std::make_shared<const std::vector<detail::HiddenPlacePath>>(
-          place_path_index_->ranked_paths(sources, target_keys, *place_name_rank));
-      std::size_t steps = 1;
+          place_path_index_->ranked_paths(sources, target_keys, **place_name_rank));
+      // The marked and the short places are kept with the answer, a bit for
+      // each place of the net (round OG: uncounted, a net of 46,059 places
+      // held 5 GB of them).
+      std::size_t steps = 16 + (sources.size() + target_keys.size()) / 64;
       for (const auto& path : *paths) steps += path.transitions.size() + 2;
       if (ranked_path_cache_steps_ + steps > kRankedPathCacheSteps) {
         ranked_path_cache_.clear();
@@ -1779,7 +1782,7 @@ class Replayer {
   void forward_route_hidden(Marking& marking, detail::ReplayMarkingKeys& keys,
                             std::size_t target,
                             const std::vector<std::string>& place_names,
-                            const std::vector<std::size_t>* place_name_rank,
+                            const PlaceNameRanks* place_name_rank,
                             const TokenReplayOptions& options,
                             const Emit& emit) const {
     // The input places still short of their requirement.
@@ -1800,7 +1803,7 @@ class Replayer {
                                   detail::ReplayMarkingKeys& trial_keys,
                                   std::size_t transition) {
         Counts scratch;
-        scratch.places.resize(trial_marking.size());
+        scratch.by_place = false;
         // The transition is enabled, so forward_fire performs the same
         // checked marking/key update without contributing diagnostics or
         // usage counts to the real replay.
@@ -1853,6 +1856,7 @@ class Replayer {
       Step& step = it->second;
       step.marking = marking;
       Counts counts;
+      counts.by_place = false;
       const auto& targets = transitions_by_activity_[activity];
       const auto capped_before = capped_searches_;
       if (walk_through_hidden_transitions)
@@ -1874,6 +1878,7 @@ class Replayer {
       Step& step = it->second;
       step.marking = marking;
       Counts counts;
+      counts.by_place = false;
       const auto capped_before = capped_searches_;
       route_silently_to_marking(step.marking, counts, &step.fired);
       step.capped = capped_searches_ != capped_before;
@@ -3644,7 +3649,7 @@ class Replayer {
   static constexpr std::size_t kRankedPathCacheSteps = 4'000'000;
   mutable std::unordered_map<PlaceKeysPair, SharedPlacePaths, PlaceKeysPairHash,
                              PlaceKeysPairEqual> ranked_path_cache_;
-  mutable std::vector<std::size_t> ranked_path_cache_rank_;
+  mutable PlaceNameRanks ranked_path_cache_rank_;
   mutable std::size_t ranked_path_cache_steps_ = 0;
   mutable std::vector<std::optional<ArcWeights>> arc_weights_;
   mutable std::vector<std::optional<InputChecks>> input_checks_;
@@ -10166,35 +10171,48 @@ detail::token_replay_firing_sequences(const PetriNet& net,
   return result;
 }
 
+// Each cached step holds two markings; a log whose variants keep reaching
+// new markings would otherwise grow the cache without bound.
+struct detail::FiringSequenceSearch::State {
+  State(const PetriNet& net, std::size_t cache_bytes)
+      : replayer(net),
+        cache_limit(std::max<std::size_t>(
+            64, cache_bytes / (2 * (net.place_count() * sizeof(TokenInteger) + sizeof(Replayer::Marking)) + 128))) {}
+  Replayer replayer;
+  std::size_t cache_limit;
+  std::vector<std::optional<std::size_t>> ids;
+};
+
+detail::FiringSequenceSearch::FiringSequenceSearch(const PetriNet& net, std::size_t cache_bytes)
+    : state_(std::make_unique<State>(net, cache_bytes)) {}
+
+detail::FiringSequenceSearch::~FiringSequenceSearch() = default;
+
+std::optional<std::vector<std::vector<std::size_t>>> detail::FiringSequenceSearch::operator()(
+    const std::vector<std::string>& variant, bool& capped) {
+  auto& [replayer, cache_limit, ids] = *state_;
+  ids.clear();
+  for (const auto& name : variant) ids.push_back(replayer.activity_id(name));
+  auto firing = replayer.clean_firing_sequence(ids, &capped);
+  if (replayer.cached_steps() > cache_limit) replayer.clear_step_caches();
+  return firing;
+}
+
 std::vector<std::optional<std::vector<std::vector<std::size_t>>>>
 replay_firing_sequences(const PetriNet& net,
                         const std::vector<std::vector<std::string>>& variants,
                         const std::function<bool()>& cancelled,
                         std::vector<bool>* capped) {
-  const Replayer replayer(net);
+  detail::FiringSequenceSearch search(net, std::size_t{256} << 20);
   CancellationCheck check_cancelled(cancelled, "model replay was cancelled", 8);
-  // Each cached step holds two markings; a log whose variants keep reaching
-  // new markings would otherwise grow the cache without bound. About 256 MiB
-  // of markings, estimated from the place count, is kept between variants.
-  const std::size_t marking_bytes =
-      2 * (net.place_count() * sizeof(TokenInteger) + sizeof(Replayer::Marking)) + 128;
-  const std::size_t cache_limit =
-      std::max<std::size_t>(4096, (std::size_t{256} << 20) / marking_bytes);
   std::vector<std::optional<std::vector<std::vector<std::size_t>>>> result;
   result.reserve(variants.size());
   if (capped) capped->assign(variants.size(), false);
   for (std::size_t v = 0; v < variants.size(); ++v) {
-    const auto& variant = variants[v];
     check_cancelled();
-    std::vector<std::optional<std::size_t>> ids;
-    ids.reserve(variant.size());
-    for (const auto& name : variant) {
-      ids.push_back(replayer.activity_id(name));
-    }
     bool variant_capped = false;
-    result.push_back(replayer.clean_firing_sequence(ids, &variant_capped));
+    result.push_back(search(variants[v], variant_capped));
     if (capped && !result.back()) (*capped)[v] = variant_capped;
-    if (replayer.cached_steps() > cache_limit) replayer.clear_step_caches();
   }
   return result;
 }

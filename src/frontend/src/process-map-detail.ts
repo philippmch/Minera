@@ -145,6 +145,16 @@ export function activitiesAtDetail(data: MineraExport, percent: number, by: "eve
   };
 }
 
+/**
+ * The share of the activities a map opens with: all of them up to 400, above that about 300, the most frequent ones.
+ * Round OG: a column of remarks taken for the step made a map of 2,000 boxes nobody can read, and the page stood still
+ * for 26 seconds. The slider still goes to all of them.
+ */
+export function defaultActivityDetail(data: MineraExport): number {
+  const total = data.activities.length;
+  return total <= 400 ? 100 : Math.max(1, Math.floor(30_000 / total));
+}
+
 /** A picked variant's steps as the map draws its cases: through the shown activities only. */
 export function variantStepsOnMap(steps: readonly number[], hidden?: ReadonlySet<number>): number[] {
   return hidden?.size ? steps.filter((id) => !hidden.has(id)) : [...steps];

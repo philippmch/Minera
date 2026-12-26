@@ -1,10 +1,13 @@
 #include "minera/model_decoration.hpp"
+#include "minera/cancellation.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <deque>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -156,23 +159,24 @@ std::vector<std::optional<FiringSequence>> extended_arc_firing_sequences(
   std::uint64_t replayed = 0;
   // Searches variants [begin, end) and returns how many of them replayed and
   // how many stopped at the bound.
-  const auto search = [&](std::size_t begin, std::size_t end, const std::function<bool()>& stopped) {
-    const std::vector<std::vector<std::string>> chunk(
-        variants.begin() + static_cast<std::ptrdiff_t>(begin),
-        variants.begin() + static_cast<std::ptrdiff_t>(end));
-    std::vector<bool> chunk_capped;
-    auto sequences = replay_firing_sequences(net, chunk, stopped, &chunk_capped);
+  const auto search = [&](std::size_t begin, std::size_t end, detail::FiringSequenceSearch& firing_of,
+                          const std::function<bool()>& stopped) {
     std::pair<std::uint64_t, std::uint64_t> counts{0, 0};
-    for (std::size_t i = 0; i < chunk.size(); ++i) {
-      if (sequences[i]) {
-        ++counts.first;
-        result[begin + i] = std::move(sequences[i]);
-      } else if (chunk_capped[i]) {
-        ++counts.second;
-      }
+    for (std::size_t v = begin; v < end; ++v) {
+      if ((v - begin) % 8 == 0) throw_if_cancelled(stopped, "model replay was cancelled");
+      bool variant_capped = false;
+      result[v] = firing_of(variants[v], variant_capped);
+      if (result[v]) ++counts.first;
+      else if (variant_capped) ++counts.second;
     }
     return counts;
   };
+  // Round OG: a thread keeps what it knows of the net from chunk to chunk.
+  // Each chunk of 16 variants made it anew, which on the heuristics net of a
+  // log of 300 different steps (18,000 transitions) was all of the time.
+  constexpr std::size_t kSearchCacheBytes = std::size_t{64} << 20;
+  std::mutex idle_mutex;
+  std::vector<std::unique_ptr<detail::FiringSequenceSearch>> idle;
   // Round NA: the chunks are searched side by side by up to four threads, in
   // rounds of 1, 4, 16, ... chunks, and counted in their order, so that the
   // same ones are left aside as one after another (20,000 hospital stays of
@@ -185,9 +189,22 @@ std::vector<std::optional<FiringSequence>> extended_arc_firing_sequences(
     std::atomic<std::size_t> next{0};
     detail::in_parallel_parts_polled(
         count, 1, cancelled, [&](std::size_t, std::size_t, const std::function<bool()>& stopped) {
+          std::unique_ptr<detail::FiringSequenceSearch> firing_of;
           for (auto at = next.fetch_add(1); at < count; at = next.fetch_add(1)) {
+            if (!firing_of) {
+              const std::lock_guard<std::mutex> lock(idle_mutex);
+              if (!idle.empty()) {
+                firing_of = std::move(idle.back());
+                idle.pop_back();
+              }
+            }
+            if (!firing_of) firing_of = std::make_unique<detail::FiringSequenceSearch>(net, kSearchCacheBytes);
             const auto begin = (first + at) * kFallbackChunk;
-            found[at] = search(begin, std::min(variants.size(), begin + kFallbackChunk), stopped);
+            found[at] = search(begin, std::min(variants.size(), begin + kFallbackChunk), *firing_of, stopped);
+          }
+          if (firing_of) {
+            const std::lock_guard<std::mutex> lock(idle_mutex);
+            idle.push_back(std::move(firing_of));
           }
         });
     for (std::size_t at = 0; at < count; ++at) {

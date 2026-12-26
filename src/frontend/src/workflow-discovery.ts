@@ -2,6 +2,7 @@ import { mineFormEntries, type MinerOptions, type CsvOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { isMineraExport, type MineraExport, type PetriNetModel } from "./types";
 import { nativeCell, nativeJson, parseNativeJson } from "./native-json";
+import { TOO_MANY_STEPS_HELP, tooManyStepsText } from "./pending-models";
 import type { LogQuerySchema } from "./log-query";
 import type { OcelPreparedTable } from "./ocel-preparation";
 export type WorkflowFamily = "alpha" | "heuristic" | "inductive" | "powl";
@@ -113,7 +114,7 @@ export async function runWorkflowDiscovery(family:WorkflowFamily,form:WorkflowFo
  const q=workflowQuery(family,form,schema.source_id),compact=new URLSearchParams(q);compact.set('include_traces','false');
  const response=await backendFetch('/api/discover-workflow?'+compact,{method:'POST',...(signal?{signal}:{})}),raw=await response.text();let value:unknown;
  try{value=parseNativeJson(raw);}catch{throw new Error('The backend returned invalid discovery JSON.');}
- if(record(value)&&'error'in value)throw new Error(String(value.error));if(!response.ok)throw new Error('Workflow discovery returned '+response.status+'.');if(!validWorkflowDiscovery(value))throw new Error('The backend returned an invalid native workflow discovery result.');
+ if(record(value)&&'error'in value)throw new Error(response.status===413?tooManyStepsText(String(value.error))+' '+TOO_MANY_STEPS_HELP:String(value.error));if(!response.ok)throw new Error('Workflow discovery returned '+response.status+'.');if(!validWorkflowDiscovery(value))throw new Error('The backend returned an invalid native workflow discovery result.');
  if(value.method!==family||value.variant!==form.variant||value.source_id!==schema.source_id||value.source.case_count!==schema.case_count||value.source.event_count!==schema.event_count)throw new Error('Discovery result does not match the selected source and variant.');
  const tables=workflowTables(value),entries=Array.from(q);tables.configuration=table(['parameter','value'],entries.length,i=>entries[i]);
  const casesLeftOut=value.result.traces===undefined;

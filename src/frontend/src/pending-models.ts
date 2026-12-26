@@ -13,7 +13,7 @@ import { expandCompactAnalysis, markExpandedAnalysis } from "./compact-analysis"
 import { nativeResponseFailure, readNativeResponse } from "./native-response";
 import { isMineraExport, type MineraExport } from "./types";
 
-export type ModelsLoad = { status: "ready" } | { status: "pending" } | { status: "error"; error: string };
+export type ModelsLoad = { status: "ready" } | { status: "pending" } | { status: "error"; error: string; tooManySteps?: true };
 const READY: ModelsLoad = { status: "ready" }, PENDING: ModelsLoad = { status: "pending" };
 
 interface Entry { state: ModelsLoad; controller: AbortController | null; promise: Promise<void> }
@@ -45,6 +45,14 @@ function joinModels(data: MineraExport, models: Record<string, unknown>): void {
   markExpandedAnalysis(data);
 }
 
+/** Round OG: the backend works out no models for a log of more than 1,000 different steps, and says so at once. */
+class TooManySteps extends Error {}
+
+/** What the page says then, from the backend's words, and what to do about it. */
+export const tooManyStepsText = (error: string): string =>
+  `${error.replace(/^t/, "T").replace(/\d{4,}/g, digits => Number(digits).toLocaleString("en-US")).replace(/\.$/, "")}.`;
+export const TOO_MANY_STEPS_HELP = "If another column names the steps, pick it with “Choose other columns” on the Event log page. Otherwise filter the log to the steps that matter.";
+
 async function requestModels(data: MineraExport, signal: AbortSignal): Promise<void> {
   const path = `/api/mine-models?source_id=${encodeURIComponent(data.source_id ?? "")}`;
   let response: Response;
@@ -59,7 +67,7 @@ async function requestModels(data: MineraExport, signal: AbortSignal): Promise<v
     const failure = nativeResponseFailure(response);
     throw new Error(`the Minera backend answered with status ${response.status}${failure ? `, and ${failure}` : ""}`);
   }
-  if ("error" in value && !response.ok) throw new Error(String(value.error));
+  if ("error" in value && !response.ok) throw new (response.status === 413 ? TooManySteps : Error)(String(value.error));
   if (!response.ok) throw new Error(`the Minera backend answered with status ${response.status}`);
   joinModels(data, value as Record<string, unknown>);
 }
@@ -78,7 +86,7 @@ export function loadModels(data: MineraExport): Promise<void> {
       entry.controller = null;
       if (controller.signal.aborted) throw new Error("another analysis was started meanwhile");
       const error = cause instanceof Error ? cause.message : String(cause);
-      entry.state = { status: "error", error };
+      entry.state = cause instanceof TooManySteps ? { status: "error", error, tooManySteps: true } : { status: "error", error };
       emit();
       throw new Error(error);
     });

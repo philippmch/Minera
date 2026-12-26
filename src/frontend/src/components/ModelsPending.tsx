@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { loadModels, useModelsLoad } from "../pending-models";
+import { loadModels, TOO_MANY_STEPS_HELP, tooManyStepsText, useModelsLoad } from "../pending-models";
 import type { MineraExport } from "../types";
 
 /** Stands in for a big log's models while they are being worked out, or where they could not be. */
@@ -8,6 +8,13 @@ export default function ModelsPending({ data }: { data: MineraExport }) {
   // Round NH: they may still be waiting for the findings of the Event log: not where they are looked at.
   useEffect(() => { if (asked) void loadModels(data).catch(() => {}); }, [data, asked]);
   if (load.status === "ready") return null;
+  if (load.status === "error" && load.tooManySteps) return (
+    <section className="panel" aria-label="Models of this log">
+      <div className="panel-head"><h2>Too many different steps for a model</h2></div>
+      <p role="alert">{tooManyStepsText(load.error)}</p>
+      <p>{TOO_MANY_STEPS_HELP} The other views are not affected.</p>
+    </section>
+  );
   return (
     <section className="panel" aria-label="Models of this log">
       <div className="panel-head"><h2>{load.status === "error" ? "No models yet" : "Working out the models…"}</h2></div>

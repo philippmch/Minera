@@ -2,6 +2,7 @@
 #include "minera/powl_discovery.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -26,7 +28,9 @@
 #include "minera/inductive_miner.hpp"
 #include "minera/timestamp.hpp"
 #include "frame_cells.hpp"
+#include "fresh_stack.hpp"
 #include "log_reads.hpp"
+#include "parallel_parts.hpp"
 #include "polars_missing_column.hpp"
 #include "python_object_set.hpp"
 #include "xes_legacy_cell.hpp"
@@ -698,6 +702,11 @@ PowlNode simplify_powl(PowlNode node) {
 PowlNode discover_rec(const UVCL&, State&);
 
 PowlNode recurse(const UVCL& log, State& s) {
+  if (s.depth % detail::kLevelsPerStack == detail::kLevelsPerStack - 1)
+    return detail::on_fresh_stack([&, pool = &powl_detail::label_pool()] {
+      powl_detail::current_label_pool = pool;
+      return discover_rec(log, s);
+    });
   return discover_rec(log, s);
 }
 
@@ -1705,12 +1714,28 @@ class Remainders {
 std::optional<PowlNode> activity_concurrent_fall_through(const UVCL& log, State& s, const Measured& m) {
   const std::size_t n = m.relations.count;
   if (n < 2) return std::nullopt;
-  Remainders remainders(m);
-  for (std::size_t candidate = 0; candidate < n; ++candidate) {
-    if (s.cancelled) throw_if_cancelled(*s.cancelled, "POWL discovery was cancelled");
-    if (has_normal_cut(remainders.without(candidate))) return beside_the_rest(log, s, m, candidate);
-  }
-  return std::nullopt;
+  // Round OG: with hundreds of activities they are tried side by side, in
+  // their order until one fits (as the Inductive Miner does).
+  constexpr std::size_t kSideBySide = 200;
+  std::atomic<std::size_t> next{0}, first{n};
+  const auto caller = std::this_thread::get_id();
+  detail::in_parallel_parts(n >= kSideBySide ? 4 : 1, 1, [&](std::size_t, std::size_t) {
+    const bool here = std::this_thread::get_id() == caller;
+    try {
+      Remainders remainders(m);
+      for (std::size_t candidate = next++; candidate < first.load(); candidate = next++) {
+        if (here && s.cancelled) throw_if_cancelled(*s.cancelled, "POWL discovery was cancelled");
+        if (!has_normal_cut(remainders.without(candidate))) continue;
+        auto lowest = first.load();
+        while (candidate < lowest && !first.compare_exchange_weak(lowest, candidate)) {}
+      }
+    } catch (...) {
+      first = 0;  // the others stop
+      throw;
+    }
+  });
+  if (first.load() == n) return std::nullopt;
+  return beside_the_rest(log, s, m, first.load());
 }
 
 UVCL split_tau_loop(const UVCL& log, bool strict) {
@@ -2176,7 +2201,7 @@ namespace {
 
 PowlNode discover_rec(const UVCL& raw, State& s) {
   if (s.cancelled) throw_if_cancelled(*s.cancelled, "POWL discovery was cancelled");
-  if (++s.depth > 512) throw std::runtime_error("POWL recursion did not terminate");
+  ++s.depth;
   auto finish = [&](PowlNode n) { --s.depth; return n; };
   if (raw.empty()) return finish(powl_detail::BaseCaseFactory::empty());
   // Read in place (round MC: each level copied its log, and copied it again
@@ -2195,6 +2220,12 @@ PowlNode discover_rec(const UVCL& raw, State& s) {
   }
   if (const auto base = powl_detail::SingleActivityBaseCase::resolve(log))
     return finish(std::move(*base));
+
+  // Round OG: a log of 600 steps that are nearly all different is taken apart
+  // one by one, more than 512 levels deep, and had no model for it. What is
+  // left at that depth stays together, in any order.
+  constexpr std::size_t kDeepest = 512;
+  if (s.depth > kDeepest) return finish(powl_detail::FlowerFallThrough::build(acts0));
 
   auto cut = powl_detail::CutFactory::find(log, s);
   if (cut) return finish(std::move(*cut));

@@ -1156,6 +1156,14 @@ class SkeletonChecker {
                                              families[f].second->end());
       for (const auto& pair : unique)
         families_[f].pairs.push_back({id(pair.source), id(pair.target), pair});
+      // The pairs stand by source: a source's own are one after another.
+      auto& [name, considered_family, pairs, of_source] = families_[f];
+      of_source.assign(names_.size(), {0, 0});
+      for (std::size_t first = 0, last = 0; first < pairs.size(); first = last) {
+        const auto source = pairs[first].source;
+        while (last < pairs.size() && pairs[last].source == source) ++last;
+        of_source[source] = {first, last};
+      }
     }
     activ_freq_considered_ = considered(options, "activ_freq");
     for (const auto& [activity, allowed] : model.activ_freq)
@@ -1207,31 +1215,39 @@ class SkeletonChecker {
     }
     std::sort(follows_.begin(), follows_.end());
     const auto in = [&](std::uint32_t a) { return counts_[a] != 0; };
+    // Round OG: a rule counts where its first step happened, so only the
+    // rules of the trace's own steps are looked at, not all of the model's (a
+    // log of 1,000 different steps holds nearly a million: 10,000 cases took
+    // 35 s). The deviations are put in order below.
 
     LogSkeletonConformance result;
     for (std::size_t f = 0; f < kPairFamilies; ++f) {
       const auto& family = families_[f];
       if (!family.considered) continue;
-      for (const auto& expected : family.pairs) {
-        const auto a = expected.source, b = expected.target;
-        if (!in(a)) continue;
-        ++result.no_constr_total;
-        bool actual = false;
-        switch (f) {
-          case 0: actual = a != b && in(b) && counts_[a] == counts_[b]; break;
-          case 1: actual = in(b) && first_[a] < last_[b]; break;
-          case 2: actual = in(b) && last_[a] > first_[b]; break;
-          case 3: actual = a != b && in(b); break;
-          default:
-            actual = std::binary_search(follows_.begin(), follows_.end(),
-                                        (std::uint64_t(a) << 32) | b);
-        }
-        if (f == 3 ? actual : !actual) {
-          ++result.no_dev_total;
-          LogSkeletonDeviation deviation;
-          deviation.constraint = family.name;
-          deviation.relation = expected.pair;
-          result.deviations.push_back(std::move(deviation));
+      for (const auto a : present_) {
+        if (a >= family.of_source.size()) continue;
+        const auto [first_pair, last_pair] = family.of_source[a];
+        result.no_constr_total += last_pair - first_pair;
+        for (std::size_t p = first_pair; p < last_pair; ++p) {
+          const auto& expected = family.pairs[p];
+          const auto b = expected.target;
+          bool actual = false;
+          switch (f) {
+            case 0: actual = a != b && in(b) && counts_[a] == counts_[b]; break;
+            case 1: actual = in(b) && first_[a] < last_[b]; break;
+            case 2: actual = in(b) && last_[a] > first_[b]; break;
+            case 3: actual = a != b && in(b); break;
+            default:
+              actual = std::binary_search(follows_.begin(), follows_.end(),
+                                          (std::uint64_t(a) << 32) | b);
+          }
+          if (f == 3 ? actual : !actual) {
+            ++result.no_dev_total;
+            LogSkeletonDeviation deviation;
+            deviation.constraint = family.name;
+            deviation.relation = expected.pair;
+            result.deviations.push_back(std::move(deviation));
+          }
         }
       }
     }
@@ -1306,6 +1322,7 @@ class SkeletonChecker {
     const char* name = "";
     bool considered = false;
     std::vector<ExpectedPair> pairs;
+    std::vector<std::pair<std::size_t, std::size_t>> of_source;  // by step: its first pair and the one after its last
   };
   struct FrequencyRule {
     std::uint32_t activity;

@@ -4,6 +4,7 @@
 #include <array>
 #include <map>
 #include <cstddef>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -91,8 +92,8 @@ std::vector<std::size_t> ordinary_consumers(const WorkingNet& net,
   return result;
 }
 
-// Each rule below takes the first place or transition it applies to and
-// returns, and the loop in reduce_petri_net calls it again. The index holds,
+// Most rules below take the first place or transition they apply to and
+// return, and the loop in reduce_petri_net calls it again. The index holds,
 // per place, the transitions with an ordinary arc out to it
 // (ordinary_producers) and in from it (ordinary_consumers), each once and in
 // transition order, and whether a reset or inhibitor arc names it. Round MI
@@ -156,6 +157,54 @@ class PlaceIndex {
   }
 };
 
+// The places (or transitions) a rule still has to look at. A rule takes the
+// first one it applies to and is called again; one it did not apply to it can
+// only apply to later if a transition was changed beside it. Round OG: every
+// call began at the first place again, 9 s for the heuristics net of a log of
+// 1,000 different steps (87,000 transitions).
+class ToLookAt {
+ public:
+  explicit ToLookAt(std::size_t count) : open_(count, 1) {}
+  // The first one left, or the count.
+  [[nodiscard]] std::size_t first() {
+    const auto* found = from_ < open_.size()
+        ? static_cast<const char*>(std::memchr(open_.data() + from_, 1, open_.size() - from_)) : nullptr;
+    from_ = found ? static_cast<std::size_t>(found - open_.data()) : open_.size();
+    return from_;
+  }
+  void done(std::size_t at) { open_[at] = 0; }
+  void again(std::size_t at) {
+    if (at >= open_.size()) return;
+    open_[at] = 1;
+    from_ = std::min(from_, at);
+  }
+
+ private:
+  std::vector<char> open_;
+  std::size_t from_ = 0;
+};
+
+// The places of a changed (or removed) transition are looked at again.
+void look_at_places_of(const WorkingNet& net, std::size_t transition, ToLookAt& places) {
+  for (const auto place : net.transitions[transition].inputs) places.again(place);
+  for (const auto place : net.transitions[transition].outputs) places.again(place);
+}
+
+// So are the transitions beside those places.
+void look_at_neighbours_of(const WorkingNet& net, const PlaceIndex& index, std::size_t transition,
+                           ToLookAt& transitions) {
+  transitions.again(transition);
+  const auto beside = [&](const std::vector<std::size_t>& places) {
+    for (const auto place : places) {
+      if (place >= net.place_count) continue;
+      for (const auto other : index.producers[place]) transitions.again(other);
+      for (const auto other : index.consumers[place]) transitions.again(other);
+    }
+  };
+  beside(net.transitions[transition].inputs);
+  beside(net.transitions[transition].outputs);
+}
+
 void erase_place(std::vector<std::size_t>& values, std::size_t place) {
   values.erase(std::remove(values.begin(), values.end(), place), values.end());
 }
@@ -206,8 +255,10 @@ bool is_protected_place(std::size_t place, const WorkingNet& net,
 }
 
 bool reduce_single_entry(WorkingNet& net, PlaceIndex& index,
-    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
-  for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options,
+    ToLookAt& left) {
+  for (std::size_t silent = left.first(); silent < net.transitions.size(); silent = left.first()) {
+    left.done(silent);
     const auto& transition = net.transitions[silent];
     if (transition.removed || transition.activity.has_value() ||
         transition.inputs.empty() ||
@@ -251,6 +302,8 @@ bool reduce_single_entry(WorkingNet& net, PlaceIndex& index,
       net.transitions[producer].outputs.push_back(target);
     index.link(net, producer);
     place_alive[entry] = false;
+    look_at_neighbours_of(net, index, silent, left);
+    look_at_neighbours_of(net, index, producer, left);
     return true;
   }
   return false;
@@ -261,8 +314,10 @@ bool reduce_single_entry(WorkingNet& net, PlaceIndex& index,
 // separate pass because the reference rule also compares reset/inhibitor
 // post-sets of the private place and of every replacement target.
 bool reduce_series_transition(WorkingNet& net, PlaceIndex& index,
-    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
-  for (std::size_t place = 0; place < net.place_count; ++place) {
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options,
+    ToLookAt& left) {
+  for (std::size_t place = left.first(); place < net.place_count; place = left.first()) {
+    left.done(place);
     if (!place_alive[place] || is_protected_place(place, net, options) ||
         index.extended[place])
       continue;
@@ -324,14 +379,18 @@ bool reduce_series_transition(WorkingNet& net, PlaceIndex& index,
         net.transitions[producer].outputs.end(), targets.begin(), targets.end());
     index.link(net, producer);
     place_alive[place] = false;
+    look_at_places_of(net, silent, left);
+    look_at_places_of(net, producer, left);
     return true;
   }
   return false;
 }
 
 bool reduce_single_exit(WorkingNet& net, PlaceIndex& index,
-    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
-  for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options,
+    ToLookAt& left) {
+  for (std::size_t silent = left.first(); silent < net.transitions.size(); silent = left.first()) {
+    left.done(silent);
     const auto& transition = net.transitions[silent];
     if (transition.removed || transition.activity.has_value() ||
         transition.outputs.empty() ||
@@ -365,6 +424,8 @@ bool reduce_single_exit(WorkingNet& net, PlaceIndex& index,
       net.transitions[consumer].inputs.push_back(source);
     index.link(net, consumer);
     place_alive[exit] = false;
+    look_at_neighbours_of(net, index, silent, left);
+    look_at_neighbours_of(net, index, consumer, left);
     return true;
   }
   return false;
@@ -376,8 +437,10 @@ bool reduce_single_exit(WorkingNet& net, PlaceIndex& index,
 // place, because there is no equivalent place-level rewrite for a reset or
 // inhibitor guard in this compact representation.
 bool reduce_series_place(WorkingNet& net, PlaceIndex& index,
-    std::vector<bool>& place_alive, const PetriNetReductionOptions& options) {
-  for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
+    std::vector<bool>& place_alive, const PetriNetReductionOptions& options,
+    ToLookAt& left) {
+  for (std::size_t silent = left.first(); silent < net.transitions.size(); silent = left.first()) {
+    left.done(silent);
     const auto& transition = net.transitions[silent];
     if (transition.removed || transition.activity.has_value() ||
         has_extended_arcs(transition) ||
@@ -422,6 +485,8 @@ bool reduce_series_place(WorkingNet& net, PlaceIndex& index,
       index.link(net, producer);
     }
     place_alive[input] = false;
+    look_at_neighbours_of(net, index, silent, left);
+    for (const auto producer : rewired) look_at_neighbours_of(net, index, producer, left);
     return true;
   }
   return false;
@@ -584,9 +649,8 @@ bool apply_abstraction_rule(WorkingNet& net, PlaceIndex& index,
 // cannot change enabledness or marking effects.
 bool reduce_parallel_transitions(WorkingNet& net, PlaceIndex& places) {
   // Round MI: pairs compared by sorting both sides' arcs, for every pair of
-  // silent transitions on every call. Equal sorted arcs are an equivalence,
-  // so the first pair in (first, second) order is the first silent
-  // transition with a later one of the same arcs, and the next of them.
+  // silent transitions on every call. Equal sorted arcs are an equivalence:
+  // the first of a class stays, and stands for the later ones.
   using Arcs = std::vector<std::size_t>;
   const auto sorted = [](Arcs arcs) {
     std::sort(arcs.begin(), arcs.end());
@@ -600,28 +664,27 @@ bool reduce_parallel_transitions(WorkingNet& net, PlaceIndex& places) {
              sorted(transition.reset_inputs), sorted(transition.inhibitor_inputs)}]
         .push_back(index);
   }
-  std::size_t first = net.transitions.size();
-  std::size_t second = 0;
+  // Removing one of a class changes no other transition's arcs, so all of
+  // them go at once (round OG: the classes were made again for each).
+  bool changed = false;
   for (const auto& [arcs, members] : classes) {
     (void)arcs;
-    if (members.size() >= 2 && members[0] < first) {
-      first = members[0];
-      second = members[1];
+    auto& origins = net.transitions[members.front()].original_indices;
+    for (std::size_t at = 1; at < members.size(); ++at) {
+      const auto& other = net.transitions[members[at]].original_indices;
+      origins.insert(origins.end(), other.begin(), other.end());
+      places.remove(net, members[at]);
+      changed = true;
     }
   }
-  if (first == net.transitions.size()) return false;
-  const auto& rhs = net.transitions[second];
-  auto& origins = net.transitions[first].original_indices;
-  origins.insert(origins.end(), rhs.original_indices.begin(),
-                 rhs.original_indices.end());
-  places.remove(net, second);
-  return true;
+  return changed;
 }
 
 // A silent ordinary self-loop has no observable effect when the place has a
 // different ordinary producer.  The extended-arc check ensures that removing
 // it cannot discard a reset/inhibitor side effect.
 bool eliminate_self_loop(WorkingNet& net, PlaceIndex& index) {
+  bool changed = false;
   for (std::size_t transition = 0; transition < net.transitions.size();
        ++transition) {
     const auto& candidate = net.transitions[transition];
@@ -633,9 +696,9 @@ bool eliminate_self_loop(WorkingNet& net, PlaceIndex& index) {
     const auto place = candidate.inputs.front();
     if (place >= net.place_count || index.producers[place].size() < 2) continue;
     index.remove(net, transition);
-    return true;
+    changed = true;
   }
-  return false;
+  return changed;
 }
 
 // A reset and an inhibitor arc on the same transition/place are redundant:
@@ -765,19 +828,19 @@ PetriNetReductionResult reduce_petri_net(
       changed = true;
       pass_changed = true;
     }
-    while (reduce_series_transition(working, index, place_alive, options)) {
+    for (ToLookAt left(working.place_count); reduce_series_transition(working, index, place_alive, options, left);) {
       changed = true;
       pass_changed = true;
     }
-    while (reduce_single_entry(working, index, place_alive, options)) {
+    for (ToLookAt left(working.transitions.size()); reduce_single_entry(working, index, place_alive, options, left);) {
       changed = true;
       pass_changed = true;
     }
-    while (reduce_single_exit(working, index, place_alive, options)) {
+    for (ToLookAt left(working.transitions.size()); reduce_single_exit(working, index, place_alive, options, left);) {
       changed = true;
       pass_changed = true;
     }
-    while (reduce_series_place(working, index, place_alive, options)) {
+    for (ToLookAt left(working.transitions.size()); reduce_series_place(working, index, place_alive, options, left);) {
       changed = true;
       pass_changed = true;
     }

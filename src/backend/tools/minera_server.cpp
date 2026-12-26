@@ -1861,6 +1861,7 @@ struct MinedSession {
   // are found with, and whether they are still to come.
   std::shared_ptr<const LaterModels> later_models;
   bool models_pending = false;
+  std::string models_refused;  // why they never come (round OG)
   std::string mining_request_id;
   // Round LM-C148: mined by a page of the app, which names the log it shows
   // with its requests (page_logs.hpp).
@@ -12194,6 +12195,16 @@ void handle_workflow_discovery(const httplib::Request& request,
       throw std::invalid_argument("source_id is required for workflow discovery");
     if (request.get_param_value("source_id") != std::to_string(session->query_source_id))
       throw std::invalid_argument("the source log changed; refresh the discovery source");
+    // Round OG: the log's own steps are too many for a model (mine_models.hpp);
+    // an attribute named for the activity may have fewer.
+    if (!session->models_refused.empty() &&
+        std::none_of(request.params.begin(), request.params.end(), [](const auto& field) {
+          return (field.first.ends_with("activity_key") || field.first.ends_with("activity_attribute")) && !field.second.empty();
+        })) {
+      response.status = 413;
+      response.set_content(error_json(session->models_refused), "application/json");
+      return;
+    }
     const auto family = request.get_param_value("family");
     if (family == "inductive" || family == "powl") {
       handle_structured_discovery(request, response, *session, family);

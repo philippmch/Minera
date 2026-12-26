@@ -40,6 +40,7 @@
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -2460,11 +2461,10 @@ HeuristicsNet discover_classic_dfg(
   // Positive noise cleaning follows the public endpoint validation: foreign
   // DFG names are accepted only when pre-cleaning is explicitly disabled.
   if (input.activities && options.dfg_pre_cleaning_noise_threshold > 0.0) {
+    const std::unordered_set<std::string_view> declared(
+        declared_activities.begin(), declared_activities.end());
     for (const auto& [pair, _] : input.dfg) {
-      if (std::find(declared_activities.begin(), declared_activities.end(),
-                    pair.first) == declared_activities.end() ||
-          std::find(declared_activities.begin(), declared_activities.end(),
-                    pair.second) == declared_activities.end())
+      if (!declared.contains(pair.first) || !declared.contains(pair.second))
         throw std::invalid_argument(
             "Classic heuristic DFG contains an activity missing from the "
             "declared activity list");
@@ -2680,6 +2680,19 @@ HeuristicsNet discover_classic_dfg(
   using AndKey = std::tuple<std::size_t, std::size_t, std::size_t>;
   std::set<AndKey> and_out;
   std::set<AndKey> and_in;
+  // The cleaned counts by the steps' ids: each pair of a step's neighbours
+  // asks for four (round OG: by name, 4 s of a log of 1,000 different steps).
+  std::unordered_map<std::uint64_t, std::uint64_t> cleaned_counts;
+  cleaned_counts.reserve(net.cleaned_dfg.size());
+  const auto pair_key = [](std::size_t source, std::size_t target) {
+    return (static_cast<std::uint64_t>(source) << 32) | static_cast<std::uint64_t>(target);
+  };
+  for (const auto& [pair, count] : net.cleaned_dfg)
+    cleaned_counts.emplace(pair_key(ids.at(pair.first), ids.at(pair.second)), count);
+  const auto cleaned_count = [&](std::size_t source, std::size_t target) -> std::uint64_t {
+    const auto found = cleaned_counts.find(pair_key(source, target));
+    return found == cleaned_counts.end() ? 0 : found->second;
+  };
   for (std::size_t center = 0; center < net.activities.size(); ++center) {
     if (!active[center]) continue;
     std::vector<std::size_t> successors;
@@ -2697,19 +2710,13 @@ HeuristicsNet discover_classic_dfg(
                                bool outgoing, std::set<AndKey>& destination) {
       for (std::size_t i = 0; i < neighbours.size(); ++i) {
         for (std::size_t j = i + 1; j < neighbours.size(); ++j) {
-          const auto& first = net.activities[neighbours[i]];
-          const auto& second = net.activities[neighbours[j]];
-          const auto& middle = net.activities[center];
-          const auto numerator = detail::add(
-              pair_count(net.cleaned_dfg, first, second),
-              pair_count(net.cleaned_dfg, second, first));
+          const auto first = neighbours[i];
+          const auto second = neighbours[j];
+          const auto numerator =
+              detail::add(cleaned_count(first, second), cleaned_count(second, first));
           const auto base = outgoing
-                                ? detail::add(
-                                      pair_count(net.cleaned_dfg, middle, first),
-                                      pair_count(net.cleaned_dfg, middle, second))
-                                : detail::add(
-                                      pair_count(net.cleaned_dfg, first, middle),
-                                      pair_count(net.cleaned_dfg, second, middle));
+                                ? detail::add(cleaned_count(center, first), cleaned_count(center, second))
+                                : detail::add(cleaned_count(first, center), cleaned_count(second, center));
           const double value =
               detail::exact_ratio(numerator, detail::add_one(base));
           if (value >= options.and_threshold) {
@@ -2739,8 +2746,9 @@ HeuristicsNet discover_classic_dfg(
        ++first_id) {
     if (!nodes_before_loop[first_id]) continue;
     const auto& first = net.activities[first_id];
-    for (const auto& [pair, v1] : loop_triples) {
-      if (pair.first != first) continue;
+    for (auto at = loop_triples.lower_bound({first, std::string{}});
+         at != loop_triples.end() && at->first.first == first; ++at) {
+      const auto& [pair, v1] = *at;
       const auto& second = pair.second;
       if (!ids.contains(second)) continue;
       const auto reverse = loop_triples.find({second, first});
@@ -2893,6 +2901,12 @@ HeuristicsNet discover_classic_dfg(
   for (const auto& edge : net.edges)
     statistic_pairs.insert(
         {net.activities[edge.source], net.activities[edge.target]});
+  // Each pair's edge (its first), found once: a log of 300 different steps
+  // that all follow each other looked for 53,000 pairs among 15,000 edges one
+  // by one (round OG: 5 s).
+  std::map<std::pair<std::size_t, std::size_t>, std::size_t> edge_at;
+  for (std::size_t index = 0; index < net.edges.size(); ++index)
+    edge_at.try_emplace({net.edges[index].source, net.edges[index].target}, index);
   for (const auto& pair : statistic_pairs) {
     if (!ids.contains(pair.first) || !ids.contains(pair.second)) continue;
     const auto raw_count = pair_count(input.dfg, pair.first, pair.second);
@@ -2910,11 +2924,7 @@ HeuristicsNet discover_classic_dfg(
                                 waits == input.performance_dfg->end()
                             ? std::vector<double>{}
                             : waits->second);
-    const auto edge_it = std::find_if(
-        net.edges.begin(), net.edges.end(), [&](const auto& edge) {
-          return edge.source == ids.at(pair.first) &&
-                 edge.target == ids.at(pair.second);
-        });
+    const auto edge = edge_at.find({ids.at(pair.first), ids.at(pair.second)});
     const double representation =
         decorated != nullptr
             ? compatibility_representation(*decorated, cleaned)
@@ -2926,7 +2936,7 @@ HeuristicsNet discover_classic_dfg(
         ids.at(pair.first), ids.at(pair.second), cleaned,
         static_cast<std::uint64_t>(summary.samples.size()), summary.mean,
         raw_count, cleaned, representation,
-        edge_it != net.edges.end() && edge_it->length_two_loop,
+        edge != edge_at.end() && net.edges[edge->second].length_two_loop,
         summary.samples, summary.median, summary.minimum, summary.maximum,
         summary.stdev, summary.sum};
     if (decorated != nullptr)

@@ -46,7 +46,7 @@ import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
 import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, SAMPLED_NOTE, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
-import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
+import { activitiesAtDetail, defaultActivityDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { TextEncodingNotice } from "./components/TextEncodingNotice";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole, type PreparedTable } from "./components/CsvColumnPicker";
 import { joinedFileChoice, rememberJoinedFile, type JoinedFileChoice } from "./csv-activity-join";
@@ -393,7 +393,7 @@ export default function App() {
   // The Process map's path detail (0-100%); null opens each log at its default (defaultPathDetail).
   const [pathDetail, setPathDetail] = useState<number | null>(null);
   // The share of activities it shows (most frequent first; 100 shows all).
-  const [activityDetail, setActivityDetail] = useState(100);
+  const [chosenActivityDetail, setActivityDetail] = useState<number | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<number | null>(null);
   // "Keep only these cases" / "Remove these cases" on a variant: the Filters bar applies it.
   const [variantRequest, setVariantRequest] = useState<{serial: number; activities: string[]; keep: boolean} | undefined>(undefined);
@@ -744,7 +744,7 @@ export default function App() {
     emdCache.current = {};
     conceptDriftCache.current = {};
     setSelectedVariant(null);
-    setPathDetail(null); setActivityDetail(100);
+    setPathDetail(null); setActivityDetail(null);
     setError(null);
     // The text-times notice re-opens the log as CSV and keeps its view.
     setTab(reopenTab.current ?? initialTab(parsed));
@@ -1527,7 +1527,7 @@ export default function App() {
         emdCache.current = {};
         conceptDriftCache.current = {};
         setSelectedVariant(null);
-        setPathDetail(null); setActivityDetail(100);
+        setPathDetail(null); setActivityDetail(null);
         setError(null);
         void acknowledgeMiningRequest(ticket.request_id);
       })
@@ -1700,6 +1700,7 @@ export default function App() {
   useEffect(() => { retainTraces(data); }, [data]);
 
   // The paths the Process map draws: the chosen detail, plus the route of a picked variant.
+  const activityDetail = chosenActivityDetail ?? (data ? defaultActivityDetail(data) : 100);
   const mapActivities = useMemo(() => data ? activitiesAtDetail(data, activityDetail) : null, [data, activityDetail]);
   // A picked variant runs through the shown activities only, as its cases do on a map with hidden activities.
   const focusOnMap = useWorkOnMap(data, mapFocus, mapActivities?.hidden);

@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +29,23 @@ token_replay_firing_sequences(const PetriNet& net,
                               const std::vector<std::vector<std::string>>& variants,
                               const std::function<bool()>& cancelled,
                               const PlaceOutgoingOrder& place_outgoing);
+
+// replay_firing_sequences one variant at a time. What it works out about the
+// net and the markings met stays for the next variant, up to `cache_bytes` of
+// markings. The net must outlive it; one thread at a time may use it.
+class FiringSequenceSearch {
+ public:
+  FiringSequenceSearch(const PetriNet& net, std::size_t cache_bytes);
+  ~FiringSequenceSearch();
+  FiringSequenceSearch(const FiringSequenceSearch&) = delete;
+  FiringSequenceSearch& operator=(const FiringSequenceSearch&) = delete;
+  [[nodiscard]] std::optional<std::vector<std::vector<std::size_t>>> operator()(
+      const std::vector<std::string>& variant, bool& capped);
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
 
 // decorate_model whose replay takes `place_outgoing` as above.
 [[nodiscard]] ModelDecoration decorate_model(const EventLog& log, const PetriNet& net,

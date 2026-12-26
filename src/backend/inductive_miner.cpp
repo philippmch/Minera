@@ -29,6 +29,7 @@
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
 #include "minera/token_integer.hpp"
+#include "fresh_stack.hpp"
 #include "inductive/semantics.hpp"
 #include "log_reads.hpp"
 #include "numpy_object_sort.hpp"
@@ -183,6 +184,8 @@ void apply_noise_filter(LocalDfg& dfg, double f) {
 thread_local const std::vector<char>* t_null_activities = nullptr;
 // Set while discover_process_tree_xes_frame mines a frame with gap activities.
 thread_local bool t_frame_gap_activities = false;
+// How many levels of `mine` are at work.
+thread_local std::size_t t_levels = 0;
 
 // The DFG of `log` without the activity `skip` (none when kNoSkip): the
 // log's own (build_local_dfg) or the one of its split's residual log
@@ -1275,9 +1278,17 @@ std::pair<Sublog, Sublog> split_activity(const Sublog& log, ActId candidate) {
           compress(std::move(residual_log))};
 }
 
-std::optional<ProcessTreeNode> ActivityOncePerTraceFallThrough::apply(
-    const Sublog& log, const LocalDfg& dfg, double f,
-    const InductiveMinerOptions& options, const ActivityLabels& labels) {
+// One activity beside the rest of the log.
+ProcessTreeNode mine_beside(const Sublog& log, ActId activity, double f,
+                            const InductiveMinerOptions& options, const ActivityLabels& labels) {
+  auto [activity_log, residual_log] = split_activity(log, activity);
+  return make_node(ProcessTreeOperator::kParallel,
+                   {mine(activity_log, f, options, labels), mine(residual_log, f, options, labels)});
+}
+
+// The first activity that happens once in every trace.
+std::optional<ActId> once_per_trace_activity(const Sublog& log, const LocalDfg& dfg,
+                                             const InductiveMinerOptions& options, const ActivityLabels& labels) {
   if (options.disable_fallthroughs) return std::nullopt;
   const auto candidates = ordered_activities(dfg.to_global, labels);
   for (const ActId candidate : candidates) {
@@ -1289,14 +1300,17 @@ std::optional<ProcessTreeNode> ActivityOncePerTraceFallThrough::apply(
         break;
       }
     }
-    if (!once_per_trace) continue;
-    auto [candidate_log, residual_log] = split_activity(log, candidate);
-    return make_node(
-        ProcessTreeOperator::kParallel,
-        {mine(candidate_log, f, options, labels),
-         mine(residual_log, f, options, labels)});
+    if (once_per_trace) return candidate;
   }
   return std::nullopt;
+}
+
+std::optional<ProcessTreeNode> ActivityOncePerTraceFallThrough::apply(
+    const Sublog& log, const LocalDfg& dfg, double f,
+    const InductiveMinerOptions& options, const ActivityLabels& labels) {
+  const auto activity = once_per_trace_activity(log, dfg, options, labels);
+  if (!activity) return std::nullopt;
+  return mine_beside(log, *activity, f, options, labels);
 }
 
 // Round MP: whether a log could still have an ordinary cut once one of its
@@ -1534,9 +1548,9 @@ class CutProbe {
   std::vector<std::vector<std::size_t>> first_after_, last_before_;
 };
 
-std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
-    const Sublog& log, const LocalDfg& dfg, double f,
-    const InductiveMinerOptions& options, const ActivityLabels& labels) {
+// The first activity without which the log has an ordinary cut.
+std::optional<ActId> concurrent_activity(const Sublog& log, const LocalDfg& dfg,
+                                         const InductiveMinerOptions& options, const ActivityLabels& labels) {
   if (options.disable_fallthroughs) return std::nullopt;
   const auto candidates = ordered_activities(dfg.to_global, labels);
   // A caller's graph may name the activities alone: then each is measured.
@@ -1592,27 +1606,51 @@ std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
       if (error) std::rethrow_exception(error);
     }
     for (std::size_t index = 0; index < candidates.size(); ++index) {
-      if (!viable[index]) continue;
-      auto split = split_activity(log, candidates[index]);
-      return make_node(
-          ProcessTreeOperator::kParallel,
-          {mine(split.first, f, options, labels),
-           mine(split.second, f, options, labels)});
+      if (viable[index]) return candidates[index];
     }
     return std::nullopt;
+  }
+
+  // Round OG: with hundreds of activities they are tried side by side, in
+  // their order until one fits: each level of a log of 1,000 steps asks this
+  // of up to 1,000 of them, hundreds of levels deep.
+  constexpr std::size_t kSideBySide = 200;
+  if (candidates.size() >= kSideBySide) {
+    std::atomic<std::size_t> next{0}, first{candidates.size()};
+    const auto caller = std::this_thread::get_id();
+    detail::in_parallel_parts(4, 1, [&, nulls = t_null_activities](std::size_t, std::size_t) {
+      const bool here = std::this_thread::get_id() == caller;
+      if (!here) t_null_activities = nulls;
+      try {
+        for (std::size_t index = next++; index < first.load(); index = next++) {
+          if (here) throw_if_cancelled(options.cancelled, "inductive discovery was cancelled");
+          if (!viable_without(candidates[index])) continue;
+          auto lowest = first.load();
+          while (index < lowest && !first.compare_exchange_weak(lowest, index)) {}
+        }
+      } catch (...) {
+        first = 0;  // the others stop
+        throw;
+      }
+    });
+    if (first.load() == candidates.size()) return std::nullopt;
+    return candidates[first.load()];
   }
 
   for (const ActId candidate : candidates) {
     throw_if_cancelled(options.cancelled, "inductive discovery was cancelled");
     // The residual's DFG, counted without splitting the log (round MC).
-    if (!viable_without(candidate)) continue;
-    auto [candidate_log, residual_log] = split_activity(log, candidate);
-    return make_node(
-        ProcessTreeOperator::kParallel,
-        {mine(candidate_log, f, options, labels),
-         mine(residual_log, f, options, labels)});
+    if (viable_without(candidate)) return candidate;
   }
   return std::nullopt;
+}
+
+std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
+    const Sublog& log, const LocalDfg& dfg, double f,
+    const InductiveMinerOptions& options, const ActivityLabels& labels) {
+  const auto activity = concurrent_activity(log, dfg, options, labels);
+  if (!activity) return std::nullopt;
+  return mine_beside(log, *activity, f, options, labels);
 }
 
 Sublog project_silent_loop(const Sublog& log, const LocalDfg& dfg,
@@ -1662,42 +1700,41 @@ Sublog TauLoopFallThrough::project(const Sublog& log, const LocalDfg& dfg) {
   return project_silent_loop(log, dfg, false);
 }
 
+// The fall-throughs in their order. `found` is called once one is known to
+// apply, before its parts are mined: `dfg` is not read any more.
+template <class Found>
+FallThrough apply_fall_through(
+    const Sublog& log, const LocalDfg& dfg, double f,
+    const InductiveMinerOptions& options, const ActivityLabels& labels, Found&& found) {
+  if (options.disable_fallthroughs) return {};
+  auto activity = once_per_trace_activity(log, dfg, options, labels);
+  if (!activity) activity = concurrent_activity(log, dfg, options, labels);
+  if (activity) {
+    found();
+    return FallThrough{mine_beside(log, *activity, f, options, labels)};
+  }
+  auto projected = StrictTauLoopFallThrough::project(log, dfg);
+  if (projected.empty()) projected = TauLoopFallThrough::project(log, dfg);
+  if (projected.empty()) return {};
+  found();
+  return FallThrough{make_node(
+      ProcessTreeOperator::kLoop,
+      {mine(projected, f, options, labels), mine(Sublog{}, f, options, labels)})};
+}
+
 FallThrough FallThroughFactory::apply(
     const Sublog& log, const LocalDfg& dfg, double f,
     const InductiveMinerOptions& options, const ActivityLabels& labels) {
-  if (options.disable_fallthroughs) return {};
-  if (auto node = ActivityOncePerTraceFallThrough::apply(
-          log, dfg, f, options, labels)) {
-    return FallThrough{std::move(node)};
-  }
-  if (auto node = ActivityConcurrentFallThrough::apply(
-          log, dfg, f, options, labels)) {
-    return FallThrough{std::move(node)};
-  }
-  if (auto projected = StrictTauLoopFallThrough::project(log, dfg);
-      !projected.empty()) {
-    return FallThrough{make_node(
-        ProcessTreeOperator::kLoop,
-        {mine(std::move(projected), f, options, labels),
-         mine(Sublog{}, f, options, labels)})};
-  }
-  if (auto projected = TauLoopFallThrough::project(log, dfg);
-      !projected.empty()) {
-    return FallThrough{make_node(
-        ProcessTreeOperator::kLoop,
-        {mine(std::move(projected), f, options, labels),
-         mine(Sublog{}, f, options, labels)})};
-  }
-  return {};
+  return apply_fall_through(log, dfg, f, options, labels, [] {});
 }
 
 // Standard Inductive Miner recursion: empty traces are separated first, then
 // base cases and the four cut detectors run on the non-empty sublog, followed
 // by the remaining fall-throughs. Keeping the empty-trace decision outside the
 // cut search preserves the optional skip as one explicit branch.
-ProcessTreeNode mine(const Sublog& log, double f,
-                     const InductiveMinerOptions& options,
-                     const ActivityLabels& labels) {
+ProcessTreeNode mine_level(const Sublog& log, double f,
+                           const InductiveMinerOptions& options,
+                           const ActivityLabels& labels) {
   throw_if_cancelled(options.cancelled, "inductive discovery was cancelled");
   const EmptyTraceSplitResult empty_split =
       EmptyTraceFallThrough::split(log);
@@ -1728,7 +1765,15 @@ ProcessTreeNode mine(const Sublog& log, double f,
   }
 
   LocalDfg dfg = build_local_dfg(log);
-  const LocalDfg original_dfg = dfg;
+  std::optional<LocalDfg> unfiltered;  // where filtering changed `dfg`
+  // Round OG: a graph holds nine bytes for each pair of activities, and a log
+  // of 1,000 steps that are nearly all different is taken apart one by one,
+  // hundreds of levels deep: they were 3.7 GB for 2,000 events. Nothing reads
+  // them once the parts are being mined.
+  const auto let_go = [&] {
+    dfg = {};
+    unfiltered.reset();
+  };
 
   // Base case: a single activity with no empty traces. It is a bare leaf when
   // it always occurs once and a self-loop when it genuinely repeats. Filtering
@@ -1743,8 +1788,14 @@ ProcessTreeNode mine(const Sublog& log, double f,
     }
   }
 
+  // Round OG: a log of steps that are nearly all different is taken apart one
+  // by one. What is left after 512 levels stays together, in any order.
+  constexpr std::size_t kDeepest = 512;
+  if (t_levels > kDeepest) return FlowerFallThrough::build(dfg.to_global, labels);
+
   const auto try_cuts = [&](const LocalDfg& d) -> std::optional<ProcessTreeNode> {
     if (auto cut = CutFactory::find(d, options)) {
+      let_go();
       return build_from_cut(*cut, log, f, options, labels);
     }
     return std::nullopt;
@@ -1761,6 +1812,7 @@ ProcessTreeNode mine(const Sublog& log, double f,
   // Filtering up front can erase structure the unfiltered relations exhibit,
   // collapsing a merely noisy log to a flower.
   if (f > 0.0) {
+    unfiltered = dfg;
     apply_noise_filter(dfg, f);
     if (auto node = try_cuts(dfg)) {
       return std::move(*node);
@@ -1770,8 +1822,8 @@ ProcessTreeNode mine(const Sublog& log, double f,
   // Specialized fall-throughs inspect the original unfiltered log.  Filtering
   // is a graph-only retry in the infrequent variant; it must not change the
   // activity projections used by these deterministic repairs.
-  if (auto result = FallThroughFactory::apply(log, original_dfg, f, options,
-                                               labels);
+  const LocalDfg& original_dfg = unfiltered ? *unfiltered : dfg;
+  if (auto result = apply_fall_through(log, original_dfg, f, options, labels, let_go);
       result.handled()) {
     return std::move(*result.node);
   }
@@ -1779,6 +1831,22 @@ ProcessTreeNode mine(const Sublog& log, double f,
   // The flower fallback is retained even when specialized fall-throughs are
   // disabled so every non-empty log still produces a process tree.
   return FlowerFallThrough::build(original_dfg.to_global, labels);
+}
+
+ProcessTreeNode mine(const Sublog& log, double f,
+                     const InductiveMinerOptions& options,
+                     const ActivityLabels& labels) {
+  struct Level {
+    Level() { ++t_levels; }
+    ~Level() { --t_levels; }
+  } level;
+  if (t_levels % detail::kLevelsPerStack != 0) return mine_level(log, f, options, labels);
+  return detail::on_fresh_stack([&, nulls = t_null_activities, gaps = t_frame_gap_activities, levels = t_levels] {
+    t_null_activities = nulls;
+    t_frame_gap_activities = gaps;
+    t_levels = levels;
+    return mine_level(log, f, options, labels);
+  });
 }
 
 // --- IMd: recursion over the directly-follows graph -------------------------

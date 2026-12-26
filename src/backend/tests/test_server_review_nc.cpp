@@ -273,6 +273,28 @@ int main(int argc, char** argv) {
   const auto last = models(client, source_of(next));
   expect("the next log's models come", last && last->status == 200 && found && members(last->body)["process_tree"] == members(found->body)["process_tree"], describe(last));
 
+  // Round OG: more than 1,000 different steps (a column of remarks taken for
+  // the step). The log opens, its models are refused at once, and so is a
+  // route that reads one.
+  const auto remarks = [](int steps) {
+    std::string text = "Order,Step,When,Who\n";
+    for (int i = 0; i < steps; ++i)
+      text += "o" + std::to_string(i / 5) + ",remark " + std::to_string(i) + ",2024-02-01 1" + std::to_string(i % 5) + ":00:00,p1\n";
+    return text;
+  };
+  const auto wordy = mine(remarks(1001), true);
+  expect("a log of 1,001 different steps opens", pending(wordy), describe(wordy));
+  const auto refused = models(client, source_of(wordy));
+  expect("its models are refused", refused && refused->status == 413 &&
+         refused->body.find("this log has 1001 different steps, and models are worked out for up to 1000") != std::string::npos, describe(refused));
+  const auto unread = client.Post("/api/align?miner=inductive");
+  expect("and so is what reads one", unread && unread->status == 413 && unread->body.find("1001 different steps") != std::string::npos, describe(unread));
+  const auto tool = client.Post("/api/discover-workflow?family=inductive&source_id=" + source_of(wordy));
+  expect("the Process models page is told too", tool && tool->status == 413 && tool->body.find("1001 different steps") != std::string::npos, describe(tool));
+  const auto fitting = mine(remarks(1000), true);
+  const auto fitted = models(client, source_of(fitting));
+  expect("1,000 different steps have models", fitted && fitted->status == 200, describe(fitted));
+
   ::kill(server, SIGTERM);
   int status = 0;
   ::waitpid(server, &status, 0);

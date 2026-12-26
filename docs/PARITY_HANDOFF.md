@@ -17502,6 +17502,48 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OG, the hundred-fifth usability round: logs of hundreds of different steps, or of a column of remarks taken for the step, have their models or say why not
+(big logs/speed/memory line, on LM-C207). C++ and frontend.
+
+The logs measured so far have up to 120 different steps. Real ones have more (a tail of rare steps, a hospital's order codes), and a user who picks the ticket subject as the step has thousands. Such logs filled the memory, failed, or ended the server, also small ones.
+
+OF's server and the new one, four cores, the models' request alone, one run each, budget of a 16 GB machine, seconds and the server's highest memory:
+
+| | before | now |
+|---|---|---|
+| 440,000 events, 300 different steps | stopped above 9 GB | 14.3 s, 2,013 MB |
+| 110,000 events, 600 steps | stopped above 9 GB | 7.8 s, 1,729 MB |
+| 440,000 events, 1,002 steps (without the limit below) | stopped above 9 GB | 55.8 s, 5,913 MB |
+| 2,000 events, 1,000 steps nearly all different | 18.7 s, 3,998 MB | 9.8 s, 906 MB |
+| 1,500 events, 600 steps nearly all different | "POWL recursion did not terminate", no models | 2.2 s, 500 MB |
+| the same with stacks of 512 KB, as on macOS | the server ended | 2.1 s, 463 MB |
+| 20,000 events, 2,000 steps | stopped above 9 GB | said at once |
+| the process map of those, in Chrome | the page stood still for 26 s | 1.4 s |
+
+The hospital's 1,160,674 events (17 s), clicks (5.9 s) and the other logs of few steps take as long as before.
+
+**How.**
+- *The Alpha net* has a place for every maximal pair of step sets: 358,000 of them for 300 steps in any order, more than fit into any memory for 1,000. Past 20,000 places (`kAlphaPlaceRoom`) it now has as many as it takes for each step to lead over a place to every step it causes, each place still maximal (`covering_places` in `alpha_miner.cpp`).
+- *The heuristics net* and its reduction looked at every edge, transition and place again for each one they changed. They use tables by step and a list of what is left to look at (`heuristic_miner.cpp`, `ToLookAt` in `petri_net_reduction.cpp`): 300 steps 7.1 -> 1.2 s, the net of 1,000 steps 8.9 -> 0.2 s.
+- *Replays on large nets.* The paths kept by marking did not count the markings they are kept by: 5 GB on a net of 46,059 places (`forward_place_paths`). The names' ranks are compared by address. The search for variants without a clean replay prepares the net once for each thread, not for every 16 variants (`FiringSequenceSearch`), and no longer tallies by place.
+- *The log skeleton's check* looks at the rules of the trace's own steps, not at all of the model's (1,000 steps, 10,000 cases: 35 -> 3 s).
+- *The Inductive Miner and POWL* take a log of steps that are nearly all different apart one step at a time. Each level kept a graph of nine bytes for every pair of steps while the next ones were at work (3 GB for 2,000 events, now 45 MB), and tried the steps one after another (now side by side from 200 steps on).
+- *Stacks.* A thread has 512 KB on macOS and 1 MB on Windows, and those recursions go hundreds of levels deep: 600 steps in 1,500 events ended the whole server there (seen on Linux with `ulimit -s 512`). They now go on on a fresh stack every 96 levels (`fresh_stack.hpp`).
+- *More than 1,000 different steps*: the log opens as before, but no models are worked out (`kMostModelSteps`, `mine_models.hpp`). `/api/mine-models` and `/api/discover-workflow` answer 413 with the number of steps, and Conformance and Process models say that another column may name the steps.
+- *The process map* of more than 400 steps opens with the 300 most frequent (`defaultActivityDetail`); its slider still goes to all. 2,000 steps stopped the page for 26 s, now 1.4.
+
+**Answers that differ on purpose.** An Alpha net of more than 20,000 places. What is left after 512 levels of the Inductive Miner or POWL stays together as a flower (POWL threw "recursion did not terminate", and with it went all models). No models past 1,000 steps for a log opened by the app; the library, the command line and `/api/mine` without `models_later` still work them out.
+
+Same answers otherwise: whole `/api/mine` answers on 60 random logs of long cases and 144 of 15 to 90 steps (tails, nearly unique, mixed; one differs, by the Alpha net alone; on 5 more OF's server gave no answer); the models of the hospital's log, clicks, purchases, machine, status, lanes and single-step logs, byte for byte; the replay of 2,673 responses unchanged. ctest 913 of 913, vitest 14,453 of 14,453.
+
+Tests: `test_review_og.cpp` (places on 150 small logs and on 300 steps in any order; both miners on 600 nearly unique steps, on a thread; the skeleton's check against looking at every rule), more in `test_server_review_nc.cpp` (1,001 steps refused, 1,000 worked out), `usability-og.test.ts`.
+Harness: `round-og.tgz` (README.og).
+
+Looked at and left: OF's first lead. The hospital's net is replayed three times, but of 60 s of processor time those are some 5; the search inside token precision is 18, as OF found. Sharing them would save 1 to 2 of 18 s, behind a log that is open after 2.
+
+Leads for OH, biggest first: `/api/mine` without `models_later` (exact miner controls, other clients) still works out models for thousands of steps; 1,000 steps with 440,000 events take 56 s and 5.9 GB, most of it copies of whole markings in the prefix walks (`walk_replay_prefix_tree`), and the plan for checks side by side does not count the net's size; the process map of 300 steps that hardly repeat is a dense band of arrows;
+column choice could warn when the step column is nearly unique. OF's and OD's other leads stand.
+
 Round OF, the hundred-fourth usability round: a log of a hundred steps in any order no longer fills the memory, and Conformance on a hospital's 1.2 million events is there a fifth sooner
 (big logs/speed/memory line, on LM-C205). C++ only.
 

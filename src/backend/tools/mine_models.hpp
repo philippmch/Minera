@@ -40,6 +40,22 @@ bool models_may_wait(const MineRun& run) {
   return events >= kDistinctEvents && distinct_case_events(log) >= kDistinctEvents;
 }
 
+// Round OG: models are worked out for logs of up to this many different steps.
+// The rules between steps, the graphs' cells and the nets grow with their
+// square, so a column of remarks or ticket subjects taken for the step filled
+// 9 GB with 20,000 events; and nobody reads a model of a thousand steps.
+constexpr std::size_t kMostModelSteps = 1000;
+
+// What the client is told instead of the models; empty where they can be had.
+std::string models_refused(const minera::EventLog& log) {
+  std::unordered_set<std::string_view> steps;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) steps.insert(event.activity);
+  if (steps.size() <= kMostModelSteps) return {};
+  return "this log has " + std::to_string(steps.size()) + " different steps, and models are worked out for up to " +
+         std::to_string(kMostModelSteps);
+}
+
 // How the routes read the open log for its models: the miners' settings.
 void keep_model_settings(MinedSession& session, const minera::MineParams& params, const minera::EventLog& log,
                          bool xes_input, const std::string& inductive_log_key) {
@@ -115,6 +131,7 @@ void answer_overview(const httplib::Request& request, httplib::Response& respons
   session->graph = std::move(graph);
   session->tree_ready = session->declare_ready = false;
   session->models_pending = true;
+  session->models_refused = models_refused(log);
   session->later_models = std::make_shared<const LaterModels>(LaterModels{run.params});
   bind_answer_to_session(body, *session, run, overview.eventually_error, ",\"models_pending\":true");
   publish_active_mining(run.ticket, session);
@@ -232,6 +249,11 @@ void handle_mine_models(const httplib::Request& request, httplib::Response& resp
       return;
     }
     if (!open->later_models) throw std::invalid_argument("this log was answered with its models");
+    if (!open->models_refused.empty()) {
+      response.status = 413;
+      response.set_content(error_json(open->models_refused), "application/json");
+      return;
+    }
     const auto disconnected = connection_cancel_hook(request);
     const auto cancelled = models_cancel_hook(open->query_source_id, disconnected);
     const ModelsSlot slot(cancelled);
@@ -287,6 +309,15 @@ bool wait_for_models(const httplib::Request& request, httplib::Response& respons
     return open && open->models_pending;
   };
   if (!pending()) return true;
+  {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    const auto open = open_log_locked();
+    if (open && open->models_pending && !open->models_refused.empty()) {
+      response.status = 413;
+      response.set_content(error_json(open->models_refused), "application/json");
+      return false;
+    }
+  }
   const auto disconnected = connection_cancel_hook(request);
   // The request for them may be on its way.
   auto idle_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);

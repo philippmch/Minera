@@ -397,6 +397,17 @@ Footprint footprint_from_graph(const DirectlyFollowsGraph& graph) {
   return fp;
 }
 
+// Round OG: the places a net may have. Of 300 different steps that follow each
+// other by chance (a hospital's treatments, a help desk's free texts) the
+// maximal places are 358,000, of 3,000 more than fit into any memory: the
+// open filled 13 GB with them, or with the markings of their replay. Past this
+// many the net has as many maximal places as it takes for every causal pair to
+// be in one. The search itself may take so many looks at a step.
+constexpr std::size_t kAlphaPlaceRoom = 20'000;
+constexpr std::size_t kAlphaPlaceLooks = 2'000'000'000;
+
+std::vector<Place> covering_places(const Footprint& fp);
+
 // Alpha+ expands the original causal seeds against the candidates accumulated
 // so far. A containment on either side permits growing both sides; it does not
 // require every newly introduced cross edge to be causal. Newly grown pairs
@@ -427,6 +438,7 @@ std::vector<Place> maximal_alpha_plus_places(const Footprint& fp) {
       if (admissible(merged.first, fp) && admissible(merged.second, fp) &&
           seen.insert(merged).second)
         candidates.push_back(std::move(merged));
+      if (candidates.size() > kAlphaPlaceRoom) return covering_places(fp);
     }
   }
   const std::vector<Place> all(seen.begin(), seen.end());
@@ -505,8 +517,11 @@ std::vector<Place> maximal_places(const Footprint& fp) {
   std::vector<Place> maximal;
   std::vector<std::size_t> clique;
   std::size_t clique_left = 0;
+  std::size_t looks = 0;
+  bool fits = true;  // false once there are more than a net has room for
   // R = clique, P = candidates, X = vertices already listed from.
   const std::function<void(Bits&, Bits&)> expand = [&](Bits& candidates, Bits& excluded) {
+    if (!fits) return;
     const std::size_t clique_right = clique.size() - clique_left;
     // A place needs both sides: stop where one can no longer grow.
     if ((clique_left == 0 && !meets(candidates, left_side)) ||
@@ -514,6 +529,10 @@ std::vector<Place> maximal_places(const Footprint& fp) {
       return;
     if (empty(candidates)) {
       if (!empty(excluded)) return;
+      if (maximal.size() == kAlphaPlaceRoom) {
+        fits = false;
+        return;
+      }
       Place place;
       for (const auto v : clique) (v < n ? place.first : place.second).push_back(v < n ? v : v - n);
       std::sort(place.first.begin(), place.first.end());
@@ -532,14 +551,19 @@ std::vector<Place> maximal_places(const Footprint& fp) {
           std::size_t count = 0;
           for (std::size_t k = 0; k < words; ++k)
             count += static_cast<std::size_t>(std::popcount(candidates[k] & adjacent[u][k]));
+          looks += words;
           if (!found || count > best) { pivot = u; best = count; found = true; }
         }
+    if (looks > kAlphaPlaceLooks) {
+      fits = false;
+      return;
+    }
     Bits order(words);
     for (std::size_t w = 0; w < words; ++w) order[w] = candidates[w] & ~adjacent[pivot][w];
     Bits next_candidates(words);
     Bits next_excluded(words);
     for (std::size_t w = 0; w < words; ++w)
-      for (std::uint64_t word = order[w]; word; word &= word - 1) {
+      for (std::uint64_t word = order[w]; word && fits; word &= word - 1) {
         const std::size_t v = w * 64 + static_cast<std::size_t>(std::countr_zero(word));
         for (std::size_t k = 0; k < words; ++k) {
           next_candidates[k] = candidates[k] & adjacent[v][k];
@@ -559,8 +583,64 @@ std::vector<Place> maximal_places(const Footprint& fp) {
   Bits candidates = universe;
   Bits excluded(words, 0);
   expand(candidates, excluded);
+  if (!fits) return covering_places(fp);
   std::sort(maximal.begin(), maximal.end());
   return maximal;
+}
+
+// Maximal places, as few as a plain choice finds, that every causal pair
+// (without self-loops) is in: from each pair not in one yet a place grows by
+// the steps it can take, those first that bring another such pair.
+std::vector<Place> covering_places(const Footprint& fp) {
+  const std::size_t n = fp.size();
+  const std::size_t words = (n + 63) / 64;
+  using Bits = std::vector<std::uint64_t>;
+  const auto has = [](const Bits& bits, std::size_t i) { return ((bits[i >> 6] >> (i & 63)) & 1) != 0; };
+  const auto put = [](Bits& bits, std::size_t i) { bits[i >> 6] |= std::uint64_t{1} << (i & 63); };
+  std::vector<Bits> to(n, Bits(words, 0)), from(n, Bits(words, 0)), choice(n, Bits(words, 0));
+  for (std::size_t a = 0; a < n; ++a)
+    for (std::size_t b = 0; b < n; ++b) {
+      if (a != b && fp.choice(a, b)) put(choice[a], b);
+      if (fp.follows[a][a] || fp.follows[b][b] || !fp.causal(a, b)) continue;
+      put(to[a], b);
+      put(from[b], a);
+    }
+  std::vector<Bits> open = to;  // the pairs in no place yet
+  std::vector<Place> places;
+  for (std::size_t a = 0; a < n; ++a)
+    for (std::size_t b = 0; b < n; ++b) {
+      if (!has(open[a], b)) continue;
+      Place place{{a}, {b}};
+      Bits left(words), right(words);  // the steps that can still join a side
+      for (std::size_t w = 0; w < words; ++w) {
+        left[w] = from[b][w] & choice[a][w];
+        right[w] = to[a][w] & choice[b][w];
+      }
+      const auto keep = [&](Bits& side, const Bits& with) {
+        for (std::size_t w = 0; w < words; ++w) side[w] &= with[w];
+      };
+      for (const bool again : {false, true}) {
+        for (std::size_t next = 0; next < n; ++next)
+          if (has(right, next) && (again || has(open[a], next))) {
+            place.second.push_back(next);
+            keep(right, choice[next]);
+            keep(left, from[next]);
+          }
+        for (std::size_t next = 0; next < n; ++next)
+          if (has(left, next) && (again || has(open[next], b))) {
+            place.first.push_back(next);
+            keep(left, choice[next]);
+            keep(right, to[next]);
+          }
+      }
+      std::sort(place.first.begin(), place.first.end());
+      std::sort(place.second.begin(), place.second.end());
+      for (const auto x : place.first)
+        for (const auto y : place.second) open[x][y >> 6] &= ~(std::uint64_t{1} << (y & 63));
+      places.push_back(std::move(place));
+    }
+  std::sort(places.begin(), places.end());
+  return places;
 }
 
 // pm4py's alpha miner keyed by a typed column of an upload's frame names
