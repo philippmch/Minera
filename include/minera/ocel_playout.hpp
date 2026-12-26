@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -112,7 +113,24 @@ struct OcpnPlayoutResult {
   std::size_t partial_sequences = 0;
   // How many runs were drawn at random because the search found none (sample_runs).
   std::size_t sampled_runs = 0;
+  // Round OL: the first event of each drawn run, by its place in log.events.
+  // Empty once the events stand in the order of the times pace_ocel_playout
+  // gave them; times_from_log says that it did.
+  std::vector<std::size_t> run_starts;
+  bool times_from_log = false;
 };
+
+// Round OL: what a drawn run takes from the log its model comes from.
+struct OcelRunShape {
+  // How many objects of a type the events of an activity involve: number of
+  // objects -> number of events, by activity and type. Events without an
+  // object of the type are not counted.
+  std::map<std::pair<std::string, std::string>, std::map<std::size_t, std::size_t>> objects_per_event;
+  // Types whose objects take each of their steps more than twice (customers,
+  // employees): they take part in what others do.
+  std::set<std::string> repeating;
+};
+[[nodiscard]] OcelRunShape ocel_run_shape(const Ocel& log);
 
 // Enumerates bounded traces of each object-type workflow net and combines the
 // object traces into deterministic OCEL event/object/relation records. This is
@@ -132,8 +150,22 @@ struct OcpnPlayoutResult {
 // another type of the run still has it ahead. A type that repeats its steps
 // (customers, employees) takes part in the others' events instead. Uses seed,
 // start, case_interval and event_interval of the options.
+// Round OL: with a `shape` a run has as many objects of a type as the log's
+// events of the type's first activity (up to 20), they share their steps, and
+// an activity that mostly involves one of them has an event for each. The
+// objects of a type are then numbered through all runs. `most_events` is how
+// many events are enough.
 [[nodiscard]] OcpnPlayoutResult ocpn_sampled_playout_result(
-    const OcpnGraph& graph, const OcpnPlayoutOptions& options, std::size_t runs);
+    const OcpnGraph& graph, const OcpnPlayoutOptions& options, std::size_t runs,
+    const OcelRunShape* shape = nullptr, std::size_t most_events = 10'000);
+
+// Round OL: gives a simulated log the pace of the log its model comes from.
+// Runs begin as far apart as the log's objects do, and between two steps of an
+// object lies a wait drawn from those the log has there, of the kind of object
+// that takes part in the fewest events. No event comes before what its objects
+// did before; the events are put in the order of their times. False, and
+// nothing changed, where the log has no readable times or none of the steps.
+bool pace_ocel_playout(OcpnPlayoutResult& simulated, const Ocel& log, std::uint64_t seed);
 
 // Throws when options carry controls that only the native bindings use
 // (event_binding = kReference takes max_bindings_per_activity, max_traces,

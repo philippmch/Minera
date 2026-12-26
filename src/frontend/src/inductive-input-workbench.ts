@@ -1,3 +1,4 @@
+import { fileSha256 as fileHash } from "./file-digest";
 import {appendNativeMultipartField} from "./native-multipart";
 import { backendFetch, LOG_COPIES_UP_TO, LOG_COPIES_UP_TO_HEADER } from "./backend-fetch";
 import {diagnosticCsv, nativeObjectTables, type DiagnosticTable} from "./model-diagnostics";
@@ -177,7 +178,6 @@ export function inductiveInputTables(value: InductiveInputDiscovery, fields?: Ar
   if (submitted) tables.push({id: "request", title: "Exact submitted Inductive discovery options", columns: ["field", "value"], rows: submitted, records: submitted.map(([field, item]) => ({field, value: item}))});
   return tables;
 }
-async function fileHash(file: File): Promise<string> {return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("");}
 export async function runInductiveInput(file: File, form: InductiveInputForm, signal?: AbortSignal): Promise<InductiveInputRun> {
   const fields = inductiveInputFields(form, file.name), hash = await fileHash(file); signal?.throwIfAborted();
   const body = new FormData(); body.append("input", file); fields.forEach(([key, value]) => appendNativeMultipartField(body, key, value));

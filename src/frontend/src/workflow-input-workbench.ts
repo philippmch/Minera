@@ -1,3 +1,4 @@
+import { fileSha256 as fileHash } from "./file-digest";
 import {hasExactFilters,hasFullHeuristic,exactFilterFields,appendExactFilterFiles,readExactFilterResponse,OwnedExactFilterResult,type ExactFilterControls,type ExactFilterRun} from "./exact-filter-controls";
 import { backendFetch, LOG_COPIES_UP_TO, LOG_COPIES_UP_TO_HEADER } from "./backend-fetch";
 import {originalEditDistanceWireFilename} from "./original-edit-distance-workbench";
@@ -272,9 +273,6 @@ export interface WorkflowInputRun {
   exact?: ExactFilterRun;
   value: WorkflowInputDiscovery; raw: string; fields: Array<[string, string]>; tables: DiagnosticTable[];
   input: File; input_sha256: string; http_status: number;
-}
-async function fileHash(file: File): Promise<string> {
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 export async function runWorkflowInput(file: File, form: WorkflowInputForm, signal?: AbortSignal): Promise<WorkflowInputRun> {
   const fields = workflowInputFields(form, file.name), submitted = Object.fromEntries(fields), hash = await fileHash(file);

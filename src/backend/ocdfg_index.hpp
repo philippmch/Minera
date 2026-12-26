@@ -98,8 +98,10 @@ struct Graph {
 // performance. `event_rows` gets each number's row in log.events.
 inline Graph build(const Ocel& log, std::vector<Id>& event_rows) {
   Graph graph;
-  const ocel_ids::Relations ids(log);
-  const ocel_ids::ObjectSequences sequences(ids);
+  const auto numbers = ocel_ids::relations_of(log);
+  const auto& ids = *numbers;
+  const auto kept_sequences = ocel_ids::sequences_of(log, ids);
+  const auto& sequences = *kept_sequences;
   const auto numbered = [](const ocel_ids::PlaceTable& table, std::vector<std::string_view>& names) {
     const auto places = ocel_ids::by_id(table);
     std::vector<Id> number(places.size());
@@ -149,17 +151,28 @@ inline Graph build(const Ocel& log, std::vector<Id>& event_rows) {
     metric.objects.push_back(object);
     metric.links.emplace_back(event, object);
   };
+  // All types together, and each by itself.
   std::vector<ActivityMetric*> indep(activities);
-  Table by_type(type_names.size()), starts(type_names.size()), ends(type_names.size());
-  for (std::size_t i = 0; i < log.relations.size(); ++i) {
-    if (!ids.listed(i)) continue;
-    const auto event = event_number[ids.event_of[i]], object = object_number[ids.object_of[i]];
-    const auto activity = activity_of[ids.event_of[i]];
-    auto*& metric = indep[activity];
-    if (!metric) metric = &graph.activities_indep[activity_text(activity)];
-    add(*metric, event, object);
-    add(metric_of(by_type, graph.activities_ot, type_of[ids.object_of[i]], activity), event, object);
-  }
+  Table by_type(type_names.size());
+  const auto rows = [&](const auto& each) {
+    for (std::size_t i = 0; i < log.relations.size(); ++i)
+      if (ids.listed(i))
+        each(event_number[ids.event_of[i]], object_number[ids.object_of[i]], activity_of[ids.event_of[i]], type_of[ids.object_of[i]]);
+  };
+  Tasks associating;
+  associating.add(log.relations.size(), [&] {
+    rows([&](Id event, Id object, Id activity, Id) {
+      auto*& metric = indep[activity];
+      if (!metric) metric = &graph.activities_indep[activity_text(activity)];
+      add(*metric, event, object);
+    });
+  });
+  associating.add(log.relations.size(), [&] {
+    rows([&](Id event, Id object, Id activity, Id type) {
+      add(metric_of(by_type, graph.activities_ot, type, activity), event, object);
+    });
+  });
+  associating.run();
   // Association lists retain the relation-row multiplicity and order.
   Tasks sorting;
   const auto normalize = [&sorting](auto& metrics) {
@@ -171,35 +184,67 @@ inline Graph build(const Ocel& log, std::vector<Id>& event_rows) {
   normalize(graph.activities_indep);
   for (auto& [type, metrics] : graph.activities_ot) normalize(metrics);
 
-  std::vector<std::map<Pair, EdgeMetric*>> edge_of(type_names.size());
+  // Each type's objects by themselves, on several threads (round OL).
+  struct TypeFlows {
+    std::vector<Id> objects;  // places, by id
+    std::size_t relations = 0;
+    std::map<std::string, ActivityMetric> starts, ends;
+    std::map<Names, EdgeMetric> edges;
+  };
+  std::vector<TypeFlows> flows(type_names.size());
   for (const auto place : ocel_ids::by_id(ids.objects)) {
-    const auto first = sequences.start[place], last = sequences.start[place + 1];
-    if (first == last) continue;
-    const auto object = object_number[place];
-    const auto type = type_of[place];
-    // Start and end activities take the object's first and last relation in
-    // relation order, while the edges follow the event order; the two differ
-    // only among events at one instant whose relations an OCEL SQLite file
-    // lists in another order (round BZ, observed black-box).
-    const auto [lowest, highest] = std::minmax_element(sequences.relation.begin() + first, sequences.relation.begin() + last);
-    const auto start = ids.event_of[*lowest], end = ids.event_of[*highest];
-    add(metric_of(starts, graph.start_activities, type, activity_of[start]), event_number[start], object);
-    add(metric_of(ends, graph.end_activities, type, activity_of[end]), event_number[end], object);
-    for (auto i = first + 1; i < last; ++i) {
-      const auto from = ids.event_of[sequences.relation[i - 1]], to = ids.event_of[sequences.relation[i]];
-      const std::size_t order = std::size_t{ids.event_row[to]} * (log.relations.size() + 1) + sequences.relation[i];
-      const Pair pair{activity_of[from], activity_of[to]};
-      auto [found, added] = edge_of[type].try_emplace(pair, nullptr);
-      if (added) {
-        found->second = &graph.edges[type_text(type)][{activity_text(pair.first), activity_text(pair.second)}];
-        found->second->first_seen = order;
+    const auto relations = sequences.start[place + 1] - sequences.start[place];
+    if (relations == 0) continue;
+    auto& flow = flows[type_of[place]];
+    flow.objects.push_back(place);
+    flow.relations += relations;
+  }
+  const auto follow = [&](TypeFlows& flow) {
+    std::vector<ActivityMetric*> starts(activities), ends(activities);
+    // By source and target; a table where the activities are few.
+    const bool few = activities <= 256;
+    std::vector<EdgeMetric*> table(few ? activities * activities : 0);
+    std::map<Pair, EdgeMetric*> sparse;
+    for (const auto place : flow.objects) {
+      const auto first = sequences.start[place], last = sequences.start[place + 1];
+      const auto object = object_number[place];
+      // Start and end activities take the object's first and last relation in
+      // relation order, while the edges follow the event order; the two differ
+      // only among events at one instant whose relations an OCEL SQLite file
+      // lists in another order (round BZ, observed black-box).
+      const auto [lowest, highest] = std::minmax_element(sequences.relation.begin() + first, sequences.relation.begin() + last);
+      for (const auto& [relation, metrics, maps] :
+           {std::tuple{*lowest, &starts, &flow.starts}, std::tuple{*highest, &ends, &flow.ends}}) {
+        const auto event = ids.event_of[relation];
+        auto*& metric = (*metrics)[activity_of[event]];
+        if (!metric) metric = &(*maps)[activity_text(activity_of[event])];
+        add(*metric, event_number[event], object);
       }
-      auto& edge = *found->second;
-      edge.first_seen = std::min(edge.first_seen, order);
-      edge.couples.emplace_back(event_number[from], event_number[to]);
-      edge.objects.push_back(object);
-      edge.triples.push_back({event_number[from], event_number[to], object});
+      for (auto i = first + 1; i < last; ++i) {
+        const auto from = ids.event_of[sequences.relation[i - 1]], to = ids.event_of[sequences.relation[i]];
+        const std::size_t order = std::size_t{ids.event_row[to]} * (log.relations.size() + 1) + sequences.relation[i];
+        const Pair pair{activity_of[from], activity_of[to]};
+        auto*& found = few ? table[pair.first * activities + pair.second] : sparse[pair];
+        if (!found) {
+          found = &flow.edges[{activity_text(pair.first), activity_text(pair.second)}];
+          found->first_seen = order;
+        }
+        auto& edge = *found;
+        edge.first_seen = std::min(edge.first_seen, order);
+        edge.couples.emplace_back(event_number[from], event_number[to]);
+        edge.objects.push_back(object);
+        edge.triples.push_back({event_number[from], event_number[to], object});
+      }
     }
+  };
+  Tasks following;
+  for (auto& flow : flows) following.add(flow.relations, [&flow, &follow] { follow(flow); });
+  following.run();
+  for (Id type = 0; type < flows.size(); ++type) {
+    if (flows[type].objects.empty()) continue;
+    graph.start_activities.emplace(type_text(type), std::move(flows[type].starts));
+    graph.end_activities.emplace(type_text(type), std::move(flows[type].ends));
+    if (!flows[type].edges.empty()) graph.edges.emplace(type_text(type), std::move(flows[type].edges));
   }
   for (auto* maps : {&graph.start_activities, &graph.end_activities})
     for (auto& [type, metrics] : *maps) normalize(metrics);

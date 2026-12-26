@@ -15,7 +15,9 @@ describe("round OK: simulating an object-centric Petri net", () => {
 
   it("searches for five seconds and takes runs drawn at random after that, with one request", async () => {
     const fetch = answers({ ...ocpn, sampled_runs: 100 });
-    const run = await requestExecutionPlayout(file, defaultOcelPlayout());
+    // Round OL: a search only where one of its settings is chosen.
+    const form = defaultOcelPlayout();
+    const run = await requestExecutionPlayout(file, { ...form, integers: { ...form.integers, max_bindings_per_activity: "1" } });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][0]).toContain("within_seconds=5&sample_runs=true");
     expect((run.result as OcelPlayoutResult).sampled_runs).toBe(100);

@@ -5,8 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <numeric>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "minera/ocel.hpp"
@@ -152,6 +155,51 @@ struct ObjectSequences {
     });
   }
 };
+
+// Round OL: the server keeps the log it was asked about last, and every
+// further question numbered its events and objects anew (0.4 s of 665,000
+// events). These are kept beside a log that keep_index_of names, from the
+// first question on, until forget_index_of: whoever names one makes sure that
+// the log neither changes nor goes before. Of any other log they are made for
+// the call.
+namespace kept {
+struct Index {
+  const Ocel* log = nullptr;
+  std::shared_ptr<const Relations> relations;
+  std::shared_ptr<const ObjectSequences> sequences;
+};
+inline std::mutex mutex;  // held while the numbers are made, too: who asks at the same time waits for them
+inline Index index;
+}  // namespace kept
+
+inline void keep_index_of(const Ocel& log) {
+  std::lock_guard<std::mutex> lock(kept::mutex);
+  kept::index = {&log, nullptr, nullptr};
+}
+inline void forget_index_of(const Ocel* log) {
+  kept::Index gone;  // freed without the lock
+  std::lock_guard<std::mutex> lock(kept::mutex);
+  if (kept::index.log == log) std::swap(gone, kept::index);
+}
+inline std::shared_ptr<const Relations> relations_of(const Ocel& log) {
+  std::unique_lock<std::mutex> lock(kept::mutex);
+  if (kept::index.log != &log) {
+    lock.unlock();
+    return std::make_shared<const Relations>(log);
+  }
+  if (!kept::index.relations) kept::index.relations = std::make_shared<const Relations>(log);
+  return kept::index.relations;
+}
+// `ids` are those relations_of gave for the log.
+inline std::shared_ptr<const ObjectSequences> sequences_of(const Ocel& log, const Relations& ids) {
+  std::unique_lock<std::mutex> lock(kept::mutex);
+  if (kept::index.log != &log || kept::index.relations.get() != &ids) {
+    lock.unlock();
+    return std::make_shared<const ObjectSequences>(ids);
+  }
+  if (!kept::index.sequences) kept::index.sequences = std::make_shared<const ObjectSequences>(ids);
+  return kept::index.sequences;
+}
 
 // An OCEL without rows that keeps `log`'s globals, catalogs and reference
 // frame shape: pm4py's splits subset the frames (round DU: a sublog of an

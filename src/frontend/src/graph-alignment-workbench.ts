@@ -1,3 +1,4 @@
+import { fileSha256 as fileHash } from "./file-digest";
 import {alignmentOverview, overviewNumber, type AlignmentOverview} from "./alignment-overview";
 import {appendNativeMultipartField} from "./native-multipart";
 import { backendFetch } from "./backend-fetch";
@@ -228,7 +229,6 @@ export function graphAlignmentTables(value: GraphAlignmentWorkbench, fields?: Ar
   if (submitted) tables.push({id: "request", title: "Exact submitted alignment options", columns: ["field", "value"], rows: submitted, records: submitted.map(([field, item]) => ({field, value: item}))});
   return tables;
 }
-async function fileHash(file: File): Promise<string> {return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("");}
 export async function runGraphAlignmentWorkbench(input: File, model: File, form: GraphAlignmentForm, signal?: AbortSignal): Promise<GraphAlignmentRun> {
   const fields = graphAlignmentFields(form, input.name), [input_sha256, model_sha256] = await Promise.all([fileHash(input), fileHash(model)]); signal?.throwIfAborted();
   const body = new FormData(); body.append("input_file", input); body.append("model_file", model); fields.forEach(([key, value]) => appendNativeMultipartField(body, key, value));

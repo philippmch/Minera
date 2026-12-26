@@ -94,6 +94,7 @@
 #include "../root_cause_trace_key.hpp"
 #include "../temporal_conformance_detail.hpp"
 #include "../ocel_analysis_preview.hpp"
+#include "../ocel_ids.hpp"
 #include "../ocel_settled.hpp"
 #include "../parallel_parts.hpp"
 #include "../work_cancel.hpp"
@@ -9457,6 +9458,8 @@ void handle_ocel_flatten(const httplib::Request& request,
 }
 
 constexpr std::size_t kSampledOcelRuns = 100;
+// Round OL: events of a simulated log for which somebody chose the number of runs.
+constexpr std::size_t kMostSampledOcelEvents = 100'000;
 
 void handle_ocel_playout(const httplib::Request& request,
                          httplib::Response& response) {
@@ -9466,7 +9469,7 @@ void handle_ocel_playout(const httplib::Request& request,
         "branching_factor_bindings", "branching_factor_activities", "max_traces", "max_states", "objects",
         "initial_marking", "final_marking",
         "objects_unique_per_trace", "event_binding", "exists_trace", "return_sequences",
-        "return_traces", "within_seconds", "sample_runs",
+        "return_traces", "within_seconds", "sample_runs", "like_log",
         "seed", "start", "case_interval", "event_interval", "ocpn_variant",
         "double_arc_threshold", "noise_threshold", "ocpn_annotation",
         "ocpn_disable_strict_sequence_cut", "ocpn_disable_fallthroughs",
@@ -9658,6 +9661,31 @@ void handle_ocel_playout(const httplib::Request& request,
       }
       response.set_content(payload, "application/json");
     };
+    // Round OL: a log as one would open it, drawn at random: what an event
+    // involves and how long an object waits are as in this log. A causal net is
+    // made from the Petri net, so its runs are the same ones (without the events
+    // of its places, which the reference lists).
+    if (ocel_query_bool(request, "like_log", false)) {
+      for (const char* other : {"branching_factor_transitions", "branching_factor_bindings", "branching_factor_activities",
+                                "max_states", "objects", "initial_marking", "final_marking", "start", "case_interval",
+                                "event_interval", "event_binding", "max_bindings_per_activity", "objects_unique_per_trace",
+                                "exists_trace", "return_sequences", "return_traces", "within_seconds", "sample_runs"})
+        if (request.has_param(other)) throw std::invalid_argument(std::string("like_log does not go with ") + other);
+      const auto graph = minera::discover_ocpn(log, discovery);
+      const auto shape = minera::ocel_run_shape(log);
+      const bool chosen = request.has_param("max_traces");
+      auto result = minera::ocpn_sampled_playout_result(graph, options, chosen ? options.max_traces : kSampledOcelRuns, &shape,
+                                                        chosen ? kMostSampledOcelEvents : 10'000);
+      minera::pace_ocel_playout(result, log, options.seed);
+      constexpr auto binding = minera::OcpnEventBinding::kSharedActivity;
+      if (model == "causal_net")
+        publish(minera::serialize_oc_causal_net_playout_json(result, binding), result.log,
+                include_model ? minera::serialize_oc_causal_net_json(minera::oc_causal_net_from_ocpn(graph)) : "");
+      else
+        publish(minera::serialize_ocpn_playout_json(result, binding), result.log,
+                include_model ? minera::serialize_ocpn_json(graph) : "");
+      return;
+    }
     if (model == "causal_net") {
       // The reference binding plays out the causal net the reference converts
       // from the mined OCPN (START_/END_<type> included); the native bindings

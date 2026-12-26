@@ -17502,6 +17502,38 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OL, the hundred-tenth usability round: a simulated log looks like the log it comes from, a causal net of a large log can be simulated, and the page no longer stands still beside a large object-centric log
+(big logs/speed/memory line, on LM-C224). C++ and frontend.
+
+The two logs of round OK: 665,000 events of 6 object types, and one like an export of SAP with 351,000 events of 24 types. OK's app and the new one in Chrome, four cores, one run each:
+
+| | before | now |
+|---|---|---|
+| simulate a causal net, 665,000 events; 24 types | an error after 14.0 and 15.1 s | after 2.9 s 100 runs, 1,544 events; after 2.6 s 74 runs, 10,120 events |
+| simulate the Petri net, 665,000 events | 4.6 s, page still for 0.5 s | 2.7 s, 0.09 s |
+| simulate the Petri net, 24 types | 11.8 s, page still for 2.3 s; one object of each type, events a second apart | 2.8 s, 0.45 s; as many objects and as much time between steps as in the log |
+| first filter, 665,000 events | 1.7 s, page still for 0.5 s | 1.4 s, 0.05 s |
+| first comparison, 24 types | 8.3 s, page still for 0.5 s | 7.4 s, 0.02 s |
+| "Analyze one kind of object", 24 types | three rows of buttons above every page | one list and a button |
+
+The library alone finds the object-centric Petri net in 2.3 instead of 4.2 s (665,000 events) and in 1.8 instead of 3.8 s (24 types).
+
+**How.**
+- *Simulated logs like the original.* A run drawn at random had one object of each type and its events stood a second apart. `/api/ocel/playout` takes a new parameter, `like_log=true`: `ocel_run_shape` counts how many objects of each type the log's events have, step by step; the runs then have as many (up to 20 of a type), and a step the log does for each item by itself is done for each. `pace_ocel_playout` (`ocel_playout_pace.cpp`) draws the time between two steps of an object, and between the starts of two runs, from those of the log, so nights, weekends and long waits are there; events are sorted by time. The answer says `times_from_log`, the page says it in words. It works for Petri nets and causal nets: a causal net no longer needs a complete run through all types, which a real log has none of. The page asks this way unless a setting of the search is chosen (event binding, limits, markings, objects by id); those go the way of rounds OJ and OK. `like_log` beside such a setting is refused in words. "Runs through the model" stands beside the choice of the model now, not under the advanced settings.
+- *Finding the object-centric Petri net* (`discover_ocpn`): the miner is told each way through the steps once, with how many objects took it, where the events stand in the order of their times and no replay is asked for; an event for each relation was made before. Slots and annotations are found side by side, flows of each type on their own thread (`ocdfg_index.hpp`).
+- *The kept log's numbers.* The server keeps the log asked about last (round OH), and every question numbered its events and objects anew. `ocel_ids::relations_of` and `sequences_of` keep them beside that log (`keep_index_of`, `forget_index_of` in `kept_ocel.hpp`), about 100 MB for 4.5 million relations. For any other log they are made for the call.
+- *The page standing still.* Two causes. (1) `scrollable-focus.ts` measured every block of text after each change, also those in closed details; for that the browser laid out the whole model of 24 types, 8 MB of text (1.3 s). It passes over closed details, and the model is written out when it is opened. (2) `fileSha256` hashed the log on the page's own thread (0.5 s for 400 MB, at the first filter, comparison or simulation). It uses the helper thread of round NU now, as do nine other tools that had a copy of the same function, and the object-centric requests are sent beside it, not after it.
+- *Many object types*: above 10 of them "Analyze one kind of object" is one list and a button, not three rows of buttons.
+
+**Answers that differ.** None without `like_log`.
+
+Checked: 2,800 small random logs (OCEL 1.0 and 2.0 with odd values, repeated ids and faults, some changed further) with the sizes of all parts lowered, the new library against the old one, every second one with kept numbers: 36 ways to discover a Petri net, flows, relations, filters, splits, enrichment, comparison and causal nets, the same answers. 30 of them under the address and undefined-behavior sanitizers and 12 under the thread sanitizer: no finding. 19,250 answers of the OCEL routes against OK's server: equal. The replay of 2,673 responses unchanged. ctest 923 of 923, vitest 14,717 of 14,717 (with LM-C224). Ordinary logs open as before (943,141 events: "In short" after 15.5 s with both apps).
+
+Tests: `test_review_ol.cpp` (objects and waits of drawn runs, the same net from ways and from relations, kept numbers), `test_server_review_ol.cpp`, `usability-ol.test.ts`.
+Harness: `round-ol.tgz` (README.ol).
+
+Leads for OM, biggest first: "Compare with another log" reads the other log anew for each of the three comparisons (5.7 to 6.8 s of 24 types; the first log is kept, the second is not); opening the 323 MB of 24 types takes 8 s; a simulated log of 24 types arrives as 19 MB, with its log twice (`log` and `open_log`) and the model with counts for every place, and the page still stands for 0.45 s; discovering a Petri net with all ids takes 13 s and 5 GB on 24 types and writes 740 MB (the app asks for counts); OCEL 1.0 files are still held against the memory budget at 15 (JSON) and 10 times (XML) their size; the XES of one object type is still downloaded although it is opened by name. OK's, OJ's, OI's and OH's other leads stand.
+
 Round OK, the hundred-ninth usability round: older object-centric files open in less than half the time, and a large log can be simulated
 (big logs/speed/memory line, on LM-C222). C++ and frontend.
 

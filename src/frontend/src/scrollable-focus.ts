@@ -17,6 +17,9 @@ function scrolls(element: HTMLElement): boolean {
 export function syncScrollableFocus(root: ParentNode = document): number {
   let changed = 0;
   root.querySelectorAll<HTMLElement>(CANDIDATES).forEach((element) => {
+    // Nothing takes the focus in closed details; to measure it the browser would lay it out (over a second for a model
+    // of 8 MB, round OL). Opening them asks again.
+    if (element.closest("details:not([open])")) return;
     const managed = element.hasAttribute(MARK);
     if (!managed && element.hasAttribute("tabindex")) return;
     const needs = scrolls(element);

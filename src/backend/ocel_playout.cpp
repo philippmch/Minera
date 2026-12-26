@@ -1101,10 +1101,12 @@ OcpnPlayoutResult ocpn_extensive_playout_result(
 
 OcpnPlayoutResult ocpn_sampled_playout_result(const OcpnGraph& graph,
                                               const OcpnPlayoutOptions& options,
-                                              std::size_t runs) {
+                                              std::size_t runs,
+                                              const OcelRunShape* shape,
+                                              std::size_t most_events) {
   // A type that repeats one step (an employee) could go on for long.
   constexpr std::size_t kMostSteps = 200;
-  constexpr std::size_t kEnoughEvents = 10'000;
+  constexpr std::size_t kMostObjects = 20;  // of a type in one run
   std::vector<std::string> names;  // activities, by number
   std::map<std::string, std::size_t> numbers;
   struct Kind {
@@ -1115,6 +1117,10 @@ OcpnPlayoutResult ocpn_sampled_playout_result(const OcpnGraph& graph,
     // the activity instead of adding events that no other object is in.
     bool follows = false;
     std::vector<bool> takes;  // by activity, where it follows
+    std::size_t made = 0;     // objects so far, where the log tells how many there are
+    std::vector<bool> alone;  // by activity: the log's events mostly involve one
+    // Where it follows: how many of it the activity involves that mostly has the most.
+    const std::map<std::size_t, std::size_t>* most = nullptr;
   };
   std::vector<Kind> kinds;
   for (const auto& [type, net] : graph.petri_nets) {
@@ -1123,7 +1129,9 @@ OcpnPlayoutResult ocpn_sampled_playout_result(const OcpnGraph& graph,
     one.traces = runs;
     one.max_steps = kMostSteps;
     one.seed = derived_seed(options.seed, type, "", "sampled-runs");
-    Kind kind{&type, std::vector<std::vector<std::size_t>>(runs), false, {}};
+    Kind kind;
+    kind.type = &type;
+    kind.runs.resize(runs);
     const auto drawn = playout(net, one);
     std::size_t steps = 0, different = 0;
     for (std::size_t run = 0; run < drawn.traces.size() && run < runs; ++run) {
@@ -1135,7 +1143,7 @@ OcpnPlayoutResult ocpn_sampled_playout_result(const OcpnGraph& graph,
       steps += kind.runs[run].size();
       different += std::set<std::size_t>(kind.runs[run].begin(), kind.runs[run].end()).size();
     }
-    kind.follows = steps > 2 * different;
+    kind.follows = shape == nullptr ? steps > 2 * different : shape->repeating.contains(type);
     kinds.push_back(std::move(kind));
   }
   if (std::all_of(kinds.begin(), kinds.end(), [](const Kind& kind) { return kind.follows; }))
@@ -1147,20 +1155,50 @@ OcpnPlayoutResult ocpn_sampled_playout_result(const OcpnGraph& graph,
     for (const auto& activity : graph.petri_nets.at(*kind.type).activities())
       if (const auto entry = numbers.find(activity); entry != numbers.end()) kind.takes[entry->second] = true;
   }
+  const auto counted = [&](std::size_t activity, const std::string& type) -> const std::map<std::size_t, std::size_t>* {
+    if (shape == nullptr) return nullptr;
+    const auto found = shape->objects_per_event.find({names[activity], type});
+    return found == shape->objects_per_event.end() || found->second.empty() ? nullptr : &found->second;
+  };
+  // The number of objects that the event at `share` of all (0 to 1) involves.
+  const auto objects_at = [](const std::map<std::size_t, std::size_t>& counts, double share) {
+    double left = 0;
+    for (const auto& [objects, events] : counts) left += static_cast<double>(events);
+    left *= share;
+    for (const auto& [objects, events] : counts)
+      if ((left -= static_cast<double>(events)) < 0) return objects;
+    return counts.rbegin()->first;
+  };
+  for (auto& kind : kinds) {
+    kind.alone.resize(names.size());
+    for (std::size_t activity = 0; activity < names.size(); ++activity)
+      if (const auto* counts = counted(activity, *kind.type)) {
+        kind.alone[activity] = objects_at(*counts, 0.5) == 1;
+        if (kind.most == nullptr || objects_at(*counts, 0.5) > objects_at(*kind.most, 0.5)) kind.most = counts;
+      }
+  }
+  std::mt19937_64 random(derived_seed(options.seed, "", "", "sampled-objects"));
 
   OcpnPlayoutResult result;
   std::vector<std::vector<std::size_t>> ahead(kinds.size());  // steps left, by type and activity
   std::vector<std::size_t> at(kinds.size());
   std::size_t made = 0;
-  for (std::size_t run = 0; run < runs && result.log.events.size() < kEnoughEvents; ++run, ++made) {
-    std::vector<std::string> ids;
+  for (std::size_t run = 0; run < runs && result.log.events.size() < most_events; ++run, ++made) {
+    std::vector<std::vector<std::string>> ids(kinds.size());
+    result.run_starts.push_back(result.log.events.size());
     for (std::size_t kind = 0; kind < kinds.size(); ++kind) {
       at[kind] = 0;
       ahead[kind].assign(names.size(), 0);
       for (const auto activity : kinds[kind].runs[run]) ++ahead[kind][activity];
-      ids.push_back(*kinds[kind].type + "_" + std::to_string(run + 1));
+      std::size_t objects = 1;
+      if (const auto& steps = kinds[kind].runs[run]; !steps.empty() || kinds[kind].follows)
+        if (const auto* counts = kinds[kind].follows ? kinds[kind].most : counted(steps.front(), *kinds[kind].type))
+          objects = std::min(kMostObjects, objects_at(*counts, rng::unit(random)));
+      for (std::size_t i = 0; i < objects; ++i)
+        ids[kind].push_back(*kinds[kind].type + "_" + std::to_string(shape == nullptr ? run + 1 : ++kinds[kind].made));
     }
-    std::vector<bool> seen(kinds.size());
+    std::vector<std::vector<bool>> seen(kinds.size());
+    for (std::size_t kind = 0; kind < kinds.size(); ++kind) seen[kind].resize(ids[kind].size());
     for (std::size_t step = 0;; ++step) {
       // The next activity is the one the fewest types still have to get to,
       // then the one of the type that is furthest behind.
@@ -1178,21 +1216,34 @@ OcpnPlayoutResult ocpn_sampled_playout_result(const OcpnGraph& graph,
       }
       if (!next) break;
       const auto activity = std::get<2>(*next);
-      const auto id = "event_" + std::to_string(result.log.events.size() + 1);
-      result.log.events.push_back({id, names[activity],
-                                   format_timestamp(options.start + static_cast<double>(run) * options.case_interval +
-                                                    static_cast<double>(step) * options.event_interval),
-                                   {}});
+      std::vector<std::size_t> with;  // the types whose step this is
+      std::size_t events = 1;
       for (std::size_t kind = 0; kind < kinds.size(); ++kind) {
         const auto& steps = kinds[kind].runs[run];
         if (kinds[kind].follows ? !kinds[kind].takes[activity] : at[kind] == steps.size() || steps[at[kind]] != activity)
           continue;
-        result.log.relations.push_back({id, ids[kind], ""});
-        if (!seen[kind]) result.log.objects.push_back({ids[kind], *kinds[kind].type, {}});
-        seen[kind] = true;
+        with.push_back(kind);
         if (kinds[kind].follows) continue;
+        if (kinds[kind].alone[activity]) events = std::max(events, ids[kind].size());
         ++at[kind];
         --ahead[kind][activity];
+      }
+      for (std::size_t event = 0; event < events; ++event) {
+        const auto id = "event_" + std::to_string(result.log.events.size() + 1);
+        result.log.events.push_back({id, names[activity],
+                                     format_timestamp(options.start + static_cast<double>(run) * options.case_interval +
+                                                      static_cast<double>(step) * options.event_interval),
+                                     {}});
+        for (const auto kind : with) {
+          const auto alone = kinds[kind].alone[activity];
+          const auto turn = kinds[kind].follows && alone ? rng::below(random, ids[kind].size()) : event;
+          for (std::size_t i = alone ? turn % ids[kind].size() : 0; i < ids[kind].size(); ++i) {
+            result.log.relations.push_back({id, ids[kind][i], ""});
+            if (!seen[kind][i]) result.log.objects.push_back({ids[kind][i], *kinds[kind].type, {}});
+            seen[kind][i] = true;
+            if (alone) break;
+          }
+        }
       }
     }
   }
@@ -1249,6 +1300,7 @@ std::string serialize_ocpn_playout_json(const OcpnPlayoutResult& result,
     out << ",\"exists_trace\":" << (result.trace_exists ? "true" : "false");
   if (result.partial_sequences != 0) out << ",\"partial_sequences\":" << result.partial_sequences;
   if (result.sampled_runs != 0) out << ",\"sampled_runs\":" << result.sampled_runs;
+  if (result.times_from_log) out << ",\"times_from_log\":true";
   if (result.return_sequences_requested) {
     out << ",\"sequences\":[";
     for (std::size_t sequence = 0; sequence < result.sequences.size(); ++sequence) {

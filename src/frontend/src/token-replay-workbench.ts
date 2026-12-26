@@ -1,3 +1,4 @@
+import { fileSha256 as fileHash } from "./file-digest";
 import {appendNativeMultipartField} from "./native-multipart";
 import { backendFetch, OMIT_PREPARED_LOG_HEADER } from "./backend-fetch";
 import {activeMiningSourceTables} from "./active-mining-source";
@@ -174,7 +175,6 @@ export interface TokenReplayWorkbenchRun {
   value:TokenReplayWorkflow;raw:string;fields:Array<[string,string]>;tables:DiagnosticTable[];
   inputs:{log:File;model:File;log_sha256:string;model_sha256:string};
 }
-async function fileHash(file:File):Promise<string>{return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await file.arrayBuffer())),byte=>byte.toString(16).padStart(2,"0")).join("");}
 /** `includePreparedLog` asks for the prepared log's echo too (most of the
  * response: 58 MB on a 4 MB log), which the app leaves out. */
 export async function runTokenReplayWorkbench(log:File,model:File,form:TokenReplayWorkbenchForm,signal?:AbortSignal,includePreparedLog=false):Promise<TokenReplayWorkbenchRun>{

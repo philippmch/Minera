@@ -1152,7 +1152,8 @@ Ocel filter_ocel_objects(const Ocel& log,
   if (level > 1) require_ocel_relation_column(log, "ocel:eid");
   require_ocel_object_column(log, "ocel:oid");
   const auto selected = string_set(object_ids);
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const auto keep = [&](const auto& matches) {
     return kept_rows(log.objects, [&](const OcelObject& object) { return matches(object) == positive; });
   };
@@ -1231,7 +1232,8 @@ Ocel filter_ocel_activity_type_matching(
     throw std::invalid_argument(
         "UFuncTypeError: ufunc 'add' did not contain a loop with signature matching types (dtype('float64'), "
         "dtype('<U4')) -> None");
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const auto event_row = first_rows(log.events, ids.events, ids.event_row);
   const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
   // By object place: the activities its type allows.
@@ -1274,7 +1276,8 @@ namespace {
 // `meets` asks, of those with a listed object.
 template <typename Minimum, typename Meets>
 Ocel keep_object_type_counts(const Ocel& log, const std::map<std::string, Minimum>& minimum, const Meets& meets) {
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
   Flags event_ids(ids.events.size());
   for (std::size_t i = 0; i < ids.event_of.size(); ++i)
@@ -1336,7 +1339,8 @@ Ocel filter_ocel_lifecycle_events_per_object_type(const Ocel& log,
                                                    std::string_view object_type,
                                                    bool first) {
   require_ocel_relation_column(log, "ocel:type");
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
   constexpr auto kNone = std::numeric_limits<std::size_t>::max();
   std::vector<std::size_t> relation_of(ids.objects.size(), kNone);  // each object's first, or last
@@ -1367,7 +1371,8 @@ Ocel filter_ocel_activities_connected_object_type(
   require_ocel_relation_column(log, "ocel:type");
   // Round FD: then its activity (a temporary column may drop it).
   require_ocel_relation_column_kept(log, "ocel:activity");
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const auto event_row = first_rows(log.events, ids.events, ids.event_row);
   const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
   Flags of_type(ids.objects.size()), connected(ids.events.size());
@@ -1400,7 +1405,8 @@ Ocel keep_components_with(const Ocel& log, const ocel_ids::Relations& ids, const
 Ocel filter_ocel_cc_object(const Ocel& log, std::string_view object_id) {
   require_ocel_relation_column(log, "ocel:eid");
   require_ocel_object_column(log, "ocel:oid");
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const auto object = ids.objects.find(object_id);
   Flags seeds(ids.objects.size());
   if (object == kNoPlace) return propagate_object_filter(log, Flags(log.objects.size()), ids);
@@ -1422,7 +1428,8 @@ Ocel filter_ocel_cc_length(const Ocel& log, std::size_t minimum_size,
     throw std::invalid_argument(
         "OCEL connected-component size bounds are reversed");
   }
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const ObjectComponents components(log, ids);
   Flags chosen(components.size.size());
   for (std::size_t i = 0; i < chosen.size(); ++i)
@@ -1434,7 +1441,8 @@ Ocel filter_ocel_cc_object_type(const Ocel& log, std::string_view object_type,
                                 bool positive) {
   require_ocel_object_column(log, "ocel:type");
   require_ocel_relation_column(log, "ocel:eid");
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const auto object_row = first_rows(log.objects, ids.objects, ids.object_row);
   Flags seeds(ids.objects.size());
   for (std::size_t object = 0; object < seeds.size(); ++object)
@@ -1447,7 +1455,8 @@ Ocel filter_ocel_cc_activity(const Ocel& log, std::string_view activity) {
   require_ocel_event_column(log, "ocel:activity");
   require_ocel_relation_column(log, "ocel:eid");
   require_ocel_object_column(log, "ocel:oid");
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   const auto event_row = first_rows(log.events, ids.events, ids.event_row);
   Flags seeds(ids.objects.size());
   for (std::size_t i = 0; i < ids.event_of.size(); ++i)

@@ -67,8 +67,11 @@ export function shortList(items: readonly string[], shown = 6): string {
 }
 
 /** What to know about the runs of a simulated log: that they are only the first ones, or drawn at random. */
-export function playoutNote({ partial_sequences: first, sampled_runs: drawn }: Pick<OcelPlayoutResult, "partial_sequences" | "sampled_runs">): string {
+export function playoutNote({ partial_sequences: first, sampled_runs: drawn, times_from_log: paced }: Pick<OcelPlayoutResult, "partial_sequences" | "sampled_runs" | "times_from_log">): string {
   if (first) return ` The model allows more runs than could be listed; ${first === 1 ? "this is the first one" : `these are the first ${first.toLocaleString("en-US")}`}.`;
-  if (drawn) return ` No run through the whole model was found, so ${drawn === 1 ? "this is one run" : `these are ${drawn.toLocaleString("en-US")} runs`} drawn at random: each kind of object follows its own part of the model, and objects take a step together where their steps meet.`;
-  return "";
+  if (!drawn) return "";
+  const runs = drawn === 1 ? "one run" : `${drawn.toLocaleString("en-US")} runs`;
+  const how = "each kind of object follows its own part of the model, and objects take a step together where their steps meet.";
+  if (paced) return ` It holds ${runs} drawn at random: ${how} The number of objects in an event and the time between steps are drawn from this log.`;
+  return ` No run through the whole model was found, so ${drawn === 1 ? "this is" : "these are"} ${runs} drawn at random: ${how}`;
 }

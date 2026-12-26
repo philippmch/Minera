@@ -3,7 +3,7 @@
 
 /** The part of a Worker used here. */
 export interface HashThread {
-  postMessage(file: File): void;
+  postMessage(file: Blob): void;
   terminate(): void;
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
@@ -22,7 +22,7 @@ export async function hashHere(file: Blob): Promise<string> {
 }
 
 /** The SHA-256 of a file's bytes. */
-export async function fileHash(file: File): Promise<string> {
+export async function fileHash(file: Blob): Promise<string> {
   if (!start || file.size < fewest) return hashHere(file);
   let thread: HashThread;
   try { thread = start(); } catch { return hashHere(file); }

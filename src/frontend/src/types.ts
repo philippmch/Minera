@@ -1866,8 +1866,10 @@ export interface OcelPetriPlayoutResult {
   exists_trace?: boolean;
   /** How many runs the log holds where these are only the first ones (round OJ). */
   partial_sequences?: number;
-  /** How many runs were drawn at random because the search found none (Petri nets, round OK). */
+  /** How many runs were drawn at random (rounds OK and OL). */
   sampled_runs?: number;
+  /** Whether the events are as far apart as in the log the model comes from (round OL). */
+  times_from_log?: boolean;
   sequences?: OcelPlayoutBinding[][];
   traces?: OcelPlayoutTraceEvent[][];
   log: Record<string, unknown>;
@@ -1881,8 +1883,10 @@ export interface OcelCausalNetPlayoutResult {
   exists_trace?: boolean;
   /** How many runs the log holds where these are only the first ones (round OJ). */
   partial_sequences?: number;
-  /** How many runs were drawn at random because the search found none (Petri nets, round OK). */
+  /** How many runs were drawn at random (rounds OK and OL). */
   sampled_runs?: number;
+  /** Whether the events are as far apart as in the log the model comes from (round OL). */
+  times_from_log?: boolean;
   sequences?: OcelPlayoutBinding[][];
   traces?: OcelPlayoutTraceEvent[][];
   log: Record<string, unknown>;
@@ -2066,6 +2070,7 @@ export function isOcelPlayoutResult(value: unknown): value is OcelPlayoutResult 
       value.event_binding !== "synchronized" &&
       value.event_binding !== "reference") return false;
   if (value.exists_trace !== undefined && typeof value.exists_trace !== "boolean") return false;
+  if (value.times_from_log !== undefined && typeof value.times_from_log !== "boolean") return false;
   for (const count of [value.partial_sequences, value.sampled_runs])
     if (count !== undefined && !(Number.isSafeInteger(count) && Number(count) > 0)) return false;
   if (value.sequences !== undefined) {

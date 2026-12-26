@@ -1,3 +1,4 @@
+import { fileSha256 as fileHash } from "./file-digest";
 import {appendNativeMultipartField} from "./native-multipart";
 import { backendFetch, OMIT_PREPARED_LOG_HEADER } from "./backend-fetch";
 import {activeMiningSourceTables} from "./active-mining-source";
@@ -215,9 +216,6 @@ export function petriAlignmentWorkbenchTables(value: PetriAlignmentWorkflow, fie
 export interface PetriAlignmentWorkbenchRun {
   value: PetriAlignmentWorkflow; raw: string; fields: Array<[string, string]>; tables: DiagnosticTable[];
   inputs: {log: File; model: File; log_sha256: string; model_sha256: string};
-}
-async function fileHash(file: File): Promise<string> {
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 /** `includePreparedLog` asks for the prepared log's echo too, which the app
  * leaves out (most of the response on a real log). */

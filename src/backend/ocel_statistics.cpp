@@ -118,13 +118,14 @@ double business_elapsed(double source, double target,
 }
 
 // The errors of validate_and_index, over numbers for the ids (round OJ).
-ocel_ids::Relations validated_relations(const Ocel& log) {
-  ocel_ids::Relations ids(log);
+std::shared_ptr<const ocel_ids::Relations> validated_relations(const Ocel& log) {
+  auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   if (ids.events.size() != log.events.size()) throw std::invalid_argument("OCEL log contains duplicate event id");
   if (ids.objects.size() != log.objects.size()) throw std::invalid_argument("OCEL log contains duplicate object id");
   for (std::size_t i = 0; i < log.relations.size(); ++i)
     if (!ids.listed(i)) throw std::invalid_argument("OCEL relation references an unknown event or object id");
-  return ids;
+  return numbered;
 }
 
 OcelLookups validate_and_index(const Ocel& log) {
@@ -524,7 +525,8 @@ OcelEdgeAssociations associations_of_edges(const Ocel& log, const OcelEdgeAssoci
                                            std::string* list_sizes) {
   require_ocel_relation_column(log, "ocel:eid");
   require_ocel_object_column(log, "ocel:oid");
-  const auto ids = validated_relations(log);
+  const auto numbered = validated_relations(log);
+  const auto& ids = *numbered;
   const auto business_slots =
       options.use_business_hours || !options.business_hour_slots.empty()
           ? normalized_business_slots(options)

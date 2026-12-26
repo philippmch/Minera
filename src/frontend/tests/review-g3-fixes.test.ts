@@ -261,7 +261,7 @@ describe("error boundary", () => {
 
 describe("keyboard-scrollable regions", () => {
   it("adds and removes the tabindex it manages", () => {
-    const attrs = (initial: Record<string, string> = {}) => { const map = new Map(Object.entries(initial)); return { hasAttribute: (k: string) => map.has(k), setAttribute: (k: string, v: string) => void map.set(k, v), removeAttribute: (k: string) => void map.delete(k), map }; };
+    const attrs = (initial: Record<string, string> = {}) => { const map = new Map(Object.entries(initial)); return { closest: () => null, hasAttribute: (k: string) => map.has(k), setAttribute: (k: string, v: string) => void map.set(k, v), removeAttribute: (k: string) => void map.delete(k), map }; };
     const overflowing = { ...attrs(), scrollWidth: 900, clientWidth: 300, scrollHeight: 10, clientHeight: 10 };
     const fitting = { ...attrs(), scrollWidth: 100, clientWidth: 300, scrollHeight: 10, clientHeight: 10 };
     const owned = { ...attrs({ tabindex: "-1" }), scrollWidth: 900, clientWidth: 300, scrollHeight: 10, clientHeight: 10 };

@@ -1,3 +1,4 @@
+import { fileSha256 } from "./file-digest";
 import { type LinkAnalysisResult,isCaseRelationsResult,isLinkAnalysisResult,isTimestampInterleavingsResult } from './types';
 import { backendFetch } from "./backend-fetch";
 import { parseNativeJson,nativeJson,nativeCell } from './native-json';
@@ -34,7 +35,7 @@ export function nativeTableViews(input:NativeRelationTable|RelatedRawTable,prefi
  return {[prefix+'rows']:table(['row_position',...input.columns],rows),[prefix+'cells']:table(['row_position','column_position','column_name','state','kind','container','native_lexical_value','native_cell_json'],cells),[prefix+'schema']:table(['column_position','column_name','native_dtype_json'],schema),[prefix+'metadata']:table(['native_field','native_value_json'],metadata)};
 }
 interface BoundFile {name:string;size:number;sha256:string;}
-async function bind(file:Blob,name:string,signal?:AbortSignal):Promise<BoundFile> {signal?.throwIfAborted();const bytes=await file.arrayBuffer();signal?.throwIfAborted();const hash=await crypto.subtle.digest('SHA-256',bytes);signal?.throwIfAborted();return {name,size:file.size,sha256:Array.from(new Uint8Array(hash)).map(v=>v.toString(16).padStart(2,'0')).join('')};}
+async function bind(file:Blob,name:string,signal?:AbortSignal):Promise<BoundFile> {signal?.throwIfAborted();const sha256=await fileSha256(file);signal?.throwIfAborted();return {name,size:file.size,sha256};}
 export interface RelatedSources {left?:File;right?:File;relations?:File;format?:File;original?:File|null;schema?:LogQuerySchema|null;dataset?:string;}
 export interface RelatedRun {method:RelatedMethod;query:string;sources:Record<string,BoundFile>;schema?:LogQuerySchema;raw:string;report_json:string;result:Record<string,unknown>;tables:Record<string,OcelPreparedTable>;ok:boolean;error?:string;}
 export async function requestRelated(form:RelatedForm,files:RelatedSources,signal?:AbortSignal):Promise<RelatedRun> {

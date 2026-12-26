@@ -1,3 +1,4 @@
+import { fileSha256 as fileHash } from "./file-digest";
 import {appendNativeMultipartField} from "./native-multipart";
 import { backendFetch } from "./backend-fetch";
 import {diagnosticCsv, nativeObjectTables, type DiagnosticTable} from "./model-diagnostics";
@@ -151,7 +152,6 @@ export function modelConversionGraphs(value: ModelConversionWorkbench): Array<{t
 }
 export class ModelConversionRequestGate {private generation = 0; issue(): number {return ++this.generation;} invalidate(): void {++this.generation;} accepts(ticket: number, signal?: AbortSignal): boolean {return ticket === this.generation && !signal?.aborted;}}
 export interface ModelConversionRun {value: ModelConversionWorkbench; raw: string; fields: Array<[string, string]>; tables: DiagnosticTable[]; http_status: number; input: {model: File; model_sha256: string};}
-async function fileHash(file: File): Promise<string> {return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("");}
 export async function runModelConversionWorkbench(model: File, form: ModelConversionForm, signal?: AbortSignal): Promise<ModelConversionRun> {
   const fields = modelConversionFields(form), model_sha256 = await fileHash(model); signal?.throwIfAborted(); const body = new FormData(); body.append("model_file", model); fields.forEach(([key, value]) => appendNativeMultipartField(body, key, value)); const path = "/api/model-conversion-workbench", response = await backendFetch(path, {method: "POST", body, signal}), value = await readNativeResponse(response, {path, fields}); signal?.throwIfAborted();
   if (!isModelConversionWorkbench(value)) {if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Model conversion failed (${response.status}).`); throw unusableResponse(response, "The server did not return a valid native model conversion envelope.");}

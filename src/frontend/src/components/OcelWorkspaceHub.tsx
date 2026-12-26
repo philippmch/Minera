@@ -11,6 +11,8 @@ import { OcelIoWorkspace } from "./OcelIoWorkspace";
 import { ocelOverview } from "../ocel-overview";
 import { objectTypeLogFile } from "../ocel-object-type-log";
 
+const MOST_TYPE_BUTTONS=10;
+const caption=(t:{type:string;objects:number})=>`${t.type} · ${t.objects.toLocaleString("en-US")} ${t.objects===1?"case":"cases"}`;
 /**
  * The object types an object-centric log holds, each offered as a classic event log whose cases are that type's
  * objects: the step most analyses of such a log start with (an order's process, an item's process), which otherwise
@@ -20,15 +22,17 @@ import { objectTypeLogFile } from "../ocel-object-type-log";
 function ObjectTypeLogs({result,file,busy,onOpen}:{result:OcelDiscoveryResult;file:File|null;busy:boolean;onOpen:(log:File,type:string)=>void}) {
   const seen=useMemo(()=>ocelOverview(result)?.types.map(t=>({type:t.type,objects:t.objects}))??null,[result]);
   const [kept,setKept]=useState<{file:File|null;types:{type:string;objects:number}[]}>({file:null,types:[]});
-  const [pending,setPending]=useState<string|null>(null);const [error,setError]=useState<string|null>(null);
+  const [pending,setPending]=useState<string|null>(null);const [error,setError]=useState<string|null>(null);const [picked,setPicked]=useState("");
   useEffect(()=>{setPending(null);setError(null);},[file]);
   useEffect(()=>{if(seen&&seen.length)setKept({file,types:seen});},[seen,file]);
   const types=seen&&seen.length?seen:kept.file===file?kept.types:[];
   if(!file||!types.length)return null;
+  // Round OL: a button each took three rows above every page for an ERP system's 24 types.
+  const listed=types.length>MOST_TYPE_BUTTONS;const chosen=types.some(t=>t.type===picked)?picked:types[0].type;
   const open=async(type:string)=>{setPending(type);setError(null);try{const log=await objectTypeLogFile(file,type);onOpen(log,type);}catch(cause){setError(`Could not make a log of the ${type} objects: ${cause instanceof Error?cause.message:String(cause)}`);}finally{setPending(null);}};
   return <div className="ocel-type-logs" aria-label="Analyze one object type">
     <p>Analyze one kind of object as a regular event log, with each object as a case: its process map, timing, conformance and the other views.</p>
-    <div className="query-actions">{types.map(t=><button key={t.type} className="btn-ghost" disabled={busy||pending!==null} onClick={()=>void open(t.type)}>{t.type} · {t.objects.toLocaleString("en-US")} {t.objects===1?"case":"cases"}</button>)}{pending!==null&&<span role="status">Making a log of the {pending} objects…</span>}</div>
+    <div className="query-actions">{listed?<><select aria-label="Object type to analyze" value={chosen} disabled={busy||pending!==null} onChange={e=>setPicked(e.target.value)}>{types.map(t=><option key={t.type} value={t.type}>{caption(t)}</option>)}</select><button className="btn-ghost" disabled={busy||pending!==null} onClick={()=>void open(chosen)}>Open as an event log</button></>:types.map(t=><button key={t.type} className="btn-ghost" disabled={busy||pending!==null} onClick={()=>void open(t.type)}>{caption(t)}</button>)}{pending!==null&&<span role="status">Making a log of the {pending} objects…</span>}</div>
     {error&&<div className="error-banner" role="alert">{error}</div>}
   </div>;
 }

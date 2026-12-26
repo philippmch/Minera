@@ -96,6 +96,7 @@ describe("round OJ: simulating a causal net", () => {
   it("asks for the runs found within ten seconds", async () => {
     const form = defaultOcelPlayout();
     form.model = "causal_net";
+    form.integers.max_bindings_per_activity = "1"; // round OL: a search only where one of its settings is chosen
     const fetch = answer({ ...causal, partial_sequences: 100 });
     vi.stubGlobal("fetch", fetch);
     const run = await requestExecutionPlayout(file, form);

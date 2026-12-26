@@ -4182,11 +4182,12 @@ bool ocel_has_unrelated_entries(const Ocel& log, const ocel_ids::Relations& ids)
 }
 }  // namespace
 
-bool ocel_has_unrelated_entries(const Ocel& log) { return ocel_has_unrelated_entries(log, ocel_ids::Relations(log)); }
+bool ocel_has_unrelated_entries(const Ocel& log) { return ocel_has_unrelated_entries(log, *ocel_ids::relations_of(log)); }
 
 const Ocel& ocel_written_entries(const Ocel& log, std::optional<Ocel>& storage) {
   {
-    const ocel_ids::Relations ids(log);
+    const auto numbered = ocel_ids::relations_of(log);
+    const auto& ids = *numbered;
     if (!ocel_has_unrelated_entries(log, ids)) return log;
     // A dangling reference stays for the writer's own validation to refuse.
     if (ocel_has_dangling_references(log, ids)) return log;
@@ -6065,7 +6066,8 @@ EtotGraph discover_etot_classic(const Ocel& log) {
   // Round FD: the relations' activity and type (a temporary column may drop one).
   require_ocel_relation_column_kept(log, "ocel:activity");
   require_ocel_relation_column_kept(log, "ocel:type");
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   std::unordered_map<std::uint64_t, std::size_t> counts;  // by activity and type
   ocel_ids::PlaceTable activities, types;
   std::vector<std::uint32_t> activity_of(ids.events.size()), type_of(ids.objects.size());
@@ -6100,7 +6102,8 @@ OtgGraph discover_otg_classic(const Ocel& log) {
   for (const auto& object : log.objects) type_names.add(object.type);
   for (const auto place : ocel_ids::by_id(type_names)) result.object_types.emplace_back(type_names.id(place));
 
-  const ocel_ids::Relations ids(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
   std::vector<Id> type_of, number(ids.objects.size());  // by an object's number, which orders as its id
   for (const auto place : ocel_ids::by_id(ids.objects)) {
     number[place] = static_cast<Id>(type_of.size());
@@ -7255,8 +7258,10 @@ OcpnGraph discover_ocpn(const Ocel& log, const OcpnDiscoveryOptions& options) {
   const Ocel& projected = copy ? *copy : log;
   OcpnGraph result;
   result.annotated = options.annotated;
-  const ocel_ids::Relations ids(projected);
-  const ocel_ids::ObjectSequences sequences(ids);
+  const auto numbered = ocel_ids::relations_of(projected);
+  const auto& ids = *numbered;
+  const auto kept_sequences = ocel_ids::sequences_of(projected, ids);
+  const auto& sequences = *kept_sequences;
   const auto objects_by_id = ocel_ids::by_id(ids.objects);
   const auto labels = [](const ocel_ids::PlaceTable& table) {
     std::vector<std::string> list;
@@ -7274,12 +7279,13 @@ OcpnGraph discover_ocpn(const Ocel& log, const OcpnDiscoveryOptions& options) {
   for (std::size_t place = 0; place < type_of.size(); ++place)
     type_of[place] = type_names.find(projected.objects[ids.object_row[place]].type);
 
+  std::optional<ocdfg_index::Graph> annotations;
   // Preserve the object slots observed on each event.  The per-type nets
   // remain useful projections, while this relation map lets synchronized
   // playout bind one transition to the exact object types that co-occurred.
   // A type is variable for an activity when one of its events holds two or
   // more of the type's objects.
-  {
+  const auto find_slots = [&] {
     std::vector<std::uint64_t> slots;  // the event's row and the type, once for each object of the event
     slots.reserve(sequences.relation.size());
     for (std::size_t object = 0; object < type_of.size(); ++object)
@@ -7305,10 +7311,8 @@ OcpnGraph discover_ocpn(const Ocel& log, const OcpnDiscoveryOptions& options) {
       (several ? result.activity_variable_object_types
                : result.activity_object_types)[std::string(names.first)]
           .emplace_back(names.second);
-  }
-
-  std::optional<ocdfg_index::Graph> annotations;
-  if (options.annotated) {
+  };
+  const auto annotate = [&] {
     OcdfgDiscoveryOptions untimed;
     untimed.compute_edges_performance = false;
     std::optional<Ocel> relabelled;
@@ -7321,7 +7325,8 @@ OcpnGraph discover_ocpn(const Ocel& log, const OcpnDiscoveryOptions& options) {
     } else {
       result.annotations = ocdfg_index::with_ids(*annotations);
     }
-  }
+  };
+  detail::in_parallel_tasks(options.annotated ? 2 : 1, sequences.relation.size(), 20000, [&](std::size_t i) { i == 0 ? find_slots() : annotate(); });
   if (options.require_related_object_types) {
     // Round EP: pm4py's KeyError on such a type (observed black-box, probe
     // ep wip/k3.py: an OCEL CSV's type whose objects are listed but not
@@ -7384,19 +7389,45 @@ OcpnGraph discover_ocpn(const Ocel& log, const OcpnDiscoveryOptions& options) {
     // The miner reads activities only; the replay and the sorting by time
     // read the whole events.
     const bool whole_events = !in_time_order || token_replay_diagnostics != nullptr;
+    // Round OL: then each way through the steps is told once, with how many
+    // objects took it (an event for each relation of 4.5 million took 1.5 GB
+    // and most of the time).
+    const bool ways_only = !whole_events && options.variant == OcpnInductiveVariant::kLog;
     EventLog flattened;
-    flattened.traces.reserve(objects.size());
-    for (const auto place : objects) {
-      Trace trace;
-      trace.case_id = std::string(ids.objects.id(place));
-      trace.events.reserve(sequences.start[place + 1] - sequences.start[place]);
-      for (auto i = sequences.start[place]; i < sequences.start[place + 1]; ++i) {
-        const auto row = ids.event_row[ids.event_of[sequences.relation[i]]];
-        const auto& event = projected.events[row];
-        if (whole_events) trace.events.push_back(Event{trace.case_id, event.activity, event.timestamp, {}, row, {}, {}});
-        else trace.events.push_back(Event{{}, event.activity, {}, {}, row, {}, {}});
+    InductiveMinerVariantLog ways;
+    if (ways_only) {
+      std::unordered_map<std::string, std::size_t> known;  // by the numbers of the steps' activities
+      std::string steps;
+      for (const auto place : objects) {
+        steps.clear();
+        for (auto i = sequences.start[place]; i < sequences.start[place + 1]; ++i) {
+          const Id activity = row_activity[ids.event_row[ids.event_of[sequences.relation[i]]]];
+          steps.append(reinterpret_cast<const char*>(&activity), sizeof activity);
+        }
+        const auto [way, added] = known.try_emplace(steps, ways.size());
+        if (!added) {
+          ++ways[way->second].count;
+          continue;
+        }
+        auto& activities = ways.emplace_back().activities;
+        activities.reserve(steps.size() / sizeof(Id));
+        for (auto i = sequences.start[place]; i < sequences.start[place + 1]; ++i)
+          activities.push_back(projected.events[ids.event_row[ids.event_of[sequences.relation[i]]]].activity);
       }
-      flattened.traces.push_back(std::move(trace));
+    } else {
+      flattened.traces.reserve(objects.size());
+      for (const auto place : objects) {
+        Trace trace;
+        trace.case_id = std::string(ids.objects.id(place));
+        trace.events.reserve(sequences.start[place + 1] - sequences.start[place]);
+        for (auto i = sequences.start[place]; i < sequences.start[place + 1]; ++i) {
+          const auto row = ids.event_row[ids.event_of[sequences.relation[i]]];
+          const auto& event = projected.events[row];
+          if (whole_events) trace.events.push_back(Event{trace.case_id, event.activity, event.timestamp, {}, row, {}, {}});
+          else trace.events.push_back(Event{{}, event.activity, {}, {}, row, {}, {}});
+        }
+        flattened.traces.push_back(std::move(trace));
+      }
     }
     std::optional<EventLog> before_sorting;
     // Round EH: events with a NaT time go after the dated ones, in relation
@@ -7448,7 +7479,9 @@ OcpnGraph discover_ocpn(const Ocel& log, const OcpnDiscoveryOptions& options) {
       const auto graph = DirectlyFollowsGraph::from_frequencies(names, edges, starts, ends);
       result.petri_nets[type] = process_tree_reference_net(discover_process_tree(graph, miner_options));
     } else {
-      result.petri_nets[type] = process_tree_reference_net(detail::discover_process_tree_view_prepared(flattened, miner_options));
+      result.petri_nets[type] = process_tree_reference_net(
+          ways_only ? discover_process_tree(ways, miner_options)
+                    : detail::discover_process_tree_view_prepared(flattened, miner_options));
     }
 
     if (token_replay_diagnostics != nullptr) {
@@ -7809,7 +7842,8 @@ OcelTupleDescription describe_ocel_tuples(const Ocel& log,
   result.includes_timestamps = options.include_timestamps;
   // Events and objects by their ids' places (round MU: maps of the ids and a
   // time read again for each comparison took 5 s with 111,000 events).
-  const ocel_ids::Relations places(log);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& places = *numbered;
   const auto event_at = [&](std::uint32_t place) -> const OcelEvent& { return log.events[places.event_row[place]]; };
   std::vector<std::vector<std::uint32_t>> related_by_event(places.events.size());
   std::vector<std::vector<std::uint32_t>> events_by_object(places.objects.size());

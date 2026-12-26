@@ -157,7 +157,12 @@ std::shared_ptr<const minera::Ocel> read_ocel_json(const std::string& body, bool
     if (kept && !kept->body.empty() && kept->literal_names == literal_names && kept->body == body) return kept->log;
   }
   release_kept_ocel();  // not both the old and the new one while this is read
-  auto log = read();
+  // Its events' and objects' numbers are kept with it (round OL).
+  const std::shared_ptr<const minera::Ocel> log(new minera::Ocel(read_ocel_file(body, literal_names)), [](const minera::Ocel* gone) {
+    minera::ocel_ids::forget_index_of(gone);
+    delete gone;
+  });
+  minera::ocel_ids::keep_index_of(*log);
   g_trim_after_send = true;
   try {
     auto kept = std::make_shared<KeptOcel>();

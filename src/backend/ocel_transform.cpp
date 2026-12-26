@@ -1181,8 +1181,10 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
   // present in the event table. Parsed OCEL inputs reject such rows earlier;
   // native callers get the same projection behavior when constructing logs
   // directly.
-  const ocel_ids::Relations ids(log);
-  const ocel_ids::ObjectSequences sequences(ids);
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
+  const auto kept_sequences = ocel_ids::sequences_of(log, ids);
+  const auto& sequences = *kept_sequences;
   const auto event_row = [&](std::uint32_t relation) { return ids.event_row[ids.event_of[relation]]; };
   // The merge that defines the projection is left-driven by source events;
   // matching object rows follow object-table order, with relation order kept

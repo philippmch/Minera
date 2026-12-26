@@ -135,13 +135,15 @@ describe("large object-centric logs", () => {
     const answers = [played({}), played(some)];
     const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(answers.shift()!));
     vi.stubGlobal("fetch", fetch);
-    const run = await requestExecutionPlayout(log, defaultOcelPlayout());
+    // Round OL: without any setting runs are drawn; one of the search's own makes it search.
+    const plain = defaultOcelPlayout(), searched = { ...plain, integers: { ...plain.integers, max_bindings_per_activity: "2" } };
+    const run = await requestExecutionPlayout(log, searched);
     expect(states(fetch)).toEqual([null, "1000000"]);
     expect(run.tables["generated/events"].count).toBe(1);
     expect(playoutCanSearchFurther(run.query)).toBe(false);
     // Not where there are events, and not past a limit somebody set.
     const found = answering(played(some));
-    await requestExecutionPlayout(log, defaultOcelPlayout());
+    await requestExecutionPlayout(log, searched);
     expect(states(found)).toEqual([null]);
     const form = defaultOcelPlayout(), limited = answering(played({}));
     const stopped = await requestExecutionPlayout(log, { ...form, integers: { ...form.integers, max_states: "5000" } });
