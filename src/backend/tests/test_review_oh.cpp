@@ -10,7 +10,11 @@
 #include "minera/ocel_sqlite.hpp"
 #include "minera/ocel_xml.hpp"
 
+#if defined(_WIN32)
+#include <winsqlite/winsqlite3.h>
+#else
 #include <sqlite3.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
