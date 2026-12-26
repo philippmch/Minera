@@ -17534,7 +17534,7 @@ minute instead of 8 s, as reading the cases again took them 1 to 2 s. Who waits 
 
 Found on the way: "who waits longest" (`resource-waits.ts`) was kept by the number of running cases, so that a mark that ends as many cases as another could have shown the answer of before; it goes by the cases now.
 
-Same answers: 1,800 findings of 599 random logs with a change midway, and 901 of 300 more on LM-C194, without, with one and with two targets, equal but for the new field; claims with five sets of targets too; the text of the Event log on claims and big the same
+Same answers: 1,497 findings of 499 random logs with a change midway, and 900 of 300 more on LM-C194, without, with one and with two targets, equal but for the new field; claims with five sets of targets too; the text of the Event log on claims and big the same
 after each of the three. vitest 14,264 of 14,264 and `tsc` clean on exactly this code; no C++.
 
 Tests: `usability-ob.test.ts` (what is used again is the same whatever the marks and hours, each finding is asked for once more only where it can be another, how long the threads stay, targets beside what is known).
