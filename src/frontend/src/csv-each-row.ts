@@ -18,12 +18,18 @@ const words = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").norma
 /** How long, how much or which week: a number under such a name comes back by chance. */
 const MEASURE = /(^|[^a-z])(?:amount|price|cost|total|sum|quantity|qty|weight|score|rating|duration|age|percent|rate|nights|hours?|minutes?|seconds?|hrs?|mins?|secs?|betrag|preis|kosten|summe|menge|gewicht|dauer|alter|stunden|minuten|sekunden|eur|usd|gbp|chf)([^a-z]|$)|(^|[^a-z])(?:year|month|week|day|jahr|monat|woche|tag)(?:[ _-]*(?:number|no|nr|num|of[ _-].*))?$/;
 
+/** Also a column whose amounts were read as numbers, their currency in its name: "Bill (£)", "Value (EUR)". */
+const IN_MONEY = /\((?:\p{Sc}|[A-Z]{3}|US\$)\)\s*$/u;
+const MONEY = /^(?=.*\p{Sc})(?=.*\d)[\p{Sc}\s\d.,'-]+$/u;
 /** Whether a column guessed as the case only measures something, so that its values come back by chance. */
 export function measuresOnly(names: readonly string[], rows: readonly (readonly string[])[], column: string | undefined): boolean {
   const at = column === undefined ? -1 : names.indexOf(column);
-  if (at < 0 || subjectNamed(names[at]) || !MEASURE.test(words(names[at]).trim())) return false;
-  const values = cellsOf(rows, at);
-  return values.length > 0 && values.filter((value) => /^-?\d+(?:[.,]\d+)?$/.test(value)).length >= values.length * 0.9;
+  if (at < 0) return false;
+  const values = cellsOf(rows, at), most = (test: (value: string) => boolean) => values.length > 0 && values.filter(test).length >= values.length * 0.9;
+  // Round LM-C219: an amount of money is one under any name ("Bill": "£47.20", "1.250,00 €").
+  if (most((value) => MONEY.test(value))) return true;
+  if (IN_MONEY.test(names[at]) && most((value) => /^-?\d+(?:[.,]\d+)?$/.test(value))) return true;
+  return !subjectNamed(names[at]) && MEASURE.test(words(names[at]).trim()) && most((value) => /^-?\d+(?:[.,]\d+)?$/.test(value));
 }
 
 /** Dates a row has at least where no column names its case, and how much of the table two of them stand on. */

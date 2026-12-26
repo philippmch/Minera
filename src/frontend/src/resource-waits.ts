@@ -108,6 +108,11 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
       ...(work ? { work: { times: work.length, sum: work.reduce((sum, value) => sum + value, 0), typical: middleOf(ascending(work)) } } : {}) });
     yield;
   }
+  // Round LM-C219: three days until each ticket is closed by itself are three quarters of the time; who is slow at another step is held against the rest.
+  const stepSums = new Float64Array(width);
+  for (const [key, list] of lists) for (const seconds of list) stepSums[key % width] += seconds;
+  const longest = stepSums.findIndex((sum) => sum >= 0.5 * total);
+  const beside = (step: number) => longest >= 0 && longest !== step ? total - stepSums[longest] : total;
   const slow: (SlowHands & { weight: number })[] = [], larger: (LargerJobs & { weight: number })[] = [], found: { step: number; others: number; weight: number; people: { who: number; typical: number; times: number }[]; work?: true }[] = [];
   // Round LM-C206: the solar panels one crew mounts take 8 hours, the others' 6, after a wait of a week for either: beside that
   // week nobody was slow. The work by itself is held against the others' work, and must cost a part of all the work.
@@ -126,7 +131,7 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
     if (!told.length || !rest.length || told.length > rest.length + 1) continue;
     const weight = told.reduce((sum, { typical, sorted }) => sum + (typical - others) * sorted.length, 0);
     // Round LM-C115: two minutes more for a blood test, where visits take four hours, hold nothing up.
-    if (weight < (work ? LEAST_WORKED * worked : LEAST_LOST * total) || work && told.every(({ typical }) => typical < SLOWER * others)) continue;
+    if (weight < (work ? LEAST_WORKED * worked : LEAST_LOST * beside(step)) || work && told.every(({ typical }) => typical < SLOWER * others)) continue;
     found.push({ ...(work ? { work } as const : {}), step, others, weight, people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ who, typical, times: sorted.length })) });
   }
   // Round LM-C139: whoever loses leads after the proposal, where the others lose them after the first call, is not slower
@@ -222,6 +227,8 @@ const LARGER = 1.3, LARGER_TOLD = 3;
 const FIRST = 0.15, NEXT = 0.1, NAMED = 3;
 /** Round LM-C150: four people with a quarter of the time each hold nothing up: the first must have this many times the share of the average one. */
 const ABOVE_ALL = 1.25;
+/** Round LM-C219: below so many times the quickest one's wait, those who share a step have about the same. */
+const ALIKE = 1.5;
 /** The part of the time spent waiting for someone that must go by before one of their steps for that one to be named. */
 const MOST = 0.5;
 const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.flatMap((part, at) => at ? [at === parts.length - 1 ? " and " : ", ", ...part] : part);
@@ -230,6 +237,10 @@ const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.f
 export function longestWaitedSentence(waits: ResourceWaits, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null {
   const all = resources.flatMap((name) => { const wait = waits.of.get(name.trim().toLowerCase()); return wait?.times ? [{ name, wait, share: wait.sum / waits.total }] : []; }).sort((a, b) => b.share - a.share);
   if (all.length < 3 || all[0].share < Math.max(FIRST, ABOVE_ALL * all.reduce((sum, { share }) => sum + share, 0) / all.length)) return null;
+  // Round LM-C219: nor do the five of a rental desk a sixth each, before the same step (the days until a car is fetched), though the assessor and the system have less.
+  const same = all.filter(({ wait }) => wait.steps[0]?.step === all[0].wait.steps[0]?.step);
+  const typical = same.map(({ wait }) => wait.steps[0].typical), alike = Math.max(...typical) < ALIKE * Math.min(...typical);
+  if (same.length >= 3 && alike && all[0].share < ABOVE_ALL * same.reduce((sum, { share }) => sum + share, 0) / same.length) return null;
   // A batch user that matches invoices at night and pays them when they are due: the wait is the one for the payment.
   const long = ({ steps, sum, typical }: ResourceWait, each: string) => { const [top] = steps, one = steps.length > 1 && top.sum >= MOST * sum && duration(top.typical) !== duration(typical); return `(${one ? `before “${names[top.step]}” ` : ""}${each && "typically "}${duration(one ? top.typical : typical)}${each})`; };
   const [first, ...rest] = all.filter(({ share }) => share >= NEXT).slice(0, NAMED), share = (value: number) => shareText(value * waits.total, waits.total);

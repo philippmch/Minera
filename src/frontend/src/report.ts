@@ -261,11 +261,27 @@ const FAR_LOST = 0.03, FAR_WAIT = 2.5;
 const ROOM_LOST = 0.01;
 /** Round LM-C182: a sale's leasehold flats waited 70 days for their contracts and the others 41, 4% of the log's time: with two lines "In short" kept silent about it. */
 const ROOM_WAIT = 0.03;
+/** Round LM-C219: and of the time beside a wait that takes most of it: one engine takes 3.3 minutes to respond, the others 1.5, of calls that are mostly the time on the scene. */
+const ROOM_BESIDE = 0.02;
 /** Round LM-C151: the value whose cases lose most time by waiting longer at one place than the others, where that is much. */
 export function longestHeld({ waitingLonger, summary }: Pick<ReportFindings, "waitingLonger" | "summary">, farLost = FAR_LOST, longLost = WAIT_LOST): WaitStandOut | undefined {
   const all = summary ? summary.mean * summary.count : 0, lost = (item: WaitStandOut) => item.cases * (item.median - item.othersMedian);
   return waitingLonger.filter((item) => lost(item) >= (item.median >= FAR_WAIT * item.othersMedian ? farLost : longLost) * all && lost(item) > 0 && item.median >= WAIT_LONGER * item.othersMedian)
     .reduce<WaitStandOut | undefined>((best, item) => best && lost(best) >= lost(item) ? best : item, undefined);
+}
+
+/** The part of the cases' time one wait must take for the others to be held against what is left. */
+const MOST_OF_ALL = 0.5;
+/**
+ * Round LM-C219: every ticket is closed three days after it is resolved, which is 75% of the time its cases take. That those of one queue
+ * wait 6 hours to be assigned, the others 2.5, is little beside it, but much of what anybody can do something about.
+ */
+function besideTheLongest<F extends Pick<ReportFindings, "waitingLonger" | "summary" | "waits" | "data">>(f: F): F {
+  const longest = f.waits.find(({ share }) => share >= MOST_OF_ALL && share < 1);
+  if (!longest || !f.summary) return f;
+  const stepOf = (name: string) => f.data.activities.findIndex((step) => step.name === name), from = stepOf(longest.from), to = stepOf(longest.to);
+  const there = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? step === to : step === from && (neighbour === null || neighbour === to);
+  return { ...f, summary: { ...f.summary, mean: f.summary.mean * (1 - longest.share) }, waitingLonger: f.waitingLonger.filter((item) => !there(item)) };
 }
 
 /** Letters read from right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko). */
@@ -407,6 +423,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
   // Round LM-C183: that texts into Spanish come back more often is one translator's, who is told by name.
   const byOne = ({ within }: OutcomeStandOut) => within?.by !== undefined && Boolean(f.resourceWaits?.next.some(({ people }) => people.some(({ name }) => name === within.by)));
+  // Round LM-C219: that fewer of the structure fires are in one battalion since October does not say that they take three times as long.
+  const newlyLonger = (label: string) => newly.some((line) => line.includes(label) && /\b(?:takes?|spends?|waits?|longer|shorter|slower|quicker|faster)\b/.test(line));
   const comeOf = withoutPairs(f.outcomes ?? [], combined).filter((item) => { const { limit, before, label, step } = item; return (!limit && !(forSomeOnly(item) && !happensToSome(item) && !onlyTheirs(item)) && !alwaysThere(item) || endsThere(data, step)) && before === undefined && !byOne(item) && !partly(step, { label }) && !newly.some((line) => line.includes(label) && line.includes(`“${activityNames[step]}”`)); });
   // Round LM-C179: that only repairs out of warranty have a quote to refuse is how the process is laid out, and hid that half of the quotes from 200 on are refused, 11% of the others.
   const allThatCome = (item: OutcomeStandOut) => !item.after && forSomeOnly(item) && comeOf.some(({ step, after }) => after && step === item.step && Math.abs(after.cases + after.others - item.cases) <= 0.05 * item.cases);
@@ -547,21 +565,23 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const held = longestHeld({ ...f, waitingLonger: waitsApart });
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
   const besideWait = (first: WaitStandOut) => ({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== first.key && (item.step !== first.step || item.direction !== first.direction) && item.step !== (first.neighbour ?? -1)) });
-  const alsoHeld = held ? longestHeld(besideWait(held)) : longestHeld({ ...f, waitingLonger: waitsApart }, ROOM_LOST, ROOM_WAIT);
+  // Round LM-C219: with room, held against the time beside the one wait that takes most of it.
+  const roomy = (among: typeof f) => { const beside = besideTheLongest(among); return longestHeld(beside, ROOM_LOST, beside === among ? ROOM_WAIT : ROOM_BESIDE); };
+  const alsoHeld = held ? longestHeld(besideWait(held)) ?? (besideTheLongest(f) === f ? undefined : roomy(besideWait(held))) : roomy({ ...f, waitingLonger: waitsApart });
   // Round LM-C182: with room there is one for a second wait of another kind of cases too: the dearer houses wait 46 days for an offer, the others 19.
   // Round LM-C212: and of what waits at the same place for a reason of its own: requests of a low priority wait two days to be begun, and so do those for the network team.
   const samePlace = (first: WaitStandOut) => ({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== first.key && item.step === first.step && item.direction === first.direction && item.neighbour === first.neighbour) });
-  const thirdHeld = !held && alsoHeld ? longestHeld(besideWait(alsoHeld), ROOM_LOST, ROOM_WAIT) ?? longestHeld(samePlace(alsoHeld), ROOM_LOST, ROOM_WAIT) : undefined;
+  const thirdHeld = !held && alsoHeld ? roomy(besideWait(alsoHeld)) ?? roomy(samePlace(alsoHeld)) : undefined;
   // Round LM-C212: a wait that has its place there with room is told with the cases it makes longer: neither line stood there, each left to the other.
   const amongFirst = value !== undefined && (opens || apart(value) >= NOTABLY_LONGER || lostAt !== undefined && lostAt === alsoHeld);
   // Round LM-C214: what makes agencies' designs take longer is that they go round five times, not a wait from the first comments to the approval.
   const goesRound = value && f.numbers?.find((item) => item.rounds !== undefined && item.label === value.label && (item.figure > item.othersFigure) === (value.median > value.othersMedian));
-  if (value) tell(amongFirst && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
+  if (value) tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
   ]);
   // Round LM-C189: nor the wait that has just been named as what makes these cases longer: it stood below them once more.
   const told = (item: WaitStandOut | undefined) => item !== undefined && (item === lostAt || value && opens && (value.label === item.label || Boolean(value.within)));
-  for (const [at, item] of [held, alsoHeld, thirdHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [
+  for (const [at, item] of [held, alsoHeld, thirdHeld].entries()) if (item && !told(item) && !newlyLonger(item.label)) tell({ view: "log", kind: at ? "here" : "longer" }, [
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitFor(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
   // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.

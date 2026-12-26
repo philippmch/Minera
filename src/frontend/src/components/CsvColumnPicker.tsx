@@ -235,6 +235,16 @@ const noTimes = (names: readonly string[], rows: readonly string[][]): boolean =
 
 const casesText = (count: number) => `${count.toLocaleString("en-US")} case${count === 1 ? "" : "s"}`;
 
+/**
+ * Round LM-C219: who did the steps that have nobody of their own. "Requested by" is who requested it: of a legal team's list it had
+ * done the whole of each request, and the column "Lawyer" stood unread beside it.
+ */
+export function whoDidTheRest(names: readonly string[], rows: readonly string[][], table: Pick<MilestoneColumns, "caseColumn" | "dates">, guessed: string | undefined): string | undefined {
+  if (guessed === undefined) return undefined;
+  const steps = table.dates.filter(date => date.step && !date.notes).map(date => date.name), own = stepByColumns(names, rows, steps, [table.caseColumn ?? ""]);
+  if (!own.includes(guessed) || own.every(name => name !== null)) return guessed;
+  return peopleColumn(names, rows, [table.caseColumn ?? undefined, ...own.map(name => name ?? undefined)]);
+}
 /** Round LM-C72: who the steps are read as done by: "Opened by opened_by; the others by Team". */
 export function stepByText(steps: ReadonlyArray<{name: string; by?: string}>, resource?: string): string {
   const own = steps.filter(step => step.by), others = steps.length - own.length;
@@ -362,12 +372,14 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       else if (table?.caseColumn && !initial && byFile === undefined) {roles.caseColumn = table.caseColumn; roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME;
         // Round LM-C87: "Employee ID" names people and is the case (a joiners' list): both at once kept the log from opening.
         if (!table.caseDay && roles.resourceColumn === table.caseColumn) delete roles.resourceColumn;
-        roles.resourceColumn ??= peopleColumn(result!.names, rows, [table.caseColumn]);}
+        roles.resourceColumn ??= peopleColumn(result!.names, rows, [table.caseColumn]);
+        roles.resourceColumn = whoDidTheRest(result!.names, rows, table, roles.resourceColumn);}
       // Round LM-C91: every unit sent to a call on a row of its own, with the times of its way: those are the steps of the call.
       else if (table?.likely && !initial) {roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME; if (table.eachRow && byFile === undefined) {roles.caseColumn = EACH_ROW;
           // Round LM-C218: who sent a form in did not approve it too.
           const filler = filledInBy(result!.names, rows), first = table.dates.find(date => date.step)?.name;
-          if (filler !== undefined && first !== undefined) {setChosenBy({[first]: filler}); if (roles.resourceColumn === undefined || roles.resourceColumn === filler) roles.resourceColumn = peopleColumn(result!.names, rows, [filler]);}}}
+          if (filler !== undefined && first !== undefined) {setChosenBy({[first]: filler}); if (roles.resourceColumn === undefined || roles.resourceColumn === filler) roles.resourceColumn = peopleColumn(result!.names, rows, [filler]);}
+          roles.resourceColumn = whoDidTheRest(result!.names, rows, table, roles.resourceColumn);}}
       // Round LM-C57: a change history reads the field and its new value as the activity, a state field's changes alone.
       const history = result ? changeLogColumns(result.names, rows) : null;
       setChangeLog(history);

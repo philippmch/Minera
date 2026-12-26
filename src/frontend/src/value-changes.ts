@@ -117,7 +117,11 @@ class Spent {
   }
 }
 
-/** The times each case spends at the places most time goes to. */
+/**
+ * The time each case spends at the places most time goes to. Round LM-C219: each time it comes there, on average: once more
+ * tickets were reopened twice, "cases typically spend 20 hours between “Resolved” and “Reopened”, 17 before" said that
+ * each of those waits had become longer. That steps come again more often is told by itself (share-changes.ts).
+ */
 function* timeNumbers({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<Numbers> {
   const walk = yield* caseTimesWalk(table, measure), size = table.ids.length, count = table.names.length, spent = new Spent((table.names.length + 1) ** 2);
   const keyOf = (from: number | null, to: number) => (from ?? count) * (count + 1) + to;
@@ -129,16 +133,17 @@ function* timeNumbers({ table, running }: Pick<LogCases, "table" | "running">, m
   const kept = [...spent.met].filter(([, place]) => place.cases >= SMALLEST && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
   kept.forEach(([, place], at) => { place.one = at; });
   const values = kept.map(([key]): CaseTime => { const from = Math.floor(key / (count + 1)); return { kind: "time", from: from === count ? null : from, to: key % (count + 1) }; });
-  const total = kept.reduce((sum, [, place]) => sum + place.cases, 0), until = new Int32Array(size + 1), which = new Int32Array(total), numbers = new Float64Array(total);
+  const total = kept.reduce((sum, [, place]) => sum + place.cases, 0), until = new Int32Array(size + 1), which = new Int32Array(total), numbers = new Float64Array(total), comings = new Uint32Array(total);
   let end = 0;
   yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) {
     const begin = end;
     walk(index, (from, to, own) => {
       const { one } = spent.at(keyOf(from, to));
       if (one < 0) return;
-      for (let at = begin; at < end; at++) if (which[at] === one) { numbers[at] += own; return; }
-      which[end] = one; numbers[end++] = own;
+      for (let at = begin; at < end; at++) if (which[at] === one) { numbers[at] += own; comings[at]++; return; }
+      which[end] = one; comings[end] = 1; numbers[end++] = own;
     });
+    for (let at = begin; at < end; at++) if (comings[at] > 1) numbers[at] /= comings[at];
     until[index + 1] = end;
   } });
   return { ...yield* rankSlices(values, until, which, numbers, true), ...yield* timesToCome(table, running, values, until, which) };
@@ -358,8 +363,9 @@ function correlation(a: Float64Array, b: Float64Array): number {
 /** Round LM-C106: each case's rank by the number a change is told of, NaN for those without it: what the change is measured by. */
 export function* changeRankSlices({ value }: Pick<ValueChange, "value">, { table }: Pick<LogCases, "table">, amounts: readonly ChosenAmount[], measure: SpanMeasure): Slices<Float64Array> {
   if (value.kind === "amount") return ranksOf(amounts.find(({ label }) => label === value.label)?.values ?? new Float64Array(table.ids.length).fill(NaN));
-  const spent = new Float64Array(table.ids.length).fill(NaN), walk = yield* caseTimesWalk(table, measure);
-  yield* inChunks(spent.length, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => { if (from === value.from && to === value.to) spent[index] = (spent[index] || 0) + own; }); });
+  const spent = new Float64Array(table.ids.length).fill(NaN), comings = new Uint32Array(table.ids.length), walk = yield* caseTimesWalk(table, measure);
+  yield* inChunks(spent.length, (lower, upper) => { for (let index = lower; index < upper; index++) walk(index, (from, to, own) => { if (from === value.from && to === value.to) { spent[index] = (spent[index] || 0) + own; comings[index]++; } }); });
+  for (let index = 0; index < spent.length; index++) if (comings[index] > 1) spent[index] /= comings[index];
   return ranksOf(spent);
 }
 

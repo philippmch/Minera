@@ -757,13 +757,18 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Round LM-C177: of those admitted the ones who do not end with "Enrolled" decline: the other way on from there, told below.
   const otherWay = ({ step, cases }: StepShare) => ended.some((end) => end.step !== step && compared.steps.some((gate) => gate.step !== step && gate.step !== end.step && !throughAll(gate.step) && alike(gate.cases, [cases[0] + end.cases[0], cases[1] + end.cases[1]])
     && compared.next.some(({ from, to, notable }) => notable && from === gate.step && (to === step || to === end.step))));
+  /** Whether nearly all of both sides that come to one step go on to the other, and hardly anyone comes there another way. */
+  const leadsTo = (from: StepShare, to: StepShare) => from.cases.every((count, side) => count > 0 && to.cases[side] <= count && to.cases[side] >= 0.8 * count) 
+    && compared.times.some((time) => time.from === from.step && time.to === to.step) && compared.next.every((way) => way.from !== from.step || way.to !== to.step || way.cases.every((count, side) => count >= 0.8 * way.of[side]));
   for (const step of compared.steps) {
     if (!step.notable || otherWay(step) || step.step === options.given || theirs.has(step.step) || onTheWay.has(step.step) || instead.some((rest) => alike(rest, step.cases)) || endsTold && step.byEnds || behind?.step === step.step || endSaid(step) || never(step.cases, [a.cases, b.cases])) continue;
-    const same = told.find(([first]) => alike(first.cases, step.cases));
+    // Round LM-C219: nor are "89% go through “CAPA completed”, 15%" and "89% go through “CAPA assigned”, 18%" two things, where a few of those assigned still run.
+    const same = told.find(([first]) => alike(first.cases, step.cases)) ?? told.find((steps) => steps.some((other) => leadsTo(other, step) || leadsTo(step, other)));
     if (same) same.push(step); else if (told.length < STEPS) told.push([step]);
   }
   for (const all of told) {
-    const [first] = all, steps = [...all].sort((x, y) => inOrder(x.step, y.step)), more = steps.length > TOGETHER ? steps.length - TOGETHER + 1 : 0, named = more ? steps.slice(0, TOGETHER - 1) : steps;
+    // Who goes through all of them: as many as through the one the fewest come to.
+    const first = all.reduce((least, step) => step.cases[0] + step.cases[1] < least.cases[0] + least.cases[1] ? step : least), steps = [...all].sort((x, y) => inOrder(x.step, y.step)), more = steps.length > TOGETHER ? steps.length - TOGETHER + 1 : 0, named = more ? steps.slice(0, TOGETHER - 1) : steps;
     const line: ComparisonText[] = [{ b: share(first.cases[0], a.cases) }, ` of them go through `];
     named.forEach((step, index) => line.push(...(index ? [!more && index === named.length - 1 ? " and " : ", "] : []), { b: `“${names[step.step]}”` }));
     if (more) line.push(` and ${more} more steps`);
@@ -776,8 +781,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   const ways = toldNext(byEnd || byStep ? compared.next.filter(({ cases, of }) => !never(cases, of)) : compared.next, options.given, WAYS)
     // Where nearly all come to the step, going on from it says what going through the next one said.
     .filter(({ from, to }) => !theirs.has(to) && !(onTheWay.has(from) && onTheWay.has(to)))
-    .filter(({ to, cases, of }) => !told.some((steps) => steps.some(({ step }) => step === to) && alike(steps[0].cases, cases)
-      && of.every((come, side) => Math.abs(cases[side] / come - steps[0].cases[side] / compared.groups[side].cases) <= 0.1)))
+    .filter(({ to, cases, of }) => !told.some((steps) => [steps[0], ...steps.filter(({ step }) => step === to)].some((own) => steps.some(({ step }) => step === to) && alike(own.cases, cases)
+      && of.every((come, side) => Math.abs(cases[side] / come - own.cases[side] / compared.groups[side].cases) <= 0.1))))
     // Round LM-C177: that more of them go on to "Check-in" is that fewer are cancelled.
     .filter((way) => !(endsTold && marked(way.to) && !marked(way.from)) && !otherSide(way))
     // As many of those that come to it as end there.

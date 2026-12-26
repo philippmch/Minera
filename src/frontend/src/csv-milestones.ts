@@ -14,7 +14,7 @@
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
-import { rowsWithDates } from "./csv-each-row";
+import { measuresOnly, rowsWithDates } from "./csv-each-row";
 import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subjectNamed, surelyStep, whoseCase } from "./csv-column-guess";
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
@@ -408,7 +408,8 @@ function clockMilestones(names: readonly string[], rows: readonly string[][]): M
     for (let at = 1; at < times.length; at++) { steps++; if (times[at] < times[at - 1] && times[at - 1] - times[at] <= MIDNIGHT) back++; }
   }
   if (back > 0.2 * steps) return null;
-  const others = columns.filter((column) => !days.includes(column) && !clocks.includes(column) && !KIND_NAME.test(plain(column.name)) && column.values.filter(Boolean).length >= 0.95 * rows.length);
+  // Round LM-C219: what a visit cost ("£47.20") is another on each row of a day and names none of them.
+  const others = columns.filter((column) => !days.includes(column) && !clocks.includes(column) && !KIND_NAME.test(plain(column.name)) && !measuresOnly(names, rows, column.name) && column.values.filter(Boolean).length >= 0.95 * rows.length);
   const unique = (values: readonly string[]) => { const filled = values.filter(Boolean); return new Set(filled).size === filled.length; };
   const idNamed = (name: string) => ID_NAME.test(plain(name));
   const own = others.find((column) => idNamed(column.name) && unique(column.values)) ?? (others[0]?.index === 0 && unique(others[0].values) ? others[0] : undefined);
@@ -423,9 +424,11 @@ function clockMilestones(names: readonly string[], rows: readonly string[][]): M
   const again = own || ofDay || suggestCsvColumns(names).activityColumn ? undefined : others.filter((column) => perDay(column) >= 0.6 * rows.length && apart(column))
     .sort((a, b) => perDay(b) - perDay(a))[0];
   const caseColumn = own ?? ofDay ?? again;
-  if (!caseColumn) return null;
+  // Round LM-C219: where nothing says whose a row is (a practice's day sheet, whose patients are called Bella and Max), each is a case of its own.
+  const eachRow = !caseColumn && facts.length >= CLOCKS && rows.length >= 5 && !suggestCsvColumns(names).activityColumn && !names.some((name) => caseNamed(name));
+  if (!caseColumn && !eachRow) return null;
   return {
-    caseColumn: caseColumn.name, ...(own ? {} : { caseDay: main.name }), ...(again ? { again: true } : {}), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
+    caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again ? { again: true } : {}), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
     dates: clocks.map((clock) => ({ name: clock.name, filled: clock.values.filter(Boolean).length, step: !clock.planned, ...(clock.planned ? { why: "plan" as const } : {}), day: dayOf(clock).name })),
   };
 }
@@ -503,7 +506,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (named !== undefined && ids.some((id) => id.name === named && !id.unique) && !(unique.length && onlySorts(rows, names.indexOf(named), dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name))))) return null;
   // Round LM-C216: the id a table begins with ("SalesOrderID"), not another one a row beside it ("PurchaseOrderNumber").
   const begins = unique.find((id) => id.name === names[0] && !/^(?:row|sys|record|line)?[ _]?(?:id|key|no|nr|uuid|guid)$/i.test(id.name.trim()) && !whoseCase(id.name));
-  const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) : undefined);
+  const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) ?? titleAgain(names, rows, dates, dayFirst) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
 }
@@ -566,14 +569,15 @@ const MOST_NAMES = 0.6;
  */
 export function namesOwnRows(names: readonly string[], rows: readonly string[][], column: string | undefined, dates: readonly Pick<MilestoneDate, "name" | "step" | "notes">[], dayFirst: boolean): boolean {
   const at = column === undefined ? -1 : names.indexOf(column), steps = dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name));
-  if (at < 0 || steps.length < 2 || ID_NAME.test(plain(names[at])) && !TITLE_NAME.test(names[at].trim()) || dates.some((date) => date.notes && date.step)) return false;
-  const begins = new Map<string, Set<number>>();
+  if (at < 0 || steps.length < 2 || ID_NAME.test(plain(names[at])) && !titleNamed(names[at]) || dates.some((date) => date.notes && date.step)) return false;
+  // Round LM-C219: a title says what a row is of with a number in it too ("Lease of office, Lumo 2026").
+  const begins = new Map<string, Set<number>>(), title = titleNamed(names[at]);
   let filled = 0, words = 0, again = 0, same = 0;
   for (const row of rows) {
     const name = (row[at] ?? "").trim();
     if (!name) continue;
     filled++;
-    if (/\p{L}/u.test(name) && !/\d/.test(name) && name.length <= 60) words++;
+    if (/\p{L}/u.test(name) && !/\d/.test(name) && name.length <= 60 || title && /\p{L}{3}/u.test(name) && name.length <= 200) words++;
     const begin = beginOf(steps.map((step) => row[step]), dayFirst), known = begins.get(name);
     if (!known) { begins.set(name, new Set([begin])); continue; }
     again++;
@@ -649,6 +653,15 @@ function tellsApart(rows: readonly string[][], index: number, other: number): bo
 const PLACE_NAME = /unit|ward|station|location|department|room|activity|event|step|stage|status/;
 
 const TITLE_NAME = /^(name|title|subject|page|item|deal|project|task|(task|project|item|deal|page|card|issue|ticket)[ _]?(name|title)|titel|betreff|aufgabe|projekt|vorgang|bezeichnung|nom|titre|sujet|nombre|asunto|naam|onderwerp)$/i;
+/** Round LM-C219: "Request title", "Project name", "Betreff der Anfrage", but not who somebody is or what they do ("Job title", "Last name"). */
+const TITLE_WITHIN = /^(?:(?:request|project|document|contract|campaign|course|idea|case|matter|event|article|book|product|feature|change|risk|audit|activity|initiative|proposal|tender|grant|application|topic)[ _-]?(?:name|title|subject)|(?:titel|betreff|bezeichnung|name)[ _](?:der|des|vom|van|de)[ _].+)$/i;
+const titleNamed = (name: string) => TITLE_NAME.test(name.trim()) || TITLE_WITHIN.test(name.trim());
+/**
+ * Round LM-C219: a team's list of requests has a title on each row, and some titles come twice ("NDA with Lumo"). Its rows were
+ * called "Row 17"; the title says what each is about, with "(2)" behind the second of a name (`namesOwnRows`).
+ */
+const titleAgain = (names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): string | undefined =>
+  dates.filter((date) => date.step && !date.notes && date.filled >= rows.length * 0.2).length < 3 ? undefined : names.find((name, at) => titleNamed(name) && rows.filter((row) => (row[at] ?? "").trim()).length >= rows.length * 0.95 && namesOwnRows(names, rows, name, dates, dayFirst));
 /** Round LM-C80: a table without any id (Notion's export begins with "Name") goes by its titles, where each row has its own. */
 function titleColumn(names: readonly string[], rows: readonly string[][]): string | undefined {
   return names.find((name, index) => {

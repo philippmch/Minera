@@ -934,22 +934,38 @@ export function peopleColumn(names: readonly string[], rows: readonly string[][]
  * the same all through every case (Round LM-C69).
  */
 const STATUS_NAME = /^(?:\W|payment|transaction|zahlungs?)*(?:status|state|estado|etat|statut|stato)\W*$/, KIND_NAME = /^(?:\W|payment|transaction|booking|buchungs?|transaktions?|zahlungs?)*(?:type|typ|art|kind|tipo|soort|description|beschreibung)\W*$/;
+/** How often a column changes from one row of a case to its next. */
+function movesOf(rows: readonly string[][], index: number, caseIndex: number): number {
+  const held = new Map<string, string>();
+  let changed = 0;
+  for (const row of rows) { const id = row[caseIndex] ?? "", value = (row[index] ?? "").trim(), before = held.get(id); if (before !== undefined && before !== value) changed++; held.set(id, value); }
+  return changed;
+}
+/** Whether a column's values are events as services call them, a few of them: "invoice.payment_failed", "order.created". */
+const namesEvents = (rows: readonly string[][], index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean), kinds = new Set(values).size; return kinds > 1 && kinds <= 40 && values.length >= rows.length * 0.95 && values.every(value => /^[a-z][a-z_]*(?:\.[a-z_]+)+$/i.test(value)); };
+/** Whether nearly every value of one column comes with one value of another. */
+function saysAll(rows: readonly string[][], index: number, other: number): boolean {
+  const pairs = new Map<string, Map<string, number>>();
+  for (const row of rows) { const value = (row[index] ?? "").trim(), beside = (row[other] ?? "").trim(), counts = pairs.get(value) ?? new Map<string, number>(); counts.set(beside, (counts.get(beside) ?? 0) + 1); pairs.set(value, counts); }
+  return [...pairs.values()].every(counts => { const all = [...counts.values()]; return Math.max(...all) >= 0.9 * all.reduce((sum, count) => sum + count, 0); });
+}
 /**
  * Round LM-C95: the column of kinds ("Payment", "Refund", "Withdrawal") beside a status that says the same on three rows
  * in four, where the kinds change within the cases more often than the status does. A ticket's "Type" stays the same
  * through it and is no step.
  */
 export function kindBeside(names: readonly string[], rows: readonly string[][], status: number, caseIndex: number): string | undefined {
-  if (rows.length < 10 || caseIndex < 0 || !STATUS_NAME.test(folded(names[status] ?? ""))) return undefined;
+  if (rows.length < 10 || caseIndex < 0) return undefined;
+  if (!STATUS_NAME.test(folded(names[status] ?? ""))) {
+    // Round LM-C219: what a service sends whenever something happens names it ("invoice.finalized", "invoice.payment_failed"); the status
+    // within what it is about ("data.object.status") stays "open" through both. Unless the status says more: a dispute is closed "won" or "lost".
+    const event = STATUS_NAME.test(folded(names[status] ?? "").replace(/^.*\./, "")) ? names.findIndex((name, index) => index !== status && index !== caseIndex && /^(?:(?:event|webhook)[ _.]?)?(?:type|name|topic|event)$/.test(folded(name).trim()) && namesEvents(rows, index)) : -1;
+    return event >= 0 && movesOf(rows, event, caseIndex) > movesOf(rows, status, caseIndex) && saysAll(rows, event, status) ? names[event] : undefined;
+  }
   const counts = new Map<string, number>();
   for (const row of rows) { const value = (row[status] ?? "").trim(); counts.set(value, (counts.get(value) ?? 0) + 1); }
   if (Math.max(...counts.values()) < 0.75 * rows.length) return undefined;
-  const moves = (index: number) => {
-    const held = new Map<string, string>();
-    let changed = 0;
-    for (const row of rows) { const id = row[caseIndex] ?? "", value = (row[index] ?? "").trim(), before = held.get(id); if (before !== undefined && before !== value) changed++; held.set(id, value); }
-    return changed;
-  };
+  const moves = (index: number) => movesOf(rows, index, caseIndex);
   const own = moves(status);
   return names.find((name, index) => index !== status && index !== caseIndex && KIND_NAME.test(folded(name)) && new Set(rows.map(row => row[index] ?? "")).size <= rows.length * 0.5 && moves(index) > 2 * own);
 }
