@@ -736,8 +736,8 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, filterWords, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, allCases = null, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
-  data: MineraExport; available?: boolean; filtered?: boolean;
+export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, part = logFiltered, filterWords, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, allCases = null, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
+  data: MineraExport; available?: boolean; filtered?: boolean; /** Round OC: the filters leave some of the log out; else they only give steps, people or values other names. */ part?: boolean;
   /** Round LM-C55: the filters applied now, and how to apply others (a search's Keep / Leave out as filters of its own). */
   appliedFilters?: FilterOptions | null;
   onApplyFilters?: (filters: FilterOptions) => void;
@@ -920,11 +920,11 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
     {/* Round LM-C158: of a filtered log the filters may have left those out that were over. */}
-    {carried && !logFiltered && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
+    {carried && !part && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
     {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} />}
-    {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={logFiltered} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
-    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} filterWords={filterWords} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} />}
+    {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={part} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} part={part} filterWords={filterWords} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">
         <h2>Cases</h2>
@@ -997,7 +997,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
         <div className="case-pinned" role="status">
           <span>{pinnedRows?.length
             ? <>Case <strong>{pinned.id}</strong>, opened from {pinned.from}.</>
-            : <>Case <strong>{pinned.id}</strong> is not among the {numberFormat.format(traces.length)} cases shown{logFiltered ? ": the filters leave it out" : ""}.</>}</span>
+            : <>Case <strong>{pinned.id}</strong> is not among the {numberFormat.format(traces.length)} cases shown{part ? ": the filters leave it out" : ""}.</>}</span>
           <button type="button" className="btn-ghost" onClick={() => setPinned(null)}>Show all cases</button>
         </div>
       )}

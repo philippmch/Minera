@@ -216,6 +216,14 @@ export function hasActiveMinerOptions(options: MinerOptions): boolean {
   );
 }
 
+/**
+ * Round OC: whether the filters leave anything of the log out. Steps, people or values named anew and miner settings do
+ * not: after a merge the notes read "among these cases" of all there are, Compare asked to clear the filters, and what is
+ * only told of a whole log (queues, the first lines of "In short") was gone.
+ */
+export const leavesOut = (filters: FilterOptions): boolean =>
+  hasActiveFilters({ ...filters, renameActivities: undefined, renameResources: undefined, renameValues: undefined });
+
 /** Whether any filter constraint is set; drives the "filtered" badge. */
 export function hasActiveFilters(filters: FilterOptions): boolean {
   if (hasExactFilters(filters)) return true;

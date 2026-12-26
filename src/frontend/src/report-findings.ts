@@ -140,6 +140,9 @@ export function* soonFindingSlices(request: ReportRequest): Slices<ReportFinding
 const found = sharedSlices<ReportFindings>();
 /** Round NF: what the work of `found` has come to so far, for whoever waits for it. */
 const soFar = new WeakMap<readonly Trace[], { by: readonly unknown[]; findings: ReportFindings }>();
+/** Round OC: the logs all was found of once: most of it is used again whatever is asked of them next. */
+const complete = new WeakSet<readonly Trace[]>();
+export const foundBefore = (traces: readonly Trace[]): boolean => complete.has(traces);
 /**
  * Everything a report says of the cases. Round NE: worked out once for the Event log's "In short" and the report,
  * whoever asks first (12 s on 860,000 events): what one of them began the other goes on with, and coming back to the
@@ -154,7 +157,7 @@ export function* reportFindingSlices(request: ReportRequest, tell?: (findings: R
   let told: ReportFindings | null = null;
   for (;;) {
     const step = work.next();
-    if (step.done) return { ...step.value, filters, map, mapNote };
+    if (step.done) { complete.add(traces); return { ...step.value, filters, map, mapNote }; }
     const now = tell && soFar.get(traces);
     if (now && now.findings !== told && now.by.length === by.length && now.by.every((item, index) => Object.is(item, by[index]))) { told = now.findings; tell!({ ...told, filters, map, mapNote }); }
     yield step.value;

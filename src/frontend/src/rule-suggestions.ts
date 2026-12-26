@@ -72,7 +72,11 @@ const OWN = 3, NOT_CHANCE = 3, TIMES_CHANCE = 2;
  * and approved by the same clerk, and only who opened Rules was told of it. Where the same few people do both steps as it
  * comes, some of their own are among them, and that is no news. The later step must be a check, and is held against the first.
  */
-export function* ownApprovalSlices(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = NONE_CUT): Slices<RuleResult | null> {
+export const ownApprovalSlices = (traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = NONE_CUT): Slices<RuleResult | null> =>
+  ownApprovals(table, [running, cut.length ? cut : NONE_CUT], () => findOwnApprovals(traces, table, running, cut));
+/** Round OC: found once: a target set on 3 million events had it found again (1 s), which goes by none. */
+const ownApprovals = sharedSlices<RuleResult | null>();
+function* findOwnApprovals(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[]): Slices<RuleResult | null> {
   if (traces.length < FEWEST_CASES || !table.people || !table.names.some((name) => APPROVAL.test(name))) return null;
   const found = (yield* peopleSlices(traces, table, yield* wholeCases(table, cut))).find(({ rule, broken, chance = 0 }) => APPROVAL.test(rule.b) && broken.length >= OWN
     && Math.abs(broken.length - chance) >= NOT_CHANCE * Math.sqrt(chance) && (broken.length >= TIMES_CHANCE * chance || broken.length <= chance / TIMES_CHANCE));

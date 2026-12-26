@@ -110,7 +110,7 @@ export interface ReportFindings {
   fromStarts: boolean;
   /** The first and last time (ms) of the cases shown. */
   span: readonly [number, number] | null;
-  /** The filters in words, and the cases of the log as opened, when it is filtered. */
+  /** The filters in words, and the cases of the log as opened, when they leave some of it out. */
   filters: readonly string[];
   allCases: number | null;
   summary: DurationSummary | null;
@@ -1040,9 +1040,9 @@ export function reportAbout(f: ReportFindings, dataset: string, written: Date): 
     { b: dataset }, f.span && !madeUp(f.span) ? ` · ${spanWords(f.clock, f.span, f.dateOnly).replace(/^(?:from|on) /, "")}` : "",
     ` · written on ${written.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`,
   ]];
-  if (f.filters.length) about.push([
-    `A part of the log: ${count(f.data.trace_count)}${f.allCases !== null ? ` of ${count(f.allCases)}` : ""} cases, ${f.filters.join("; ")}.`,
-  ]);
+  // Round OC: names given anew leave nothing out ("A part of the log: 120,000 of 120,000 cases, “Assess” named “Assess claim”").
+  if (f.filters.length) about.push([f.allCases === null ? `The whole log, with ${f.filters.join("; ")}.`
+    : `A part of the log: ${count(f.data.trace_count)} of ${count(f.allCases)} cases, ${f.filters.join("; ")}.`]);
   return about;
 }
 

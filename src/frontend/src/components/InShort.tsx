@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useCaseTargets } from "../case-target";
 import { shownLogName } from "../opened-log-file";
 import { inShort, inShortSoon, type SummaryItem } from "../report";
-import { soonFindingSlices } from "../report-findings";
+import { foundBefore, soonFindingSlices } from "../report-findings";
 import { known, SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
 import { VIEWS } from "../tools";
@@ -29,9 +29,9 @@ const AFTER_THE_PAGE = 1000;
 export function InShort({ data, traces, logSpan, allCases, filters = NONE, filtered, wholeId, stoppedFiltered }: {
   data: MineraExport; traces: readonly Trace[]; logSpan?: readonly [number, number] | null; allCases: number | null; /** The filters in words. */ filters?: readonly string[]; filtered: boolean; wholeId?: string; stoppedFiltered: boolean;
 }) {
-  const [open, setOpen] = useState(() => readStored(CLOSED_KEY) !== "1"), [asked, setAsked] = useState(false), [painted, setPainted] = useState(false);
+  const [open, setOpen] = useState(() => readStored(CLOSED_KEY) !== "1"), [asked, setAsked] = useState(false), [painted, setPainted] = useState(() => foundBefore(traces));
   // The page first, then this.
-  useEffect(() => { const timer = window.setTimeout(() => setPainted(true), data.event_count < SLICED_EVENTS ? 0 : AFTER_THE_PAGE); return () => window.clearTimeout(timer); }, [data.event_count]);
+  useEffect(() => { if (painted) return; const timer = window.setTimeout(() => setPainted(true), data.event_count < SLICED_EVENTS ? 0 : AFTER_THE_PAGE); return () => window.clearTimeout(timer); }, [data.event_count, painted]);
   const wanted = open && (asked || data.event_count <= AT_ONCE_EVENTS);
   const { request, findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, quietly: data.event_count > QUIET_EVENTS });
   const [, setTargets] = useCaseTargets(shownLogName(data.dataset));

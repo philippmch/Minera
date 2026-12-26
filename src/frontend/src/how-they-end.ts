@@ -11,7 +11,7 @@ import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
 import { decidedSlices } from "./decided-cases";
-import { endStepSlices } from "./end-steps";
+import { endStepSlices, type EndStep } from "./end-steps";
 import { endsTogetherSlices, endTogetherSentence, saysAlone, type EndTogether, type Factor } from "./ends-together";
 import type { FlatCases } from "./flat-cases";
 import type { GroupOverview } from "./group-overview";
@@ -96,6 +96,21 @@ function alikeRanges(rows: readonly Row[]): readonly Row[] {
   return out;
 }
 
+interface Settled { of: Int16Array; width: number; given: readonly number[]; decided: Float64Array; steps: readonly EndStep[] | null; }
+const settledBefore = new WeakMap<FlatCases, Settled>();
+/**
+ * Round OC: when each case was decided (decidedSlices), and `wanted` the steps on the way that go with an end (endStepSlices):
+ * kept as long as the cases end the same way. A target or a rule set on 3 million events had them found again, in 1.3 s.
+ */
+function* settledSlices(table: FlatCases, of: Int16Array, width: number, given: readonly number[], wanted: boolean): Slices<Settled> {
+  const before = settledBefore.get(table), same = before && before.width === width && before.given.join() === given.join() && before.of.every((end, index) => end === of[index]);
+  if (same && (before.steps || !wanted)) return before;
+  const decided = same ? before.decided : yield* decidedSlices(table, of, width);
+  const found: Settled = { of, width, given, decided, steps: wanted ? yield* endStepSlices(table, of, width, FEWEST, decided, given) : null };
+  settledBefore.set(table, found);
+  return found;
+}
+
 /** The board of a log whose cases end as `grouping` (endGrouping) says; `groupings`: everything they can be told apart by. */
 export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping: Grouping, groupings: readonly Grouping[], clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null, dayHours: number | null = null): Slices<EndBoard> {
   const size = table.ids.length, groups = grouping.groups.filter(({ id }) => id !== "\u0000running"), width = groups.length, of = new Int16Array(size).fill(-1), all = new Array<number>(width).fill(0);
@@ -175,8 +190,8 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   // Round LM-C124: and by the steps on the way.
   // Those that go on without a step come to an end that is closed to the others: they are cases of another kind, not the same without the step.
   const closedBehind = (rest: readonly number[], ways: readonly number[]) => { const [others, cases] = [rest, ways].map((counts) => counts.reduce((sum, own) => sum + own, 0)); return rest.some((count, end) => count / others >= 0.05 && ways[end] / cases <= NEVER); };
-  const decided = yield* decidedSlices(table, of, width);
-  const steps = groupings.some(({ id }) => id === "step") ? yield* endStepSlices(table, of, width, FEWEST, decided, groups.flatMap(({ given }) => given === undefined ? [] : [given])) : [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
+  const { decided, steps: onTheWay } = yield* settledSlices(table, of, width, groups.flatMap(({ given }) => given === undefined ? [] : [given]), groupings.some(({ id }) => id === "step"));
+  const steps = onTheWay ?? [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
   for (const { step, again, cases: [rest, ways], open: [without, withIt], side, waited, matched } of steps) {
     yield;
     const cases = ways.reduce((sum, own) => sum + own, 0), others = rest.reduce((sum, own) => sum + own, 0), name = table.names[step];

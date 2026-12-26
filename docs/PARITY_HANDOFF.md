@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OC, the hundred-first usability round: a step, person or value named anew leaves a log whole, its first findings are back within seconds, and a target set asks only for what goes by targets
+(big logs/speed/memory line, on LM-C196). Frontend only.
+
+OB's page (on LM-C194) and the new one, same server, four cores, nothing else running, one run each, seconds; big is 3,142,882 events, claims has 943,141:
+
+| | before | now |
+|---|---|---|
+| claims: a step renamed on Timing, then the Event log: the first lines of "In short" / all of it | 8.6 / 8.6 | 2.2 / 9.0 |
+| big: the same | 23.1 / 23.1 | 7.1 / 24.6 |
+| claims: a target set on Timing, then the Event log: all of "In short" | 3.0 | 1.5 |
+| big: the same | 7.4 | 4.3 |
+| claims: from Timing back to the Event log, nothing changed: "In short" | 1.1 | 0.15 |
+| big: the same | 1.1 | 0.3 |
+
+All of "In short" after a rename takes up to a second and a half longer than before, as the first lines and the findings on queues are now looked for too. On LM-C196's code the new page gave the same within 0.7 s.
+
+**A new name counted as a filter.** After a rename or a merge all cases are still there, but the page went by "is anything filtered": the first lines of "In short" were held back until all was found, the notes beside the cases said
+"among these cases" and "the other cases shown", Compare said that the filters leave out no whole case and should be cleared, the report called 120,000 of 120,000 cases a part of the log, and what is only told of a whole log
+(who waits in queues, waits that grow) was left out of Timing and the report. `leavesOut` (`app-logic.ts`) says whether the filters leave something out; names and miner settings do not. The views get it as `part`
+(`EventLogView`, `CompareView`, `AttributeBreakdownPanel`) or as `filtered` (`ReportView`, Timing). What goes back to the log as opened (its whole counts, "Clear filters", downloads' names) still goes by `filtersActive`.
+The report now says "The whole log, with “Assess claim” named “Assess”."
+
+**A target** changes no end and no approval: approvals of one's own work (`ownApprovalSlices`) and when and by which steps an end was decided (`settledSlices` in `how-they-end.ts`) are kept by the cases, as long as they end the same way.
+"In short" also waited a second for the page before it began, even where all of it was known (`foundBefore` in `report-findings.ts`).
+
+Same answers: on claims the text of the Event log after a target is the same on both pages; fresh, the texts of the Event log, Timing, Compare and Rules are the same on both; after a rename they differ from before it only by the
+name and the bar of filters.
+vitest 14,290 of 14,290 and `tsc` clean on exactly this code; no C++, so no ctest or replay.
+
+Tests: `usability-oc.test.ts` (what leaves something out, the words that go by it, approvals and steps found once and anew where the ends change, coming back to the list).
+Harness: `round-oc.tgz` (README.oc; `oc_ren.js` times a rename, `sm.sh` keeps the texts of the views before and after one, `oc_back.js` goes to Timing and back).
+
+Looked at and left: opening claims as CSV, by time, JSON lines, German CSV, Excel, Parquet and XES takes 9.5 to 15.9 s until all of "In short" is there, and no view of it or of big is out of line. Timing on big takes 4 s after working
+hours instead of 2: the price of the whole being there 17 s sooner.
+
+Leads for OD, biggest first: after a rename all of "In short" is still worked out anew (9 s on claims, 25 s on big); taking the old findings over was weighed: several go by the names themselves (what counts as an outcome, a
+document, a refusal), so only times, people and columns could be, 3 s of it on big; Clustering's "Open these cases" on big 18 s for 307,796 cases (the server writes 1.55 GB of XES, which the page downloads too: the rows of the
+source file would do); Compare's "Show in the report" on big 6 s; "activity and lifecycle" named on every step still counts as a part of the log; NZ's leads on PRIPEL's release stand.
+
 Round OB, the hundredth usability round: a step marked as an end, working hours or a target set on a big log are answered in about half the time
 (big logs/speed/memory line, on LM-C194). Frontend only.
 

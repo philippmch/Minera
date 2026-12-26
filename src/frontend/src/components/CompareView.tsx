@@ -42,10 +42,12 @@ function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?
 }
 
 /** Round LM-C66: two groups of cases side by side: how long they take, where the difference comes from, what each does. */
-export function CompareView({ data, filtered, filterWords, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther, onTogether }: {
+export function CompareView({ data, filtered, part = filtered, filterWords, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther, onTogether }: {
   data: MineraExport;
   /** The cases shown are a filtered part of the log. */
   filtered: boolean;
+  /** Round OC: false where the filters leave nothing out and only give other names. */
+  part?: boolean;
   /** By which filters, in words. */
   filterWords?: readonly string[];
   wholeId?: string;
@@ -59,7 +61,7 @@ export function CompareView({ data, filtered, filterWords, wholeId, busy = false
 }) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready";
   const choice = useCompareChoice(), [working, setWorking] = useWorkingHours();
-  const state = useComparison({ data, traces, ready, filtered, wholeId, choice });
+  const state = useComparison({ data, traces, ready, filtered: part, wholeId, choice });
   const { groupings, picked, result, overview, joined, together, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
   const amount = useChosenAmount(state.flat?.amounts);
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
@@ -107,9 +109,9 @@ export function CompareView({ data, filtered, filterWords, wholeId, busy = false
           </>}
         </div>
         {backTo && manyGroups(backTo) && <button type="button" className="link-button compare-back" onClick={() => setCompareChoice({ ...now, by: backTo.id, a: EVERY, b: OTHERS })}>Back to all of “{backTo.label}” side by side</button>}
-        {filtered && !canFilter && <p className="filters-hint">The filters leave out no whole case, or the log was opened with them already set. To compare the cases shown with those left out, clear the filters and set them again.</p>}
-        {filtered && !byFilter && !byLog && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
-        {filtered && byLog && <p className="filters-hint">The filters apply to this log only: {counted(traces.length)} of it are compared.</p>}
+        {part && !canFilter && <p className="filters-hint">The filters leave out no whole case, or the log was opened with them already set. To compare the cases shown with those left out, clear the filters and set them again.</p>}
+        {part && !byFilter && !byLog && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
+        {part && byLog && <p className="filters-hint">The filters apply to this log only: {counted(traces.length)} of it are compared.</p>}
         <div className="view-settings">
           <WorkingHoursControl working={working} setWorking={setWorking} schedule={state.schedule} clock={state.clock} />
           <TargetControl settings={state.targetSettings} onChange={state.setTargets} working={state.schedule !== null} steps={data.activities} columns={state.flat?.columns} table={state.flat ?? undefined} />
