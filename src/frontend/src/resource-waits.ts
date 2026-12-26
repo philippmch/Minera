@@ -13,6 +13,7 @@ import type { FlatCases } from "./flat-cases";
 import { handsNextSlices, type HandsNext } from "./hands-next";
 import { handsOverSlices } from "./hands-over";
 import type { LogCases } from "./over-time";
+import { pairedStarts, workName } from "./paired-steps";
 import { shareText } from "./share-words";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
@@ -66,7 +67,9 @@ const LEAST_WORKED = 0.01, SLOWER = 1.2;
 /** Round LM-C139: the part of somebody's longer times that must be left beside others who come from the same step, and the times of others to hold them against. */
 const STAYS = 0.5, BESIDE = 5;
 
-function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>, systems: ReadonlySet<string>): Slices<ResourceWaits | null> {
+function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>, systems: ReadonlySet<string>): Slices<ResourceWaits | null> {
+  // Round LM-C217: the work between "Risk review started" and "Risk review finished" is no wait for whoever does it.
+  const paired = asRead.starts || !asRead.people ? null : pairedStarts(asRead), table = paired ? { ...asRead, starts: paired } : asRead;
   const { people, steps, names } = table;
   if (!people) return null;
   const lists = new Map<number, number[]>(), waited = table.starts ? new Map<number, number[]>() : lists, working = new Map<number, number[]>(), workOn = new Map<number, number[]>(), width = names.length;
@@ -254,7 +257,7 @@ export function slowHandsSentences(slow: readonly SlowHands[], resources: readon
   const out: { first: SlowHands; more: SlowHands[] }[] = [];
   for (const item of slow) { const same = item.people.length === 1 ? out.find(({ first }) => first.work === item.work && first.after === item.after && samePeople(first, item)) : undefined; if (same) same.more.push(item); else out.push({ first: item, more: [] }); }
   return out.map(({ first, more }) => [...slowHandsSentence(first, resources, names, duration),
-    ...(more.length ? [first.after ? ` So they do after ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${names[step]}” (${duration(typical)}, after the others ${duration(others)})`))}.` : ` So does ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${names[step]}” (${duration(typical)}, the others ${duration(others)})`))}.`] : [])]);
+    ...(more.length ? [first.after ? ` So they do after ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${names[step]}” (${duration(typical)}, after the others ${duration(others)})`))}.` : ` So does ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${first.work ? workName(names, step) : names[step]}” (${duration(typical)}, the others ${duration(others)})`))}.`] : [])]);
 }
 const listedText = (parts: readonly string[]) => parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
 
@@ -265,7 +268,7 @@ const listedText = (parts: readonly string[]) => parts.length > 1 ? `${parts.sli
 export function slowHandsSentence({ step, people, others, work, after }: SlowHands, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   const shown = people.slice(0, PEOPLE_TOLD), more = people.length - shown.length, spelled = (name: string) => resources.find((resource) => resource.trim().toLowerCase() === name) ?? name;
   if (after) return [`After “${names[step]}” by `, ...listed([...shown.map(({ name, typical }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${at ? "" : "typically "}${duration(typical)})`]), ...(more ? [[`${more} more`]] : [])]), ", ", { b: "the next step comes later" }, ` than after the others who do it (${duration(others)}).`];
-  return [`“${names[step]}” ${work ? "takes longer with" : "waits longer for"} `, ...listed([
+  return [`“${work ? workName(names, step) : names[step]}” ${work ? "takes longer with" : "waits longer for"} `, ...listed([
     ...shown.map(({ name, typical }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${at ? "" : "typically "}${duration(typical)})`]),
     ...(more ? [[`${more} more`]] : []),
   ]), ` than ${work ? "with" : "for"} the others who do it (${duration(others)}).`];
@@ -274,5 +277,5 @@ export function slowHandsSentence({ step, people, others, work, after }: SlowHan
 /** Round LM-C206: "“Installatie” takes longer with Ploeg Kees (typically 12 hours, the others 6.2 hours), who gets the larger ones: Aantal panelen is typically 24, the others 12." */
 export function largerJobsSentence({ step, name, typical, others, of, size, othersSize, work }: LargerJobs, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   const { name: column, say } = namedWithUnit(of), number = (value: number) => say(value.toLocaleString("en-US", { maximumFractionDigits: value < 100 ? 1 : 0 }));
-  return [`“${names[step]}” ${work ? "takes longer with" : "waits longer for"} `, { b: resources.find((resource) => resource.trim().toLowerCase() === name) ?? name }, ` (typically ${duration(typical)}, the others ${duration(others)}), who gets `, { b: "the larger ones" }, `: ${column} is typically ${number(size)}, with the others ${number(othersSize)}.`];
+  return [`“${work ? workName(names, step) : names[step]}” ${work ? "takes longer with" : "waits longer for"} `, { b: resources.find((resource) => resource.trim().toLowerCase() === name) ?? name }, ` (typically ${duration(typical)}, the others ${duration(others)}), who gets `, { b: "the larger ones" }, `: ${column} is typically ${number(size)}, with the others ${number(othersSize)}.`];
 }

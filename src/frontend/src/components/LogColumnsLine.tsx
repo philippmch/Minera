@@ -10,6 +10,7 @@ import { isXesName, wideLogText } from "../own-columns";
 import type { LogColumnNames } from "../log-csv";
 import { stepUnits } from "../csv-milestones";
 import type { JoinedFileChoice } from "../csv-activity-join";
+import { EACH_ROW } from "../csv-each-row";
 import { visitsText, WHOLE_TABLE } from "../csv-visits";
 import { PauseSelect } from "./PauseNotice";
 import { stepDurationColumnsText } from "../csv-step-duration";
@@ -47,6 +48,11 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
   if (choice?.visits) {
     const { visits, ...others } = choice, { caseColumn: _made, ...rest } = roles, read = logColumnsText(rest, startColumn, steps, stepBy, stepResource, stepsApart, others, timeColumn);
     return `${read.replace(/\.$/, "")}; ${visitsText(choice.roles.caseColumn === WHOLE_TABLE ? null : choice.roles.caseColumn ?? null, visits.pause)}.`;
+  }
+  // Round LM-C217: so are cases that are the rows.
+  if (choice?.roles?.caseColumn === EACH_ROW) {
+    const { caseColumn: _made, ...rest } = roles, read = logColumnsText(rest, startColumn, steps, stepBy, stepResource, stepsApart, { ...choice, roles: { ...choice.roles, caseColumn: undefined } }, timeColumn);
+    return `${read.replace(/\.$/, "").replace("Read with ; the", "The")}; each row of the table is a case.`;
   }
   if (choice?.statuses || choice?.took) {
     const parts = CSV_PICKER_ROLES.filter(role => roles[role.key] && role.key !== "timestampColumn" && !(choice.statuses && role.key === "activityColumn")).map(role => `${role.label.toLowerCase()} from “${roles[role.key]}”`);

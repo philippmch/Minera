@@ -258,7 +258,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
           <td className="compare-label">{ruleWords(rule)}</td>{kept.map(({ met, missed }, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(missed)} of ${counted(met + missed)}`}>{smallShare(missed, met + missed)}</td>)}
           <td className="compare-shares">{kept.map(({ met, missed }, side) => <i key={side} style={{ width: `${100 * missed / (met + missed) / widest}%` }} />)}</td></tr>; }} />
       {/* Round LM-C105: two thirds of the slowest loans came from brokers, and only their steps and times were shown. */}
-      <More title="What kind of cases they are" meta="share of the cases with the value" rows={compared.kinds}
+      <More title="What kind of cases they are" meta="share of the cases with the value" rows={compared.kinds} apart={(item) => item.notable}
         intro="By the columns that tell cases apart, the values the two differ most in first."
         head={<tr><th>Column</th><th>Value</th>{heads}<th aria-label="Shares as bars" /></tr>}
         row={(item) => <tr key={`${item.id}\u0000${item.value}`} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "No more apart than chance would have them"}>
@@ -272,7 +272,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
           <td className="compare-label">{name}</td>{said.map((text, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${item.mean ? "Average" : "Median"} of ${counted(item.cases[side])}`}>{text}</td>)}
           <td className="compare-shares">{item.figures.map((own, side) => <i key={side} style={{ width: `${100 * Math.abs(own) / most}%` }} />)}</td></tr>; }} />
       {/* Round LM-C136: in whose hands the cases of each are. */}
-      <More title="Who does the steps" meta="share of the cases with the step" rows={handsTogether(compared.hands)}
+      <More title="Who does the steps" meta="share of the cases with the step" rows={handsTogether(compared.hands)} apart={(item) => item.notable}
         intro="Of the cases in which somebody is named for the step, those in which it is this one, the widest difference first. Whoever has more of the slow cases may hold them up, or be the one the hard cases go to."
         head={<tr><th>Step</th><th>Who</th>{heads}<th aria-label="Shares as bars" /></tr>}
         row={({ step, steps: own, who, cases, of, notable }) => <tr key={`${step}\u0000${who}`} className={notable ? undefined : "compare-chance"} title={notable ? undefined : "No more apart than chance would have them"}>
@@ -293,7 +293,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
           <td className="compare-shares"><i style={{ width: `${100 * item.cases[0] / a.cases}%` }} /><i style={{ width: `${100 * item.cases[1] / b.cases}%` }} /></td>
           <td className="num">{shareCell(item.again[0], a.cases)}</td><td className="num">{shareCell(item.again[1], b.cases)}</td></tr>} />
       {/* Round LM-C111: how the cases that come to a step go on from it. */}
-      <More title="What comes next" meta="share of the cases that come to the step" rows={compared.next}
+      <More title="What comes next" meta="share of the cases that come to the step" rows={compared.next} apart={(item) => item.notable}
         intro="Where a step can be followed by several others: of the cases that come to it, how many go on to each, the widest difference first. Cases that still wait at a step are not counted there."
         head={<tr><th>From</th><th>On to</th>{heads}<th aria-label="Shares as bars" /></tr>}
         row={({ from, to, cases, of, notable }) => <tr key={`${from}:${to}`} className={notable ? undefined : "compare-chance"} title={notable ? undefined : "No more apart than chance would have them"}>
@@ -310,16 +310,21 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const oneDecimal = (value: number) => (Math.round(value * 10) / 10).toLocaleString("en-US");
 
-/** A table of the first rows, with the rest on demand. */
-function More<T>({ title, meta, intro, head, rows, row }: { title: string; meta: string; intro?: string; head: React.ReactNode; rows: readonly T[]; row: (item: T) => React.ReactNode }) {
+/**
+ * A table of the first rows, with the rest on demand. Round LM-C217: with `apart`, only the rows the two groups differ in more
+ * than chance would have it are shown at first: a page of people with 34% and 36% of the cases hid the one with 45% and 13%.
+ */
+function More<T>({ title, meta, intro, head, rows, row, apart }: { title: string; meta: string; intro?: string; head: React.ReactNode; rows: readonly T[]; row: (item: T) => React.ReactNode; apart?: (item: T) => boolean }) {
   const [all, setAll] = useState(false);
   if (!rows.length) return null;
+  const telling = apart ? rows.filter(apart) : rows, first = telling.slice(0, SHOWN), alike = rows.length - telling.length, shown = all ? rows : first;
   return (
     <section className="panel compare-table reveal" aria-label={title}>
       <div className="panel-head"><h2>{title}</h2><span className="panel-meta">{meta}</span></div>
-      {intro && <p className="filters-hint">{intro}</p>}
-      <div className="activity-table-scroll"><table className="activity-table"><thead>{head}</thead><tbody>{(all ? rows : rows.slice(0, SHOWN)).map(row)}</tbody></table></div>
-      {rows.length > SHOWN && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? `Show the first ${SHOWN}` : `Show all ${count(rows.length)}`}</button>}
+      {intro && shown.length > 0 && <p className="filters-hint">{intro}</p>}
+      {shown.length > 0 ? <div className="activity-table-scroll"><table className="activity-table"><thead>{head}</thead><tbody>{shown.map(row)}</tbody></table></div>
+        : <p className="filters-hint">No clear difference: the two are no more apart here than chance would have them.</p>}
+      {rows.length > first.length && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? first.length ? `Show the ${alike ? "clear differences" : `first ${SHOWN}`}` : "Hide" : `Show all ${count(rows.length)}${alike && first.length ? ` (${count(alike)} no more apart than chance would have them)` : ""}`}</button>}
     </section>
   );
 }

@@ -4,6 +4,7 @@
 // case for its value again took most of the time.
 import type { SpanMeasure } from "./attribute-breakdown";
 import { carriedOverSlices, type CarriedOver } from "./carried-over";
+import { saysWhen } from "./case-columns";
 import { caseSpanSlices, everyGroup, startGroupingSlices, type CaseGroup, type CaseSpans, type Grouping } from "./case-groups";
 import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
@@ -83,7 +84,8 @@ export interface LogPart { group: CaseGroup; by: string; column: boolean; cases:
 /** The parts large enough to have changed. */
 export function* logPartSlices(groupings: readonly Grouping[], size: number): Slices<LogPart[]> {
   const found: LogPart[] = [];
-  for (const { id, groups, column, placesOf } of groupings) {
+  for (const { id, label, groups, column, placesOf } of groupings) {
+    if (column && saysWhen(label)) continue;
     const large = [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS), own = large.map((): number[] => []);
     if (!large.length) continue;
     if (placesOf) {

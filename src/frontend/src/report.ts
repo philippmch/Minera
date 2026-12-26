@@ -509,6 +509,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const longWork = slowWorkers(f.stepsLonger ?? []).find(({ when, step, reason }) => !(when && f.weekTimes?.length) && longerWork(reason) && (reason.median - reason.othersMedian) * reason.times >= WORK_LOST * worked
     && !partlyLonger(null, step, { name: reason.value }) && !holding.some((item) => item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())));
   if (longWork) tell({ view: "resources", kind: "longer" }, slowWorkSentence(longWork, activityNames, duration));
+  // Round LM-C217: the same where a step's start and end are two steps of the log ("Risk review started", "Risk review finished"), which knows no other starts.
+  const pairedWork = f.stepDurations.length ? undefined : f.resourceWaits?.slow.find(({ alone, people, others }) => alone && people[0].typical >= FAR_LONGER * others);
+  if (pairedWork) tell({ view: "resources", kind: "longer" }, slowHandsSentences([pairedWork], (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration)[0]);
   // Round LM-C137: and after whose work something else follows, where that is ten points or more.
   // Round LM-C178: nor, where a carrier answers, that fewer go on to the refund there: more of its cases go on to “Claim denied”, which is told.
   const rightAfter = (one: number, other: number) => data.variants.some(({ activities }) => activities.some((step, at) => step === one && activities[at + 1] === other));

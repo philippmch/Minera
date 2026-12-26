@@ -97,7 +97,7 @@ export function dateParts(names: readonly string[], rows: readonly (readonly str
     // Pieces of a date the table has whole as well ("order_date, year, month, day") say nothing new.
     if (whole.some((at) => rows.filter((row, index) => { const text = (row[at] ?? "").trim(); return dates[index] !== null && (text.startsWith(dates[index]!) || !/^\d{4}-/.test(text)); }).length >= rows.length * 0.5 && !clocks)) continue;
     if (day && !clocks) for (const piece of ["hour", "minute", "second"] as const) { if (!group.has(piece)) break; pieces.push({ piece, index: group.get(piece)! }); }
-    const plain = stem ? `${stem} date` : "date", taken = (name: string) => names.some((other) => other.trim().toLowerCase() === name);
+    const plain = !stem ? "date" : /(?:^| )(?:date|datum|fecha)$/.test(stem) ? stem : `${stem} date`, taken = (name: string) => names.some((other) => other.trim().toLowerCase() === name);
     found.push({ name: taken(plain) ? `${plain} (${pieces.map(({ piece }) => piece).join(", ")})` : plain, pieces });
   }
   return found.length ? found : null;

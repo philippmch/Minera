@@ -14,6 +14,7 @@
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
+import { rowsWithDates } from "./csv-each-row";
 import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subjectNamed, surelyStep, whoseCase } from "./csv-column-guess";
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
@@ -57,6 +58,8 @@ export interface MilestoneColumns {
   again?: boolean;
   /** Round LM-C91: no column says the step and each row has its dates one after the other: they are the steps, though the case comes back. */
   likely?: boolean;
+  /** Round LM-C217: no column names a case, so each row is one (see csv-each-row.ts). */
+  eachRow?: boolean;
   /** The date columns, in file order. */
   dates: MilestoneDate[];
   /** Whether dates written with slashes read day first ("18/02/2025"). */
@@ -297,7 +300,9 @@ export const tableDates = (names: readonly string[], rows: readonly string[][]):
 export function dateStepColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (!rows.length || names.length < 3) return null;
   const { dates, dayFirst, common, fillers } = sampledColumns(names, rows);
-  return common >= 2 ? { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) } : null;
+  if (common < 2) return null;
+  const eachRow = rowsWithDates(names, rows, dates.filter((date) => date.step && !date.notes).map((date) => date.name), dayFirst);
+  return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(eachRow ? { likely: true, eachRow } : datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) };
 }
 
 /**
@@ -955,7 +960,9 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   /** Round LM-C60: the column holding who did each step, and the resource picked for the others. */
   stepBy: Readonly<Record<string, string>> = {}, resource?: string, apart = false,
   /** Round LM-C194: the case column, where it holds names that come again for other cases. */
-  ownRows?: string): string {
+  ownRows?: string,
+  /** Round LM-C217: each row is a case, whatever its columns hold. */
+  rowsAreCases = false): string {
   const quoted = (items: readonly string[]) => items.map((name) => `“${name}”`).join(", ");
   const units = stepUnits(steps, apart);
   const listed = units.map((unit) => unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
@@ -992,8 +999,9 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
     ...(other.length ? [quoted(other)] : []),
   ];
   // Round LM-C91: a table read this way on its own says why.
-  const why = columns.likely ? "Each row has several dates, one after the other, and no column names a step. " : "";
+  const why = columns.likely ? `Each row has several dates, one after the other, and no column names a step${columns.eachRow && rowsAreCases ? " or a case" : ""}. ` : "";
   if (columns.lines) return `${why}Each case (${columns.caseColumn}) keeps its dates through its rows: each date filled in is read as a step named after its column, at that date, once a case (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
+  if (rowsAreCases) return `${why}Each row is a case of its own: each date filled in is read as a step named after its column, at that date (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   if (columns.caseColumn === null) return `${why}Each date filled in is read as a step named after its column, at that date (${listed}), in time order; ${ownRows ? `a ${ownRows} that comes again with other dates is another case` : "a step at the same date in another row of the same case is read once"}.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   return `${why}One row per case (${columns.caseColumn}${columns.caseDay ? ` and ${columns.caseDay}${columns.again ? ", a second row of the same day a case of its own" : ""}` : ownRows && !columns.caseDay ? "; one that comes again with other dates is another case" : ""}): each ${days.length ? "time" : "date"} filled in is read as a step named after its column, at that ${days.length ? "time" : "date"} (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
 }

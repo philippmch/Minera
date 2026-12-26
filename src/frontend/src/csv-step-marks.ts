@@ -124,7 +124,7 @@ const SOME_NAMED = 0.1, NEARLY_NEXT = 0.9;
  * names: null where they are few, or where the end does not come next in most cases (an "Order started" that begins
  * the case and an "Order completed" that closes it are no one step).
  */
-export function stepsNamedTwice(activities: readonly string[], traces: readonly { events: readonly { activity: number }[] }[]): Map<string, readonly [string, string]> | null {
+export function stepsNamedTwice(activities: readonly string[], traces: Iterable<{ events: readonly { activity: number }[] }>): Map<string, readonly [string, string]> | null {
   const marks = activities.map(namedMark), found = new Map<string, [string | null, string | null]>();
   marks.forEach((mark, index) => {
     if (!mark) return;

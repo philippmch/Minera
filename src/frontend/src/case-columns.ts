@@ -51,6 +51,10 @@ const IN_TIME = /(^|[^\p{L}])(sla (met|missed|breach(ed)?|made|kept|violat(ed|io
 const ABOUT_IT = /(^|[^\p{L}])(reasons?|causes?|codes?|days?|hours?|minutes?|by|fees?|dates?|at|since|grund|gr[üu]nde|tage|raison|motivo)([^\p{L}]|$)/iu;
 /** Whether a column says whether a case was in time. */
 export const saysInTime = (label: string): boolean => IN_TIME.test(spaced(label)) && !ABOUT_IT.test(spaced(label));
+/** Round LM-C217: "arrival_date_week_number", "Order month", "Quartal": which part of the year it was. */
+const WHEN = /(^|[^\p{L}])(week|month|quarter|year|kw|kalenderwoche|woche|monat|quartal|jahr|semaine|mois|trimestre|ann[ée]e|semana|mes|a[ñn]o)( (number|no|nr|num|of (the )?year))?$/iu;
+/** Whether a column only says when: "Since January 81% of the cases with week under 15 …" tells that January has the weeks under 15. */
+export const saysWhen = (label: string): boolean => WHEN.test(spaced(label));
 /** Not every customer says what they thought; a rating that decides what happens is given to (nearly) every case. */
 const GIVEN_TO_ALL = 0.9;
 const spaced = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/_+/gu, " ").trim();

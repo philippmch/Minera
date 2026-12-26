@@ -41,6 +41,7 @@ import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
 import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
+import {EACH_ROW, fileWithRowNumbers, measuresOnly} from "../csv-each-row";
 import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
 import {stepPairs} from "../csv-step-pairs";
@@ -223,7 +224,7 @@ export function startingCsvRoles(guessed: Partial<Record<CsvPickerRole, string>>
   const picked: Partial<Record<CsvPickerRole, string>> = {};
   for (const role of CSV_PICKER_ROLES) {
     const value = role.key in initial ? initial[role.key] : guessed[role.key];
-    if (value && (names.length === 0 || names.includes(value) || value === COMBINED_TIMESTAMP || value === MILESTONE_ACTIVITY || value === MILESTONE_TIME || value === WHOLE_TABLE || value === STATUS_ACTIVITY || value === ROW_ORDER)) picked[role.key] = value;
+    if (value && (names.length === 0 || names.includes(value) || value === COMBINED_TIMESTAMP || value === MILESTONE_ACTIVITY || value === MILESTONE_TIME || value === WHOLE_TABLE || value === EACH_ROW || value === STATUS_ACTIVITY || value === ROW_ORDER)) picked[role.key] = value;
   }
   return picked;
 }
@@ -363,7 +364,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         if (!table.caseDay && roles.resourceColumn === table.caseColumn) delete roles.resourceColumn;
         roles.resourceColumn ??= peopleColumn(result!.names, rows, [table.caseColumn]);}
       // Round LM-C91: every unit sent to a call on a row of its own, with the times of its way: those are the steps of the call.
-      else if (table?.likely && !initial) {roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME;}
+      else if (table?.likely && !initial) {roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME; if (table.eachRow && byFile === undefined) roles.caseColumn = EACH_ROW;}
       // Round LM-C57: a change history reads the field and its new value as the activity, a state field's changes alone.
       const history = result ? changeLogColumns(result.names, rows) : null;
       setChangeLog(history);
@@ -393,6 +394,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
           if (visits.second) setSecond(visits.second);
           // Round LM-C111: never an address as the case where a column says whose events they are.
         } else if (visits && visits.roles.caseColumn !== roles.caseColumn) Object.assign(roles, visits.roles);
+        // Round LM-C217: how long a call took, or the week a guest came, is no case: each call and each booking is.
+        if (visits?.pause === undefined && measuresOnly(result.names, rows, roles.caseColumn)) roles.caseColumn = EACH_ROW;
       }
       setPicked(roles);
     })().catch(() => {if (live) setPreview(null);});
@@ -426,7 +429,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const stepsFromStatuses = !!statuses && picked.activityColumn === STATUS_ACTIVITY;
   const picks = (key: CsvPickerRole, value: string | undefined) => {
     // Round LM-C93: an order is one case, however long it rests.
-    if (key === "caseColumn" && value !== undefined && value !== WHOLE_TABLE && !comesBack(value)) setPause(undefined);
+    if (key === "caseColumn" && value !== undefined && value !== WHOLE_TABLE && (value === EACH_ROW || !comesBack(value))) setPause(undefined);
     setPicked(current => {
       const next = {...current, [key]: value};
       // Round LM-C64: the statuses run from a date of the case.
@@ -466,8 +469,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const personsDays = stepsFromDates && !!milestones?.caseDay && !!picked.caseColumn && picked.caseColumn === milestones.caseColumn && picked.resourceColumn === picked.caseColumn;
   // Round LM-C93: a new case after a pause, of the case column's or of the table as a whole.
   const canPart = !stepsFromDates && !stepsFromStatuses && !(changeLog && picked.activityColumn === changeLog.field && second === changeLog.value) && !!picked.timestampColumn && picked.timestampColumn !== ROW_ORDER;
-  const whole = picked.caseColumn === WHOLE_TABLE, visiting = canPart && pause !== undefined && !!picked.caseColumn, owner = whole ? null : picked.caseColumn ?? null;
-  const askPause = canPart && !!picked.caseColumn && (whole || pause !== undefined || comesBack(picked.caseColumn)), counted = comings?.of === comingsOf ? comings : null;
+  const whole = picked.caseColumn === WHOLE_TABLE, eachRow = picked.caseColumn === EACH_ROW, visiting = canPart && pause !== undefined && !!picked.caseColumn && !eachRow, owner = whole ? null : picked.caseColumn ?? null;
+  const askPause = canPart && !!picked.caseColumn && !eachRow && (whole || pause !== undefined || comesBack(picked.caseColumn)), counted = comings?.of === comingsOf ? comings : null;
   const checked = csvPickerOptions(visiting ? {...picked, caseColumn: WHOLE_TABLE} : personsDays ? {...picked, caseColumn: milestones.caseDay} : picked, preview.delimiter, split);
   const outcome: ReturnType<typeof csvPickerOptions> = stepsFromDates && "options" in checked && !stepColumns.length ? {missing: "Tick the date columns to read as steps."}
     : stepsFromDates && "options" in checked && picked.caseColumn && stepColumns.includes(picked.caseColumn) ? {missing: "Each column can play one role only."} : stepsFromStatuses && !statusColumns.length ? {missing: "Tick the statuses to read as steps."}
@@ -524,12 +527,12 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // Round LM-C72: the names typed for numbered columns go into the header of the file as it opens.
   const named = Object.entries(columnNames).some(([, name]) => name.trim() !== "");
   // Round LM-C133: rows that each hold an item of a step (an order's, a delivery's) are read as one event, unless told otherwise.
-  const linesOf = stepsFromDates || stepsFromStatuses || visiting || took || history || picked.timestampColumn === ROW_ORDER || !picked.caseColumn || !activity || !timeColumns.length ? null
+  const linesOf = stepsFromDates || stepsFromStatuses || visiting || eachRow || took || history || picked.timestampColumn === ROW_ORDER || !picked.caseColumn || !activity || !timeColumns.length ? null
     : sampledStepLines(preview.names, sampleRows, [picked.caseColumn, activity, timeColumns[0], ...timeColumns.slice(1), ...[joinWith, picked.resourceColumn, picked.lifecycleColumn, startColumn, combined ? split?.start?.date : undefined, combined ? split?.start?.time : undefined].filter((name): name is string => !!name)]);
   const gathered = !!linesOf && file.size <= MOST_LINE_BYTES && (linesTogether ?? linesOf.sure);
   const asGathered = async (opened: File, options: MineOptions) => gathered ? fileWithStepLinesTogether(opened, preview.delimiter ?? ",", {caseColumn: options.caseColumn ?? picked.caseColumn, activityColumn: options.activityColumn ?? activity, timestampColumn: options.timestampColumn ?? picked.timestampColumn,
     ...(picked.resourceColumn ? {resourceColumn: picked.resourceColumn} : {}), ...(picked.lifecycleColumn ? {lifecycleColumn: picked.lifecycleColumn} : {}), ...(startColumn ?? split?.start?.name ? {startColumn: startColumn ?? split!.start!.name} : {})}, opened) : opened;
-  const asIs = (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !gathered && !(numbered && named) && !startCalled;
+  const asIs = (!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !visiting && !eachRow && !gathered && !(numbered && named) && !startCalled;
   const withNames = async (opened: File, options: MineOptions): Promise<PreparedTable> => {
     const titles = {...(numbered && named ? columnNames : {}), ...(startCalled ? {[startColumn!]: startCalled} : {})};
     if (!Object.keys(titles).length) return {file: keepSourceNotes(file, opened), options};
@@ -542,20 +545,24 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // The file and options the choices made open the log with.
   const prepare = async (outcome: {options: MineOptions}): Promise<PreparedTable> => {
     if (asIs) return {file, options: outcome.options};
-    let opened = file, options = outcome.options;
+    let opened = file, options = outcome.options, names = preview.names, caseColumn = picked.caseColumn;
+    if (eachRow) {
+      const made = await fileWithRowNumbers(file, preview.delimiter ?? ",");
+      opened = made.file; caseColumn = made.column; names = [...names, made.column]; options = {...options, caseColumn};
+    }
     if (stepsFromDates && milestones) {
-      const plan = milestonePlan(preview.names, milestones, stepColumns, picked.caseColumn, usedBy, picked.resourceColumn, apart);
+      const plan = milestonePlan(names, milestones, stepColumns, caseColumn, usedBy, picked.resourceColumn, apart);
       // Round LM-C72: a numbered column named here names its step too.
       if (named && plan.names) plan.names = plan.names.map(name => columnNames[name]?.trim() || name);
       const counted = {again: 0};
       if (ownRows) plan.ownRows = true;
-      opened = await fileWithMilestoneSteps(file, preview.delimiter ?? ",", plan, counted);
+      opened = await fileWithMilestoneSteps(opened, preview.delimiter ?? ",", plan, counted);
       rememberJoinedFile(opened, {file, roles: picked, steps: plan.steps, stepBy: usedBy, stepsApart: apart, ...(counted.again ? {namesAgain: counted.again} : {}), ...(nameRows && namesTogether ? {namesTogether} : {})});
       return withNames(opened, {...options, ...(plan.caseName ? {caseColumn: plan.caseName} : {}), activityColumn: plan.stepName, timestampColumn: plan.timeName, ...(plan.resourceName ? {resourceColumn: plan.resourceName} : {})});
     }
     if (stepsFromStatuses && statuses && picked.timestampColumn) {
-      const plan = statusPlan(preview.names, statuses, statusColumns, picked.timestampColumn);
-      opened = await fileWithStatusSteps(file, preview.delimiter ?? ",", plan);
+      const plan = statusPlan(names, statuses, statusColumns, picked.timestampColumn);
+      opened = await fileWithStatusSteps(opened, preview.delimiter ?? ",", plan);
       rememberJoinedFile(opened, {file, roles: picked, statuses: {columns: statusColumns, from: picked.timestampColumn}});
       return withNames(opened, {...options, activityColumn: plan.stepName, timestampColumn: plan.timeName});
     }
@@ -576,7 +583,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     // Round LM-C58: "Choose other columns" goes back to the file as picked, with its fields and the choices made.
     // Round LM-C76: and a date and a time column joined, so the next export with these two is read the same way.
     if (gathered) opened = await asGathered(opened, options);
-    if (gathered || join || took || openEnds || startCalled || visiting || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
+    if (gathered || join || took || openEnds || startCalled || visiting || eachRow || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(visiting ? {visits: {pause}} : {}), ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
     return withNames(opened, options);
   };
   // Round MW: a table prepared while the choices stood is opened as it is.
@@ -609,6 +616,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {[sheetLayoutText(file), signedDatesText(file), handTimesText(file), stepClocksText(file)].filter(Boolean).map(text => <p key={text} className="filters-hint">{text}</p>)}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
     {parted && visiting && <p className="filters-hint">No column of this file names a case. {pause === EACH_DAY ? `So each day${owner ? ` of one “${owner}”` : ""} is read as a case.` : `Its events come in bursts with longer pauses between them, so a new case starts when ${owner ? `one “${owner}” has no event` : "there are no events"} for ${newCaseText(pause).replace(/^after | without an event$/g, "")}.`} Another pause, or a column for the case, can be chosen below.</p>}
+    {eachRow && !stepsFromDates && <p className="filters-hint">No column of this file names a case, so each row is one, with a single step. Where a column says which rows belong together (an order, a patient, a machine), choose it as the case.</p>}
     {picked.timestampColumn === ROW_ORDER && <p className="filters-hint">No column of this file holds times. The log can open all the same: the steps of each case are read in the order of {position ? `“${position}”` : "the rows"}. The map, the variants and the models work; durations and waits are not known.</p>}
     {clockTimesText(file) && <p className="filters-hint">{clockTimesText(file)}</p>}
     {writtenChangesText(file) && <p className="filters-hint">{writtenChangesText(file)}</p>}
@@ -638,6 +646,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         <select value={picked[role.key] ?? ""} onChange={event => picks(role.key, event.target.value || undefined)}>
           <option value="">{role.required ? "Choose a column" : "None"}</option>
           {role.key === "caseColumn" && (canPart || whole) && <option value={WHOLE_TABLE}>none: a new case starts after a pause</option>}
+          {role.key === "caseColumn" && <option value={EACH_ROW}>none: each row is a case of its own</option>}
           {role.key === "activityColumn" && statuses && <option value={STATUS_ACTIVITY}>each status column ticked below ({statusColumns.length} step{statusColumns.length === 1 ? "" : "s"})</option>}
           {role.key === "activityColumn" && milestones && <option value={MILESTONE_ACTIVITY}>each {milestones.dates.some(date => date.day) ? "time" : "date"} column ticked below ({units.length} step{units.length === 1 ? "" : "s"})</option>}
           {role.key === "timestampColumn" && milestones && <option value={MILESTONE_TIME}>the {milestones.dates.some(date => date.day) ? "time" : "date"} of each step</option>}
@@ -717,7 +726,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         : stepEachRow && <span role="alert">{stepEachRow}</span>)}
       {namesProblem && <span role="alert">{namesProblem}</span>}
       {combined && split && <span role="status">{joinedTimestampText(split)}</span>}
-      {stepsFromDates && milestones && stepColumns.length > 0 && <span role="status">{milestoneText(milestones, stepColumns, usedBy, picked.resourceColumn, apart, ownRows && namesRepeat ? picked.caseColumn : undefined)}</span>}
+      {stepsFromDates && milestones && stepColumns.length > 0 && <span role="status">{milestoneText(milestones, stepColumns, usedBy, picked.resourceColumn, apart, ownRows && namesRepeat ? picked.caseColumn : undefined, eachRow)}</span>}
       {namesRepeat && <label className="csv-carry-toggle"><input type="checkbox" checked={namesTogether} onChange={event => setNamesTogether(event.target.checked)} />Put the rows with the same {picked.caseColumn} together as one case</label>}
       {stepsFromStatuses && statuses && statusColumns.length > 0 && picked.timestampColumn && <span role="status">{statusTimesText(statuses, statusColumns, picked.timestampColumn)}</span>}
       {took && timeName && <span role="status">{stepDurationText(timeName, took)}</span>}

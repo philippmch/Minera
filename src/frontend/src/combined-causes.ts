@@ -328,6 +328,7 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
     } });
     const told: Told[] = [], unsure = Math.abs(cases[0] / sides[0] - cases[1] / sides[1]) > RUNNING;
     let filled = false;
+    const byValue = kinds.find((kind) => !kind.number && kind.bins > 2 && kind.picks.some(({ cause }) => cause.kind === "value" && cause.key === gap.key));
     for (let step = 0; step < steps.length && Math.min(...cases) >= FEWEST; step++) {
       if (again[step] === 1) continue;
       const share = held[1][step] / cases[1], beside = held[0][step] / cases[0];
@@ -335,6 +336,7 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
       if (beside >= ALWAYS && share <= FILLED_IN || share >= ALWAYS && beside <= NEVER) { filled = true; break; }
       if (unsure || !wide(share, beside) || !sharesApart(held[1][step], cases[1], held[0][step], cases[0], errors)) continue;
       const does = goThrough(read, step);
+      if (byValue && oneValueDoes(byValue, (index) => over[index] === 1 && !lacks[index], (among) => { let some = 0, all = 0; for (let index = 0; index < size; index++) if (among(index)) { all++; some += does[index]; } return all < FEWEST ? null : wide(some / all, share); })) continue;
       if (!besideOthers((index) => over[index] ? lacks[index] : -1, periods) || onlyOtherMonths(does, numbersOf(Int8Array, lacks, (side, index) => over[index] ? side : -1), periods)) continue;
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases[0] * cases[1] / (cases[0] + cases[1]));
       told.push({ gap, weight: beyond * (own === 1 === share > beside ? 1.5 : 1), comes: { step: steps[step], twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]), cases: cases[own], held: held[own][step], others: cases[rest], othersHeld: held[rest][step] } });
@@ -348,7 +350,9 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
       // Where more of the others still run, theirs are the short ones that are over.
       if (way.to === null && unsure) continue;
       const waits = way.waits, part = sorted(waits, (index) => lacks[index] === own), apart = compareMedians(sorted(waits, () => true), part, true, MOST_LOOKED * found.length * (steps.length + ways.length));
-      if (!apart || apart.cases < FEWEST || !far(apart.median, apart.othersMedian, longerOf(way)) || own === 1 && apart.median < apart.othersMedian || !besideOthers((index) => Number.isNaN(waits[index]) ? -1 : lacks[index], periods) || onlyOtherMonths(waits.map((wait) => Number.isNaN(wait) ? 0 : wait), numbersOf(Int8Array, lacks, (side, index) => Number.isNaN(waits[index]) ? -1 : side), periods)) continue;
+      if (!apart || apart.cases < FEWEST || !far(apart.median, apart.othersMedian, longerOf(way)) || own === 1 && apart.median < apart.othersMedian
+        || byValue && oneValueDoes(byValue, (index) => !lacks[index] && !Number.isNaN(waits[index]), (among) => { const times = sorted(waits, among); return times.length < FEWEST ? null : far(middle(times), own === 1 ? apart.median : apart.othersMedian, longerOf(way)); })
+        || !besideOthers((index) => Number.isNaN(waits[index]) ? -1 : lacks[index], periods) || onlyOtherMonths(waits.map((wait) => Number.isNaN(wait) ? 0 : wait), numbersOf(Int8Array, lacks, (side, index) => Number.isNaN(waits[index]) ? -1 : side), periods)) continue;
       told.push({ gap, weight: Math.abs(Math.log(Math.max(1, apart.median) / Math.max(1, apart.othersMedian))) * Math.sqrt(apart.cases), waits: { from: way.from, to: way.to, ...apart, ...(way.same ? { same: way.same } : {}) } });
     }
     const [most] = told.sort((a, b) => b.weight - a.weight);
@@ -368,6 +372,15 @@ function insteadOfGap({ of, bins }: Facet, lacks: Uint8Array): boolean {
   let follows = 0, without = 0;
   for (let bin = 0; bin <= bins; bin++) { const [given, lacking] = [count[2 * bin], count[2 * bin + 1]]; follows += Math.max(given, lacking); if (lacking > given && lacking >= FEWEST) without++; }
   return without > 1 && follows >= FOLLOWS * of.length;
+}
+
+/**
+ * Round LM-C217: whether what sets the cases with a value apart from those without is one value's doing. "35% of the cases with
+ * Risk flag filled in go through “Enhanced check started”, none of the others" was all of those with “PEP” and none of those with
+ * “Address mismatch”: `differ` says whether some of the cases with a value still differ from those without one, null for too few.
+ */
+function oneValueDoes({ of, picks }: Facet, counted: (index: number) => boolean, differ: (among: (index: number) => boolean) => boolean | null): boolean {
+  return picks.some(({ from, to, cause }) => cause.kind === "value" && differ((index) => counted(index) && of[index] >= from && of[index] <= to) === true && differ((index) => counted(index) && (of[index] < from || of[index] > to)) === false);
 }
 
 /** Whether most of the cases without a value came in months in which others had one: a column that is there since June only parts the log by its time. */
