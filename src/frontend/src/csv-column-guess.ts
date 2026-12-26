@@ -109,6 +109,14 @@ export const rowCodes = (rows: readonly string[][], index: number) => {
   const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean);
   return values.length >= 20 && new Set(values).size > values.length * 0.9 && values.every(value => /^[\w-]+$/.test(value) && /\d|[a-z][A-Z]/.test(value));
 };
+/**
+ * Round LM-C210: whether a column holds another text on nearly every row (remarks, document numbers, times): as the step it
+ * would make nearly each row one of its own, and no two cases would go the same way.
+ */
+export const anotherEachRow = (rows: readonly string[][], index: number) => {
+  const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean);
+  return values.length >= 20 && new Set(values).size > values.length * 0.9;
+};
 /** What came of a step, not which it was ("Access Granted", "FAILED"). */
 const RESULT = /^(?:(?:access|entry|login|request)[ _-]?)?(?:granted|denied|allowed|refused|rejected|success(?:ful)?|succeeded|failed|failure|fail|ok|nok|error|passed|pass|valid|invalid)$/i;
 /** Whether a column says of ten rows or more how each went, and nothing else. */
@@ -281,10 +289,12 @@ const TEAMS = 40, TEAM_ROWS = 0.7;
 const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|(?:case|social)?[ _-]?worker|case[ _-]?(?:manager|handler|officer|owner)|personnel|clinician|nurse|performer)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
 /** Round LM-C135: SAP's personnel number and the badge scanned at a machine, where no other column says who it was. */
 const BADGE = /^pernr$|(^|[^a-z])badge([ _-]?(id|no|nr|num|number))?$/;
+/** Round LM-C210: a public servant in Portuguese, and a computer in it and in Spanish: by its values. */
+const SERVANT = /^servidor[a]?(?: responsavel)?$/;
 /** Round LM-C135: who did a step beside whom it was given to ("Completed By" beside "Assigned To"). */
 const GIVEN_TO = /^assign(?:ed(?:[ _-]?to)?|ee)$/, DONE_BY = /^(?:completed|done|performed|finished|executed|signed[ _-]?off|erledigt|ausgefuhrt)[ _-]?(?:by|von|durch)$/;
-/** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). */
-const DOER_HINT = /(^|[^a-z])by$|(^|[^a-z])(?:approver|reviewer|processor|examiner)([^a-z]|$)|edby(id)?$|perform|actor|author|updater/;
+/** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). Round LM-C210: and "Ausgeführt von" beside the "Mitarbeiter" whose leave it is. */
+const DOER_HINT = /(^|[^a-z])by$|(^|[^a-z])(?:approver|reviewer|processor|examiner)([^a-z]|$)|edby(id)?$|perform|actor|author|updater|[a-z]{3}(?:t|en|e|d|[oa]|[ny]) (?:von|durch|par|door|por|da|przez|av|af)$/;
 /** Round LM-C139: "aktion" of "Aktion am" and of "Aktion von", what stands beside a step for when it was done and by whom. */
 const WHEN_OF = /[ _-](?:am|at|on|date|datum|time|zeit|zeitpunkt|timestamp|le|el|il|em|op)$/, WHO_OF = /[ _-](?:von|durch|by|door|par|por|da|av|af|user|benutzer)$/;
 const beside = (name: string, ending: RegExp): string => { const own = folded(name).trim(); return ending.test(own) ? own.replace(ending, "") : ""; };
@@ -297,7 +307,7 @@ export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED
 const ACTUAL_HINT = /^(?!.*(?:start|begin|departure|inizio|debut|anfang)).*(^|[^a-z])(actual|ist|tatsachlich\w*|effective|effettiv[ao]|reell?e?|real)([^a-z]|$)/;
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
 // Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
-const RESOURCE_HINT = /(^|[^a-z])(sender|absender|speaker|who|person|initials|member|recruiter|adjuster|assessor|inspector|examiner|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|utilizador|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])(sender|absender|speaker|who|person|initials|member|recruiter|adjuster|assessor|inspector|examiner|grader|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|utilizador|empleado|utilisateur|employe/;
 
 /**
  * Round LM-C98: roles without the columns that are empty on nearly every row, whatever their names say (Toggl's "Task",
@@ -689,7 +699,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     // Round LM-C197: "Con perito" with "sì" and "no" says whether there was one, not who.
-    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && personNamed(column.name) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || SAID_YES.test(value); }));
+    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && (personNamed(column.name) || SERVANT.test(folded(column.name).trim()) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || SAID_YES.test(value); }));
     // Round LM-C68: who did each step before who the case belongs to; else a number that stands for a person.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
     const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
@@ -726,9 +736,26 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   }
   const doer = doerBeside(names, rows, guess);
   if (doer) guess.resourceColumn = doer;
+  if (ofItsCustomers(names, rows, guess)) delete guess.resourceColumn;
   guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken());
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
   return guess;
+}
+
+/** Round LM-C210: a "user_id", "Login" or "Member", which may be who works on a case or whose case it is; not "user_by" or "assigned_user". */
+const SOME_USER = /^(?:(?:app|web|end|external|distinct|anonymous)[ _-]?)?(?:users?|usr|login|member|person|nutzer|benutzer|usuario|utilisateur|utente|gebruiker)[ _-]?(?:id|name|nr|no|number|key|uuid|e-?mail|code)?$/;
+/** So many cases tell that, and this share of them has a user of its own. */
+const CUSTOMERS_CASES = 20, CUSTOMERS_OWN = 0.6;
+/**
+ * Round LM-C210: 6,000 rentals of 2,205 users opened with those as who did the steps: Resources said for whom of them cases wait and asked
+ * which one is a robot. Who has one case, or now and then another, and is on all of its events, is its customer and stays a column of the log.
+ */
+export function ofItsCustomers(names: readonly string[], rows: readonly string[][], {caseColumn, resourceColumn}: CsvRoleColumns): boolean {
+  if (caseColumn === undefined || resourceColumn === undefined || !SOME_USER.test(folded(resourceColumn.replace(/([a-z\d])([A-Z])/g, "$1 $2")).trim())) return false;
+  const caseIndex = names.indexOf(caseColumn), index = names.indexOf(resourceColumn), whose = new Map<string, string>();
+  if (caseIndex < 0 || index < 0 || !caseLevelDate(rows, caseIndex, index)) return false;
+  for (const row of rows) { const id = (row[caseIndex] ?? "").trim(), user = (row[index] ?? "").trim(); if (id && user) whose.set(id, user); }
+  return whose.size >= CUSTOMERS_CASES && rows.length >= 2 * whose.size && new Set(whose.values()).size >= CUSTOMERS_OWN * whose.size;
 }
 
 /** Whether each value of a column stands on one row, or on two of which one starts and the other ends a step. */

@@ -2,7 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import {MINE_AHEAD_FROM, type MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, plannedColumnName, tellsResults, rowCodes, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
@@ -161,7 +161,8 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   if (picked.activityColumn && picked.caseColumn && !named.caseColumn && shortenedIds(names, rows).some(({column}) => column === picked.activityColumn)) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];
   // Round LM-C117: whom a request is about ("Employee") gives way to who did its steps ("Action By").
   picked.resourceColumn = doerBeside(names, rows, picked) ?? picked.resourceColumn ?? nameBeside(names, rows, picked) ?? machineBeside(names, rows, picked) ?? undefined;
-  if (picked.resourceColumn === undefined) delete picked.resourceColumn;
+  // Round LM-C210: nor is it the customer a case is of.
+  if (picked.resourceColumn === undefined || ofItsCustomers(names, rows, picked)) delete picked.resourceColumn;
   // Round LM-C97: a ledger's "Vorgang" ("Zahlung verbucht") beside its "Beleg" ("RE-3000") is what happened, not to what.
   if (picked.activityColumn && picked.caseColumn && /^(?:vorgang|prozess|process|operation)$/i.test(picked.caseColumn.trim())) {
     const seen = [picked.caseColumn, picked.activityColumn].map((name) => { const at = names.indexOf(name), cells = rows.map(row => (row[at] ?? "").trim()).filter(Boolean); return {cells, distinct: new Set(cells).size}; });
@@ -183,6 +184,17 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
     if (rows.filter(row => (row[user] ?? "").trim() !== "").length >= rows.length * 0.95) { picked.caseColumn = picked.resourceColumn; delete picked.resourceColumn; }
   }
   return picked;
+}
+/**
+ * Round LM-C210: what is said of a chosen step column that holds another value on nearly every row, with the column the
+ * guess takes for the step where that is a better one; null where the column's values come back.
+ */
+export function stepEachRowText(names: readonly string[], rows: readonly string[][], step: string, caseColumn?: string): string | null {
+  const at = names.indexOf(step);
+  if (at < 0 || !anotherEachRow(rows, at)) return null;
+  const better = guessedCsvRoles(names, rows).activityColumn;
+  const named = better !== undefined && better !== step && better !== caseColumn && names.includes(better) && !anotherEachRow(rows, names.indexOf(better));
+  return `“${step}” has another value on nearly every row, and each would become a step of its own. Choose the column that says what happened${named ? `, such as “${better}”` : ""}.`;
 }
 
 /** Round LM-C99: the guessed roles; where each file is a case, `byFile` (its name's column) is the case whatever else comes back. */
@@ -485,6 +497,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const join: ActivityJoin | null = activity && joinWith ? {first: activity, second: joinWith, separator: history ? ": " : " - ",
     name: joinedName(preview.names, activity, joinWith, history ? only : undefined), ...(history && only !== undefined ? {only} : {}),
     ...(history && only !== undefined && alsoShown.length ? {also: alsoShown} : {}), ...(carried ? {carry: carried} : {}), ...(history ? {history: true} : {})} : null;
+  const stepAt = !stepsFromDates && !stepsFromStatuses && !join && picked.activityColumn ? preview.names.indexOf(picked.activityColumn) : -1;
+  const stepEachRow = stepAt >= 0 ? stepEachRowText(preview.names, sampleRows, picked.activityColumn!, picked.caseColumn) : null;
   const longText = history && changeLog ? longTextFields(changeLog, preview.names, sampleRows) : new Set<string>();
   const otherFields = history && changeLog && only !== undefined ? changeLog.fields.map(item => item.name).filter(name => name !== only && !longText.has(name)) : [];
   // Round LM-C39: a start written as a full time ("Beginn" beside "Ende", "Start Time" beside "End Time") is tagged too,
@@ -698,7 +712,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       <button ref={openButton} className="btn-open" disabled={disabled || bare || "missing" in outcome || !!namesProblem} onClick={() => void open()}>Open log with these columns</button>
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
       {"missing" in outcome && <span role="status">{outcome.missing}</span>}
-      {!stepsFromDates && !stepsFromStatuses && !join && picked.activityColumn && measures(sampleRows, preview.names.indexOf(picked.activityColumn), picked.activityColumn) && <span role="alert">“{picked.activityColumn}” holds measurements, and each different number would become a step of its own. Choose the column that says what happened; a table without one holds no process to show.</span>}
+      {stepAt >= 0 && (measures(sampleRows, stepAt, picked.activityColumn!)
+        ? <span role="alert">“{picked.activityColumn}” holds measurements, and each different number would become a step of its own. Choose the column that says what happened; a table without one holds no process to show.</span>
+        : stepEachRow && <span role="alert">{stepEachRow}</span>)}
       {namesProblem && <span role="alert">{namesProblem}</span>}
       {combined && split && <span role="status">{joinedTimestampText(split)}</span>}
       {stepsFromDates && milestones && stepColumns.length > 0 && <span role="status">{milestoneText(milestones, stepColumns, usedBy, picked.resourceColumn, apart, ownRows && namesRepeat ? picked.caseColumn : undefined)}</span>}

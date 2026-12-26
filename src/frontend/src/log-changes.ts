@@ -19,6 +19,7 @@ import { joinedParts, joinedShares } from "./joined-parts";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogPart } from "./log-parts";
+import { bandWords } from "./number-bands";
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
@@ -304,6 +305,21 @@ function mainPart(periods: GroupOverview | null | undefined, { parts, only, whol
 }
 
 /**
+ * Round LM-C210: "Since Jul cases take 2.6 days longer, 2 days more between “Visit” and “Assessed”" and "since Aug cases with Age of 85 or more
+ * typically spend 14 days between “Visit” and “Assessed”, 8 days before" are one change: the wait of a part of the cases that most of the whole lies in.
+ */
+function mainWait(periods: GroupOverview | null | undefined, changes: LogChanges): ValueChange | undefined {
+  const change = periods?.change;
+  if (!change || changes.only || changes.whole.length || mainPart(periods, changes)) return undefined;
+  const start = periods.rows[change.row].name.short, gap = change.mean[1] - change.mean[0], waits = change.reasons.map(({ time }) => timeOf(periods, time));
+  return furtherTimes(periods, changes).find(({ value, group, at, median: [before, since], others, cases, periods: own }) => {
+    const more = since - before;
+    return group && others && value.kind === "time" && waits.some(({ from, to }) => from === value.from && to === value.to) && Math.abs(own.findIndex(({ name }) => name === start) - at) <= 1
+      && more * cases[1] / change.cases[1] / gap >= MAINLY && Math.sign(more) * (others[1] - others[0]) <= STILL * Math.abs(more);
+  });
+}
+
+/**
  * Round LM-C189: "Since Sep 2026 68% of the cases with Reason “Too late” have Network “Ahlen”" is that more of Ahlen's cases are refused, which
  * is where a reason is given: the step of these very cases has changed, and is told of them. Nor does a reason that comes with the refusal
  * (`comesWith`) say more: "20% go through “Refused”, 6% before. Most of that comes from more cases with Reason “Too late”".
@@ -335,6 +351,8 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   const from = line && originTimes(changes?.whole, periods!.change!.mean[1] - periods!.change!.mean[0], names, duration, shares), hands = handsText(changes?.wholeHands, names, false);
   const change = periods?.change, without = line && change && goneWithout(changes?.whole, change.mean[1] - change.mean[0], names, shares);
   if (without) return { head: [`Since ${sinceName(periods!.rows[change.row])} `, { b: `${without[0]} cases` }, ` ${without[1]}, so cases take ${duration(change.mean[0] - change.mean[1])} less: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: texts(hands), why: texts(hands) };
+  const wait = line && !from && changes ? mainWait(periods, changes) : undefined;
+  if (wait) return { ...line!, rest: [...line!.rest, " Most of that comes from ", { b: wait.group!.name.words }, ".", ...texts(hands)] };
   return line && { ...line, rest: [...line.rest, ...texts(from, hands)], why: from ? [from] : line.why.length ? line.why : texts(hands) };
 }
 
@@ -360,9 +378,13 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   const main = mainPart(periods, changes), partTold = (part: PartChange) => partChangeTold(part, duration, names, sharesOf(part.group, () => part.at));
   // Round LM-C139: more of the leads are lost, but only those from a webinar: that is told of these, not of all and of these.
   const [origin] = changes.whole, inPart = origin && !changes.only && origin.of >= MAINLY ? all.find((change) => change.group && change.deed === origin.deed && !change.limit && Math.abs(change.periods.findIndex(({ name }) => name === start) - change.at) <= 1) : undefined;
+  const wait = inPart ? undefined : mainWait(periods, changes);
   if (inPart) {
     for (const change of all) if (change === inPart || change.deed === inPart.deed && !change.group && !change.limit) within.add(change);
     named.add(inPart.deed); tell(true, shareChangeTold(inPart, names, duration));
+  } else if (wait && periods?.change) {
+    const [before, since] = periods.change.mean;
+    tell(true, { ...valueChangeTold(wait, names, duration), why: [` That makes cases take ${duration(Math.abs(since - before))} ${since > before ? "longer" : "less"}: ${duration(since)} on average, ${duration(before)} before.`] });
   } else if (!changes.only) {
     const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
     const more = main && main.mean[1] > main.mean[0];
@@ -374,7 +396,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   for (const part of changes.parts) if (part !== main && !stepNamed(part)) tell(true, partTold(part));
   for (const { told } of passedSpells(changes, names, duration)) tell(true, told);
   // The first two in short; "What changed" has them all.
-  for (const change of furtherTimes(periods, changes).slice(0, 2)) tell(true, valueChangeTold(change, names, duration));
+  for (const change of furtherTimes(periods, changes).filter((other) => other !== wait).slice(0, 2)) tell(true, valueChangeTold(change, names, duration));
   // More brokers make the cases longer, and more of them hand in papers: what follows from a cause named already is no news of its own.
   for (const share of shareChanges(changes)) if (!within.has(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration));
   for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration));
@@ -392,12 +414,18 @@ export const shareChanges = ({ kinds, targets, steps, alone, order, ends, onward
 export function furtherTimes(periods: GroupOverview | null | undefined, { parts, times }: LogChanges): readonly ValueChange[] {
   return times.flatMap((change) => {
     const { value, group, also } = change, named = group ? parts.find((part) => part.group === group || part.group.id === group.id || part.joined?.includes(group))?.reasons : periods?.change?.reasons.map(({ time }) => timeOf(periods, time));
-    const known = (time: CaseTime) => named?.some(({ from, to }) => from === time.from && to === time.to) ?? false;
+    // Round LM-C210: "CreditScore of 1,000 or more take 2.5 days longer" for a wait, and "of 930 or more" at the same wait: one change, cut at two numbers.
+    const near = group?.band && value.kind === "time" ? parts.filter((part) => part.group.band && columnOf(part.group) === columnOf(group) && part.group.band.min <= group.band!.max && group.band!.min <= part.group.band.max
+      && Math.abs(part.at - change.at) <= 1 && Math.sign(part.mean[1] - part.mean[0]) === Math.sign(change.median[1] - change.median[0])).flatMap(({ reasons }) => reasons ?? []) : [];
+    const known = (time: CaseTime) => [...named ?? [], ...near].some(({ from, to }) => from === time.from && to === time.to);
     // Round LM-C201: "cases going through “Part ordered” take 3.2 days longer, 3.3 days more between that and “Part arrived”" says of all who wait there what "cases typically spend 5 days between the two" said again.
     if (value.kind === "time" && !group && parts.some(({ group: { id, given }, reasons }) => given !== undefined && id.startsWith("through:") && given === value.from && reasons?.some(({ from, to }) => from === value.from && to === value.to))) return [];
     return value.kind === "time" && known(value) ? [] : also.some(known) ? [{ ...change, also: also.filter((time) => !known(time)) }] : [change];
   });
 }
+
+/** "cases with CreditScore": what the ranges of one column have in common. */
+const columnOf = ({ name }: CaseGroup): string => name.words.replace(bandWords(name.short), "");
 
 export const anyChange = (periods: GroupOverview | null | undefined, changes: LogChanges | null | undefined): boolean =>
   Boolean(periods?.change || changes && changes.parts.length + (changes.spells?.length ?? 0) + (changes.busy?.length ?? 0) + (changes.passed?.length ?? 0) + (changes.alone ? 1 : 0) + (changes.order?.length ?? 0) + (changes.ends?.length ?? 0) + (changes.onward?.length ?? 0) + changes.steps.length + changes.targets.length + changes.times.length + changes.amounts.length + changes.kinds.length);

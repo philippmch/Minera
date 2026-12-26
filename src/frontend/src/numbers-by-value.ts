@@ -178,11 +178,12 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
       const ids = numbersHeld(traces, item.values, adds[0].step);
       told.push({ id: item.id, name: item.label, result: true, label: `going through “${activities[adds[0].step]}”`, kind: "adds", adds: adds.map(({ step, ...one }) => ({ name: activities[step], ...one })), steps: false, times: adds[0].cases, figure: adds[0].amount, others: 0, othersFigure: 0, mean: false, ids, from: item });
     }
+    let givenBy: ReadonlySet<number> | null = null;
     for (const group of groups) {
       yield;
       if (adds && group.kind === "through") continue;
       // Round LM-C206: a surgery is not made because the bill is high: that is what it adds to it.
-      if (group.kind === "through" && !item.paid && setsApart(item.by?.parts ?? item.values, group.of)) continue;
+      if (group.kind === "through" && !item.paid && setsApart(item.by?.parts ?? item.values, group.of) && !(item.score && (givenBy ??= stepsBeforeGiven(traces, item.values, activities.length)).has(Number(group.column.slice("step\u0000".length))))) continue;
       let left: Int32Array | null = null;
       // The value furthest from the others, and one more of the column that stands out without it as well.
       for (let turn = 0; turn < OF_COLUMN; turn++) {
@@ -391,6 +392,32 @@ function setsApart(values: Float64Array, of: Int32Array, most = 0.8): boolean {
 }
 /** The part of the others' numbers that all of a value's must lie beyond to say only what the value is. */
 const OF_ITSELF = 0.98;
+
+/**
+ * Round LM-C210: that nobody came to the appointment is why the tenant gives one star, though no other case has so few: the
+ * rating is given at "Rated by tenant", after it. The steps that come before the one at which a number is given, which is
+ * the step (nearly) all cases with the number go through and hardly any other does; none where there is no such step.
+ */
+function stepsBeforeGiven(traces: readonly Trace[], values: Float64Array, steps: number): ReadonlySet<number> {
+  const come = new Uint32Array(steps), given = new Uint32Array(steps), first = new Int32Array(steps).fill(-1), met = new Int32Array(steps).fill(-1);
+  let numbers = 0;
+  traces.forEach(({ events }, index) => {
+    const has = !Number.isNaN(values[index]);
+    if (has) numbers++;
+    for (const { activity } of events) if (met[activity] !== index) { met[activity] = index; come[activity]++; if (has) given[activity]++; }
+  });
+  const at = come.findIndex((cases, step) => cases < SAME_CASES * traces.length && given[step] >= SAME_CASES * Math.max(numbers, cases));
+  if (at < 0) return new Set();
+  const both = new Uint32Array(steps), before = new Uint32Array(steps);
+  traces.forEach(({ events }, index) => {
+    if (Number.isNaN(values[index])) return;
+    const until = events.findIndex(({ activity }) => activity === at);
+    if (until < 0) return;
+    events.forEach(({ activity }, place) => { if (first[activity] !== index) { first[activity] = index; both[activity]++; if (place < until) before[activity]++; } });
+  });
+  return new Set([...both.keys()].filter((step) => step !== at && both[step] > 0 && before[step] >= SAME_CASES * both[step]));
+}
+const SAME_CASES = 0.95;
 
 /** What those with the value typically carry and what the others do; null where the two are too close to be told. */
 function figuresOf(measured: Measured, of: Int32Array, value: number): Figures | null {
