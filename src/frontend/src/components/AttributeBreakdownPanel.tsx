@@ -11,7 +11,7 @@ import {
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
-import { numberLine, numberStandOutTable } from "../numbers-by-value";
+import { amountPerQuantity, numberLine, numberStandOutTable } from "../numbers-by-value";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import type { SheetTable } from "../sheet-export";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../slices";
@@ -138,6 +138,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const wholeAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined;
   const wholeWorth = useMemo(() => { // A log of several currencies has no total to be a share of.
     const column = amount && (wholeAmounts?.currencies.length ?? 0) < 2 && wholeAmounts?.columns.find((item) => item.id === amount.id); return column ? amountFigures(amountValues(column, amount)) : null; }, [wholeAmounts, amount?.id, amount?.how, amount?.step]);
+  // Round LM-C202: the scrap of the whole log, as those who make the parts speak of it.
+  const perQuantity = useMemo(() => amounts && amount ? amountPerQuantity(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
   const besides = useMemo(() => amounts && amount ? otherSide(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
   // Round LM-C97: what was planned beside what it came to.
   const plan = useMemo(() => amounts && amount ? againstPlan(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
@@ -444,7 +446,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         <div className="attribute-breakdown-worth">
           {showWorth && <p>{worthNamed.name}{amountReading(amounts, amount!) && ` (${amountReading(amounts, amount!)})`}: <strong>{worthNamed.say(amountTextOf(amount!.label)(worth.total))}</strong> in all for the {count(worth.cases)} case{worth.cases === 1 ? "" : "s"}{worth.cases < total && <> of {count(total)} that carry one</>}
             {worth.cases > 1 && <>, typically {worthNamed.say(amountTextOf(amount!.label)(worth.median))} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${worthNamed.say(amountTextOf(amount!.label)(worth.mean))}` : ""}</>}
-            {wholeWorth && wholeWorth.total > 0 && !amount!.difference && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {worthNamed.say(amountText(wholeWorth.total))} of all the log's cases</>}.{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
+            {wholeWorth && wholeWorth.total > 0 && !amount!.difference && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {worthNamed.say(amountText(wholeWorth.total))} of all the log's cases</>}.{perQuantity && <> That is <strong>{perQuantity}</strong>.</>}{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
           {showWorth && plan && <p>{plan.cases < total ? `For the ${count(plan.cases)} case${plan.cases === 1 ? "" : "s"} with both, ` : ""}{plan.names.actual} comes to <strong>{amountText(plan.actual)}</strong> against {amountText(plan.planned)} of {plan.names.planned}: <strong>{againstWords(plan)}</strong>. It is more in {count(plan.more)} case{plan.more === 1 ? "" : "s"} and less in {count(plan.less)}.
             {furthest && <>{" "}{plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} {plan.far.past ? "over" : "under"} by 10% or more{plan.far.cases.length > 1 ? ", most of all " : ": "}<CaseLink id={traces[plan.far.cases[0]].case_id} from={`the cases furthest ${plan.far.past ? "over" : "under"} their ${plan.names.planned}`} /> ({againstWords(furthest)}: {amountText(furthest.actual)} against {amountText(furthest.planned)}).
               {onFilter && plan.far.cases.length < total && <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(plan.far.cases.length)} cases whose ${plan.names.actual} is 10% or more ${plan.far.past ? "above" : "below"} their ${plan.names.planned}`} onClick={keepFar}>Keep {plan.far.cases.length === 1 ? "it" : "them"}</button></>}</>}

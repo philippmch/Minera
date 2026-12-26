@@ -24,7 +24,7 @@ import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
 import { keepsRange } from "./number-bands";
 import { numberList, type Numbers } from "./number-list";
-import { numberBesideSentence, numbersBesideSlices, type NumberBeside } from "./numbers-by-value";
+import { numberBesideSentence, numberInSheet, numbersBesideSlices, type NumberBeside } from "./numbers-by-value";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
@@ -848,7 +848,7 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
       rows: compared.times.map((time) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], ...(open ? [] : [hours(time.perCase[0]), hours(time.perCase[1]), hours(time.perCase[0] - time.perCase[1]), time.notable ? "yes" : "no"]),
         hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
     ...(compared.numbers?.length ? [{ name: "Numbers", columns: [{ header: "Number" }, { header: "Compared" }, ...[one, two].flatMap((name) => [{ header: `Cases with one, ${name}`, kind: "count" as const }, { header: `Typical, ${name}` }]), { header: "Beyond chance" }],
-      rows: compared.numbers.map(({ name, mean, cases, figures, notable }) => [name, mean ? "average" : "median", ...cases.flatMap((own, side) => [own, Number(figures[side].toPrecision(6))]), notable ? "yes" : "no"]) }] : []),
+      rows: compared.numbers.map(({ name, per, mean, cases, figures, notable }) => [numberInSheet({ name, per }), mean ? "average" : "median", ...cases.flatMap((own, side) => [own, Number(figures[side].toPrecision(6))]), notable ? "yes" : "no"]) }] : []),
     ...(compared.kinds.length ? [{ name: "Kinds of cases", columns: [{ header: "Column" }, { header: "Value" }, { header: `Cases, ${one}`, kind: "count" as const }, { header: `Cases, ${two}`, kind: "count" as const }, { header: `Share, ${one}`, kind: "percent" as const }, { header: `Share, ${two}`, kind: "percent" as const }, { header: "Beyond chance" }],
       rows: compared.kinds.map(({ label, value, cases, of, notable }) => [label, value, cases[0], cases[1], cases[0] / of[0], cases[1] / of[1], notable ? "yes" : "no"]) }] : []),
     ...(compared.hands.length ? [{ name: "Who does the steps", columns: [{ header: "Step" }, { header: "Who" }, ...[one, two].flatMap((name) => [{ header: `Cases with the step, ${name}`, kind: "count" as const }, { header: `Done by them, ${name}`, kind: "count" as const }, { header: `Share, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],

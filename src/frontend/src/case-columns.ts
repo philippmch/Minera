@@ -6,6 +6,7 @@
 import { onlyOffsets } from "./zoned-times";
 import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
 import { leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
+import { codedColumn } from "./event-codes";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -126,6 +127,10 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
       if (last) for (const key in last) put("event", key, last[key], index, true);
     }
   });
+  // Round LM-C202: "Damaged pallets", written down where a shipment is delivered and not in the row of its invoice, was read of
+  // the shipments that were not invoiced yet alone: Compare said "2: 33%, 49% of the others" of 35 cases. What some cases have
+  // in one of the two rows is looked for in all rows of the others.
+  for (const [key, column] of byKey.event) if (column && column.cases < size) yield* valuesBetween(traces, key, (index) => column.of[index] === NO_VALUE, (index, value) => put("event", key, value, index, true));
   const columns = new Map<string, CaseColumn>();
   for (const [id, column] of found) {
     if (!column) continue;
@@ -140,6 +145,24 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases ? { late: true as const } : {}) });
   }
   return columns;
+}
+
+/** Tells the last value of a column in the rows of each case asked for, and before it one that differs, where there is one. */
+function* valuesBetween(traces: readonly Trace[], key: string, asked: (index: number) => boolean, tell: (index: number, value: string) => void): Slices<void> {
+  const coded = codedColumn(traces, key);
+  // A big log's column of too many values to number is none that tells cases apart.
+  if (!coded && leanLog(traces)) return;
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      if (!asked(index)) continue;
+      let last: string | null = null, other: string | null = null;
+      const see = (value: string | null | undefined) => { if (!value) return; if (last === null) last = value; else if (value !== last) other = value; };
+      if (coded) { const { starts, codes, texts } = coded; for (let at = starts[index + 1] - 1; at >= starts[index] && other === null; at--) if (codes[at]) see(texts[codes[at] - 1]); }
+      else { const { events } = traces[index]; for (let at = events.length - 1; at >= 0 && other === null; at--) see(events[at].attributes?.[key]); }
+      if (other !== null) tell(index, other);
+      if (last !== null) tell(index, last);
+    }
+  });
 }
 
 /** Round LM-C164: by the same ids, 1 for each case without a value in the column, null where every case has one. */

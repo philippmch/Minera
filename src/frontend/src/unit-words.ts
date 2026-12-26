@@ -56,5 +56,11 @@ export function namedWithUnit(label: string): { name: string; say: (number: stri
   return unit === undefined || NO_NAME.test(name) ? { name: spaced(label), say: (number) => number } : { name: spaced(name), say: (number) => number === "–" ? number : beside(number, undefined, unit) };
 }
 
+/** Round LM-C202: the unit a column's name ends with, as it is written: "kg" of "Batch size (kg)". */
+export function unitOf(label: string): string | undefined {
+  const [, name, plain, one, bracketed] = NAMED.exec(label) ?? [], unit = plain ?? one ?? bracketed;
+  return unit === undefined || NO_NAME.test(name) ? undefined : WRITTEN[unit.toLowerCase()] ?? (CURRENCY.test(unit) ? unit.toUpperCase() : unit);
+}
+
 /** Round LM-C197: a sheet of findings written as the page writes them: "distance of 40 km or more" in its cells. */
 export const sheetWithUnits = (table: SheetTable): SheetTable => ({ ...table, rows: Array.from(table.rows, (row) => row.map((cell) => typeof cell === "string" ? withUnits(cell) : cell)) });

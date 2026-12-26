@@ -29,7 +29,7 @@ import { causeTable, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
-import { numberStandOutTable } from "./numbers-by-value";
+import { amountPerQuantity, numberStandOutTable } from "./numbers-by-value";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { repeatedSteps, reportMapNote } from "./report";
@@ -191,7 +191,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
     repeats: null, stepDurations, stays, waits, spans, tied, worth, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, work, workNote,
-    ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
+    ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, share: amountPerQuantity(cases.table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
       { title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) },

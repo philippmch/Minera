@@ -74,9 +74,9 @@ export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> =>
     return yield* combinedCauseSlices(asked.traces, cases, asked.breakdowns, clock, asked.measure ?? calendarSeconds);
   }));
 
-/** Round LM-C200: the values whose cases, or whose steps, carry higher or lower numbers: whichever steps are marked as an end. */
-export const numberSlices = (asked: FindingsAsked): Slices<NumberStandOut[]> => numbers(asked.traces, keyOf({ ...asked, logSpan: null, measure: undefined }, null),
-  () => byHelper("numbers", asked, () => numberStandOutSlices(asked.traces, asked.breakdowns, asked.activities)));
+/** Round LM-C200: the values whose cases, or whose steps, carry higher or lower numbers. */
+export const numberSlices = (asked: FindingsAsked): Slices<NumberStandOut[]> => numbers(asked.traces, keyOf({ ...asked, measure: undefined }),
+  () => byHelper("numbers", asked, () => numberStandOutSlices(asked.traces, asked.breakdowns, asked.activities, function* () { return (yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null)).running; })));
 
 /** The values whose cases wait longer or shorter at a step: whichever steps are marked as an end. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }, null),
