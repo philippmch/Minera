@@ -52,8 +52,9 @@ import { atUsual, mayCount, paceOf, sameWords } from "./step-pace";
 import type { Trace } from "./types";
 import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
 import { dayOf, hourOf, ownHours, weekUnits, windowWords, type WeekWindow } from "./week-times";
+import { givenNumber } from "./zero-unset";
 
-export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string; /** Round LM-C184: other values that go the same way. */ or?: readonly string[]; /** Round LM-C193: it is an item of a list. */ item?: AttributeValueRow["item"] } | { from: number; years?: true } | { below: number; years?: true });
+export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string; /** Round LM-C184: other values that go the same way. */ or?: readonly string[]; /** Round LM-C193: it is an item of a list. */ item?: AttributeValueRow["item"] } | { from: number; years?: true } | { below: number; years?: true; /** Round LM-C209: a 0 stands for none given (zero-unset.ts). */ unset?: true });
 
 /** One thing the cases have in common. */
 export type Cause =
@@ -399,6 +400,13 @@ function binsOf(count: number, listed: readonly number[]): Int16Array {
   return bins;
 }
 
+/** The cases with a number from one on, or below one, of a column with these numbers, as a cause. */
+function partCause(key: string, sought: Extract<Sought, { from: number } | { below: number }>, numbers: Float64Array): Cause {
+  // Round LM-C209: where nothing lies between, it is "of 0" and not "under 0.01".
+  const none = "below" in sought && sought.below > 0 && !numbers.some((number) => number < sought.below && number !== 0);
+  return { kind: "value", key, words: none ? bandWords("0") : bandWords("from" in sought ? fromWords(sought.from, sought.years) : belowWords(sought.below, sought.years)), sought };
+}
+
 /** What two things can be looked for among: the values of the columns, who did a step, the weekday a case starts on. */
 function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], tags: readonly AttributeBreakdown[], table: LogCases["table"], clock: LogClock): Slices<Facet[]> {
   const size = traces.length, facets: Facet[] = [], { offsets, steps, ends, starts, people, names } = table, known = new Set(people?.names);
@@ -411,11 +419,11 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     // Round LM-C184: and "items “6”" of parcels of shoes, where those of four or more are graded twice.
     const few = entry.numeric && !entry.values.some(({ band }) => band) && entry.values.length < 13 && !entry.more && [severalAmounts, countsUp].some((counts) => counts(entry.key, entry.values.map(({ value }) => Number(value))));
     if (few || entry.values.some(({ band }) => band)) {
-      const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => { const value = valueOf(index); return value ? Number(value) : NaN; }), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...(entry.jump == null ? [] : [entry.jump])]);
+      const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => givenNumber(valueOf(index), entry.unset)), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...(entry.jump == null ? [] : [entry.jump])]);
       if (!cuts.length) continue;
       const years = numbers.every((value) => Number.isNaN(value) || isYear(value));
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(numbers[index])) { let bin = 0; while (bin < cuts.length && numbers[index] >= cuts[bin]) bin++; of[index] = bin; } });
-      facets.push({ of, ...after, bins: cuts.length + 1, number: true, numbers, ...(few ? { few: true as const } : {}), picks: [...cuts.flatMap((cut, at) => [{ from: at + 1, to: cuts.length, cause: { kind: "value", key: entry.key, words: bandWords(fromWords(cut, years)), sought: { level: entry.level, from: cut, ...(years ? { years } : {}) } } as Cause }, { from: 0, to: at, cause: { kind: "value", key: entry.key, words: bandWords(belowWords(cut, years)), sought: { level: entry.level, below: cut, ...(years ? { years } : {}) } } as Cause }]),
+      facets.push({ of, ...after, bins: cuts.length + 1, number: true, numbers, ...(few ? { few: true as const } : {}), picks: [...cuts.flatMap((cut, at) => [{ from: at + 1, to: cuts.length, cause: partCause(entry.key, { level: entry.level, from: cut, ...(years ? { years } : {}) }, numbers) }, { from: 0, to: at, cause: partCause(entry.key, { level: entry.level, below: cut, ...(years ? { years } : {}), ...(entry.unset ? { unset: true } : {}) }, numbers) }]),
         // One of a few by itself: "Nights “2”" where the offer is for two nights, no more and no fewer.
         ...(few ? cuts.slice(0, -1).map((cut, at) => ({ from: at + 1, to: at + 1, cause: { kind: "value", key: entry.key, words: `“${entry.values.find(({ value }) => Number(value) === cut)!.label}”`, sought: { level: entry.level, value: entry.values.find(({ value }) => Number(value) === cut)!.value } } as Cause })) : [])] });
       continue;
@@ -707,7 +715,7 @@ function fromOwnLimit(facet: Facet, pick: Facet["picks"][number], order: Int32Ar
   if (facet.few) { const near = facet.picks.find(({ cause: other }) => other.kind === "value" && other.sought && (up ? "from" in other.sought && other.sought.from === cuts[best].at : "below" in other.sought && other.sought.below === cuts[best].at)); return near ? [facet, near] : [facet, pick]; }
   const cut = roundest(cuts[low].low, cuts[high].at, cuts[best].at) ?? cuts[best].at, years = sought.years, { level } = sought;
   return [{ ...facet, of: numbersOf(Int16Array, numbers, (number) => Number.isNaN(number) ? -1 : Number(number >= cut)), bins: 2, picks: [] },
-    { from: Number(up), to: Number(up), cause: { ...cause, words: bandWords(up ? fromWords(cut, years) : belowWords(cut, years)), sought: up ? { level, from: cut, ...(years ? { years } : {}) } : { level, below: cut, ...(years ? { years } : {}) } } }];
+    { from: Number(up), to: Number(up), cause: partCause((cause as Cause & { kind: "value" }).key, up ? { level, from: cut, ...(years ? { years } : {}) } : { level, below: cut, ...(years ? { years } : {}), ...("unset" in sought ? { unset: true } : {}) }, numbers) }];
 }
 /** The logarithm of how likely it is that so many of the cases do it, at the share that do. */
 const likely = (held: number, cases: number): number => [held, cases - held].reduce((sum, count) => count > 0 ? sum + count * Math.log(count / cases) : sum, 0);
@@ -1186,10 +1194,10 @@ export function causeParts({ causes, comes }: CombinedCause, traces: readonly Tr
     if ("value" in sought && sought.item) row.item = sought.item;
     if (!("value" in sought)) {
       let min = Infinity, max = -Infinity;
-      const see = (text: string | null | undefined) => { const number = text?.trim() ? Number(text) : NaN; if ("from" in sought ? number >= sought.from : number < sought.below) { min = Math.min(min, number); max = Math.max(max, number); } };
+      const see = (text: string | null | undefined) => { const number = text?.trim() ? Number(text) : NaN; if ("from" in sought ? number >= sought.from : number < sought.below && !(sought.unset && number === 0)) { min = Math.min(min, number); max = Math.max(max, number); } };
       for (const trace of traces) if (sought.level === "case") see(trace.attributes?.[key]); else for (const event of trace.events) see(cellAt(event, key));
       if (min > max) return null;
-      row.band = { min, max, ...("from" in sought ? { from: sought.from } : { below: sought.below }), ...(sought.years ? { years: true as const } : {}) };
+      row.band = { min, max, ...("from" in sought ? { from: sought.from } : { below: sought.below }), ...(sought.years ? { years: true as const } : {}), ...("unset" in sought ? { unset: true as const } : {}) };
     }
     parts.push({ key, level: sought.level, row });
   }

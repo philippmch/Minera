@@ -84,15 +84,17 @@ export function* busySpellSlices({ periods, of }: CasePeriods, daysOff: () => Sl
   });
 }
 
+/** "In Jun 2025", and round LM-C209 "From Sep 2010 to Jul 2012, except Aug 2011,", not "In Sep 2010 to Jul 2012 except Aug 2011". */
+const inWhen = (when: string): string => / to /.test(when) && !/^the |, | and /.test(when) ? `From ${when.replace(/ except (.*)$/u, ", except $1,")}` : `In ${when}`;
 /** "In Jun 2025 2.9 times as many cases started as before and after: 505, not 174 a month." */
 export function busySpellTold({ when, unit, mean: [usual, now], periods, kind }: BusySpell): Told {
   const count = (value: number) => Math.round(value).toLocaleString("en-US"), each = periods.filter(({ within }) => within).length > 1 ? ` a ${unit}` : "";
   const of: ComparisonText[] = kind ? [" Most of the additional ones were ", { b: kind.group.name.words.replace(/^cases /, "") }, `: ${count(kind.mean[1])}${each}, not ${count(kind.mean[0])}.`] : [];
   // Of next to none before and after how many times as many says nothing.
-  if (now > 20 * usual) return { head: [`In ${when} `, { b: `${count(now)} cases started${each}` }, `, hardly any before and after.`], rest: of, why: of };
+  if (now > 20 * usual) return { head: [`${inWhen(when)} `, { b: `${count(now)} cases started${each}` }, `, hardly any before and after.`], rest: of, why: of };
   return now > usual
-    ? { head: [`In ${when} `, { b: `${(now / usual).toFixed(1).replace(/\.0$/, "")} times as many cases started` }, ` as before and after: ${count(now)}${each}, not ${count(usual)}${each || ` a ${unit}`}.`], rest: of, why: of }
-    : { rest: [], why: [], head: [`In ${when} `, { b: `only ${count(now)} cases started${each}` }, `, not ${count(usual)}${each ? "" : ` a ${unit}`} as before and after.`] };
+    ? { head: [`${inWhen(when)} `, { b: `${(now / usual).toFixed(1).replace(/\.0$/, "")} times as many cases started` }, ` as before and after: ${count(now)}${each}, not ${count(usual)}${each || ` a ${unit}`}.`], rest: of, why: of }
+    : { rest: [], why: [], head: [`${inWhen(when)} `, { b: `only ${count(now)} cases started${each}` }, `, not ${count(usual)}${each ? "" : ` a ${unit}`} as before and after.`] };
 }
 
 /** Its cases, as the filters name them. */

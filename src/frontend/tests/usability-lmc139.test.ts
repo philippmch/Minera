@@ -92,7 +92,8 @@ describe("limits a cent past a round number", () => {
   });
   it("others as they are", () => {
     expect(bandLabel({ min: 604, max: 9000, from: 600 }, false, false, true)).toBe("600 or more");
-    expect(bandLabel({ min: 0.02, max: 5, from: 0.01 }, false, false, true)).toBe("0.01 or more");
+    // Round LM-C209: nothing lies between 0 and a cent.
+    expect(bandLabel({ min: 0.02, max: 5, from: 0.01 }, false, false, true)).toBe("over 0");
     expect(bandLabel({ min: 13, max: 50, from: 12.35 }, false, false, true)).toBe("12.35 or more");
     expect(limitText(1234.5)).toBe("1,234.5");
   });

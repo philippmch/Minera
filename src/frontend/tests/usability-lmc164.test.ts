@@ -122,10 +122,10 @@ function reportOf(traces: Trace[], names: readonly string[], groupings?: readonl
   const data = { dataset: "log.csv", trace_count: traces.length, event_count: traces.reduce((sum, { events }) => sum + events.length, 0),
     activities: names.map((name, step) => ({ name, count: traces.reduce((sum, { events }) => sum + events.filter(({ activity }) => activity === step).length, 0), start_count: at(step, () => 0), end_count: at(step, (events) => events.length - 1), rework_cases: 0 })),
     edges: [], variants: [...variants.values()].sort((a, b) => b.count - a.count), resources: { resources: [] }, traces } as unknown as MineraExport;
-  const table = wholly(casesOfLogSlices(traces, names)), running = new Uint8Array(traces.length);
-  const board = groupings && wholly(endBoardSlices(table, running, endGrouping(table, running)!, groupings, UTC_CLOCK, calendarSeconds));
+  const table = wholly(casesOfLogSlices(traces, names)), running = new Uint8Array(traces.length), ends = endGrouping(table, running);
+  const board = groupings && ends && wholly(endBoardSlices(table, running, ends, groupings, UTC_CLOCK, calendarSeconds));
   const findings = wholly(reportFindingSlices({ data, traces, working: { on: false, text: "" }, map: null, mapNote: null }));
-  const sections = reportSections(board ? { ...findings, overview: { value: { ...groupOverview(table, endGrouping(table, running)!.groups, calendarSeconds)!, board }, label: "how they end" } } : findings);
+  const sections = reportSections(board ? { ...findings, overview: { value: { ...groupOverview(table, ends!.groups, calendarSeconds)!, board }, label: "how they end" } } : findings);
   return (id: string) => JSON.stringify(sections.find((section) => section.id === id)?.blocks ?? "");
 }
 
@@ -168,6 +168,7 @@ it("the report says once that one site takes two steps the other way round", () 
   const sites: Grouping = { id: "case:Site", label: "Site", column: true, groups: SITES.map((value, place) => ({ id: value, cases: 200, holds: (at: number) => at % 3 === place, name: { short: value, words: `cases with Site “${value}”` } })) };
   const report = reportOf(traces, names, [sites])("summary");
   expect(report).toContain("do “Closed” before “Checked”");
-  expect(report).toContain("of the cases end with “Closed”");
+  // Round LM-C209: closed and checked are one end, whichever comes last, and not told as two.
+  expect(report).not.toContain("end with “Closed”");
   expect(report.match(/Cork/g)).toHaveLength(1);
 });

@@ -19,6 +19,8 @@ const RANGE = new RegExp(`([\\p{L}\\p{N}]+)(?:(?:[ _.-]+(?:in )?|\\b(?=[%€£$]
 const NAMED = new RegExp(`^(.*?[\\p{L}\\p{N}])(?:[ _.-]+(?:in )?(${UNIT})|_([mglth])| ?[([](?:in )?(${BRACKETED})[)\\]])$`, "iu");
 /** Round LM-C198: a column's name with underscores where a sentence says one of its values or a range: "Amount_requested of 25,000 or more", "no device_os". Not within quotation marks, where steps and values stand as the log has them. */
 const JOINED = /(?<![\p{L}\p{N}_.:/@“"#-])\p{L}[\p{L}\p{N}]*(?:_[\p{L}\p{N}]+)+(?= (?:(?:of|under|over|up to|(?:not )?(?:at least|at most|between)) [€£$]?[-−]?\d|(?:holding |is |is not )?“))/gu, LACKED = /(?<=\bno )\p{L}[\p{L}\p{N}]*(?:_[\p{L}\p{N}]+)+(?![\p{L}\p{N}_])/gu;
+/** Round LM-C209: XES' own columns in words: "cases with org:group “Group 1”" are those with Group “Group 1”. Not within quotation marks either. */
+const XES_KEYS = /(?<![\p{L}\p{N}_.:/@“"#-])(?:case:)?(?:org:(group|role|resource)|cost:(total))(?![\p{L}\p{N}_:])/gu;
 const spaced = (name: string): string => name.replace(/_+/gu, " ");
 const NO_NAME = /^(?:\d+|with|and|or|where|have|has|of|in|by|the|their|no|those|for)$/iu;
 
@@ -31,7 +33,7 @@ const beside = (from: string, to: string | undefined, unit: string, between = " 
 
 /** "distance_km of 40 or more" as "distance of 40 km or more", and "Amount_requested of 25,000 or more" as "Amount requested of 25,000 or more"; everything else as it stands. */
 export function withUnits(text: string): string {
-  const said = unitsBeside(text);
+  const spoken = text.includes("org:") || text.includes("cost:") ? text.replace(XES_KEYS, (_, org: string | undefined) => org ? org[0].toUpperCase() + org.slice(1) : "Total cost") : text, said = unitsBeside(spoken);
   return said.includes("_") ? said.replace(JOINED, spaced).replace(LACKED, spaced) : said;
 }
 

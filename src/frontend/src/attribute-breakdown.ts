@@ -31,6 +31,7 @@ import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBa
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { tellsWhenStarted } from "./when-started";
+import { zeroIsUnset } from "./zero-unset";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
 import { FEWEST_APART, type CaseTexts, type ReadColumns } from "./coded-cases";
@@ -121,6 +122,8 @@ export interface AttributeBreakdown {
   limits?: readonly StepLimit[];
   /** Round LM-C143: the number at which the share of a step, or the wait for one, jumps, where the column has no limit. */
   jump?: number;
+  /** Round LM-C209: its 0 stands for none given (zero-unset.ts): a value by itself after the ranges, and no number among the others. */
+  unset?: true;
 }
 
 /** The columns that say more than which step it is, or how long the case took. */
@@ -916,14 +919,16 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
     const ranged = tallies.length > 12 || numeric && !idLike && perCase && thinsOut(key, tallies.map(([value, tally]) => [Number(value), tally.cases]));
+    const unset = numeric && !idLike && ranged && zeroIsUnset(key, tallies.map(([value, tally]) => [Number(value), tally.cases]));
     // On one step only, or for a filter's own column, the ranges stay those of all.
     if (list === null && numeric && !idLike && perCase && activity === undefined && (ranged || severalAmounts(key, tallies.map(([value]) => Number(value))) || countsUp(key, tallies.map(([value]) => Number(value))))) {
       const few = !ranged && !severalAmounts(key, tallies.map(([value]) => Number(value)));
-      ({ limits, jump } = yield* (numbers ? numberLimitSlices(numbers, valueOf(entry), few) : stepLimitSlices(traces!, entry, few)));
+      const textOf = valueOf(entry), given = unset ? (index: number) => { const text = textOf(index); return text && Number(text) === 0 ? null : text; } : textOf;
+      ({ limits, jump } = yield* (numbers || unset ? numberLimitSlices(numbers ?? (yield* eventNumberSlices(traces)), given, few) : stepLimitSlices(traces!, entry, few)));
     }
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
     else if (numeric && !idLike && (ranged || limits.length > 0 || jump !== null)) {
-      const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
+      const bands = numberBands(tallies, defer, [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b), unset);
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
@@ -940,7 +945,7 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
       .flatMap((group) => group.names.map((name) => ({ name, count: entry.values.get(name)!.cases })));
     built.push(() => {
       const { values, more, period: datePeriod } = build();
-      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}), ...(jump === null ? {} : { jump }),
+      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}), ...(jump === null ? {} : { jump }), ...(unset ? { unset: true as const } : {}),
         ...(list !== null && values.length ? { list: { separator: list, items: values.length + (more?.values ?? 0) } } : {}) };
     });
   }
@@ -1133,20 +1138,20 @@ function listItems(values: ReadonlyArray<readonly [string, number]>, separator: 
  * A case with values in two bands (a column that changes within cases)
  * counts in each.
  */
-function numberBands(values: Array<[number, Tally]>, defer: DeferGroups, limits: readonly number[] = []): () => AttributeValueRow[] {
-  values.sort((a, b) => a[0] - b[0]);
+function numberBands(tallies: ReadonlyArray<readonly [string, Tally]>, defer: DeferGroups, limits: readonly number[] = [], unset = false): () => AttributeValueRow[] {
+  const zeros = unset ? tallies.filter(([text]) => Number(text) === 0).map(([text]) => text) : [], values = tallies.map(([text, tally]) => [Number(text), tally] as const).filter(([value]) => !unset || value !== 0).sort((a, b) => a[0] - b[0]);
   const bands = numberBandsOf(values.map(([value, tally]) => [value, tally.cases]), limits), whole = values.every(([value]) => Number.isInteger(value));
   const bandOf = (value: number) => {
     for (let index = 0; index < bands.length; index++) if (value <= bands[index].max) return index;
     return bands.length - 1;
   };
-  const grouped = defer(bands.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null);
+  const grouped = defer(bands.length + (unset ? 1 : 0), (text) => { const number = NUMBER.test(text.trim()) ? Number(text) : NaN; return Number.isNaN(number) ? null : unset && number === 0 ? bands.length : bandOf(number); });
   return () => {
     const groups = grouped();
-    return withDurations(bands.map((band, index) => ({
+    return withDurations([...bands.map((band, index) => ({
       label: bandLabel(band, whole, index === 0, index === bands.length - 1),
-      value: `${band.min}..${band.max}`, band, ...groups.tallies[index],
-    })), groups.sorted);
+      value: `${band.min}..${band.max}`, band: unset ? { ...band, unset: true as const } : band, ...groups.tallies[index],
+    })), ...(unset ? [{ label: "0", value: zeros[0], ...(zeros.length > 1 ? { values: zeros } : {}), ...groups.tallies[bands.length] }] : [])], groups.sorted);
   };
 }
 
@@ -2709,7 +2714,7 @@ const ONE_RANGE = 0.25;
  */
 function inARow<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; also?: string[] }>(found: readonly T[], breakdowns: readonly AttributeBreakdown[], timesOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array): T[] {
   const longer = (item: T) => item.median > item.othersMedian, gap = (item: T) => Math.abs(item.median - item.othersMedian), out = [...found];
-  const goesOn = (before: T, item: T) => longer(before) === longer(item) && (!item.row.band || Math.abs(before.median - item.median) <= ONE_RANGE * Math.max(gap(before), gap(item)));
+  const goesOn = (before: T, item: T) => longer(before) === longer(item) && !item.row.band === !before.row.band && (!item.row.band || Math.abs(before.median - item.median) <= ONE_RANGE * Math.max(gap(before), gap(item)));
   for (const entry of breakdowns) {
     if (!entry.datePeriod && !entry.values[0]?.band || !(entry.perCase || entry.level === "case")) continue;
     let run: T[] = [];
@@ -2721,7 +2726,7 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
         if (compared) {
           const counted = { cases: sum((row) => row.cases), events: sum((row) => row.events), median: compared.median, mean: part.reduce((total, took) => total + took, 0) / part.length };
           const row: AttributeValueRow = first.band && last.band
-            ? { label: joinedBandLabel(first.label, last.label, last.band.below, last === highest && first !== entry.values[0]), value: `${first.band.min}..${last.band.max}`, band: { min: first.band.min, max: last.band.max, ...(first.band.from === undefined ? {} : { from: first.band.from }), ...(last.band.below === undefined ? {} : { below: last.band.below }) }, ...counted }
+            ? { label: joinedBandLabel(first.label, last.label, last.band.below, last === highest && first !== entry.values[0]), value: `${first.band.min}..${last.band.max}`, band: { min: first.band.min, max: last.band.max, ...(first.band.from === undefined ? {} : { from: first.band.from }), ...(last.band.below === undefined ? {} : { below: last.band.below }), ...(first.band.unset ? { unset: true as const } : {}) }, ...counted }
             : { label: `${first.label} to ${last.label}`, value: `${first.value}..${last.value}`, period: { members: rows.flatMap((own) => own.period!.members) }, ...counted };
           rowDurations.set(row, part);
           out[out.indexOf(run[0])] = { ...run[0], ...compared, row, value: row.label, label: `${entry.key} ${row.band ? bandWords(row.label) : `in ${row.label}`}`, also: undefined };
@@ -3280,7 +3285,8 @@ const columnOf = (columns: readonly AttributeBreakdown[], { key, level, row }: {
 function rowLookup({ values }: Pick<AttributeBreakdown, "values">): (text: string | null | undefined) => number {
   if (values.length === 1 && values[0].item) { const holds = rowTest(values[0]); return (text) => holds(text) ? 0 : -1; }
   const exact = new Map(values.map((row, index) => [row.value, index]));
-  const bands = values[0]?.band ? values.map((row) => row.band!) : null;
+  // The one that is no range is the 0 that stands for none given.
+  const bands = values[0]?.band ? values.map((row) => row.band ?? { min: 0, max: 0 }) : null;
   let lastText = "", lastFound = -1;
   return (text) => {
     if (text === null || text === undefined || text === "") return -1;

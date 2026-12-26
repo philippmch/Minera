@@ -16,6 +16,7 @@ import { joinedGroup } from "./joined-parts";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
 import { saidOverOf } from "./said-over";
+import { sameEndSlices } from "./same-ends";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 import { hasMonths, hourAndDay, monthPlace, WEEKDAYS as LONG_WEEKDAYS, weekUnits } from "./week-times";
@@ -29,6 +30,8 @@ export interface CaseGroup {
   holds: (index: number) => boolean;
   /** The step every one of its cases goes through (or repeats): no finding of the comparison. */
   given?: number;
+  /** Round LM-C209: of an end the steps that are done in either order there, `given` the last (same-ends.ts). */
+  alike?: readonly number[];
   /** Round LM-C68: a period's first day ("2025-03-01"); of a log of one day its first hour ("2025-03-01T14:00"). */
   from?: string;
   /** Round LM-C149: a month (or week) to pick beside the weeks (or days) a change is looked for by; not among those side by side. */
@@ -360,9 +363,16 @@ export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: 
     const last = beforeClosing(offsets, steps, index, closing);
     if (last > offsets[index]) counts[end[index] = steps[last - 1]]++;
   }
+  // Round LM-C209: steps done in either order at the end are one end, and the commonest of them stands for it.
+  const same = wholly(sameEndSlices({ names, offsets, steps }, end));
+  if (same) {
+    for (let index = 0; index < size; index++) if (end[index] >= 0) end[index] = same.get(end[index])?.at(-1) ?? end[index];
+    for (const own of new Set(same.values())) for (const step of own.slice(0, -1)) { counts[own[own.length - 1]] += counts[step]; counts[step] = 0; }
+  }
+  const nameOf = (step: number, join: string) => (same?.get(step) ?? [step]).map((own) => names[own]).join(join);
   // Cases that stop somewhere on the way, a few at each step, are one group.
   const ended = size - open, all = names.map((_, step) => step).filter((step) => counts[step] > 0 && counts[step] < size).sort((a, b) => counts[b] - counts[a] || a - b), common = all.filter((step) => counts[step] >= AN_END * ended), listed = all.length - common.length > 1 ? common : all.slice(0, LISTED);
-  const groups = listed.map((step): CaseGroup => ({ id: `ends:${names[step]}`, cases: counts[step], given: step, holds: (index) => end[index] === step, name: { short: names[step], words: `cases that end with “${names[step]}”${closing === null ? "" : ` before “${names[closing]}”`}` } }));
+  const groups = listed.map((step): CaseGroup => ({ id: `ends:${names[step]}`, cases: counts[step], given: step, ...(same?.has(step) ? { alike: same.get(step) } : {}), holds: (index) => end[index] === step, name: { short: nameOf(step, " and "), words: `cases that end with “${nameOf(step, "” and “")}”${closing === null ? "" : ` before “${names[closing]}”`}` } }));
   if (!groups.length) return null;
   const placed = new Int32Array(names.length).fill(-1);
   if (all.length > listed.length) {

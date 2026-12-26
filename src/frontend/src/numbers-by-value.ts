@@ -30,6 +30,7 @@ import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 import { namedWithUnit } from "./unit-words";
 import { stepsAddSlices } from "./what-steps-add";
+import { givenNumber, withoutUnset } from "./zero-unset";
 
 export interface NumberStandOut {
   /** The column of the number. */
@@ -122,7 +123,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
     const kind = amountKind(column.label), [level, key] = column.id.split(/:(.*)/su), paid = paidForSteps(traces, { level: level as "case" | "event", key }), result = paid || comesOfWork(column.label);
     if (column.against || column.sides || column.running || restated.has(column.id) || !kind && !result || kind === 2 && amounts.currencies.length > 1) continue;
     const measured = { id: column.id, label: column.label, result, paid, score: SCORE.test(spacedName(column.label)) };
-    ofCases.push(sized({ ...measured, values: amountValues(column, { how: column.likely ?? (result && column.added ? "added" : "last") }) }, sizes));
+    ofCases.push(sized({ ...measured, values: withoutUnset(column.label, amountValues(column, { how: column.likely ?? (result && column.added ? "added" : "last") })) }, sizes));
     if (column.added && column.id.startsWith("event:")) {
       const own = yield* stepNumbers(traces, column.id.slice("event:".length));
       if (own) ofSteps.push(sized({ ...measured, ...own }, sizes.filter(({ id }) => id !== column.id).map((size) => ({ ...size, values: atSteps(traces, size, own) }))));
@@ -132,7 +133,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   // Round LM-C201: nor a "csat", which no word calls a share: that Billing's chats are rated 2.3 and the others 3.9 was said nowhere.
   for (const entry of breakdowns) if (entry.numeric && (entry.level === "case" || entry.perCase) && (shareNamed(entry.key) || comesOfWork(entry.key)) && !ofCases.some(({ id }) => id === `${entry.level}:${entry.key}`)) {
     const valueOf = caseValues(traces, entry), score = SCORE.test(spacedName(entry.key));
-    ofCases.push({ id: `${entry.level}:${entry.key}`, label: entry.key.replace(/^\w+:/u, ""), result: comesOfWork(entry.key), score, values: numbersOf(Float64Array, traces, (_, index) => { const text = valueOf(index)?.trim(); return text ? Number(text) : NaN; }) });
+    ofCases.push({ id: `${entry.level}:${entry.key}`, label: entry.key.replace(/^\w+:/u, ""), result: comesOfWork(entry.key), score, values: numbersOf(Float64Array, traces, (_, index) => givenNumber(valueOf(index)?.trim(), entry.unset)) });
     yield;
   }
   const first = (a: Measured, b: Measured) => Number(b.result) - Number(a.result);
@@ -235,13 +236,13 @@ export function* numbersBesideSlices({ amounts, columns, ids }: Pick<FlatCases, 
   for (const column of amounts?.columns ?? []) {
     const kind = amountKind(column.label), result = comesOfWork(column.label);
     if (column.against || column.sides || column.running || column.id === by || kind === null && !result || kind === 2 && amounts!.currencies.length > 1) continue;
-    looked.push(sized({ id: column.id, label: column.label, result, score: SCORE.test(spacedName(column.label)), values: amountValues(column, { how: column.likely ?? (result && column.added ? "added" : "last") }) }, sizes));
+    looked.push(sized({ id: column.id, label: column.label, result, score: SCORE.test(spacedName(column.label)), values: withoutUnset(column.label, amountValues(column, { how: column.likely ?? (result && column.added ? "added" : "last") })) }, sizes));
   }
   // A rating is no amount, and one of the columns with a few values.
   for (const [id, { label, values, of, tells }] of columns ?? []) {
     if (!tells || id === by || looked.some((other) => other.id === id) || !shareNamed(label) && !comesOfWork(label) || !values.every((value) => saysNothing(value) || Number.isFinite(Number(value)))) continue;
     const numbers = values.map((value) => saysNothing(value) ? NaN : Number(value));
-    looked.push({ id, label: label.replace(/^\w+:/u, ""), result: comesOfWork(label), score: SCORE.test(spacedName(label)), values: Float64Array.from(of, (place) => place === NO_VALUE ? NaN : numbers[place]) });
+    looked.push({ id, label: label.replace(/^\w+:/u, ""), result: comesOfWork(label), score: SCORE.test(spacedName(label)), values: withoutUnset(label, Float64Array.from(of, (place) => place === NO_VALUE ? NaN : numbers[place])) });
   }
   // Then amounts and quantities, then the other numbers ("Seats"), as they come.
   looked.sort((a, b) => Number(b.result) - Number(a.result) || (amountKind(b.label) ? 1 : 0) - (amountKind(a.label) ? 1 : 0));

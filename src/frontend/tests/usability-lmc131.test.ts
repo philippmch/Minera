@@ -33,7 +33,7 @@ describe("logs of several years by their months (round LM-C131)", () => {
     // Until 20 March 2026: no month after the last winter is whole but February.
     const { told, spells, traces } = read(1144, (month) => cold(month) ? 9 : 3, (i, month) => part(i, 53) < (cold(month) ? 0.75 : 0.1) ? "Heating" : "Food", usual);
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatch(/^In Dec to Jan of each year (2\.9|3|3\.1) times as many cases started as before and after: 2\d\d a month, not 9\d a month\. Most of the additional ones were with Aid “Heating”: 2\d\d a month, not \d+\.$/);
+    expect(told[0]).toMatch(/^From Dec to Jan of each year (2\.9|3|3\.1) times as many cases started as before and after: 2\d\d a month, not 9\d a month\. Most of the additional ones were with Aid “Heating”: 2\d\d a month, not \d+\.$/);
     expect(new Set(Array.from(spells[0].behind, (index) => traces[index].events[0].timestamp!.slice(0, 7)))).toEqual(new Set(["2023-12", "2024-01", "2024-12", "2025-01", "2025-12", "2026-01"]));
   });
 

@@ -17,6 +17,7 @@ import { BY_ITSELF, A_FEW, FEWEST, sinceWords, TO_COME, UNFINISHED, type CasePer
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
+import { sameEndSlices } from "./same-ends";
 import { inChunks, type Slices } from "./slices";
 
 /** What a case does or does not: goes through a step, does it more than once, or keeps a target; round LM-C105: or is one with a column's value; round LM-C115: or goes through without staff (system-work.ts; `words`: "without a person"), or does `step` before `then`; round LM-C123: or goes no further than a step (`ends`). */
@@ -432,7 +433,9 @@ export function* endDeedSlices({ table, running }: Pick<LogCases, "table" | "run
     for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; through[steps[at]]++; }
     ended[last[index] = steps[offsets[index + 1] - 1]]++;
   } });
-  const passed = (step: number) => ended[step] <= (1 - GO_ON) * through[step], listed = names.map((_, step) => step).filter((step) => ended[step] >= HOLDERS && (every || passed(step)));
+  // Round LM-C209: which of two steps done in either order was the last tells of no other end; that is told of their order.
+  const same = yield* sameEndSlices(table, last);
+  const passed = (step: number) => ended[step] <= (1 - GO_ON) * through[step], listed = names.map((_, step) => step).filter((step) => ended[step] >= HOLDERS && !same?.has(step) && (every || passed(step)));
   if (!listed.length) return null;
   const place = new Int32Array(names.length).fill(-1);
   listed.forEach((step, at) => { place[step] = at; });

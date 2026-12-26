@@ -4,7 +4,7 @@
 // ones spend 12 days less between “Consultation started” and “Highways response”", which they never came to. What is asked
 // of ends is another thing: how large each is, whether it was as large in spring, and with which values of the columns
 // cases end so more often. Cases that still run have no end yet and count nowhere here.
-import type { SpanMeasure } from "./attribute-breakdown";
+import { withArticle, type SpanMeasure } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { everyGroup, type CaseGroup, type Grouping } from "./case-groups";
 import { RUNNING } from "./case-target";
@@ -12,6 +12,7 @@ import { errorsAmong } from "./chance";
 import { withoutClosingSlices } from "./closing-step";
 import { sharesApart, type ComparisonText } from "./compare";
 import { decidedSlices } from "./decided-cases";
+import { endsAfterSlices } from "./ends-after";
 import { endStepSlices, type EndStep } from "./end-steps";
 import { endsTogetherSlices, endTogetherSentence, saysAlone, type EndTogether, type Factor } from "./ends-together";
 import type { FlatCases } from "./flat-cases";
@@ -19,6 +20,7 @@ import type { GroupOverview } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { joinedGroup, joinedShares } from "./joined-parts";
 import { casePeriodSlices, FEWEST, logPartSlices, TO_COME, UNFINISHED } from "./log-parts";
+import { bandWords } from "./number-bands";
 import { numbersOf } from "./number-list";
 import { openTooLongSentence, openTooLongSlices, type OpenTooLong } from "./open-too-long";
 import { onlyOtherMonths } from "./same-months";
@@ -37,7 +39,7 @@ export interface EndValue extends EndRow { by: string; column: string; id: strin
 export type ToldEnd = readonly [value: number, end: number, also?: readonly number[]];
 export interface EndBoard {
   /** The ways to end, the most common first; `step` null for the few cases that end elsewhere. */
-  ends: readonly { id: string; name: string; step: number | null }[];
+  ends: readonly { id: string; name: string; step: number | null; /** Round LM-C209: the step that brought them there, where the others come to that end's step as well (ends-after.ts). */ after?: number; /** The steps done in either order there (same-ends.ts). */ alike?: readonly number[] }[];
   all: EndRow;
   running: number;
   /** By when the cases started; empty for a log of one period. */
@@ -85,6 +87,8 @@ const AN_END = 0.5;
 
 /** The cases of a group (of `places` in its grouping): how many are over, still run, and end each way. */
 interface Row { group: CaseGroup; places: readonly number[]; over: number; open: number; ways: readonly number[] }
+const CASES_WITH = "cases with ";
+const anyNumber = ({ short, words }: CaseGroup["name"]): CaseGroup["name"] => { const key = words.slice(CASES_WITH.length, words.length - bandWords(short).length).trim(); return { short: "any", words: `${CASES_WITH}${withArticle(key)}` }; };
 /** Ranges beside each other whose cases end each way within so much of each other are one. */
 const ALIKE = 0.1;
 /**
@@ -92,14 +96,17 @@ const ALIKE = 0.1;
  * more" apart, each held against others the half of which were refused for the same reason.
  */
 function alikeRanges(rows: readonly Row[]): readonly Row[] {
-  if (rows.some(({ group }) => !group.band)) return rows;
+  if (!rows.some(({ group }) => group.band)) return rows;
   const out: Row[] = [], sum = (a: readonly number[], b: readonly number[]) => a.map((own, end) => own + b[end]);
-  for (const row of [...rows].sort((a, b) => a.group.band!.min - b.group.band!.min)) {
+  for (const row of rows.filter(({ group }) => group.band).sort((a, b) => a.group.band!.min - b.group.band!.min)) {
     const last = out.at(-1);
     if (!last || !last.over || !row.over || last.ways.some((count, end) => Math.abs(count / last.over - row.ways[end] / row.over) > ALIKE)) out.push(row);
     else out[out.length - 1] = { group: joinedGroup(last.group, row.group), places: [...last.places, ...row.places], over: last.over + row.over, open: last.open + row.open, ways: sum(last.ways, row.ways) };
   }
-  return out;
+  // Round LM-C209: a 0 that stands for none given is no range, and whoever has any of them "has a CreditScore".
+  const [all] = out;
+  if (out.length === 1 && rows.length > 2 && rows.some(({ group }) => !group.band)) out[0] = { ...all, group: { ...all.group, name: anyNumber(rows.find(({ group }) => group.band)!.group.name) } };
+  return [...out, ...rows.filter(({ group }) => !group.band)];
 }
 
 interface Settled { of: Int16Array; width: number; given: readonly number[]; decided: Float64Array; steps: readonly EndStep[] | null; }
@@ -295,10 +302,10 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (when!.of[index] >= 0 && left[when!.of[index]]) kept[index] = -1; });
     return kept;
   }
-  const way = yield* leaverSlices(table, running);
+  const way = yield* leaverSlices(table, running), after = yield* endsAfterSlices(table, of, groups.map(({ given }) => given));
   return {
     together, tooLong, ...(closing === undefined ? {} : { closing: table.names[closing] }), ...(way && { goal: way.steps[way.steps.length - 1] }),
-    ends: groups.map(({ id, name, given }) => ({ id, name: name.short, step: given ?? null })), all: { name: "All cases", over, cases: all }, running: still, periods, changes,
+    ends: groups.map(({ id, name, given, alike }, at) => ({ id, name: name.short, step: given ?? null, ...(alike && { alike }), ...(after[at] === undefined ? {} : { after: after[at] }) })), all: { name: "All cases", over, cases: all }, running: still, periods, changes,
     values: kept.map(({ weights: _, months: __, side: ___, ...value }) => value),
     told: told.filter(([value, end]) => { const { by, id, way, words, cases, over: own, others } = kept[value]; return !together.some((item) => saysAlone(item, way ? id : by, cases[end] / own - others.cases[end] / others.over)
       // Round LM-C168: that one manager wins more in one region left out that another one wins far less.
@@ -313,6 +320,8 @@ export function withBoard(overview: GroupOverview, board: EndBoard): GroupOvervi
 }
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1), quoted = (name: string) => `“${name}”`, share = (cases: number, over: number) => shareText(cases, over);
+/** An end as it stands within quotation marks: “make delivery” and “confirm payment” where both are done, in either order. */
+const endName = ({ name, alike }: { name: string; alike?: readonly number[] }, names: readonly string[]) => alike?.map((step) => names[step]).join("” and “") ?? name, endNamed = (end: { name: string; alike?: readonly number[] }, names: readonly string[]) => quoted(endName(end, names));
 
 /**
  * What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often.
@@ -323,14 +332,14 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   // Round LM-C150: 87.5% and 12.5% are "88% and 12%", not "88% and 13%".
   if (named.length === 2 && named[0].cases + named[1].cases === all.over) named[1].cases -= 1e-6;
   const verb = (step: number | null) => goal === undefined || step === null || step === goal ? "end with" : "leave off after";
-  if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, cases, step }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${quoted(name)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${quoted(name)}`]), closing === undefined ? "." : `, before “${closing}”.`]);
+  if (named.length) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, alike, cases, step, after }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && !named.some((end) => end.alike) && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${endNamed({ name, alike }, names)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${endNamed({ name, alike }, names)}`, after === undefined ? "" : ` after ${quoted(names[after])}`]), closing === undefined ? "." : `, before “${closing}”.`]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end, also = []] of told) {
     const { words, over, cases, way } = values[value], others = withoutAlso(values, value, end, also);
-    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${quoted(ends[end].name)}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.`]);
+    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${endNamed(ends[end], names)}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.`]);
   }
-  for (const item of together) out.push(endTogetherSentence(item, ends[item.end].name, verb(ends[item.end].step)));
-  if (tooLong) out.push(openTooLongSentence(tooLong, ends[tooLong.end].name, names));
+  for (const item of together) out.push(endTogetherSentence(item, endName(ends[item.end], names), verb(ends[item.end].step)));
+  if (tooLong) out.push(openTooLongSentence(tooLong, endName(ends[tooLong.end], names), names));
   // "Over 99% of the cases".
   return out.map((line) => line.filter((run) => run !== "").map((run, at) => at ? run : typeof run === "string" ? upper(run) : { ...run, b: upper(run.b) }));
 }

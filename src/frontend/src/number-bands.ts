@@ -21,7 +21,7 @@ const digits = (value: number) => String(Math.abs(value)).replace(".", "").repla
  */
 export function pastRound(from: number): number | null {
   const round = Number((from - 0.01).toPrecision(12));
-  return !Number.isInteger(from) && Number.isInteger(round) && round > 0 && digits(round) < digits(from) ? round : null;
+  return !Number.isInteger(from) && Number.isInteger(round) && round >= 0 && digits(round) < digits(from) ? round : null;
 }
 /** "600 or more", "over 600"; "2015 or later". */
 export const fromWords = (from: number, years = false): string => { if (years) return `${from}${LATER}`; const past = pastRound(from); return past === null ? `${numberText(from)}${MORE}` : `${OVER}${numberText(past)}`; };
@@ -29,7 +29,7 @@ export const fromWords = (from: number, years = false): string => { if (years) r
 export const belowWords = (below: number, years = false): string => { if (years) return `${BEFORE}${below}`; const past = pastRound(below); return past === null ? `under ${numberText(below)}` : `up to ${numberText(past)}`; };
 
 /** A range: the smallest and largest value held, and the round numbers it starts at and stays below, where it has them. */
-export interface NumberBand { min: number; max: number; from?: number; below?: number; /** They are years. */ years?: true; }
+export interface NumberBand { min: number; max: number; from?: number; below?: number; /** They are years. */ years?: true; /** Round LM-C209: a 0 of the column stands for none given, and is not below any number (zero-unset.ts). */ unset?: true; }
 
 /** How far from where a fifth of the cases end a round number may be, as a share of a range's cases. */
 const NEAR = 0.25;
@@ -103,8 +103,8 @@ export function bandLabel({ min, max, from, below, years }: NumberBand, whole: b
 }
 
 /** What a filter on a range asks for: nothing beyond the first and the last. */
-export const bandLimits = ({ min, max, from, below, years }: NumberBand, label: string): { min?: number; max?: number } =>
-  /^(under|up to|before) /.test(label) ? { max } : label.endsWith(MORE) || label.endsWith(LATER) || label.startsWith(OVER) ? { min: from ?? min } : { min: from ?? min, max: below !== undefined && label.endsWith(` ${(years ? String : numberText)(below - 1)}`) ? below - 1 : max };
+export const bandLimits = ({ min, max, from, below, years, unset }: NumberBand, label: string): { min?: number; max?: number } =>
+  /^(under|up to|before) /.test(label) ? unset ? { min, max } : { max } : label.endsWith(MORE) || label.endsWith(LATER) || label.startsWith(OVER) ? { min: from ?? min } : { min: from ?? min, max: below !== undefined && label.endsWith(` ${(years ? String : numberText)(below - 1)}`) ? below - 1 : max };
 
 /** A range in a sentence, after its column's name: "in 1,000 – 2,500", "under 1,000", "of 4,000 or more", "of 0", "in 2015 or later". */
 export const bandWords = (label: string): string => OPEN.test(label) ? label : label.endsWith(LATER) ? `in ${label}` : label.endsWith(MORE) || !label.includes(" – ") ? `of ${label}` : `in ${label}`;

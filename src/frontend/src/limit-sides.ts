@@ -13,7 +13,7 @@ export function limitRow({ values }: AttributeBreakdown, from: number, above: bo
   const rows = values.filter(({ band }) => band && (above ? band.min >= from : band.max < from)), whole = rows.every(({ band }) => Number.isInteger(band!.min) && Number.isInteger(band!.max));
   if (!rows.length) return null;
   if (rows.length === 1) return rows[0];
-  const min = Math.min(...rows.map(({ band }) => band!.min)), max = Math.max(...rows.map(({ band }) => band!.max)), band: NumberBand = { min, max, ...(above ? { from } : { below: from }), ...(rows[0].band!.years ? { years: true as const } : {}) };
+  const min = Math.min(...rows.map(({ band }) => band!.min)), max = Math.max(...rows.map(({ band }) => band!.max)), band: NumberBand = { min, max, ...(above ? { from } : { below: from }), ...(rows[0].band!.years ? { years: true as const } : {}), ...(rows[0].band!.unset ? { unset: true as const } : {}) };
   return { label: bandLabel(band, whole, !above, above), value: `${min}..${max}`, band, cases: rows.reduce((sum, { cases }) => sum + cases, 0), events: rows.reduce((sum, { events }) => sum + events, 0), median: null, mean: null };
 }
 
