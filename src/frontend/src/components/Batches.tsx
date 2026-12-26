@@ -3,6 +3,7 @@ import { batchesOf, findBatches, NO_PEOPLE } from "../batches-on-demand";
 import { farDates } from "../far-dates";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { CaseLink } from "./CaseLink";
+import { useRowsShown } from "./useRowsShown";
 import { type BatchDiscoveryExport, type BatchGroup, type BatchInstance, type MineraExport, numberFormat } from "../types";
 import { clockText, clockZone, dataClock, UTC_CLOCK, type LogClock } from "../log-clock";
 
@@ -84,12 +85,45 @@ export function nearBatches(analysis: BatchDiscoveryExport, within: readonly [nu
 
 /** Batches listed per pair before "Show all". */
 export const BATCHES_SHOWN = 20;
+/** Events listed of a batch before "Show all"; and those of a pair up to which each batch's are drawn before it is opened. */
+const BATCH_EVENTS_SHOWN = 50, DRAWN_AT_ONCE = 1_000;
+
+/** The events of a batch, where many on opening it: thousands of batches hold every event of a busy log. */
+function BatchEvents({ events, clock }: { events: NonNullable<BatchGroup["batches"]>[number]["events"]; clock: LogClock }) {
+  const rows = useRowsShown(events, BATCH_EVENTS_SHOWN, { noun: "events" });
+  return <>
+    <ul className="batch-evidence">
+      {rows.shown.map((event, eventIndex) => (
+        <li key={`${event.case_id}-${event.trace_index}-${event.event_index}-${eventIndex}`}>
+          <span>case {event.case_id ? <CaseLink id={event.case_id} from="a batch" /> : "(missing case)"}</span>
+          <span>{batchSpan(event.start, event.complete, clock)}</span>
+        </li>
+      ))}
+    </ul>
+    {rows.more}
+  </>;
+}
+
+function BatchCard({ batch, clock, drawn }: { batch: NonNullable<BatchGroup["batches"]>[number]; clock: LogClock; drawn: boolean }) {
+  const [open, setOpen] = useState(false);
+  const events = batch.events ?? [];
+  const cases = new Set(events.map((event) => event.case_id)).size;
+  return (
+    <details className="batch-card" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="batch-card-head">
+        <strong title={batchKind(batch).hint}>{batchKind(batch).label}</strong>
+        <span className="batch-card-meta">{events.length} event{events.length === 1 ? "" : "s"} of {cases} case{cases === 1 ? "" : "s"}</span>
+        <span>{batchSpan(batch.start, batch.complete, clock)}</span>
+      </summary>
+      {(open || drawn) && events.length > 0 && <BatchEvents events={events} clock={clock} />}
+    </details>
+  );
+}
 
 function Group({ group, data, clock }: { group: BatchGroup; data: MineraExport; clock: LogClock }) {
-  const [all, setAll] = useState(false);
   const activity = activityName(group, data);
   const resource = group.resource?.trim() || "(missing resource)";
-  const batches = group.batches ?? [];
+  const batches = group.batches ?? [], rows = useRowsShown(batches, BATCHES_SHOWN, { noun: "batches" });
   const batchCount = Number.isFinite(group.batch_count) ? group.batch_count : batches.length;
   const eventCount = Number.isFinite(group.event_count) ? group.event_count : "—";
   return (
@@ -102,33 +136,9 @@ function Group({ group, data, clock }: { group: BatchGroup; data: MineraExport; 
         <p className="empty-note">No batches in this category.</p>
       ) : (
         <div className="batch-list">
-          {(all ? batches : batches.slice(0, BATCHES_SHOWN)).map((batch, index) => {
-            const events = batch.events ?? [];
-            const cases = new Set(events.map((event) => event.case_id)).size;
-            // One line per batch; its events fold out (a busy log has thousands of batches).
-            return (
-              <details className="batch-card" key={`${batch.type}-${index}`}>
-                <summary className="batch-card-head">
-                  <strong title={batchKind(batch).hint}>{batchKind(batch).label}</strong>
-                  <span className="batch-card-meta">{events.length} event{events.length === 1 ? "" : "s"} of {cases} case{cases === 1 ? "" : "s"}</span>
-                  <span>{batchSpan(batch.start, batch.complete, clock)}</span>
-                </summary>
-                {events.length > 0 && (
-                  <ul className="batch-evidence">
-                    {events.map((event, eventIndex) => (
-                      <li key={`${event.case_id}-${event.trace_index}-${event.event_index}-${eventIndex}`}>
-                        <span>case {event.case_id ? <CaseLink id={event.case_id} from="a batch" /> : "(missing case)"}</span>
-                        <span>{batchSpan(event.start, event.complete, clock)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </details>
-            );
-          })}
-          {!all && batches.length > BATCHES_SHOWN && (
-            <button className="btn-ghost" onClick={() => setAll(true)}>Show all {numberFormat.format(batches.length)} batches</button>
-          )}
+          {/* One line per batch; its events fold out (a busy log has thousands of batches). */}
+          {rows.shown.map((batch, index) => <BatchCard key={`${batch.type}-${index}`} batch={batch} clock={clock} drawn={groupEvents(group) <= DRAWN_AT_ONCE} />)}
+          {rows.more}
         </div>
       )}
     </article>
@@ -144,25 +154,23 @@ export const BATCH_GROUPS_SHOWN = 10;
  * was listed in the order found, with every event of every batch).
  */
 function BatchGroups({ analysis, data, clock }: { analysis: BatchDiscoveryExport; data: MineraExport; clock: LogClock }) {
-  const [all, setAll] = useState(false);
   const ordered = useMemo(() => analysis.groups.map((group, index) => ({ group, index }))
     .sort((a, b) => groupEvents(b.group) - groupEvents(a.group) || a.index - b.index), [analysis]);
+  const rows = useRowsShown(ordered, BATCH_GROUPS_SHOWN, { noun: "pairs", text: ({ group }) => `${activityName(group, data)} ${group.resource ?? ""}` });
   const batches = analysis.groups.reduce((sum, group) => sum + (Number.isFinite(group.batch_count) ? group.batch_count : (group.batches ?? []).length), 0);
   const events = analysis.groups.reduce((sum, group) => sum + groupEvents(group), 0);
   const top = ordered[0].group;
-  const shown = all ? ordered : ordered.slice(0, BATCH_GROUPS_SHOWN);
   return (
     <>
       <p className="query-intro">
         {numberFormat.format(batches)} batch{batches === 1 ? "" : "es"} of {numberFormat.format(events)} events in {numberFormat.format(ordered.length)} step-and-person pair{ordered.length === 1 ? "" : "s"}.
         {" "}Most batched: <strong>{activityName(top, data)}</strong> by {top.resource?.trim() || "(missing resource)"} ({numberFormat.format(groupEvents(top))} events).
       </p>
+      {rows.find}
       <div className="batch-groups">
-        {shown.map(({ group, index }) => <Group key={`${group.activity}-${group.resource}-${index}`} group={group} data={data} clock={clock} />)}
+        {rows.shown.map(({ group, index }) => <Group key={`${group.activity}-${group.resource}-${index}`} group={group} data={data} clock={clock} />)}
       </div>
-      {ordered.length > shown.length && (
-        <div className="query-actions"><button className="btn-ghost" onClick={() => setAll(true)}>Show all {numberFormat.format(ordered.length)} pairs</button></div>
-      )}
+      {ordered.length > BATCH_GROUPS_SHOWN && <div className="query-actions">{rows.more}</div>}
     </>
   );
 }

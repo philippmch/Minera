@@ -4,6 +4,7 @@ import { declareCheckSummary, declareModelJson, declareRuleSentence, type Declar
 import { downloadQueryBlob } from "../log-query";
 import { activitiesNamed, RULES_STEP, rulesAbout } from "../rule-lists";
 import { RuleList, RuleSearch } from "./RuleList";
+import { useRowsShown } from "./useRowsShown";
 import {
   DECLARE_TEMPLATES,
   type DeclareConformanceTrace,
@@ -64,7 +65,6 @@ export function declareConformanceCases(conformance: readonly DeclareConformance
 }
 
 export function DeclareModel({ model, conformance, data, title = "Declare", actions, onCheckLog }: DeclareModelProps) {
-  const [allCases, setAllCases] = useState(false);
   const [search, setSearch] = useState("");
   const listed = DECLARE_TEMPLATES.filter((template) => Array.isArray(model[template]));
   // Families with rules first-class; the empty ones are named in one line below.
@@ -99,6 +99,7 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
     );
   };
   const unfit = useMemo(() => (conformance ?? []).filter((trace) => !trace.is_fit), [conformance]);
+  const unfitRows = useRowsShown(unfit, SHOWN_CASES, { noun: "cases", text: (trace) => trace.case_id ?? "" });
   // Which rules the cases break, most cases first: on a log where most cases
   // break something, this says more than reading the cases one by one.
   const broken = useMemo(() => unfit.length > 0 ? declareCheckSummary(declareConformanceCases(unfit, data)).broken : [], [unfit, data]);
@@ -134,8 +135,9 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
             {broken.length > SHOWN_BROKEN_RULES && <p className="muted">{(broken.length - SHOWN_BROKEN_RULES).toLocaleString("en-US")} more {broken.length - SHOWN_BROKEN_RULES === 1 ? "rule breaks" : "rules break"} in fewer cases.</p>}
           </>}
           <h3>Cases that break a rule</h3>
+          {unfitRows.find}
           <div className="declare-diagnostics">
-            {(allCases ? unfit : unfit.slice(0, SHOWN_CASES)).map((trace, index) => (
+            {unfitRows.shown.map((trace, index) => (
               <article className="declare-trace unfit" key={trace.trace_index ?? index}>
                 <header><strong>{trace.case_id ? <CaseLink id={trace.case_id} from="the Declare check" /> : `trace ${trace.trace_index ?? index}`}</strong><span>keeps {(trace.dev_fitness * 100).toFixed(1)}% of the rules</span></header>
                 <RuleList rules={trace.deviations}>
@@ -148,7 +150,7 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
               </article>
             ))}
           </div>
-          {unfit.length > SHOWN_CASES && <button className="btn-ghost" onClick={() => setAllCases(!allCases)}>{allCases ? `Show the first ${SHOWN_CASES}` : `Show all ${unfit.length.toLocaleString("en-US")} cases`}</button>}
+          {unfitRows.more}
         </section>
       )}
     </section>

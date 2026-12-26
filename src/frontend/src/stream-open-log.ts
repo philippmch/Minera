@@ -25,7 +25,7 @@ export async function openLogEventCsv(signal?: AbortSignal): Promise<File> {
     : quote(schema.event_index_column);
   const sql = `SELECT ${select.join(", ")} FROM dataframe ORDER BY ${order}`;
   const limit = Math.min(1000000, Math.max(1, schema.event_count + 1));
-  const result = await requestLogQuery(schema, "sqlite", sql, limit, signal);
+  const result = await requestLogQuery(schema, "sqlite", sql, limit, signal, true);
   if (result.output_truncated) throw new Error("The open log has more than 1,000,000 events; export it as CSV and replay the file instead.");
   const lines = [header.join(",")];
   for (const row of result.rows) lines.push(row.map(csvCell).join(","));

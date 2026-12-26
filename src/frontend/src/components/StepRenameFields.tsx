@@ -1,4 +1,6 @@
 import { FoldingNote } from "./FoldingNote";
+import { NameOptions, NamePicker } from "./NamePicker";
+import { WHOLE_LIST } from "./useRowsShown";
 import { useId, useMemo, useState } from "react";
 import { lookalikeSteps, renamedSteps, resourceSpelling, type LookalikeSteps } from "../step-names";
 import { codedSteps } from "../sap-codes";
@@ -42,7 +44,8 @@ export function StepRenameFields({ base, renames, onChange, kind = "step" }: {
   if (!base.length) return null;
   const taken = new Set(renames.map(([from]) => from));
   const free = base.filter(name => !taken.has(name));
-  const shown = renamedSteps(base, renames);
+  // Round OM: thousands of names are typed, not picked from a list of them all.
+  const shown = renamedSteps(base, renames), long = base.length > WHOLE_LIST;
   // The other steps that end up under this row's new name.
   const mergesWith = (index: number) => {
     const [from, to] = renames[index], name = to.trim();
@@ -53,19 +56,21 @@ export function StepRenameFields({ base, renames, onChange, kind = "step" }: {
   const set = (index: number, pair: [string, string]) => onChange(renames.map((current, at) => at === index ? pair : current));
   return <div className={`filters-activities step-renames ${kind}-renames`}>
     <span className="filters-field-label">{words.label} <small>({words.hint})</small></span>
-    <datalist id={listId}>{shown.map(name => <option key={name} value={name} />)}</datalist>
+    {!long && <NameOptions id={listId} names={shown} typed="" />}
     {renames.map(([from, to], index) => <div className="step-rename-row" key={index}>
-      <select aria-label={`${words.pick} (${index + 1})`} value={from} onChange={event => set(index, [event.target.value, to])}>
+      {long ? <span className="step-rename-from">{from}</span> : <select aria-label={`${words.pick} (${index + 1})`} value={from} onChange={event => set(index, [event.target.value, to])}>
         {!base.includes(from) && <option value={from}>{from || words.choose}</option>}
         {base.filter(name => name === from || !taken.has(name)).map(name => <option key={name} value={name}>{name}</option>)}
-      </select>
+      </select>}
       <span aria-hidden="true">→</span>
-      <input type="text" list={listId} aria-label={`New name of ${from || `the ${kind}`}`} value={to} placeholder={words.placeholder}
+      {long && <NameOptions id={`${listId}-${index}`} names={shown} typed={to} />}
+      <input type="text" list={long ? `${listId}-${index}` : listId} aria-label={`New name of ${from || `the ${kind}`}`} value={to} placeholder={words.placeholder}
         onChange={event => set(index, [from, event.target.value])} />
       <button type="button" className="btn-ghost" aria-label={`Keep the name ${from}`} title="Keep its own name" onClick={() => onChange(renames.filter((_, at) => at !== index))}>×</button>
       {mergesWith(index).length > 0 && <small className="filters-chip-note">merges with {mergesWith(index).map(name => `“${name}”`).join(", ")}</small>}
     </div>)}
-    <div className="step-rename-row">{free.length > 0 && <button type="button" className="btn-ghost" onClick={() => onChange([...renames, [free[0], ""]])}>{words.add}</button>}
+    <div className="step-rename-row">{long ? <NamePicker names={free} label={words.pick} action={words.add.replace("+ ", "")} onPick={(name) => onChange([...renames, [name, ""]])} />
+      : free.length > 0 && <button type="button" className="btn-ghost" onClick={() => onChange([...renames, [free[0], ""]])}>{words.add}</button>}
       {base.length > 2 && !listing && <button type="button" className="btn-ghost" title={`Where a sheet or a manual says what each ${kind} is called`} onClick={() => setListing(true)}>Take the names from a list…</button>}</div>
     {listing && <NameListForm steps={base} kind={kind} action="Use these names" onNames={(named) => { onChange(withListedNames(renames, named)); setListing(false); }} onCancel={() => setListing(false)} />}
   </div>;
@@ -102,11 +107,12 @@ export function StepRenameAction({ name, names, busy, onRename, startOpen = fals
 }) {
   const [open, setOpen] = useState(startOpen), [to, setTo] = useState(name);
   const listId = useId();
+  const others = useMemo(() => names.filter(other => other !== name), [names, name]);
   const target = to.trim();
   const merges = target !== name && names.includes(target);
   if (!open) return <div className="map-details-actions"><button className="btn-ghost" disabled={busy} onClick={() => setOpen(true)}>Rename or merge…</button></div>;
   return <form className="map-details-actions step-rename-row" onSubmit={(event) => { event.preventDefault(); if (target && target !== name) onRename(target); }}>
-    <datalist id={listId}>{names.filter(other => other !== name).map(other => <option key={other} value={other} />)}</datalist>
+    <NameOptions id={listId} names={others} typed={to === name ? "" : to} />
     <input type="text" list={listId} aria-label={`New name of ${name}`} value={to} autoFocus onChange={(event) => setTo(event.target.value)} />
     <button type="submit" className="btn-ghost" disabled={busy || !target || target === name}>{merges ? `Merge into “${target}”` : "Rename"}</button>
     <button type="button" className="btn-ghost" onClick={() => { setOpen(false); setTo(name); onCancel?.(); }}>Cancel</button>

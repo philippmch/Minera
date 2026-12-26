@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–OB (2026-11-05 to 2026-12-26, cloud container)
+## Review-fix loop, rounds T–OM (2026-11-05 to 2026-12-26, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,38 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round OM, the hundred-eleventh usability round: Behavior answers at once on cases of hundreds of steps and says something there, and lists of thousands of people no longer stop the page
+(big logs/speed/memory line, on LM-C227). C++ and frontend.
+
+Ordinary logs again, after five rounds of object-centric ones. Every page and tool was opened on seven logs of 0.8 to 2 million events, one of each kind of process: insurance claims, machines that run for months (sessions cut at a pause), 150,000 requests done by 25,000 employees, 2,600 bank customers with hundreds of steps each, a hospital where each of 22,000 patients goes another way, an order log of 24 columns, 250,000 tickets. Most views answer within 3 s. What did not, OL's app and the new one in Chrome, four cores, one run each:
+
+| | before | now |
+|---|---|---|
+| Behavior, 2,600 cases of hundreds of steps (923,166 events) | 19.5 s, page still for 9.2 s, 215 MB sent; "typically 2.4 years ± 2.4 years" from Login to Login | 0.1 to 0.3 s, no stop, 33 KB; 17.3 days ± 17.2 days |
+| Behavior, machines (2 million events) | 7.8 s, page still for 2.8 s, 70 MB sent | 0.2 s, no stop |
+| Behavior, hospital | 2.4 s, page still for 0.8 s, 23 MB sent | 0.2 s, no stop |
+| Decision rules of the Inductive model, hospital | over 62 s (server alone: 65 s, 4.8 GB) | not timed in Chrome (server alone: 3.2 s, 1.8 GB) |
+| "Show all" of 25,000 resources | page still for 12 s, 2 GB more, 5 to 6 s for each click after it | 200 at a time, 0.1 s; found by typing in 0.2 s |
+| mark one of 25,000 people as a system | 6.2 s | 0.14 s |
+| Resources' network, 25,000 people | "organizational SNA resource bound exceeded" | the 256 with the most events, 0.3 s |
+| Event streams with the open log, 471,650 events | "SQL query result exceeds the 16777216-byte output limit" | taken in 1.6 s, checked in 0.5 to 2.7 s |
+
+**How.**
+- *The time between steps* (`step_times.cpp`, `GET /api/step-times`). The view asked for the temporal profile and then for its conformance, which names every single deviation: a case that logs in 80 times has 3,160 times from one login to a later one. The server now answers with one line for each two steps: how often, mean, deviation, how many cases are longer or shorter there and the one furthest off; `list=csv` writes the unusual times themselves, one row for each case and pair (the one furthest off). Two ways to measure: `next` (the page's choice), from a step to the next time the other comes, and where the first is repeated before that, from the last time; `every`, to every later time, as the temporal profile has it. They are the same where no case has a step twice, and the page asks which one only where some case has. For `next` the steps of a case are kept with the one done last in front, so an event looks only at the steps done since it was done last. For `every` the earlier times of one step are one group (as in round MU), and a case is unusual where its longest or its shortest time is: from the first to the last of the two, or between two next to each other. Events without a readable time are left out and counted; they made the view fail before.
+- *Decision rules* (`clean_firings`, `decision_replay.cpp`): each different case was searched for its way through the net by itself. From 200,000 events in different cases on, the token replay goes first, which reads what cases have in common once; what it does not fit is searched as before, on four threads.
+- *Long lists* (`useRowsShown.tsx`): up to 300 rows "Show all" shows all; a longer list goes on 200 at a time and has a field to find a row by the words of it. For resources, handovers, groups, batches (whose events are drawn when one is opened), cases that break a rule, Compare's tables, the pairs of Behavior and the chips of the filters. One name of thousands is typed (`NamePicker.tsx`), not picked from a drop-down of them all: systems and outsiders, renaming a resource.
+- *The network of tens of thousands of people*: OF's cut to the most active also above 10,000 resources, where the page asks (`sna_skip_missing_resources`); joint activities are compared among those kept only.
+- *Event streams*: `/api/log-query?large=true` answers up to the most any answer holds (128 MB) instead of 16 MB.
+
+**Answers that differ.** Behavior measures to the next time where a case repeats a step ("temporal profile" is one choice away and has the same figures as before). `/api/analyze-behavior` is unchanged. Where a case fits a net in several ways, the decision rules of a log above the bound may take another of them than the search; on the hospital's log the answer is the same byte for byte.
+
+Checked: `every` against OL's profile and conformance on the hospital's, the customers' and the employees' logs: the same counts, means and deviations, the same cases counted for each of 1,077 pairs and the same time furthest off. ctest 925 of 925, the replay of 2,673 recorded answers unchanged, vitest 14,735 of 14,735 (one limit adjusted after the full run), and the tests near the change again with LM-C226 and LM-C227, which touch other files of the page only.
+
+Tests: `test_review_om.cpp` (step times against every two steps taken one by one on random logs, decision paths by replay and by search, a network of 12,000 people), `test_server_review_om.cpp`, `usability-om.test.ts`.
+Harness: `round-om.tgz` (README.om; generators of the new logs, a walk through every view, button and tool).
+
+Leads for ON, biggest first: the Event streams tool's check of the order of steps stops the page for 1.8 s and answers 9.9 MB (471,650 events); the Inductive tool page takes 9 s on the 60,000 claims; the DFG of a table (advanced) 7.4 s; "Check this model" on the hospital's log 11.6 s; the decision rules of the Heuristics model there take 7 s and say nothing (all 22,000 cases fail to align); its models 16 to 20 s in the background; Compare's "Show in the report" 3.2 s; the process map stops the page for 0.6 to 0.9 s when the models of a big log arrive; "Find batches" on 471,650 events of 25,000 people 2.8 s. OL's leads stand.
 
 Round OL, the hundred-tenth usability round: a simulated log looks like the log it comes from, a causal net of a large log can be simulated, and the page no longer stands still beside a large object-centric log
 (big logs/speed/memory line, on LM-C224). C++ and frontend.

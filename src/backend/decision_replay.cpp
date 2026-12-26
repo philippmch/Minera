@@ -1,15 +1,24 @@
 #include "minera/activity_alias.hpp"
 #include "decision_replay.hpp"
+#include "model_decoration_internal.hpp"
+#include "parallel_parts.hpp"
 #include "reference_activity_selector.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <optional>
 #include <string>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace minera::detail {
 namespace {
+
+std::atomic<std::size_t> g_decision_search_events{kDecisionSearchEvents};
+constexpr std::size_t kSearchedPerThread = 64;
 
 std::string variant_key(const std::vector<std::string>& activities) {
   std::string key;
@@ -56,7 +65,50 @@ std::vector<AlignmentMove> exact_path(
   return moves;
 }
 
+using Firings = std::vector<std::optional<std::vector<std::vector<std::size_t>>>>;
+
+// The transitions each variant fires, nullopt where it does not fit the net.
+// Every variant used to be searched by itself (replay_firing_sequences): the
+// 22,000 different paths of a hospital's million events, 46 steps each through
+// loops of 28 activities, took over a minute (round OM). From
+// kDecisionSearchEvents events on, the token replay goes first, which reads
+// shared beginnings once and routes along the shortest place paths (pm4py's
+// decision mining takes its paths from it as well); what it does not fit is
+// searched as before, on up to four threads.
+Firings clean_firings(const PetriNet& net, const std::vector<std::vector<std::string>>& variants) {
+  std::size_t events = 0;
+  for (const auto& variant : variants) events += variant.size();
+  if (events < decision_search_events()) return replay_firing_sequences(net, variants);
+  Firings firing = token_replay_firing_sequences(net, variants);
+  std::vector<std::size_t> open;
+  std::unordered_set<std::string_view> names;
+  for (const auto& transition : net.transitions())
+    if (transition.activity) names.insert(net.activities()[*transition.activity]);
+  for (std::size_t variant = 0; variant < variants.size(); ++variant) {
+    // The token replay passes over a step the net does not have; such a
+    // variant deviates.
+    const bool foreign = std::any_of(variants[variant].begin(), variants[variant].end(),
+                                     [&](const std::string& name) { return !names.contains(name); });
+    if (foreign) firing[variant].reset();
+    else if (!firing[variant]) open.push_back(variant);
+  }
+  in_parallel_parts(open.size(), kSearchedPerThread, [&](std::size_t begin, std::size_t end) {
+    FiringSequenceSearch search(net, std::size_t{64} << 20);
+    for (std::size_t at = begin; at < end; ++at) {
+      bool capped = false;
+      firing[open[at]] = search(variants[open[at]], capped);
+    }
+  });
+  return firing;
+}
+
 }  // namespace
+
+std::size_t decision_search_events() noexcept { return g_decision_search_events.load(std::memory_order_relaxed); }
+
+void set_decision_search_events(std::size_t events) noexcept {
+  g_decision_search_events.store(events, std::memory_order_relaxed);
+}
 
 DecisionReplayPaths collect_decision_replay_paths(const EventLog& log,
                                                   const PetriNet& net,
@@ -83,7 +135,7 @@ DecisionReplayPaths collect_decision_replay_paths(const EventLog& log,
   }
 
   result.paths.resize(result.variants.size());
-  const auto firing = replay_firing_sequences(net, result.variants);
+  const auto firing = clean_firings(net, result.variants);
   std::vector<std::size_t> deviating;
   for (std::size_t variant = 0; variant < result.variants.size(); ++variant) {
     if (firing[variant]) {

@@ -38,6 +38,12 @@ struct DecisionReplayPaths {
   }
 };
 
+// From this many events in the distinct variants on, their paths are taken from
+// the token replay first (clean_firings, round OM). Tests lower it.
+inline constexpr std::size_t kDecisionSearchEvents = 200'000;
+[[nodiscard]] std::size_t decision_search_events() noexcept;
+void set_decision_search_events(std::size_t events) noexcept;
+
 [[nodiscard]] DecisionReplayPaths collect_decision_replay_paths(
     const EventLog& log, const PetriNet& net,
     std::string_view activity_attribute = "concept:name");

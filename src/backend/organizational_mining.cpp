@@ -226,10 +226,27 @@ struct KeptResources {
   bool most_active = false;
 };
 KeptResources kept_resources(std::size_t all, const OrganizationalSnaOptions& options, bool skip_missing_resources) {
-  const bool most_active = skip_missing_resources && all > options.max_resources && all <= kHardResources;
+  // Round OM: also of an organization of tens of thousands (a log of 25,000
+  // people was refused above kHardResources).
+  const bool most_active = skip_missing_resources && all > options.max_resources;
   if (all > options.max_resources && !most_active)
     throw std::invalid_argument("organizational SNA resource bound exceeded");
   return {all, most_active};
+}
+
+// The places of the `count` resources with the most events, ascending.
+std::vector<std::size_t> most_active_resources(const std::vector<std::string>& resources,
+                                               const std::unordered_map<std::string, std::size_t>& event_counts,
+                                               std::size_t count) {
+  std::vector<std::size_t> events(resources.size(), 0);
+  for (std::size_t i = 0; i < resources.size(); ++i)
+    if (const auto found = event_counts.find(resources[i]); found != event_counts.end()) events[i] = found->second;
+  std::vector<std::size_t> ranked(resources.size());
+  std::iota(ranked.begin(), ranked.end(), std::size_t{0});
+  std::stable_sort(ranked.begin(), ranked.end(), [&](std::size_t a, std::size_t b) { return events[a] > events[b]; });
+  if (ranked.size() > count) ranked.resize(count);
+  std::sort(ranked.begin(), ranked.end());
+  return ranked;
 }
 
 // The network of these weights: normalized where asked for, cut to the
@@ -250,13 +267,7 @@ OrganizationalSnaResult finished_network(OrganizationalSnaResult result, std::ma
       for (auto& [pair, weight] : weights) { (void)pair; weight /= maximum; }
   }
   if (kept.most_active) {
-    std::vector<std::size_t> ranked(result.resources.size());
-    std::iota(ranked.begin(), ranked.end(), std::size_t{0});
-    std::stable_sort(ranked.begin(), ranked.end(), [&](std::size_t a, std::size_t b) {
-      return event_counts[result.resources[a]] > event_counts[result.resources[b]];
-    });
-    ranked.resize(options.max_resources);
-    std::sort(ranked.begin(), ranked.end());
+    const auto ranked = most_active_resources(result.resources, event_counts, options.max_resources);
     std::vector<std::size_t> shown(result.resources.size(), result.resources.size());
     std::vector<std::string> kept;
     for (const auto index : ranked) {
@@ -774,8 +785,15 @@ OrganizationalSnaResult discover_organizational_sna_impl(
       // message; round BC, observed black-box).
       if (vectors.size() > 1 && activities.size() < 2)
         throw std::invalid_argument("ValueError: `x` and `y` must have length at least 2.");
-      for (std::size_t a = 0; a < vectors.size(); ++a) {
-        for (std::size_t b = a + 1; b < vectors.size(); ++b) {
+      // Every two of 25,000 people are 312 million correlations; the network
+      // of so many shows the most active ones alone (round OM).
+      std::vector<std::size_t> compared(vectors.size());
+      std::iota(compared.begin(), compared.end(), std::size_t{0});
+      if (kept.most_active && vectors.size() > kHardResources)
+        compared = most_active_resources(result.resources, event_counts, options.max_resources);
+      for (std::size_t first = 0; first < compared.size(); ++first) {
+        for (std::size_t second = first + 1; second < compared.size(); ++second) {
+          const std::size_t a = compared[first], b = compared[second];
           const auto& x = vectors[a];
           const auto& y = vectors[b];
 

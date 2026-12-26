@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { moreRowsText, PORTION, rowsShown } from "./useRowsShown";
 
 /** Chips shown before "Show all" on a long list (BPIC 2013: 1,440 people). */
 export const CHIP_LIMIT = 40;
@@ -42,10 +43,11 @@ export function FilterChips({ names, dropped, onToggle, noun, mode = "drop" }: {
   mode?: "drop" | "drop-cases" | "pick";
 }) {
   const [query, setQuery] = useState("");
-  const [showAll, setShowAll] = useState(false);
+  const [asked, setAsked] = useState(0);
   const long = names.length > CHIP_LIMIT;
-  const shown = visibleChips(names, dropped, query, showAll);
-  const hidden = (query.trim() ? names.filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())).length : names.length) - shown.length;
+  const matching = query.trim() ? names.filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())).length : names.length;
+  // Round OM: chips of 25,000 people held the page still for seconds; a long list goes on in portions.
+  const most = rowsShown(matching, CHIP_LIMIT, asked), shown = visibleChips(names, dropped, query, false, most), more = moreRowsText(matching, shown.length, noun);
   return <>
     {long && <input className="filters-chip-search" type="search" value={query} placeholder={`Find among ${names.length.toLocaleString("en-US")} ${noun}`} aria-label={`Find ${noun}`} onChange={(event) => setQuery(event.target.value)} />}
     <div className="filters-chips">
@@ -57,8 +59,8 @@ export function FilterChips({ names, dropped, onToggle, noun, mode = "drop" }: {
           </button>
         );
       })}
-      {hidden > 0 && <button type="button" className="btn-ghost filters-chip-more" onClick={() => setShowAll(true)}>Show all {(shown.length + hidden).toLocaleString("en-US")} {noun}</button>}
-      {showAll && long && !query.trim() && <button type="button" className="btn-ghost filters-chip-more" onClick={() => setShowAll(false)}>Show fewer</button>}
+      {more && <button type="button" className="btn-ghost filters-chip-more" onClick={() => setAsked(most + PORTION)}>{more}</button>}
+      {asked > 0 && long && !query.trim() && <button type="button" className="btn-ghost filters-chip-more" onClick={() => setAsked(0)}>Show fewer</button>}
       {long && query.trim() && shown.length === 0 && <span className="filters-chip-none">No {noun} match “{query.trim()}”.</span>}
     </div>
   </>;

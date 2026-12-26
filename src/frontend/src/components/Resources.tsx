@@ -5,6 +5,7 @@ import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { resourceWorkSlices } from "../resource-work";
 import { known, SLICED_EVENTS } from "../slices";
+import { useRowsShown } from "./useRowsShown";
 import { useSliced } from "./useSliced";
 import { useResourceWaits } from "./useResourceWaits";
 import { largerJobsSentence, longestWaitedSentence, workedSentence } from "../resource-waits";
@@ -83,7 +84,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   // 286 handovers): the first rows show, the rest on demand. Work a person
   // passes to themselves is not a handover to anyone, so it is left out
   // unless asked for.
-  const [allResources, setAllResources] = useState(false), [allHandovers, setAllHandovers] = useState(false), [withSelf, setWithSelf] = useState(false);
+  const [withSelf, setWithSelf] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   // Round LM-C51: each person's cases, their typical time and main steps, read on the cases once they are here.
   const traces = loadedTraces(useTraces(data, Boolean(network?.resources.length)));
@@ -98,6 +99,19 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const oneOwner = oneOwnerLog(network), owned = useSliced(() => oneOwner && traces.length ? ownerCaseSlices({ traces, activities: activityNames, logSpan, measure }, duration) : known(null), [oneOwner, traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
   const ends = owned?.ends ?? null;
   const [order, setOrder] = useState<"events" | "cases" | "time" | "waits">("events");
+  const byEvents = useMemo(() => (network?.resources ?? []).map((resource, id) => ({ ...resource, id })).sort((a, b) => b.event_count - a.event_count), [network]);
+  const maxEvents = byEvents[0]?.event_count ?? 1;
+  const waitOf = (name: string) => waits?.of.get(name.trim().toLowerCase());
+  const resources = useMemo(() => {
+    if (order === "events" || !work) return byEvents;
+    const caseTime = (name: string) => work.get(name)?.caseTime ?? -1, waited = (name: string) => waits?.of.get(name.trim().toLowerCase())?.sum ?? -1;
+    return [...byEvents].sort((a, b) => order === "waits" ? waited(b.name) - waited(a.name) : order === "cases" ? (work.get(b.name)?.cases ?? 0) - (work.get(a.name)?.cases ?? 0) : caseTime(b.name) - caseTime(a.name));
+  }, [byEvents, order, work, waits]);
+  const handovers = useMemo(() => (network?.handovers ?? []).map((h) => ({ from: network!.resources[h.source].name, to: network!.resources[h.target].name, self: h.source === h.target, count: h.count }))
+    .sort((a, b) => b.count - a.count), [network]);
+  const shownHandovers = useMemo(() => withSelf ? handovers : handovers.filter((h) => !h.self), [handovers, withSelf]);
+  const resourceRows = useRowsShown(resources, SHOWN, { noun: "resources", text: (resource) => resource.name });
+  const handoverRows = useRowsShown(shownHandovers, SHOWN, { noun: "handovers", text: (handover) => `${handover.from} → ${handover.to}` });
   if (!network || network.resources.length === 0) {
     return (
       <div className="layout-resources"><section className="panel map-panel reveal resources-empty">
@@ -115,14 +129,6 @@ export function Resources({ data, available = false, mining = false, fileBase, o
     );
   }
 
-  const byEvents = network.resources
-    .map((r, id) => ({ ...r, id }))
-    .sort((a, b) => b.event_count - a.event_count);
-  const maxEvents = byEvents[0]?.event_count ?? 1;
-  const caseTime = (name: string) => work?.get(name)?.caseTime ?? -1;
-  const waitOf = (name: string) => waits?.of.get(name.trim().toLowerCase()), waited = (name: string) => waitOf(name)?.sum ?? -1;
-  const resources = order === "events" || !work ? byEvents
-    : [...byEvents].sort((a, b) => order === "waits" ? waited(b.name) - waited(a.name) : order === "cases" ? (work.get(b.name)?.cases ?? 0) - (work.get(a.name)?.cases ?? 0) : caseTime(b.name) - caseTime(a.name));
   const actions = Boolean(onKeepResource || onShowOnMap || onShowOverTime);
   const columns = (actions ? 4 : 3) + (work ? 3 : 0) + (waits ? waits.worked ? 2 : 1 : 0);
   const sortHead = (key: "events" | "cases" | "time" | "waits", label: string, title: string) => (
@@ -141,16 +147,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
     .map((item) => item.when ? weekSentence(item.when, activityNames, duration) : slowWorkSentence(item, activityNames, duration));
   const waitLines = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []), ...(worked ? [worked] : []), ...(mostWaited && !oneOwner ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration, slowWork ?? []), ...(waits?.larger ?? []).map((item) => largerJobsSentence(item, all, activityNames, duration)), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
 
-  const handovers = network.handovers
-    .map((h) => ({
-      from: network.resources[h.source].name,
-      to: network.resources[h.target].name,
-      self: h.source === h.target,
-      count: h.count,
-    }))
-    .sort((a, b) => b.count - a.count);
   const selfCount = handovers.filter((h) => h.self).reduce((sum, h) => sum + h.count, 0);
-  const shownHandovers = withSelf ? handovers : handovers.filter((h) => !h.self);
   const maxHandover = shownHandovers[0]?.count ?? 1;
 
   return (
@@ -173,6 +170,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
           on typically take longer than the cases they did not{longer.length > 3 ? <>, and so do those of {numberFormat.format(longer.length - 3)} more (tagged “longer”)</> : null}.
           A person on the slow cases may hold them up, or simply be the one the hard cases go to.
         </p>}
+        {resourceRows.find}
         <div className="activity-table-scroll"><table className="activity-table resource-table">
           <thead>
             <tr>
@@ -188,7 +186,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
             </tr>
           </thead>
           <tbody>
-            {(allResources ? resources : resources.slice(0, SHOWN)).map((resource) => { const row = work?.get(resource.name); return (
+            {resourceRows.shown.map((resource) => { const row = work?.get(resource.name); return (
               <Fragment key={resource.name}><tr>
                 <td>{resource.name}{onRenameResource && <button type="button" className="btn-ghost timing-rename-toggle" disabled={mining} aria-expanded={renaming === resource.name}
                   aria-label={`Rename or merge “${resource.name}”`} title="Give the resource another name, or another resource's name to merge the two (every view and download then uses it)"
@@ -225,7 +223,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
             ); })}
           </tbody>
         </table></div>
-        {resources.length > SHOWN && <button className="btn-ghost" onClick={() => setAllResources(!allResources)}>{allResources ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(resources.length)} resources`}</button>}
+        {resourceRows.more}
       </section>
 
       <SystemWorkPanel data={data} logSpan={logSpan} busy={mining} fileBase={fileBase} onFilterCases={onFilterCases} onCompare={onCompareHands} />
@@ -238,6 +236,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
           {fileBase !== undefined && shownHandovers.length > 0 && <TableExport file={`${fileBase} - handovers`} label={`every handover${withSelf ? "" : " to others"}`} tables={() => [handoverTable(data, withSelf)]} />}
         </div>
         {selfCount > 0 && <label className="query-check"><input type="checkbox" checked={withSelf} onChange={(event) => setWithSelf(event.target.checked)} /> Include work a resource passes to itself</label>}
+        {handoverRows.find}
         {shownHandovers.length === 0 ? (
           <div className="model-empty">
             {oneOwner ? "Each case stays with one person from start to end, so nothing is handed over." : "No handovers — every case stays with a single resource."}
@@ -253,7 +252,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
               </tr>
             </thead>
             <tbody>
-              {(allHandovers ? shownHandovers : shownHandovers.slice(0, SHOWN)).map((handover) => (
+              {handoverRows.shown.map((handover) => (
                 <tr key={`${handover.from}>${handover.to}`}>
                   <td>
                     {handover.from} <span className="trail-sep">→</span>{" "}
@@ -282,7 +281,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
             </tbody>
           </table></div>
         )}
-        {shownHandovers.length > SHOWN && <button className="btn-ghost" onClick={() => setAllHandovers(!allHandovers)}>{allHandovers ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(shownHandovers.length)} handovers`}</button>}
+        {handoverRows.more}
       </section>
       {groups}
       {/* Round LM-C169: a network of people tied to themselves alone says nothing; another field of the log may. */}

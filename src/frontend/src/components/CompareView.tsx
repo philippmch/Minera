@@ -26,6 +26,7 @@ import { useComparison, type SinceState } from "./useComparison";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { TargetControl } from "./TargetControl";
 import { WorkingHoursControl } from "./WorkingHoursControl";
+import { PORTION, useRowsShown, WHOLE_LIST } from "./useRowsShown";
 import { withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -316,15 +317,17 @@ const oneDecimal = (value: number) => (Math.round(value * 10) / 10).toLocaleStri
  */
 function More<T>({ title, meta, intro, head, rows, row, apart }: { title: string; meta: string; intro?: string; head: React.ReactNode; rows: readonly T[]; row: (item: T) => React.ReactNode; apart?: (item: T) => boolean }) {
   const [all, setAll] = useState(false);
+  const telling = apart ? rows.filter(apart) : rows, first = telling.slice(0, SHOWN), alike = rows.length - telling.length, long = rows.length > WHOLE_LIST;
+  const back = `Show the ${alike ? "clear differences" : `first ${SHOWN}`}`, whole = useRowsShown(rows, PORTION, { fewer: null }), shown = all ? whole.shown : first;
   if (!rows.length) return null;
-  const telling = apart ? rows.filter(apart) : rows, first = telling.slice(0, SHOWN), alike = rows.length - telling.length, shown = all ? rows : first;
   return (
     <section className="panel compare-table reveal" aria-label={title}>
       <div className="panel-head"><h2>{title}</h2><span className="panel-meta">{meta}</span></div>
       {intro && shown.length > 0 && <p className="filters-hint">{intro}</p>}
       {shown.length > 0 ? <div className="activity-table-scroll"><table className="activity-table"><thead>{head}</thead><tbody>{shown.map(row)}</tbody></table></div>
         : <p className="filters-hint">No clear difference: the two are no more apart here than chance would have them.</p>}
-      {rows.length > first.length && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? first.length ? `Show the ${alike ? "clear differences" : `first ${SHOWN}`}` : "Hide" : `Show all ${count(rows.length)}${alike && first.length ? ` (${count(alike)} no more apart than chance would have them)` : ""}`}</button>}
+      {all && long && whole.more}
+      {rows.length > first.length && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? first.length ? back : "Hide" : `Show ${long ? `${PORTION} of` : "all"} ${count(rows.length)}${alike && first.length ? ` (${count(alike)} no more apart than chance would have them)` : ""}`}</button>}
     </section>
   );
 }

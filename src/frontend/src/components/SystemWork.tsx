@@ -10,8 +10,10 @@ import { type Doer, handWords, NO_PERSON, onlyGroup, OUTSIDE, outsideAmong, perh
 import { calendarSeconds, dayDuration, longDuration, workingDuration } from "../timing-overview";
 import type { MineraExport } from "../types";
 import { useWorkingHours, workingSchedule } from "../working-hours";
+import { NamePicker } from "./NamePicker";
 import { TableExport } from "./TableExport";
 import { useResourceWaits } from "./useResourceWaits";
+import { WHOLE_LIST } from "./useRowsShown";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
 import { withUnits } from "../unit-words";
@@ -38,8 +40,13 @@ export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, 
   const { waits } = useResourceWaits(data, traces, names, logSpan?.[1] ?? null), maybe = useMemo(() => waits ? perhapsOutside(waits, resources, marks) : [], [waits, resources, marks]);
   if (!resources.length) return null;
   const told = new Set([...systems, ...outsiders]), others = resources.filter((name) => !told.has(name));
-  const mark = (label: string, as: Doer = "system") => <label className="system-mark">{label}{" "}<select aria-label={as === "system" ? "A resource that is a system" : "A resource outside, such as the customer"} value="" onChange={(event) => { const name = event.target.value; if (name) setMarks(name === " " ? { ...marks, "": true } : withMark(marks, name, as)); }}>
-    <option value="">pick one…</option>{as === "system" && blank > 0 && !nobodyIs && <option value=" ">steps that name nobody ({count(blank)})</option>}{others.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>;
+  const mark = (label: string, as: Doer = "system") => {
+    const what = as === "system" ? "A resource that is a system" : "A resource outside, such as the customer", nobody = as === "system" && blank > 0 && !nobodyIs, blanks = `steps that name nobody (${count(blank)})`;
+    const noneIs = () => setMarks({ ...marks, "": true });
+    if (others.length > WHOLE_LIST) return <span className="system-mark">{label}{" "}<NamePicker names={others} label={what} action="Mark" onPick={(name) => setMarks(withMark(marks, name, as))} />{nobody && <> <button type="button" className="btn-ghost" onClick={noneIs}>{blanks}</button></>}</span>;
+    return <label className="system-mark">{label}{" "}<select aria-label={what} value="" onChange={(event) => { const name = event.target.value; if (name === " ") noneIs(); else if (name) setMarks(withMark(marks, name, as)); }}>
+      <option value="">pick one…</option>{nobody && <option value=" ">{blanks}</option>}{others.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>;
+  };
   const chips = (all: readonly string[], as: string) => <>{all.slice(0, CHIPS).map((name) => <span key={name} className="system-chip">{name}<button type="button" aria-label={`“${name}” is ${as}`} title="This is a person or a team of yours" onClick={() => setMarks(withMark(marks, name, "person"))}>×</button></span>)}{all.length > CHIPS && ` and ${count(all.length - CHIPS)} more `}</>;
   // Round LM-C115: a town hall or a grid operator is asked about where cases wait long for it.
   const asked = maybe.length > 0 && <p className="filters-hint system-asked">Cases wait long for {maybe.map(({ name, typical }, at) => <span key={name}>{at ? at === maybe.length - 1 ? " and " : ", " : ""}“{name}” ({at ? "" : "typically "}{duration(typical)})</span>)}, and nobody else does what {maybe.length === 1 ? "is done there" : "they do"}. {maybe.length === 1 ? "Is that" : "Are they"} outside your company?{" "}

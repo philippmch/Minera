@@ -4,13 +4,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { oneLine } from "../src/display-label";
 import { modelGraphLayout, strongTieMinimum, type ModelGraph } from "../src/model-graph";
 import { computePetriLayout } from "../src/petri-layout";
-import { checkTemporalProfile, sortPairs, unusualTiming, unusualTimingCsv, type TemporalPair } from "../src/temporal-overview";
+import { sortPairs, unusualPairs, type TemporalPair } from "../src/temporal-overview";
 import { runBehaviorAnalysis, defaultBehaviorForm } from "../src/behavior-analysis";
 import { DeclareModel } from "../src/components/DeclareModel";
 import { LogSkeletonModel } from "../src/components/LogSkeletonModel";
 import { Resources } from "../src/components/Resources";
 import { ToolShortcut } from "../src/components/ToolShortcut";
-import type { MineraExport, TemporalConformanceDeviation } from "../src/types";
+import type { MineraExport } from "../src/types";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -46,36 +46,18 @@ describe("networks open on their strongest ties", () => {
 
 describe("typical time between steps", () => {
   const pairs: TemporalPair[] = [
-    { source: "A", target: "B", cases: 10, mean: 60, deviation: 5 },
-    { source: "B", target: "C", cases: 4, mean: 3600, deviation: 600 },
-    { source: "A", target: "C", cases: 4, mean: 3660, deviation: 900 },
+    { source: "A", target: "B", times: 10, mean: 60, deviation: 5, unusual: { longer: 1, shorter: 1, example: { caseId: "7", elapsed: 600, distance: 108 } } },
+    { source: "B", target: "C", times: 4, mean: 3600, deviation: 600, unusual: null },
+    { source: "A", target: "C", times: 4, mean: 3660, deviation: 900, unusual: { longer: 3, shorter: 0, example: { caseId: "7", elapsed: 9000, distance: 5.9 } } },
   ];
-  const deviation = (caseId: string, source: string, target: string, elapsed: number, distance: number): TemporalConformanceDeviation => ({ case_id: caseId, source, target, elapsed_seconds: elapsed, standard_deviation_distance: distance });
-  const traces = [[], [deviation("7", "A", "B", 600, 108), deviation("7", "A", "C", 9000, 5.9)], [deviation("9", "A", "B", 10, 10)], []];
   it("orders pairs by how common, how long or how varying they are, and finds steps", () => {
     expect(sortPairs(pairs, "common").map((p) => p.target)).toEqual(["B", "C", "C"]);
     expect(sortPairs(pairs, "longest").map((p) => p.source + p.target)).toEqual(["AC", "BC", "AB"]);
     expect(sortPairs(pairs, "variable").map((p) => p.source + p.target)).toEqual(["AC", "BC", "AB"]);
     expect(sortPairs(pairs, "common", "b c").map((p) => p.source + p.target)).toEqual(["BC"]);
   });
-  it("counts cases with unusual timing and the pairs that are off most often", () => {
-    const unusual = unusualTiming(traces, pairs);
-    expect(unusual).toMatchObject({ cases: 4, flagged: 2 });
-    expect(unusual.pairs[0]).toMatchObject({ source: "A", target: "B", cases: 2, longer: 1, shorter: 1, mean: 60, example: { caseId: "7", elapsed: 600 } });
-    expect(unusual.pairs[1]).toMatchObject({ source: "A", target: "C", cases: 1, longer: 1 });
-  });
-  it("writes every unusual timing to CSV", () => {
-    expect(unusualTimingCsv(traces, pairs).split("\n")[1]).toBe("7,A,B,600,60,5,108");
-  });
-  it("sends the profile as the request body, not in the URL", async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ conformance: { traces: [[]] } }), { status: 200, headers: { "Content-Type": "application/json" } }));
-    vi.stubGlobal("fetch", fetch);
-    await checkTemporalProfile("3", [["A", "B", 60, 5]], 3);
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).not.toContain("temporal_profile_json");
-    expect(url).toContain("temporal_zeta=3");
-    expect(init.body).toBe('[["A","B",60,5]]');
-    expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
+  it("lists the pairs that are off in most cases first", () => {
+    expect(unusualPairs(pairs).map((p) => p.source + p.target)).toEqual(["AC", "AB"]);
   });
   it("sends the native workbench's profile as the body too", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ error: "stop here" }), { status: 400, headers: { "Content-Type": "application/json" } }));

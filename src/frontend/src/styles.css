@@ -3492,6 +3492,8 @@ a.btn-ghost { text-decoration: none; }
 .system-chip button { border: 0; background: none; color: var(--ink-70); cursor: pointer; padding: 0 5px; font-size: 14px; line-height: 1.4; }
 .system-chip button:hover, .system-chip button:focus-visible { color: var(--ink); }
 .system-mark { white-space: nowrap; }
+.name-picker { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.name-picker input { width: 190px; padding: 4px 8px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); }
 @media (max-width: 600px) { .system-mark { white-space: normal; } .system-mark select { max-width: 100%; } }
 .system-work .query-actions { margin: 0 0 12px; }
 

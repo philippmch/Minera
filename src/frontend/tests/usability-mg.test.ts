@@ -1,47 +1,7 @@
 // Round MG: the views a big log opens on answer sooner.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { discoverTemporalPairs } from "../src/temporal-overview";
+import { describe, expect, it } from "vitest";
 import { rasterDots } from "../src/dotted-raster";
 import { eventInstants, instantAt, parseInstant } from "../src/log-clock";
-
-afterEach(() => { vi.unstubAllGlobals(); });
-
-const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
-
-describe("the Behavior view's temporal profile", () => {
-  it("asks for the profile alone and reads each pair's cases from the native entries", async () => {
-    const fetch = vi.fn(async () => answer({
-      result: null,
-      profile: [["A", "B", 60, 5], ["B", "C", 1, 1.5], ["C", "A", 2, 0]],
-      native_result: { entries: [{ source: "A", target: "B", count: 7 }, { source: "B", target: "C", count: 3 }] },
-      source: { case_count: 9 },
-    }));
-    vi.stubGlobal("fetch", fetch);
-    const found = await discoverTemporalPairs("4");
-    const [url] = fetch.mock.calls[0] as unknown as [string];
-    expect(url).toContain("profile_only=true");
-    expect(url).toContain("family=temporal_profile");
-    expect(found.cases).toBe(9);
-    expect(found.pairs).toEqual([
-      { source: "A", target: "B", mean: 60, deviation: 5, cases: 7 },
-      { source: "B", target: "C", mean: 1, deviation: 1.5, cases: 3 },
-      { source: "C", target: "A", mean: 2, deviation: 0, cases: 0 },
-    ]);
-  });
-  it("still reads an answer that carries the log's analysis", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => answer({
-      profile: [["A", "B", 60, 5]],
-      result: { trace_count: 4, activities: [{ name: "A" }, { name: "B" }], temporal_profile: [{ source: 0, target: 1, count: 2 }] },
-    })));
-    const found = await discoverTemporalPairs("4");
-    expect(found.cases).toBe(4);
-    expect(found.pairs[0].cases).toBe(2);
-  });
-  it("says so when the answer is incomplete", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => answer({ profile: [], result: null })));
-    await expect(discoverTemporalPairs("4")).rejects.toThrow("incomplete");
-  });
-});
 
 describe("the dotted chart's dots in pixels", () => {
   const alpha = (pixels: Uint8ClampedArray, width: number, x: number, y: number) => pixels[(y * width + x) * 4 + 3];

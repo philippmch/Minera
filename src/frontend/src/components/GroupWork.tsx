@@ -8,6 +8,7 @@ import type { SheetTable } from "../sheet-export";
 import { known, SLICED_EVENTS } from "../slices";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { useRowsShown } from "./useRowsShown";
 import { useSliced } from "./useSliced";
 import type { MapWho } from "../work-on-map";
 
@@ -62,12 +63,13 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
   const columns = useMemo(() => traces.length ? candidates.filter((column) => changesWithinCases(traces, column.key)) : candidates, [traces, candidates]);
   const key = wanted !== null && columns.some((column) => column.key === wanted) ? wanted : null;
   const work = useSliced(() => key !== null && traces.length ? groupWorkSlices(traces, key) : known(null), [traces, key], !(data.event_count >= SLICED_EVENTS));
-  const [allGroups, setAllGroups] = useState(false), [allHandovers, setAllHandovers] = useState(false);
+  const groupRows = useRowsShown(work?.groups ?? [], SHOWN, { noun: "groups", text: (group) => group.name });
+  const handoverRows = useRowsShown(work?.handovers ?? [], SHOWN, { noun: "handovers", text: (handover) => `${handover.from} → ${handover.to}` });
   if (!candidates.length || (traces.length && !columns.length)) return null;
 
   const picker = (
     <label className="group-work-column">Groups from{" "}
-      <select aria-label="Groups from" value={key ?? ""} onChange={(event) => { setChosen(event.target.value || null); setAllGroups(false); setAllHandovers(false); }}>
+      <select aria-label="Groups from" value={key ?? ""} onChange={(event) => setChosen(event.target.value || null)}>
         {key === null && <option value="">pick a column…</option>}
         {columns.map((column) => <option key={column.key} value={column.key}>{columnLabel(column.key)} ({count(column.values)} values)</option>)}
       </select>
@@ -102,8 +104,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
   const keepGroup = (name: string, cases: number, events: number, keep: boolean) =>
     onFilter?.({ key: work.key, level: "event", keep, row: { label: name, value: name, cases, events, median: null, mean: null }, shown: traces });
   const maxEvents = work.groups[0]?.events ?? 1, maxTimes = work.handovers[0]?.times ?? 1;
-  const groups = allGroups ? work.groups : work.groups.slice(0, SHOWN);
-  const handovers = allHandovers ? work.handovers : work.handovers.slice(0, SHOWN);
+  const groups = groupRows.shown, handovers = handoverRows.shown;
   const filterButtonsInline = (title: string, onKeep: (keep: boolean) => void, all = false) => <>
     <button type="button" className="btn-ghost" disabled={mining || all} title={all ? "Every case is in it" : `Keep only the ${title}`} aria-label={`Keep the ${title}`} onClick={() => onKeep(true)}>Keep</button>
     <button type="button" className="btn-ghost" disabled={mining || all} title={all ? "Every case is in it" : `Leave out the ${title}`} aria-label={`Leave out the ${title}`} onClick={() => onKeep(false)}>Leave out</button>
@@ -153,9 +154,10 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
           ))}
         </tbody>
       </table></div>
-      {work.groups.length > SHOWN && <button className="btn-ghost" onClick={() => setAllGroups(!allGroups)}>{allGroups ? `Show the first ${SHOWN}` : `Show all ${count(work.groups.length)} groups`}</button>}
+      {groupRows.more}
       {work.handovers.length > 0 && <>
         <h3 className="group-work-sub">Handovers between groups</h3>
+        {handoverRows.find}
         <div className="activity-table-scroll"><table className="activity-table group-work-handovers">
           <thead>
             <tr><th>From → To</th><th className="num">Times</th><th className="num">Cases</th>
@@ -177,7 +179,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
             ))}
           </tbody>
         </table></div>
-        {work.handovers.length > SHOWN && <button className="btn-ghost" onClick={() => setAllHandovers(!allHandovers)}>{allHandovers ? `Show the first ${SHOWN}` : `Show all ${count(work.handovers.length)} handovers`}</button>}
+        {handoverRows.more}
       </>}
       {bounces.returns.length > 0 && <>
         <h3 className="group-work-sub">Back and forth</h3>

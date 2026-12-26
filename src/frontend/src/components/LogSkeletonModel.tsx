@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { activitiesNamed, RULES_STEP, rulesAbout } from "../rule-lists";
 import { RuleList, RuleSearch } from "./RuleList";
+import { useRowsShown } from "./useRowsShown";
 import {
   type LogSkeletonConformanceTrace,
   type LogSkeletonModel as LogSkeletonData,
@@ -40,7 +41,6 @@ export function LogSkeletonModel({
   title = "Log skeleton",
   actions,
 }: LogSkeletonModelProps) {
-  const [allCases, setAllCases] = useState(false);
   const traces = conformance ?? [];
   const fitCount = traces.filter((trace) => trace.is_fit).length;
   const meanFitness =
@@ -49,6 +49,7 @@ export function LogSkeletonModel({
         traces.length
       : null;
   const deviations = traces.filter((trace) => trace.deviations?.length > 0);
+  const caseRows = useRowsShown(deviations, SHOWN_CASES, { noun: "cases that break a rule", text: (trace) => trace.case_id });
   const [search, setSearch] = useState("");
   const steps = useMemo(() => activitiesNamed(data.activities, search), [data.activities, search]);
   const relationsOf = useMemo(() => new Map(FAMILIES.map(([key]) => [key, rulesAbout(Array.isArray(model[key]) ? model[key] : [], steps)])), [model, steps]);
@@ -127,7 +128,8 @@ export function LogSkeletonModel({
           <p className="model-empty-inline">All traces satisfy the selected constraints.</p>
         ) : (
           <div className="log-skeleton-deviations">
-            {(allCases ? deviations : deviations.slice(0, SHOWN_CASES)).map((trace, index) => (
+            {caseRows.find}
+            {caseRows.shown.map((trace, index) => (
               <article
                 className="log-skeleton-trace"
                 key={`${trace.case_id}-${index}`}
@@ -154,7 +156,7 @@ export function LogSkeletonModel({
                 </RuleList>
               </article>
             ))}
-            {deviations.length > SHOWN_CASES && <button className="btn-ghost" onClick={() => setAllCases(!allCases)}>{allCases ? `Show the first ${SHOWN_CASES}` : `Show all ${deviations.length.toLocaleString("en-US")} cases that break a rule`}</button>}
+            {caseRows.more}
           </div>
         )}
       </section>

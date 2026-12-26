@@ -305,6 +305,7 @@
 #include "minera/process_tree_reduction.hpp"
 #include "minera/process_cube.hpp"
 #include "minera/resource_analysis.hpp"
+#include "minera/step_times.hpp"
 #include "minera/temporal_profile.hpp"
 #include "../analysis_json_sections.hpp"
 #include "../footprints_activity_log.hpp"
@@ -6151,6 +6152,7 @@ bool msd_key_is_text_copy(const httplib::Request& request) {
 
 #include "active_source_mining.hpp"
 #include "traces_route.hpp"
+#include "step_times_route.hpp"
 
 // Round ME: results an answer was written from, let go on the thread that
 // returns free memory after an answer is sent, before it does so (BPIC
@@ -13086,7 +13088,7 @@ std::shared_ptr<const MinedSession> query_session(const httplib::Request& reques
   return session;
 }
 void validate_query_fields(const httplib::Request& request){
-  static const std::set<std::string> allowed={"engine","limit","source_id","mode","format","preserve_nulls","keep","rows"};
+  static const std::set<std::string> allowed={"engine","limit","source_id","mode","format","preserve_nulls","keep","rows","large"};
   for(const auto& [key,value]:request.params){(void)value;if(!allowed.contains(key))throw std::invalid_argument("unknown query parameter: "+key);}
   if(request.body.empty()||request.body.size()>1024u*1024u)throw std::invalid_argument("SQL must be nonempty and within 1 MiB");
 }
@@ -13144,7 +13146,10 @@ void handle_log_query(const httplib::Request& request,httplib::Response& respons
  try{
   validate_query_fields(request);const auto session=query_session(request);const auto engine=query_engine(request);const auto limit=query_limit(request,1000);const auto source=std::to_string(session->query_source_id);
   if(engine=="sqlite"){
-   minera::LogQueryOptions options;options.max_rows=limit;allow_long_query(options,*session,request);const auto result=query_session_sqlite(*session,request.body,options);auto body=minera::log_query_json(result);body.pop_back();body+=",\"source_id\":\""+source+"\"}";response.set_content(body,"application/json");
+   minera::LogQueryOptions options;options.max_rows=limit;allow_long_query(options,*session,request);
+   // Round OM: large=true: every event of a big log at once (the Event streams tool), up to the most any answer holds.
+   if(ocel_query_bool(request,"large",false))options.max_output_bytes=kMaxResponseBytes;
+   const auto result=query_session_sqlite(*session,request.body,options);auto body=minera::log_query_json(result);body.pop_back();body+=",\"source_id\":\""+source+"\"}";response.set_content(body,"application/json");
   }else{
    // Refused before the table is built (round LU: 6 s and 6 GB first).
    if(g_query_runtime_url.empty())throw std::invalid_argument("DuckDB requires --query-runtime-url and scripts/query_runtime.py");
@@ -22562,6 +22567,7 @@ int main(int argc, char** argv) {
   api_get(server, "/api/active-source", handle_active_source);
   api_get(server, "/api/active-source-file", handle_active_source_file);
   api_get(server, "/api/traces", handle_traces);
+  api_get(server, "/api/step-times", handle_step_times);
   api_post(server, "/api/ocel/discover", ocel_log_route(handle_ocel_discovery));
   api_post(server, "/api/ocel/split", ocel_log_route(handle_ocel_split));
   api_post(server, "/api/ocel/enrich", ocel_log_route(handle_ocel_enrichment));
