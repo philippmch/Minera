@@ -411,6 +411,25 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (rest[0] - rest[1] <= ALONE * (longer[0] - longer[1])) alone.add(sameTimes(from, step, window.unit));
     yield;
   }
+  /**
+   * Round LM-C204: "“Pick” typically takes 25 minutes between 7:00 and 19:00, 14 at other times": what was missing is picked early the next morning, and
+   * that is little. Of a step that cases do again the times must differ among the first ones of each case, or among those after them.
+   */
+  const onlyAgain = ({ what, best: { window }, asked: { places }, seconds }: Candidate): boolean => {
+    if (what.kind !== "work" || !seconds) return false;
+    const { at, cases } = timesOf.get(keyOf(-1, what.step, what.who))!, first = [numberList(), numberList()], later = [numberList(), numberList()], all = [numberList(), numberList()];
+    let before = -1;
+    for (let place = 0; place < at.length; place++) {
+      const side = inside(window, places[place]) ? 0 : 1;
+      all[side].push(seconds[place]);
+      // With one person's times: whether anybody did the step in this case before.
+      if (cases[place] !== before && !steps.subarray(offsets[cases[place]], at[place]).includes(what.step)) first[side].push(seconds[place]); else later[side].push(seconds[place]);
+      before = cases[place];
+    }
+    if (later.every(({ length }) => !length)) return false;
+    const gap = ([then, others]: typeof all) => median(then.all()) - median(others.all());
+    return ![first, later].some((times) => times.every(({ length }) => length >= FEWEST) && gap(times) >= 0.5 * gap(all));
+  };
   const apart = found.filter((item) => {
     const { what, best: { window: { unit } } } = item;
     return what.kind !== "work" && what.kind !== "wait" || (what.who >= 0 ? others.has(item) : !alone.has(what.kind === "work" ? sameTimes(-1, what.step, unit) : sameTimes(what.from, what.to, unit)));
@@ -423,7 +442,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   for (const item of found) {
     if (told.length === TOLD) break;
     if (byStep(item) && told.filter(byStep).length === TOLD_BY_STEP) continue;
-    if (told.some((other) => saysTheSame(other, item)) || !everyMonth(item) || !comesAgain(item) || !kinds.every(({ count, of }) => stands(item, count, of))) continue;
+    if (told.some((other) => saysTheSame(other, item)) || onlyAgain(item) || !everyMonth(item) || !comesAgain(item) || !kinds.every(({ count, of }) => stands(item, count, of))) continue;
     told.push(item);
     yield;
   }

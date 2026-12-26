@@ -160,8 +160,9 @@ describe("round LM-C167: the larger the batch, the longer the step", () => {
     const steps = ["Saw", "Mill", "Pack"], timed = orders(true), plain = orders(false);
     const work = stepDurationStandOuts(timed, steps, logStartSource(timed)!).filter(({ reason }) => reason.name === "Quantity");
     expect(work.length).toBe(1);
-    expect(work[0].numbers!.length).toBeGreaterThanOrEqual(2);
-    expect([...stepDurationStandOutTable(work, steps).rows].length).toBe(1 + work[0].numbers!.length);
+    // Round LM-C204: a step's own time as what one piece takes.
+    expect(work[0].reason.pace!.each / 60).toBeGreaterThan(1);
+    expect([...stepDurationStandOutTable(work, steps).rows].length).toBe(1);
     const waits = waitStandOuts(plain, attributeBreakdowns(plain), steps).filter(({ key }) => key === "Quantity");
     expect(waits.filter(({ step }) => step === 1).length).toBe(1);
     expect(waits.find(({ step }) => step === 1)!.numbers!.length).toBeGreaterThanOrEqual(2);

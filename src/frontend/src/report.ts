@@ -30,7 +30,8 @@ import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, 
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
 import { numberFigures, numberLine, numberRow, numberSentence, type NumberStandOut } from "./numbers-by-value";
-import { slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
+import { sameWords } from "./step-pace";
+import { paceSentence, slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import { isMadeUp } from "./made-up-day";
@@ -318,7 +319,7 @@ const SOME_OF_THEM = 0.1;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
 /** Round LM-C201: or so many times as often, and so far apart: that comes before what is only a figure of the log. */
-const MANY_TIMES = 3, MANY_TIMES_GAP = 0.15;
+const MANY_TIMES = 3, MANY_TIMES_GAP = 0.12;
 /** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
 const TIMES_APART = 4, APART = 0.2;
 const farApart = ({ held, cases, others, othersHeld, alone }: Pick<NonNullable<CombinedCause["comes"]>, "held" | "cases" | "others" | "othersHeld" | "alone">): boolean => {
@@ -514,7 +515,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitWords(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
   // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.
-  const elsewhere = longWork ? undefined : f.stepsLonger?.find((item) => !item.when && item.reason.kind === "value" && item.reason.name !== "org:resource" && item !== longStep && item.reason.short !== value?.label && item.reason.median > item.reason.othersMedian && apart(item.reason) >= FAR_LONGER
+  // Round LM-C204: that painting takes 42 minutes for each part comes after a machine that is slower at the same number of them.
+  const elsewhere = longWork ? undefined : [...f.stepsLonger ?? []].sort((a, b) => Number(Boolean(a.reason.pace)) - Number(Boolean(b.reason.pace))).find((item) => !item.when && item.reason.kind === "value" && item.reason.name !== "org:resource" && item !== longStep && item.reason.short !== value?.label && item.reason.median > item.reason.othersMedian && apart(item.reason) >= FAR_LONGER
     && (item.reason.median - item.reason.othersMedian) * item.reason.times >= WORK_LOST * worked && !partlyLonger(null, item.step, { label: item.reason.short }));
   if (elsewhere) tell({ view: "log", kind: "here" }, slowWorkSentence(elsewhere, activityNames, duration));
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
@@ -778,8 +780,8 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   ]) });
   // Round LM-C143: who is slow at some hours or days only is told of with those, above.
   const stepsLonger = f.stepsLonger?.filter(({ when }) => !when || !f.weekTimes?.length) ?? [];
-  if (stepsLonger.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: stepsLonger.map(({ step, reason, too, numbers }) => [
-    { b: reason.short }, `: “${name(step)}” typically takes ${duration(reason.median)} (${counted(reason.times, "time")}), its other times ${duration(reason.othersMedian)} (${count(reason.others)})${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}`,
+  if (stepsLonger.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: stepsLonger.map(({ step, reason, too, numbers }) => reason.pace ? paceSentence({ step, reason, too }, data.activities.map((activity) => activity.name), duration) : [
+    { b: reason.short }, `: “${name(step)}” typically takes ${duration(reason.median)} (${counted(reason.times, "time")}), its other times ${duration(reason.othersMedian)} (${count(reason.others)})${reason.same ? sameWords(reason.same) : ""}${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}`,
     too ? `, and so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), data.activities.map((activity) => activity.name))}.` : ".",
   ]) });
   if (f.numbers?.length) differences.push({ kind: "text", text: ["Some numbers are notably higher or lower with:"] }, { kind: "list", items: f.numbers.map(numberLine) });

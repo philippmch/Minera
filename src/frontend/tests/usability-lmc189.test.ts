@@ -127,7 +127,7 @@ describe("round LM-C189: sentences", () => {
 
   it("say of whom two things together make the difference, and how it is elsewhere", () => {
     const item = (withIt: number): EndTogether => ({ by: "level", other: "age", words: "cases with Level “2”", among: "with Age of 80 or more", without: "the others", end: 0, inside: { withIt: { cases: 100, held: 19 }, others: { cases: 100, held: 60 } }, outside: { withIt: { cases: 100, held: withIt }, others: { cases: 100, held: 79 } } });
-    expect(plainText(endTogetherSentence(item(77), "Discharged"))).toBe("Of the cases with Level “2”, 19% of those with Age of 80 or more end with “Discharged”, 60% of the others. Among all other cases it makes little difference: 77% and 79%.");
-    expect(plainText(endTogetherSentence(item(68), "Discharged"))).toContain("Among all other cases it makes less of a difference: 68% and 79%.");
+    expect(plainText(endTogetherSentence(item(77), "Discharged"))).toBe("60% of the cases with Level “2” end with “Discharged”, unless they have Age of 80 or more (19%). Among all other cases that makes little difference: 79% without it, 77% with it.");
+    expect(plainText(endTogetherSentence(item(68), "Discharged"))).toContain("Among all other cases that makes less of a difference: 79% without it, 68% with it.");
   });
 });

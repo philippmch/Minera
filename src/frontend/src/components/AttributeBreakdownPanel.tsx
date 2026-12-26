@@ -12,7 +12,8 @@ import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
 import { amountPerQuantity, numberLine, numberStandOutTable } from "../numbers-by-value";
-import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
+import { sameWords } from "../step-pace";
+import { paceSentence, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import type { SheetTable } from "../sheet-export";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../slices";
 import { otherNumbersWords } from "../numbers-in-order";
@@ -319,11 +320,13 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       <ul>
         {ownTimes.map((item) => { const { step, reason, too, when, numbers } = item; return when ? (
           <li key={`${step}:${reason.label}`}>{weekSentence(when, activities, inWords).map((part, at) => typeof part === "string" ? withUnits(part) : <strong key={at}>{withUnits(part.b)}</strong>)}{timeKeep(item)}</li>
+        ) : reason.pace ? (
+          <li key={`${step}:${reason.label}`}>{paceSentence(item, activities, inWords).map((part, at) => typeof part === "string" ? withUnits(part) : <strong key={at}>{withUnits(part.b)}</strong>)}</li>
         ) : (
           <li key={`${step}:${reason.label}`}>
             <span className="attribute-breakdown-step-label">{withUnits(reason.short)}</span>
             {reason.also && <span className="attribute-breakdown-also">{` (also ${reason.also.map(withUnits).join(", ")})`}</span>}
-            {`: “${stepOfName(step)}” typically takes `}<strong>{inWords(reason.median)}</strong> ({count(reason.times)} time{reason.times === 1 ? "" : "s"}), its other times {inWords(reason.othersMedian)} ({count(reason.others)})
+            {`: “${stepOfName(step)}” typically takes `}<strong>{inWords(reason.median)}</strong> ({count(reason.times)} time{reason.times === 1 ? "" : "s"}), its other times {inWords(reason.othersMedian)} ({count(reason.others)}){reason.same && withUnits(sameWords(reason.same))}
             <span className={reason.median > reason.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{reason.median > reason.othersMedian ? " longer" : " shorter"}</span>
             {numbersToo(numbers)}
             {too && <span className="attribute-breakdown-also">{`, and so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), activities)}`}</span>}

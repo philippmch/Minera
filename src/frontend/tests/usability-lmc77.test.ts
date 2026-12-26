@@ -95,10 +95,12 @@ describe("steps that take longer with a value (round LM-C77)", () => {
     expect(found.some((item) => /^(Saw|Pack)-/.test(item.reason.value))).toBe(false);
   });
   it("tells a value once for all the steps it makes longer", () => {
-    const large = found.filter((item) => item.reason.value === "500");
+    // Round LM-C204: as what one piece takes, not by the largest orders.
+    const large = found.filter((item) => item.reason.name === "Quantity");
     expect(large).toHaveLength(1);
     expect([large[0].step, ...large[0].too!.map((item) => item.step)].sort()).toEqual([0, 1, 2]);
     const sheet = stepDurationStandOutTable(large, names);
+    expect([...sheet.rows].every((row) => /^about .+ pieces of the Quantity/.test(String(row.at(-1))))).toBe(true);
     expect([...sheet.rows].map((row) => row[1]).sort()).toEqual(["Mill", "Pack", "Saw"]);
     expect(stepsTooWords([1, 2], names)).toBe("“Mill” and “Pack”");
     expect(stepsTooWords([0, 1, 2, 3, 4, 5, 6], [..."abcdefg"])).toBe("“a”, “b”, “c”, “d”, “e” and 2 more");

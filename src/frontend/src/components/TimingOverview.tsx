@@ -42,6 +42,7 @@ import { CasesBehind } from "./MapCaseList";
 import { PathWhy, StepWhy } from "./PathWhy";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
+import { paceWords, sameWords } from "../step-pace";
 import { pathWaitReasonSlices, startWaitReasonSlices, stepDurationReasonSlices, type PathWaitReason } from "../path-reasons";
 
 /** Round LM-C30: above this many events the workbook explains the first 3 steps and waits, else 10. */
@@ -186,7 +187,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const whyRows = eventsOf(traces) > WHY_LARGE_LOG ? 3 : 10;
   // As Why? says it: the row names the step or path, so a value is said without it.
   const whyText = (reasons: PathWaitReason[]) => reasons.length
-    ? reasons.map((reason) => `${reason.kind === "step" ? reason.label.replace(/^after/u, "After") : reason.short}${reason.also?.length ? ` (also ${reason.also.join(", ")})` : ""}: typically ${shown(reason.median)} (${count(reason.times)} times), otherwise ${shown(reason.othersMedian)}`).join("; ")
+    ? reasons.map((reason) => `${reason.kind === "step" ? reason.label.replace(/^after/u, "After") : reason.short}${reason.also?.length ? ` (also ${reason.also.join(", ")})` : ""}: typically ${shown(reason.median)} (${count(reason.times)} times), otherwise ${shown(reason.othersMedian)}${reason.same ? sameWords(reason.same) : ""}${reason.pace ? `, about ${paceWords(reason.pace, shown, true)}` : ""}`).join("; ")
     : "nothing stands out";
   // Round MM: in slices: on 150,000 cases the page answered nothing for 2 s after the click.
   const timingTables = function* (): Slices<SheetTable[]> {

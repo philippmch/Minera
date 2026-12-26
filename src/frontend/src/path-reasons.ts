@@ -18,16 +18,18 @@ import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, numberOr
 import { caseStarts, codedColumn } from "./event-codes";
 import { caseSteps, type StartSource, type StepInstance } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
-import { numberList, placeList, type Places } from "./number-list";
+import { numberList, numbersOf, placeList, type Places } from "./number-list";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, wholly, type Slices } from "./slices";
 import { ascending, inOrder, orderOf } from "./sorted";
 import { standIns, STANDING_TIMES } from "./stand-ins";
+import { longDuration, middleOf } from "./timing-overview";
 import { amountKind } from "./case-amounts";
 import { personNamed, subjectNamed } from "./csv-column-guess";
 import { readsAsMeasure } from "./measures";
 import { bareNumber, numbersInOrder, withNumbers, otherNumbersWords, type OtherNumber } from "./numbers-in-order";
-import { bandLabel, bandWords, numberBandsOf } from "./number-bands";
+import { bandLabel, bandWords, fromWords, numberBandsOf } from "./number-bands";
+import { atUsual, mayCount, paceOf, paceWords, sameWords, scaleOf, type Pace, type PaceFound } from "./step-pace";
 
 export interface PathWaitReason {
   /** "step": the case went through `step` before; "value": the path's first step had the value (`level` "event"), or the case has it ("case"). */
@@ -53,6 +55,10 @@ export interface PathWaitReason {
   also?: string[];
   /** The cases with these times, for a filter by value (ids; empty for a step, filtered by its name). */
   ids: string[];
+  /** Round LM-C204: the step's times grow evenly with this column (step-pace.ts): the times are those of the larger counts, and of the smaller ones. */
+  pace?: Pace;
+  /** Round LM-C204: the times are what they would be with the usual count of a column the step's times grow with. */
+  same?: { of: string; usual: number };
 }
 
 /** Two sets of times this alike (shared over either's size) are one finding. */
@@ -132,7 +138,7 @@ const FEW_COLUMNS = 6;
  * the values of the step the time belongs to, the case's own columns), and
  * then tells which of them go with notably longer or shorter times.
  */
-function reasonCollector(traces: readonly Trace[], activities: readonly string[], subject: string, exclude: ReadonlySet<number>) {
+function reasonCollector(traces: readonly Trace[], activities: readonly string[], subject: string, exclude: ReadonlySet<number>, work = false) {
   const times = numberList();
   /** The case (position in `traces`) of each time. */
   const cases = placeList();
@@ -142,6 +148,8 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
   const candidates: Candidate[] = [], steps = new Map<number, Gathered>();
   // By name; null for a column that is not compared.
   const earlierColumns = new Map<number, Map<string, ReasonColumn | null>>();
+  /** Round LM-C204: of a step's own times, the columns that may count what there is to do, with the count each time had. */
+  const counted: { label: string; level: "case" | "event"; sizes: Float64Array }[] = [];
   /** Distinct values per column, to pass over columns with one per event. */
   const columnValues = new Map<string, ReadonlyMap<string, unknown>>();
   const stepName = (step: number) => activities[step] ?? `step ${step + 1}`;
@@ -248,6 +256,18 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       if (!ranges) yield* take(level, key, () => byText(textAt));
       else if (ranges.size) yield* take(level, key, () => byText((position) => ranges.get(textAt(position) ?? "")?.label), new Map([...ranges.values()].map(({ label, value }) => [label, value])));
     };
+    const count = (level: "case" | "event", key: string, textAt: (position: number) => string | null | undefined) => {
+      if (!work || NOT_COMPARED.has(key) || !mayCount(key) || NUMBERS_NAME.test(columnWords(key)) || personNamed(key) || subjectNamed(key)) return;
+      const sizes = new Float64Array(size), known = new Map<string, number>();
+      for (let position = 0; position < size; position++) {
+        const text = textAt(position);
+        if (!text || saysNothing(text)) { sizes[position] = NaN; continue; }
+        let value = known.get(text);
+        if (value === undefined) { if (!NUMBER.test(text.trim())) return; known.set(text, value = Number(text)); }
+        sizes[position] = value;
+      }
+      counted.push({ label: key, level, sizes });
+    };
     const persons = people.length > 1 ? who.all() : null;
     /** Round LM-C183: the time itself, as a column has it: "Minutes of 140 or more: “Repair” typically takes 2.9 hours" says nothing of what makes it longer. */
     const seconds = times.all(), saysTime = (textAt: (position: number) => string | null | undefined) => restatesSpan(size, textAt, (position) => seconds[position], 1, true);
@@ -256,12 +276,14 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       if (!coded) {
         if (key !== "org:resource" && saysTime((position) => cellAt(traces[caseOf[position]].events[at[position]], key))) continue;
         const lacking = key === "org:resource" ? persons : null;
+        if (!lacking) count("event", key, (position) => cellAt(traces[caseOf[position]].events[at[position]], key));
         yield* byRange("event", key, (position) => cellAt(traces[caseOf[position]].events[at[position]], key) || (lacking && people[lacking[position]]));
         continue;
       }
       const { codes, texts } = coded;
       const textAt = (position: number) => { const code = codes[starts[caseOf[position]] + at[position]]; return code ? texts[code - 1] : null; };
       if (key !== "org:resource" && texts.length && !Number.isNaN(numberOrClock(texts[0].trim())) && saysTime(textAt)) continue;
+      count("event", key, textAt);
       if (key !== "org:resource" && !NOT_COMPARED.has(key) && texts.length > MOST_NUMBERS && NUMBER.test(texts[0].trim())) { yield* byRange("event", key, textAt); continue; }
       yield* take("event", key, () => {
         const known = new Uint8Array(texts.length + 1);
@@ -276,7 +298,11 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     const caseKeys = new Set<string>();
     let before = -1;
     for (const index of caseOf) if (index !== before) { before = index; for (const key in traces[index].attributes) caseKeys.add(key); }
-    for (const key of caseKeys) yield* byRange("case", key, (position) => traces[caseOf[position]].attributes?.[key]);
+    for (const key of caseKeys) {
+      const textAt = (position: number) => traces[caseOf[position]].attributes?.[key];
+      count("case", key, textAt);
+      yield* byRange("case", key, textAt);
+    }
   };
   /**
    * Round LM-C158: the range each of a column's numbers is in; empty where they number the cases, null for a column of texts
@@ -329,7 +355,10 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
   const finishSlices = function* (traces: readonly Trace[], limit: number, ofAll?: number): Slices<PathWaitReason[]> {
     const among = ofAll ?? (yield* lookedSlices());
     if (times.length < 2 * DURATION_CASES) return [];
-    const waits = times.all(), caseOf = cases.all();
+    const own = times.all(), caseOf = cases.all();
+    // Round LM-C204: whoever is given the large orders is not slow, nor quick who gets the small ones: held against each other are the times at the same count.
+    const pace = counted.length ? paceOf(own, counted) : null, waits = pace ? atUsual(own, pace) : own, paced = pace && counted.find(({ sizes }) => sizes === pace.sizes)!;
+    yield;
     const timesOf = (positions: Int32Array, times = new Float64Array(positions.length)) => { for (let at = 0; at < positions.length; at++) times[at] = waits[positions[at]]; return times; };
     const sorted = (positions: Int32Array) => inOrder(timesOf(positions));
     // Round NQ: those of one candidate after another go into the same space (see `roomFor`, sorted.ts).
@@ -338,7 +367,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     const found: Found[] = [];
     for (const candidate of candidates) {
       yield;
-      if (!comparable(waits.length, candidate.members.length) || !told(candidate)) continue;
+      if (!comparable(waits.length, candidate.members.length) || !told(candidate) || paced && candidate.name === paced.label && candidate.level === paced.level) continue;
       const members = candidate.members.all();
       // Round NA: put in order only once they are known to lie apart.
       const part = timesOf(members, room.subarray(0, members.length)), compared = apart(all, part, among) ? compareMedians(all, inOrder(part), false) : null;
@@ -392,9 +421,19 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       }
       if (!echo) kept.push(item);
     }
-    return kept.sort(byWeight).slice(0, limit)
+    const idsOf = (members: Int32Array) => [...new Set(Array.from(members, (position) => traces[caseOf[position]].case_id))];
+    const reasons: PathWaitReason[] = kept.sort(byWeight).slice(0, limit)
       .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || weight(b) - weight(a))
-      .map(({ members, column: _column, ...item }) => ({ ...item, ids: item.kind === "value" ? [...new Set(Array.from(members, (position) => traces[caseOf[position]].case_id))] : [] }));
+      .map(({ members, column: _column, ...item }) => ({ ...item, ...(pace ? { same: { of: pace.of, usual: pace.usual } } : {}), ids: item.kind === "value" ? idsOf(members) : [] }));
+    return pace ? [paceReason(pace, paced!.level, own, idsOf), ...reasons].slice(0, limit) : reasons;
+  };
+  /** Round LM-C204: a step's pace as a finding of the times with a larger count: "Anzahl Teile of 3 or more". */
+  const paceReason = ({ of, each, besides, usual, sizes }: PaceFound, level: "case" | "event", own: Float64Array, idsOf: (members: Int32Array) => string[]): PathWaitReason => {
+    const known = sizes.filter((size) => size > 0), least = known.reduce((low, size) => Math.min(low, size), Infinity), cut = usual > least ? usual : known.reduce((low, size) => size > least ? Math.min(low, size) : low, Infinity);
+    const large = numbersOf(Int32Array, sizes.length, (_, position) => position).filter((position) => sizes[position] >= cut), small = numbersOf(Int32Array, sizes.length, (_, position) => position).filter((position) => sizes[position] > 0 && sizes[position] < cut);
+    const middle = (positions: Int32Array) => middleOf(ascending(numbersOf(Float64Array, positions, (position) => own[position])));
+    const short = `${columnWords(of)} ${bandWords(fromWords(cut))}`;
+    return { kind: "value", step: -1, name: of, value: `${cut}..${known.reduce((high, size) => Math.max(high, size), cut)}`, level, label: level === "case" ? short : `${short} on “${subject}”`, short, times: large.length, median: middle(large), others: small.length, othersMedian: middle(small), ids: idsOf(large), pace: { of, each, besides, usual } };
   };
   return { time, lookedSlices, finishSlices };
 }
@@ -472,7 +511,7 @@ export function stepDurationReasons(traces: readonly Trace[], activities: readon
 
 /** Round MM: `stepDurationReasons` in slices. */
 export function* stepDurationReasonSlices(traces: readonly Trace[], activities: readonly string[], step: number, source: StartSource, measure: SpanMeasure = calendar, limit = 3): Slices<PathWaitReason[]> {
-  const collector = reasonCollector(traces, activities, activities[step] ?? `step ${step + 1}`, new Set([step]));
+  const collector = reasonCollector(traces, activities, activities[step] ?? `step ${step + 1}`, new Set([step]), true);
   const visit = (trace: Trace, caseIndex: number) => {
     if (!trace.events.some((event) => event.activity === step)) return;
     const instances = caseSteps(trace, source), earlier = stepsDone(trace, instances);
@@ -520,20 +559,37 @@ export function stepsTooWords(steps: readonly number[], activities: readonly str
 export const slowWorkers = (items: readonly StepDurationStandOut[]): StepDurationStandOut[] => items.filter(({ reason }) => reason.kind === "value" && reason.level === "event" && reason.name === "org:resource" && reason.median > reason.othersMedian);
 /** "“Operation” typically takes longer with Dr. Falk (1.5 hours) than with the others who do it (42 minutes).", or with a value of a column. */
 export const slowWorkSentence = ({ step, reason, too, numbers }: StepDurationStandOut, activities: readonly string[], duration: (seconds: number) => string): (string | { b: string })[] => {
+  if (reason.pace) return paceSentence({ step, reason, too }, activities, duration);
   const person = reason.level === "event" && reason.name === "org:resource";
-  return [`“${activities[step] ?? `step ${step + 1}`}” typically takes ${reason.median > reason.othersMedian ? "longer" : "less time"} with `, { b: person ? reason.value : reason.short }, ` (${duration(reason.median)}) than ${person ? "with the others who do it" : "otherwise"} (${duration(reason.othersMedian)})${too?.length ? `; so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), activities)}` : ""}${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}.`];
+  return [`“${activities[step] ?? `step ${step + 1}`}” typically takes ${reason.median > reason.othersMedian ? "longer" : "less time"} with `, { b: person ? reason.value : reason.short }, ` (${duration(reason.median)}) than ${person ? "with the others who do it" : "otherwise"} (${duration(reason.othersMedian)})${reason.same ? sameWords(reason.same) : ""}${too?.length ? `; so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), activities)}` : ""}${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}.`];
 };
+
+/** Round LM-C204: "“Lackieren” takes about 42 minutes for each of the Anzahl Teile, “Spachteln” 30 minutes and “Demontage” 12 minutes." */
+export function paceSentence({ step, reason, too }: Pick<StepDurationStandOut, "step" | "reason" | "too">, activities: readonly string[], duration: (seconds: number) => string): (string | { b: string })[] {
+  const others = otherPaces(reason.pace!, too, activities, duration), own = paceWords(reason.pace!, duration);
+  return [{ b: `“${activities[step] ?? `step ${step + 1}`}”` }, ` takes about ${own}${own.endsWith(" besides") && others ? others.replace(/^,| and/u, ";") : others}.`];
+}
+/** The other steps that take their time by the same column: ", “Spachteln” 30 minutes and “Demontage” 12 minutes", of many the first few. */
+function otherPaces(first: Pace, too: StepDurationStandOut["too"], activities: readonly string[], duration: (seconds: number) => string): string {
+  const parts = (too ?? []).flatMap(({ step, reason }) => reason.pace ? [`“${activities[step] ?? `step ${step + 1}`}” ${duration(reason.pace.each * scaleOf(first))}`] : []), told = parts.slice(0, parts.length > PACES + 1 ? PACES : parts.length), more = parts.length - told.length;
+  if (!told.length) return "";
+  return more ? `, ${told.join(", ")} and ${more} more` : told.length > 1 ? `, ${told.slice(0, -1).join(", ")} and ${told[told.length - 1]}` : ` and ${told[0]}`;
+}
+/** Further steps told with their paces. */
+const PACES = 3;
 
 /** Round LM-C77: the steps' stand-outs as a sheet, a row for each step (times in hours). */
 export function stepDurationStandOutTable(items: readonly StepDurationStandOut[], activities: readonly string[]): SheetTable {
+  // Round LM-C204: what a step takes by the piece, or at which count the times are held against each other.
+  const noted = items.some(({ reason }) => reason.pace || reason.same), noteOf = ({ pace, same }: PathWaitReason) => pace ? `about ${paceWords(pace, longDuration)}` : same ? sameWords(same).replace(/^, /u, "") : "";
   return {
     name: "Longer or shorter steps",
     columns: [
       { header: "Value" }, { header: "Step" }, { header: "Times with it", kind: "count" }, { header: "Their median time (hours)", kind: "hours" },
-      { header: "Other times", kind: "count" }, { header: "Their median time (hours)", kind: "hours" }, { header: "Longer or shorter" },
+      { header: "Other times", kind: "count" }, { header: "Their median time (hours)", kind: "hours" }, { header: "Longer or shorter" }, ...(noted ? [{ header: "Note" }] : []),
     ],
     rows: withNumbers(items).flatMap((item) => [item, ...item.too ?? []]).map(({ step, reason }) => [reason.also ? `${reason.short} (also ${reason.also.join(", ")})` : reason.short, activities[step] ?? `step ${step + 1}`,
-      reason.times, reason.median / 3600, reason.others, reason.othersMedian / 3600, reason.median > reason.othersMedian ? "longer" : "shorter"]),
+      reason.times, reason.median / 3600, reason.others, reason.othersMedian / 3600, reason.median > reason.othersMedian ? "longer" : "shorter", ...(noted ? [noteOf(reason)] : [])]),
   };
 }
 
@@ -548,7 +604,7 @@ export function* stepDurationStandOutSlices(traces: readonly Trace[], activities
     for (const instance of instances) {
       if (instance.startEvent === undefined) continue;
       let collector = collectors.get(instance.activity);
-      if (!collector) collectors.set(instance.activity, collector = reasonCollector(traces, activities, activities[instance.activity] ?? `step ${instance.activity + 1}`, new Set([instance.activity])));
+      if (!collector) collectors.set(instance.activity, collector = reasonCollector(traces, activities, activities[instance.activity] ?? `step ${instance.activity + 1}`, new Set([instance.activity]), true));
       collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier(instance.start), instance.event, trace.events[instance.startEvent]);
     }
   } });
@@ -562,7 +618,7 @@ export function* stepDurationStandOutSlices(traces: readonly Trace[], activities
   const weight = ({ reason }: StepDurationStandOut) => Math.abs(reason.median - reason.othersMedian) * Math.min(reason.times, reason.others);
   const told = new Map<string, StepDurationStandOut>();
   for (const item of found.sort((a, b) => weight(b) - weight(a) || a.step - b.step)) {
-    const { reason } = item, id = [reason.level, reason.name, reason.value, reason.median > reason.othersMedian].join("\u0000"), lead = told.get(id);
+    const { reason } = item, id = [reason.level, reason.name, reason.pace ? "pace" : reason.value, reason.median > reason.othersMedian].join("\u0000"), lead = told.get(id);
     if (lead) (lead.too ??= []).push(item); else told.set(id, item);
   }
   // The heaviest value of each column before a second one: that small orders are quick says no more than that large ones are slow.

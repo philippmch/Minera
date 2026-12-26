@@ -4,6 +4,7 @@ import type { SpanMeasure } from "../attribute-breakdown";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { caseEndings } from "../open-cases";
+import { paceWords, sameWords } from "../step-pace";
 import { pathWaitReasonSlices, startWaitReasonSlices, stepDurationReasonSlices, stepEnding, type PathWaitReason } from "../path-reasons";
 import { caseSteps, findStartSource, type StartSource } from "../step-durations";
 import { numberFormat, type MineraExport } from "../types";
@@ -145,7 +146,7 @@ function ReasonList({ reasons, lead, what, format, onFilter, busy, emptyText }: 
           return (
             <li key={reason.label}>
               <span title={`The ${numberFormat.format(reason.times)} times ${what(reason)} against the ${numberFormat.format(reason.others)} other times`}>
-                {label}{reason.also?.length ? <> (also {reason.also.join(", ")})</> : null}: typically <strong>{format(reason.median)}</strong> ({numberFormat.format(reason.times)} times), otherwise {format(reason.othersMedian)}
+                {label}{reason.also?.length ? <> (also {reason.also.join(", ")})</> : null}: typically <strong>{format(reason.median)}</strong> ({numberFormat.format(reason.times)} times), otherwise {format(reason.othersMedian)}{reason.same && withUnits(sameWords(reason.same))}{reason.pace && withUnits(`; about ${paceWords(reason.pace, format, true)}`)}
               </span>
               {onFilter && <span className="map-details-why-actions">
                 <button type="button" className="btn-ghost" disabled={busy} title={`Keep only the ${text}`} onClick={() => filter(true)}>Keep</button>

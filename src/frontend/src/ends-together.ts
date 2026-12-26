@@ -97,5 +97,7 @@ const gapOf = ({ inside: { withIt, others } }: Pick<EndTogether, "inside">) => w
 export function endTogetherSentence({ words, among, without, inside, outside }: EndTogether, end: string, verb = "end with"): ComparisonText[] {
   const say = ({ cases, held }: { cases: number; held: number }) => shareText(held, cases);
   const elsewhere = Math.abs(gapOf({ inside: outside })) <= 0.05 ? "little" : "less of a";
+  // Round LM-C204: "Of the cases with reason “Worn”, 5% of those with grade “A” end with “Sent back”, 25% of the others" had what is rare first, and had to be read twice.
+  if (without === "the others" && among.startsWith("with ") && gapOf({ inside }) < 0) return [{ b: `${say(inside.others)} of the ${words}` }, ` ${verb} “${end}”, unless they have ${among.slice(5)} (${say(inside.withIt)}). Among all other cases that makes ${elsewhere} difference: ${say(outside.others)} without it, ${say(outside.withIt)} with it.`];
   return [`Of the ${words}, `, { b: `${say(inside.withIt)} of those ${among}` }, ` ${verb} “${end}”, ${say(inside.others)} of ${without}. Among all other cases it makes ${elsewhere} difference: ${say(outside.withIt)} and ${say(outside.others)}.`];
 }
