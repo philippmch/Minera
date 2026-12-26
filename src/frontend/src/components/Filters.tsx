@@ -206,7 +206,7 @@ interface FiltersProps {
   /** Round LM-C66: opens the Compare view on the filtered cases against the rest. */
   onCompare?: () => void;
   /** A variant picked in the Variants list to keep or remove; each new serial applies it. */
-  variantRequest?: { serial: number; activities: string[]; keep: boolean };
+  variantRequest?: { serial: number; paths: string[][]; keep: boolean };
   /** An activity or path clicked on the Process map to keep or remove its cases; each new serial applies it. */
   mapFilterRequest?: { serial: number; request: MapFilterRequest };
   /** Round LM-C15: shown at the end of the bar (the saved filter sets). */
@@ -2255,10 +2255,11 @@ export function Filters({
   useEffect(() => {
     if (!variantRequest || variantRequest.serial === lastVariantRequest.current) return;
     lastVariantRequest.current = variantRequest.serial;
-    const same = (list: string[]) => list.length === variantRequest.activities.length && list.every((name, i) => name === variantRequest.activities[i]);
-    setVariantLists((current) => variantRequest.keep || variantListsKeep || current.length === 0
-      ? [variantRequest.activities]
-      : current.some(same) ? current : [...current, variantRequest.activities]);
+    setVariantLists((current) => {
+      if (variantRequest.keep || variantListsKeep || current.length === 0) return variantRequest.paths;
+      const had = new Set(current.map((path) => JSON.stringify(path)));
+      return [...current, ...variantRequest.paths.filter((path) => !had.has(JSON.stringify(path)))];
+    });
     setVariantListsKeep(variantRequest.keep);
     setAdmittedVariants("");
     setClearPending(true);

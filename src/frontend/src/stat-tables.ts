@@ -15,6 +15,7 @@ import type { StartSource, StepDuration } from "./step-durations";
 import { caseSpan, eventTimes } from "./attribute-breakdown";
 import { edgeKey } from "./layout";
 import { amountCell } from "./amount-text";
+import type { OncePaths } from "./step-runs";
 import { tiedHeader, type TiedColumn } from "./case-worth";
 
 const name = (data: MineraExport, id: number) => data.activities[id]?.name ?? "?";
@@ -69,6 +70,16 @@ export function pathTable(data: MineraExport, working?: ReadonlyMap<string, Dura
         ...(workingTimed ? [hours(work && work.count > 0 ? work.median : null), hours(work && work.count > 0 ? work.mean : null)] : []),
       ];
     }),
+  };
+}
+
+/** Round LM-C215: the paths there are if every round of steps counts once, with how many of the variants each stands for. */
+export function oncePathTable(data: MineraExport, { groups }: OncePaths): SheetTable {
+  let covered = 0;
+  return {
+    name: "Rounds once",
+    columns: [{ header: "Path", kind: "count" }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" }, { header: "Cumulative share", kind: "percent" }, { header: "Variants", kind: "count" }, { header: "Steps, each round once" }],
+    rows: groups.map(({ activities, count, members }, index) => [index + 1, count, data.trace_count > 0 ? count / data.trace_count : null, data.trace_count > 0 ? (covered += count) / data.trace_count : null, members.length, activities.map((id) => name(data, id)).join(" → ")]),
   };
 }
 

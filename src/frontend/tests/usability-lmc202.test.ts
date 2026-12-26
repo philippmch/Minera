@@ -115,7 +115,8 @@ describe("what else reads right", () => {
     const { of, values, tells, late } = wholly(caseColumnSlices(traces)).get("event:Grade")!;
     expect([...of].filter((place) => values[place] === "B")).toHaveLength(10);
     expect([...of]).not.toContain(NO_VALUE);
-    expect({ tells, late }).toEqual({ tells: true, late: true });
+    // Round LM-C215: it did not come with the end of the cases, though the few under way have it in their last row.
+    expect({ tells, late }).toEqual({ tells: true, late: undefined });
     // One that changes from step to step describes the steps.
     const moving = traces.map(({ events, ...trace }, index) => ({ ...trace, events: index < 36 ? [step(0), step(1, { Grade: "A" }), step(2, { Grade: "B" }), step(3)] : events })) as unknown as Trace[];
     expect(wholly(caseColumnSlices(moving)).get("event:Grade")?.tells ?? false).toBe(false);

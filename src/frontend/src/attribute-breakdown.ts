@@ -2689,7 +2689,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const timesOfRow = ({ row }: DurationStandOut) => rowDurations.get(row) ?? new Float64Array(), baseOf = (item: DurationStandOut) => bases.get(item) ?? all;
   const ranges = fromTheNumber(inARow(asOneFinding(own, breakdowns, traces.length, timesOfRow, baseOf), breakdowns, timesOfRow, baseOf), breakdowns, (entry, rows) => ascending(rows.flatMap((at) => Array.from(rowDurations.get(entry.values[at]) ?? []))),
     (times, item) => compareMedians(bases.get(item) ?? all, times), (row, times) => rowDurations.set(row, times));
-  const lines = toldOnce(numbersInOrder([...ranges, ...yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns)]
+  const onSteps = asOneOnStep(yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns), () => true, (item) => parts.get(item) ?? new Float64Array(), baseOf, (step) => activities[step] ?? `step ${step + 1}`);
+  const lines = toldOnce(numbersInOrder([...ranges, ...onSteps]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`), (item) => left || item.step !== null ? null : numbersOfColumn(breakdowns.find((entry) => entry.key === item.key && entry.level === item.level))), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return yield* placed(traces, left ? yield* timesOfReached(traces, lines, breakdowns, left, durationsOf) : lines, breakdowns, (item) => {
@@ -2751,6 +2752,13 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
   return out;
 }
 
+/** Round LM-C215: of values, the one farthest from the others first, those that go with about the time of the first. How far it is from the cases with none of them counts: two slow suppliers stand among each other's "others". */
+function aboutAlike<T extends Compared>(own: readonly T[], all: Float64Array, timesOf: (item: T) => Float64Array): T[] {
+  const [lead] = own, away = lead.median - lead.othersMedian, rest = without(all, ascending(own.flatMap((item) => Array.from(timesOf(item)))));
+  const apartBy = rest.length < DURATION_CASES ? Math.abs(away) : Math.max(Math.abs(away), Math.sign(away) * (lead.median - median(rest)!));
+  return own.filter((item) => Math.abs(item.median - lead.median) <= ONE_RANGE * apartBy && Math.max(item.median, lead.median) <= AS_LONG_AS * Math.min(item.median, lead.median));
+}
+
 /** Values told as one at most, how many times as long as another one may take, and the part of the cases they may hold together: more than that are the usual, not the exception. */
 const TOGETHER = 3, AS_LONG_AS = 2, NOT_THE_USUAL = 0.5;
 /** Round LM-C213: "Ayr” or “Leith", as it stands between quotes. */
@@ -2770,9 +2778,9 @@ function asOneFinding<T extends Compared & { label: string; value: string; cases
     for (const sign of [1, -1]) {
       const own = out.filter((item) => entry.values.includes(item.row) && !item.onStep && !item.also && !item.row.band && !item.row.picked && Math.sign(gap(item)) === sign).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)));
       if (own.length < 2) continue;
-      const [lead] = own, near = own.filter((item) => Math.abs(item.median - lead.median) <= ONE_RANGE * Math.abs(gap(lead)) && Math.max(item.median, lead.median) <= AS_LONG_AS * Math.min(item.median, lead.median));
+      const [lead] = own, all = allOf(lead), near = aboutAlike(own, all, timesOf);
       if (near.length < 2 || near.length > TOGETHER) continue;
-      const all = allOf(lead), together = ascending(near.flatMap((item) => Array.from(timesOf(item))));
+      const together = ascending(near.flatMap((item) => Array.from(timesOf(item))));
       const left = entry.more || entry.cases < size ? [] : entry.values.filter((row) => !near.some((item) => item.row === row)), most = together.length > NOT_THE_USUAL * all.length, others = left.length > 0 && left.length < near.length && (most || sign < 0) && !left.some(({ value }) => saysNothing(value));
       const part = others ? without(all, together) : together, compared = others || !most ? compareMedians(all, part) : null;
       if (!compared || Math.sign(gap({ ...lead, ...compared })) !== (others ? -sign : sign)) continue;
@@ -2785,6 +2793,30 @@ function asOneFinding<T extends Compared & { label: string; value: string; cases
   }
   return out;
 }
+
+/**
+ * Round LM-C215: the same of values read on a step, as the machine a part was milled on: "Machine “M2” on “Milling”" and "“M5”" each
+ * had the other among its "others". Where most cases have one of them they stay apart: the quick ones may be the exception then.
+ */
+function asOneOnStep<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; direction?: "before" | "after" }>(found: readonly T[], isOnStep: (item: T) => boolean, partOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array, name: (step: number) => string): T[] {
+  let out = [...found];
+  const place = ({ key, step, direction, median, othersMedian }: T) => JSON.stringify([key, step, direction, median > othersMedian]);
+  for (const at of new Set(found.filter(isOnStep).map(place))) {
+    const own = out.filter((item) => isOnStep(item) && place(item) === at).sort(byGap);
+    // Numbers have an order of their own (numbersInOrder).
+    if (own.length < 2 || own.every(({ value }) => Number.isFinite(Number(value)))) continue;
+    const [lead] = own, all = allOf(lead), near = aboutAlike(own, all, partOf);
+    if (near.length < 2 || near.length > TOGETHER) continue;
+    const together = ascending(near.flatMap((item) => Array.from(partOf(item)))), compared = together.length > NOT_THE_USUAL * all.length ? null : compareMedians(all, together);
+    if (!compared) continue;
+    const values = near.map(({ value }) => value).sort((one, other) => one.localeCompare(other, "en", { numeric: true })), label = joinedLabel(values);
+    const item: T = { ...lead, ...compared, value: label, label: `${lead.key} “${label}” on “${name(lead.step!)}”`, row: { ...stepRow(label, near.reduce((sum, { row }) => sum + row.cases, 0)), values } };
+    out = out.flatMap((other) => other === lead ? [item] : near.includes(other) ? [] : [other]);
+  }
+  return out;
+}
+/** Whether a wait read on a step is of `value`. */
+const holdsOnStep = ({ value: own, row }: WaitStandOut, value: string | null | undefined): boolean => row.values ? row.values.includes(value ?? "") : value === own;
 
 /** Of the cases with a number, the part at least that must have the wait it is. */
 const HAVE_WAIT = 0.3;
@@ -3698,7 +3730,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   // Round LM-C141: ranges of a number beside each other that wait about as long for a step are one.
   const ranged = ({ step, neighbour }: WaitStandOut) => `${step}:${neighbour ?? ""}`;
   const partOf = (item: WaitStandOut) => parts.get(item) ?? new Float64Array();
-  const own = [...new Map(apartFrom.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(asOneFinding(apartFrom.filter((item) => ranged(item) === ranged(asked)), perCase, traces.length, partOf, () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, partOf, () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, (entry, rows) => {
+  const joinedOnStep = asOneOnStep(apartFrom, ({ onStep }) => onStep, partOf, (item) => allOf(item.direction === "after" ? allAfter : allBefore, item.step), (step) => activities[step] ?? `step ${step + 1}`);
+  const own = [...new Map(joinedOnStep.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(asOneFinding(joinedOnStep.filter((item) => ranged(item) === ranged(asked)), perCase, traces.length, partOf, () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, partOf, () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, (entry, rows) => {
     const { cases, times } = wayOf(asked)?.noted ?? allBefore.get(asked.step)!, row = rowsOfCases(traces, entry), within = new Set(rows);
     return inOrder(times.filter((_, at) => within.has(row[cases[at]])));
   }, (times) => compareMedians(wayOf(asked)?.all ?? allOf(allBefore, asked.step), times))).sort(byGap).slice(0, WAITS_TOLD_APART);
@@ -3745,7 +3778,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     const times = new Float64Array(traces.length).fill(NaN), own = new Int8Array(traces.length).fill(-1), holds = item.onStep ? null : rowTest(item.row);
     waitsOfItem(item, (index, value, wait) => {
       times[index] = wait;
-      if (item.row.item || value && !saysNothing(value)) own[index] = Number(holds ? holds(value) : value === item.value);
+      if (item.row.item || value && !saysNothing(value)) own[index] = Number(holds ? holds(value) : holdsOnStep(item, value));
     });
     return { times, own };
   });
@@ -3903,7 +3936,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
       if (test?.nothing.has(row)) continue;
       let sides = ways[at].get(way);
       if (!sides) ways[at].set(way, sides = { part: numberList(), others: numberList() });
-      (test ? test.held.has(row) : cellAt(traces[own.cases[place]].events[own.events![place]], item.key) === item.value) ? sides.part.push(own.times[place]) : sides.others.push(own.times[place]);
+      (test ? test.held.has(row) : holdsOnStep(item, cellAt(traces[own.cases[place]].events[own.events![place]], item.key))) ? sides.part.push(own.times[place]) : sides.others.push(own.times[place]);
     }
     yield;
   }

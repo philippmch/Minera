@@ -137,7 +137,12 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
   // Round LM-C202: "Damaged pallets", written down where a shipment is delivered and not in the row of its invoice, was read of
   // the shipments that were not invoiced yet alone: Compare said "2: 33%, 49% of the others" of 35 cases. What some cases have
   // in one of the two rows is looked for in all rows of the others.
-  for (const [key, column] of byKey.event) if (column && column.cases < size) yield* valuesBetween(traces, key, (index) => column.of[index] === NO_VALUE, (index, value) => put("event", key, value, index, true));
+  // Round LM-C215: nor did those come with the last step: that the crane of a repair stands in the last row of the three under way made it what came of a long repair.
+  for (const [key, column] of byKey.event) if (column && column.cases < size) {
+    const { late } = column;
+    yield* valuesBetween(traces, key, (index) => column.of[index] === NO_VALUE, (index, value) => put("event", key, value, index, true));
+    column.late = late;
+  }
   // Round LM-C203: and the grade of a return, which stands in the row of its inspection only: Compare had no such kind of cases at all.
   // It is no `late` one: the machine a part waited for did not come of the wait.
   for (const key of keysBetween(traces)) if (!byKey.event.has(key)) yield* valuesBetween(traces, key, () => byKey.event.get(key) !== null, (index, value) => { put("event", key, value, index, true); const column = byKey.event.get(key); if (column) column.late = 0; });

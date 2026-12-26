@@ -20,7 +20,7 @@ import { amountLines, comparisonSentences, durationFigures, eachTime, eachTimeWh
 import { FILTER_NAMES } from "./case-groups";
 import { answersNote } from "./asked-after";
 import { type HandsGroup, handsGroupWords, isHandsGroup } from "./hands-group";
-import { stepRounds, type StepRun, stepRuns } from "./step-runs";
+import { groupsCovering, pathsOnce, stepRounds, type StepRun, stepRuns } from "./step-runs";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
@@ -295,6 +295,24 @@ export function evenTimes(times: readonly { share: number; median: number }[]): 
   return held.length >= 3 && held.reduce((sum, { share }) => sum + share, 0) >= 0.85 && longest <= 1.25 * shortest ? { shortest, longest } : null;
 }
 
+/** Cases of the most common path once every round counts once, beside those that take one path to the letter, and of all, for it to be told. */
+const FAR_MORE_ALIKE = 1.5, OFTEN_ALIKE = 0.1;
+/** Round LM-C215: "11% take the most common path" of 2,200 quotes, a third of which differ in how often they were revised alone. */
+function onceWords(data: MineraExport): string {
+  const once = pathsOnce(data.variants), [first] = once?.groups ?? [];
+  if (!once || !first || first.count < FAR_MORE_ALIKE * data.variants[0].count || first.count < OFTEN_ALIKE * data.trace_count) return "";
+  const covering = groupsCovering(once, 0.8);
+  return ` With every round of steps counted once, ${shareText(first.count, data.trace_count)} take the same path${covering > 1 && covering < once.groups.length ? `, and ${count(covering)} paths cover 80%` : ""}.`;
+}
+
+/** Round LM-C215: the same below the report's table of paths, with the path itself. */
+function oncePathBlock(data: MineraExport): { kind: "text"; small: true; text: string[] }[] {
+  const once = pathsOnce(data.variants);
+  if (!once) return [];
+  const [first] = once.groups;
+  return [{ kind: "text", small: true, text: [`If steps that go round, or come several times in a row, count once, ${once.groups.length === 1 ? "one path is" : `${count(once.groups.length)} paths are`} left; ${shareText(first.count, data.trace_count)} of the cases go ${pathWords(first.activities.map((id) => data.activities[id]?.name ?? "?"))}.`] }];
+}
+
 /** The variants needed to cover `share` of the cases. */
 export function variantsCovering(data: MineraExport, share: number): number {
   const at = cumulativeCoverage(data.variants, data.trace_count).findIndex((value) => value >= share - 1e-9);
@@ -441,7 +459,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     const covering = variantsCovering(data, 0.8);
     // Round LM-C208: "2% of the cases take the most common path; 76 of the 96 different paths cover 80%" is that nearly each has its own.
     if (top.count > 1 && top.count < 0.05 * data.trace_count && data.variants.length >= 0.5 * data.trace_count) tell({ view: "dfg", kind: "path", part: "Variants" }, [
-      { b: "Most cases take a path of their own" }, `: ${count(data.variants.length)} different ones for ${count(data.trace_count)} cases, and no more than ${count(top.count)} take the same.`,
+      { b: "Most cases take a path of their own" }, `: ${count(data.variants.length)} different ones for ${count(data.trace_count)} cases, and no more than ${count(top.count)} take the same.${onceWords(data)}`,
     ]);
     else tell({ view: "dfg", kind: "path", part: "Variants" }, top.count > 1 ? [
       { b: `${shareText(top.count, data.trace_count)} of the cases` }, ` take the most common path (${pathWords(names, 8, true)})`,
@@ -449,7 +467,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       data.variants.length === 2 ? "; the others all take the same other path."
         // Round LM-C171: nor "83% take the most common path; 1 of the 4 different paths covers 80%".
         : covering === data.variants.length || covering === 1 ? `; the others take ${count(data.variants.length - 1)} different paths.`
-          : `; ${count(covering)} of the ${count(data.variants.length)} different paths cover 80%.`,
+          : `; ${count(covering)} of the ${count(data.variants.length)} different paths cover 80%.${onceWords(data)}`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
   } else if (top) tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
   // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
@@ -734,6 +752,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
         rows: shown.map((variant, index) => [String(index + 1), pathWords(variant.activities.map(name)), count(variant.count), shareCell(variant.count, data.trace_count),
           ...(timed ? [variant.duration && variant.duration.count > 0 ? duration(variant.duration.median) : "–"] : [])]) },
       ...(data.variants.length > ROWS ? [{ kind: "text" as const, small: true, text: [`The ${ROWS} most common of ${count(data.variants.length)} paths; together they cover ${shareText(coverage[ROWS - 1] ?? 0, 1)} of the cases.`] }] : []),
+      ...oncePathBlock(data),
     ]);
   }
 

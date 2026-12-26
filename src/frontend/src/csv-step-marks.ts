@@ -116,6 +116,8 @@ export function namedMark(name: string): { step: string; mark: StepMark } | null
 const TIME_ONLY = /^(?:time|date|datetime|timestamp|zeit|datum|uhrzeit)$/i;
 /** The part of a log's events that must be of steps written as a start and an end before they are offered to be read together. */
 const MOST_NAMED = 0.5;
+/** Round LM-C215: or this part, where the end comes right after its start in nearly every case: a consultation among bookings, reminders and invoices. */
+const SOME_NAMED = 0.1, NEARLY_NEXT = 0.9;
 
 /**
  * The steps whose start and end are two steps of their names ("Triage started", "Triage completed"), each with both
@@ -133,17 +135,21 @@ export function stepsNamedTwice(activities: readonly string[], traces: readonly 
   const both = new Map([...found].flatMap(([step, [start, end]]) => start !== null && end !== null && !TIME_ONLY.test(step) && !activities.includes(step) ? [[step, [start, end] as const]] : []));
   if (!both.size) return null;
   let events = 0, named = 0, starts = 0, next = 0;
+  const each = new Map<string, { named: number; starts: number; next: number }>([...both.keys()].map((step) => [step, { named: 0, starts: 0, next: 0 }]));
   for (const trace of traces) trace.events.forEach((event, at) => {
     events++;
     const mark = marks[event.activity];
     if (!mark || !both.has(mark.step)) return;
-    named++;
+    const own = each.get(mark.step)!;
+    named++; own.named++;
     if (mark.mark !== "start") return;
-    starts++;
+    starts++; own.starts++;
     const after = trace.events[at + 1] ? marks[trace.events[at + 1].activity] : null;
-    if (after?.step === mark.step && after.mark === "complete") next++;
+    if (after?.step === mark.step && after.mark === "complete") { next++; own.next++; }
   });
-  return named >= MOST_NAMED * events && next >= 0.6 * starts ? both : null;
+  if (named >= MOST_NAMED * events && next >= 0.6 * starts) return both;
+  const sure = new Map([...both].filter(([step]) => { const own = each.get(step)!; return own.starts > 0 && own.next >= NEARLY_NEXT * own.starts; }));
+  return sure.size && [...sure.keys()].reduce((sum, step) => sum + each.get(step)!.named, 0) >= SOME_NAMED * events ? sure : null;
 }
 
 

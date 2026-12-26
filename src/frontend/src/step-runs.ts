@@ -47,6 +47,8 @@ export interface RepeatedPaths { step: number; cases: number; paths: number; }
 
 /** Paths below which nobody loses the overview; the part of the cases that must repeat a step; the part of the paths that may be left. */
 const PATHS = 10, REPEATING = 0.1, LEFT = 0.5;
+/** Round LM-C215: and the part of those left where a step in a row counts once, that may be left where rounds do, too. */
+const MORE_THAN_RUNS = 0.8;
 
 /** Null where the paths would hardly be fewer. */
 export function repeatedPaths(variants: readonly { activities: readonly number[]; count: number }[]): RepeatedPaths | null {
@@ -65,4 +67,54 @@ export function repeatedPaths(variants: readonly { activities: readonly number[]
   if (cases < REPEATING * all) return null;
   const [step] = [...withRun].reduce((most, item) => item[1] > most[1] ? item : most);
   return { step, cases, paths: left.size };
+}
+
+/** Round LM-C215: the paths that are one if every run and every round of steps counts once: `members` are their places among the variants. */
+export interface PathGroup { activities: readonly number[]; count: number; members: readonly number[]; }
+/** `cases`: how many go round, or do a step several times in a row; `groups`: with the most cases first. */
+export interface OncePaths { cases: number; groups: readonly PathGroup[]; }
+
+/** Steps of all paths together above which they are not put together: a page should not wait for it. */
+const STEPS_READ = 3_000_000;
+
+/**
+ * Round LM-C215: a path with each run and each round of steps once: a quote revised five times goes the way of one revised once.
+ * What is left may go round again ("Saved → Saved → Shown → Saved → Shown" has a run within its round), so it is read until nothing does.
+ */
+export function pathOnce(activities: readonly number[]): readonly number[] {
+  for (let path = activities;;) {
+    const same = (one: number, other: number) => path[one] === path[other];
+    const once = stepRounds(stepRuns(path.length, same).map(({ at }) => ({ at, times: 1 })), same).flatMap(({ runs }) => runs.map(({ at }) => path[at]));
+    if (once.length === path.length) return path;
+    path = once;
+  }
+}
+
+const read = new WeakMap<object, OncePaths | null>();
+/** Null where hardly any case goes round, or the paths would hardly be fewer than if a step in a row counts once alone. */
+export function pathsOnce(variants: readonly { activities: readonly number[]; count: number }[]): OncePaths | null {
+  let found = read.get(variants);
+  if (found === undefined) read.set(variants, found = putTogether(variants));
+  return found;
+}
+function putTogether(variants: readonly { activities: readonly number[]; count: number }[]): OncePaths | null {
+  if (variants.length < PATHS || variants.reduce((sum, { activities }) => sum + activities.length, 0) > STEPS_READ) return null;
+  const groups = new Map<string, { activities: readonly number[]; count: number; members: number[] }>(), inRow = new Set<string>();
+  let cases = 0, all = 0;
+  variants.forEach(({ activities, count }, place) => {
+    const once = pathOnce(activities), key = once.join(), group = groups.get(key);
+    if (once.length < activities.length) cases += count;
+    all += count;
+    inRow.add(stepRuns(activities.length, (one, other) => activities[one] === activities[other]).map(({ at }) => activities[at]).join());
+    if (group) { group.count += count; group.members.push(place); } else groups.set(key, { activities: once, count, members: [place] });
+  });
+  if (cases < REPEATING * all || groups.size > LEFT * variants.length || groups.size > MORE_THAN_RUNS * inRow.size) return null;
+  return { cases, groups: [...groups.values()].sort((a, b) => b.count - a.count || a.members[0] - b.members[0]) };
+}
+
+/** Round LM-C215: how many of the paths, those with the most cases first, hold `share` of all cases. */
+export function groupsCovering({ groups }: OncePaths, share: number): number {
+  const all = groups.reduce((sum, { count }) => sum + count, 0);
+  let held = 0;
+  return groups.findIndex(({ count }) => (held += count) >= share * all - 1e-9) + 1;
 }

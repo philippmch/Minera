@@ -394,9 +394,9 @@ export default function App() {
   const [chosenActivityDetail, setActivityDetail] = useState<number | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<number | null>(null);
   // "Keep only these cases" / "Remove these cases" on a variant: the Filters bar applies it.
-  const [variantRequest, setVariantRequest] = useState<{serial: number; activities: string[]; keep: boolean} | undefined>(undefined);
-  const filterVariant = (activities: string[], keep: boolean) =>
-    setVariantRequest((current) => ({serial: (current?.serial ?? 0) + 1, activities, keep}));
+  const [variantRequest, setVariantRequest] = useState<{serial: number; paths: string[][]; keep: boolean} | undefined>(undefined);
+  const filterVariant = (paths: string[][], keep: boolean) =>
+    setVariantRequest((current) => ({serial: (current?.serial ?? 0) + 1, paths, keep}));
   // "Keep cases with it" and the like in the details of a clicked activity or path on the Process map.
   const [mapFilterRequest, setMapFilterRequest] = useState<{serial: number; request: MapFilterRequest} | undefined>(undefined);
   const filterFromMap = (request: MapFilterRequest) => request.kind === "rename" ? renameStep(request.name, request.to) :
