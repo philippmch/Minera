@@ -8,13 +8,13 @@ import { handsTogether, handSteps } from "./who-did";
 import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
 import { roughly } from "./amount-text";
-import { againstWords, amountText, amountTextOf, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
+import { againstWords, amountKind, amountText, amountTextOf, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
 import { targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
 import { ruleWords, type RuleResult } from "./case-rules";
 import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
-import { endsInShort, onlyTheseEndSo, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
+import { endsInShort, onlyTheseEndSo, slightInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
 import { shareText } from "./share-words";
 import { amountRows, comparisonSentences, durationFigures, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import { FILTER_NAMES } from "./case-groups";
@@ -55,6 +55,7 @@ import { partChangeSentence } from "./part-changes";
 import { periodsBy, shareChangeSentence, type ShareChange } from "./share-changes";
 import { valueChangeSentence, valueText, type ValueChange } from "./value-changes";
 import { changePicture, endsPicture, periodsPicture, type ReportPicture } from "./report-pictures";
+import { namedWithUnit } from "./unit-words";
 
 export { shareText };
 
@@ -294,7 +295,7 @@ const longerWord = (median: number, others: number) => median > others ? "longer
 const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(1, Math.min(median, othersMedian));
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
-interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
+interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "slight" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
 const WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[] }
@@ -349,8 +350,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
-    const { label, reading, figures: { cases, total, median, mean }, all, other, plan, furthest } = f.amount, said = amountTextOf(label);
-    tell(null, [`${label}${reading && ` (${reading})`}: `, { b: said(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
+    const { label, reading, figures: { cases, total, median, mean }, all, other, plan, furthest } = f.amount, { name, say } = namedWithUnit(label), said = (value: number) => say(amountTextOf(label)(value));
+    tell(null, [`${name}${reading && ` (${reading})`}: `, { b: said(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
       cases > 1 ? `, typically ${said(median)} a case${median > 0 && mean >= 1.5 * median ? `, on average ${said(mean)}` : ""}` : "", all && all.total > 0 ? `; ${shareText(total, all.total)} of the ${said(all.total)} of all cases.` : ".",
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) tell(null, [`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
@@ -403,7 +404,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const samePair = ({ causes, comes }: CombinedCause, { words, among, end }: EndBoard["together"][number]) => comes !== undefined && !comes.again && causes.length === 2 && ([comes.step, comes.twin].includes(board!.ends[end].step ?? -1) || board!.ends.some(({ step }) => step === comes.step))
     && causes.every((cause) => cause.kind === "value" && [words, among].some((side) => sameWay(cause, side)));
   const endPairs = board ? combined.filter((pair) => board.together.some((item) => samePair(pair, item))) : [], shownBoard = board && endPairs.length ? { ...board, together: board.together.filter((item) => !endPairs.some((pair) => samePair(pair, item))) } : board;
-  if (shownBoard) tell({ view: "compare", kind: "end" }, ...endsInShort(shownBoard, activityNames, along && activityNames.indexOf(along[along.length - 1].name)).slice(along ? 1 : 0));
+  if (shownBoard) {
+    const slight = slightInShort(shownBoard), lines = endsInShort(shownBoard, activityNames, along && activityNames.indexOf(along[along.length - 1].name));
+    lines.forEach((line, at) => { if (at || !along) tell({ view: "compare", kind: slight[at] ? "slight" : "end" }, line); });
+  }
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
   if (grows) tell({ view: "timing", kind: "news", part: GROWING_PART }, growingSentence(grows, activityNames, f.clock, duration));
   tell(CHANGED, ...news.filter(({ first }) => first).map(({ text }) => text));
@@ -553,11 +557,18 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const sameWindow = (one: WeekFinding["window"], other: WeekFinding["window"]) => one.from === other.from && one.length === other.length;
   // Round LM-C180: nor, after that Dev's samples prepared at night are prepared again, that those analysed at night are analysed again.
   const saidOfWhen = (item: WeekFinding) => item.kind === "step" && combined.some(({ causes, comes }) => comes && comes.again && item.at === item.step && causes.some((cause) => cause.kind === "when" && cause.window.unit === item.window.unit && overlap(cause.window, item.window) >= 0.5) || comes && [comes.step, comes.twin].includes(item.step) && causes.some((cause) => cause.kind === "when" && cause.window.unit === item.window.unit && (cause.step === (item.at ?? null) || sameWindow(cause.window, item.window))));
-  const moment = f.weekTimes?.find((item) => item !== when && item.kind === "step" && item.at !== undefined && Math.abs(item.held[0] / item.cases[0] - item.held[1] / item.cases[1]) >= 0.1 && !saidOfWhen(item));
+  /**
+   * Round LM-C197: nor, after that the callers to Billing between 16:00 and 19:00 give up more often, that more of those who call
+   * between 8:00 and 16:00 are answered: another time of the same step, and nearly all that miss the one step come to the other.
+   */
+  const otherSideOfWhen = (item: WeekFinding) => item.kind === "step" && combined.some(({ causes, comes }) => comes !== undefined && !comes.again && !comes.after && comes.step !== item.step && causes.length === 2
+    && causes.some((cause) => cause.kind === "when" && cause.step === (item.at ?? null) && cause.window.unit === item.window.unit && overlap(cause.window, item.window) === 0)
+    && comes.held * comes.others > comes.othersHeld * comes.cases && item.held[0] * item.cases[1] > item.held[1] * item.cases[0] && comesInstead(data, comes.step, item.step));
+  const moment = f.weekTimes?.find((item) => item !== when && item.kind === "step" && item.at !== undefined && Math.abs(item.held[0] / item.cases[0] - item.held[1] / item.cases[1]) >= 0.1 && !saidOfWhen(item) && !otherSideOfWhen(item));
   if (moment) tell({ view: "timing", part: WEEK_PART }, weekSentence(moment, activityNames, duration));
   // Round LM-C176: that a laboratory's longest wait is that for the validation after 18:00, 2.8 hours instead of 37 minutes, was only in the report.
   const longestThen = when?.kind === "wait" && !when.where && !when.sent && wait !== undefined && activityNames[when.from] === wait.from && activityNames[when.to] === wait.to && when.median[0] >= FAR_LONGER * when.median[1];
-  if (when && when !== then && !sameWait && !saidOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART, ...(longestThen ? { kind: "longer" } as const : {}) }, weekSentence(when, activityNames, duration));
+  if (when && when !== then && !sameWait && !saidOfWhen(when) && !otherSideOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) tell({ view: "timing", part: WEEK_PART, ...(longestThen ? { kind: "longer" } as const : {}) }, weekSentence(when, activityNames, duration));
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) tell(null, [
     step.kind === "again" ? "Cases with " : step.kind === "ends" ? "Cases " : "Cases going ", { b: step.label },
@@ -579,6 +590,13 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
 
+/** Round LM-C197: whether (nearly) all cases that do not come to one step come to the other. */
+function comesInstead({ variants }: Pick<MineraExport, "variants">, step: number, without: number): boolean {
+  let lacking = 0, there = 0;
+  for (const { activities, count: cases } of variants) if (!activities.includes(without)) { lacking += cases; if (activities.includes(step)) there += cases; }
+  return lacking > 0 && there >= INSTEAD * lacking;
+}
+const INSTEAD = 0.8;
 /** The part of the cases at most that comes to a step such cases go without. */
 const GOES_WITHOUT = 0.02;
 /** Round LM-C182: and from which on nearly all of them go through it. */
@@ -617,7 +635,7 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const all = summaryItems(f).filter((item) => item.at !== null && !(item.at.kind === "held" && held.some((goal) => written(item).includes(goal)))), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
   // Round LM-C142: three changes left no room for 92% of the old tools' claims being rejected.
   const plain = kinds("plain"), first = [...kinds("news").slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
-  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor"), ...here].slice(0, MOST_IN_SHORT - beside.length);
+  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...here, ...kinds("slight")].slice(0, MOST_IN_SHORT - beside.length);
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 
@@ -702,7 +720,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const tied = f.amount && f.tied;
   if (f.waits.length && !even) waits.push(
     { kind: "subheading", text: "Where cases wait longest" },
-    ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${amountText(roughly(tied.all))} (${f.amount!.label}); the last column says how much of it waits where.`] }] : []),
+    ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${namedWithUnit(f.amount!.label).say(amountText(roughly(tied.all)))} (${namedWithUnit(f.amount!.label).name}); the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
       rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
   if (f.spans?.length) waits.push(
@@ -935,10 +953,12 @@ function howFarBlocks({ along, total }: StoppedCases): ReportBlock[] {
 function standingBlocks({ standing, amount, duration, data }: ReportFindings): ReportBlock[] {
   if (!standing?.length) return [];
   const total = standingTotal(standing), rows = standing.slice(0, ROWS), one = total.cases === 1;
+  // Round LM-C197: what is tied up in them is money; that the parcels on their way weigh 5,323 in all says nothing.
+  const named = amount && namedWithUnit(amount.label), money = amount && amountKind(amount.label) === 2;
   return [
     { kind: "subheading", text: "Where the unfinished cases are" },
     { kind: "text", text: [{ b: counted(total.cases, "case") }, ` (${shareText(total.cases, data.trace_count)}) ${standingWords(standing)} when the log ends.`,
-      ...(amount && total.carrying ? [` Their ${amount.label} comes to `, { b: amountText(total.worth) }, "."] : []),
+      ...(money && total.carrying ? [` Their ${named!.name} comes to `, { b: named!.say(amountText(total.worth)) }, "."] : []),
       ...(total.long ? [` ${total.long === total.cases ? one ? "It has" : "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on.`] : [])] },
     { kind: "table", columns: [{ header: "Step they are at" }, { header: "Cases", right: true }, { header: "Longer than usual", right: true }, { header: "There for", right: true }, ...(amount ? [{ header: amount.label, right: true }] : [])],
       rows: rows.map((row) => [row.activity, count(row.cases.length), row.long ? count(row.long) : "–", stoodFor(row.median, duration), ...(amount ? [row.worth?.cases ? amountText(row.worth.total) : "–"] : [])]) },

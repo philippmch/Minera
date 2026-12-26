@@ -54,6 +54,12 @@ export interface ValueChange {
 
 /** Standard errors a change of all cases and one of a part must have at least, as for shares; findings about times and about the amount at most. */
 const ERRORS = 4.5, PART_ERRORS = 4.5, TIMES = 3, AMOUNTS = 1;
+/**
+ * Round LM-C197: a part known to wait longer (or shorter) than the others at a place is asked since when, as share-changes.ts
+ * does since round LM-C194. That claims from Naples wait 5 days for the expert, the others 3, was told, and not that they
+ * waited 3 days too until July. It is one question of a few: `SPLITS` places to part the periods for each such part.
+ */
+const SPLITS = 10, ERRORS_SINCE = 3;
 /** The part of what a typical case takes a time must have changed by to be told. */
 const LEAST_PART = 0.02;
 /** Places in the process looked at: those the cases spend most time at. */
@@ -162,7 +168,7 @@ interface Tally { all: Float64Array; open: Float64Array; cases: Float64Array; su
 const sum = (values: ArrayLike<number>, places: readonly number[]) => { let total = 0; for (const at of places) total += values[at]; return total; };
 const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof Tally) => whole[key].map((value, at) => value - own[key][at]); return { all: without("all"), open: without("open"), cases: without("cases"), sums: without("sums"), squares: without("squares") }; };
 
-interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; }
+interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
 
 /** `among`: how many such lists of numbers are looked at in all; `follows`: whether a time that changed in a period, of a part of the cases or all, only follows from a step that moved; `least`: what a middle one must differ by. */
 function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0): Slices<ValueChange[]> {
@@ -195,20 +201,32 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
   const varianceOf = (from: Tally, one: number, side: readonly number[]) => { const cases = casesOf(from, one, side), mean = meanOf(from, one, side); return Math.max(0, side.reduce((total, at) => total + from.squares[one * count + at], 0) / cases - mean * mean) / cases; };
   const whole = yield* tally(null, null);
   const all: Candidate[] = [];
+  let differing = 0;
+  /** Whether a part has other numbers than the rest, whenever its cases started. */
+  const differs = (mine: Tally, rest: Tally, one: number, side: readonly number[]) => {
+    if (Math.min(casesOf(mine, one, side), casesOf(rest, one, side)) < FEWEST) return false;
+    const gap = meanOf(mine, one, side) - meanOf(rest, one, side);
+    return wide(0, gap) && Math.abs(gap) >= errorsOfPart * Math.sqrt(varianceOf(mine, one, side) + varianceOf(rest, one, side));
+  };
   for (const part of [null, ...parts]) {
     const mine = part ? yield* tally(part.cases, null) : whole, rest = part ? less(whole, mine) : null, errors = part ? errorsOfPart : errorsOfAll;
     for (let one = 0; one < values.length; one++) {
       const settled = (from: Tally, at: number, bar: number) => from.open[one * count + at] < bar * Math.max(1, from.all[at]) && !(own.grow && bar < HALF && recent?.[at]);
       const within = (bar: number) => periods.map((_, at) => at).filter((at) => settled(mine, at, bar) && (!rest || settled(rest, at, bar)));
       const usual = within(UNFINISHED), loose = within(HALF), strict = within(NEARLY_ALL), over = new Set(usual);
-      const split = (usable: readonly number[]) => {
+      const known = rest !== null && differs(mine, rest, one, usual);
+      if (known) differing++;
+      const split = (usable: readonly number[], errors: number) => {
         const has = usable.filter((at) => whole.cases[one * count + at] > 0), pick = (from: Float64Array) => has.map((at) => from[one * count + at]);
         const point = has.length < 4 ? null : changePoint(pick(mine.cases), pick(mine.sums), pick(mine.squares), errors, wide);
         // A few cases that happen to lie close together make their own spread small: that of both sides together counts too.
         return point && Math.min(...point.cases) >= A_FEW && Math.abs(point.mean[1] - point.mean[0]) >= errors * Math.sqrt(varianceOf(mine, one, has) * (2 + point.cases[0] / point.cases[1] + point.cases[1] / point.cases[0])) ? { point, usable: has } : null;
       };
-      const longer = (usable: readonly number[]) => { const found = split(usable); return found && found.point.mean[1] > found.point.mean[0] ? found : null; }, shorter = split(strict);
-      const parted = longer(loose) ?? (usual.length < loose.length ? longer(usual) : null) ?? (shorter && shorter.point.mean[1] < shorter.point.mean[0] ? shorter : null);
+      const partedBy = (errors: number) => {
+        const longer = (usable: readonly number[]) => { const found = split(usable, errors); return found && found.point.mean[1] > found.point.mean[0] ? found : null; }, shorter = split(strict, errors);
+        return longer(loose) ?? (usual.length < loose.length ? longer(usual) : null) ?? (shorter && shorter.point.mean[1] < shorter.point.mean[0] ? shorter : null);
+      };
+      const sure = partedBy(errors), parted = sure ?? (known ? partedBy(ERRORS_SINCE) : null);
       if (!parted) continue;
       const { point, usable } = parted, before = usable.slice(0, point.at), since = usable.slice(point.at), gap = point.mean[1] - point.mean[0], variance = varianceOf(mine, one, before) + varianceOf(mine, one, since);
       let weight = Math.abs(gap) / Math.sqrt(variance || 1e-12);
@@ -222,11 +240,12 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       if (part?.sameWork?.(since[0]) === false) continue;
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;
       const middle = middles(one, part?.cases ?? null, null, [before, since]);
-      if (tells(values[one], middle) && enoughFor(point.cases, middle) && Math.abs(middle[1] - middle[0]) >= least) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest });
+      if (tells(values[one], middle) && enoughFor(point.cases, middle) && Math.abs(middle[1] - middle[0]) >= least) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest, ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
     }
     yield;
   }
-  let candidates = all;
+  const bar = differing ? errorsAmong(SPLITS * differing) : 0;
+  let candidates = all.filter(({ asked }) => asked === undefined || asked >= bar);
   const clearest = (among: readonly Candidate[]) => among.reduce<Candidate | null>((best, item) => !best || item.weight > best.weight ? item : best, null);
   const chosen: { item: Candidate; also: CaseTime[] }[] = [];
   while (chosen.length < most && candidates.length) {
@@ -235,8 +254,9 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
     const same = candidates.filter((item) => item.one === first.one && Math.sign(item.gap) === Math.sign(first.gap));
     const best = clearest(same.filter((item) => item.rest && Math.sign(item.gap) * gapOf(item.rest, item) < 0.25 * Math.abs(item.gap))) ?? same.find((item) => !item.part) ?? first;
     const next = (a: CaseValue, b: CaseValue) => a.kind === "time" && b.kind === "time" && [b.from, b.to].some((step) => step !== null && (step === a.from || step === a.to));
-    // A wait that is parted by a step in between now and then is several times: they are one finding.
-    const beside = candidates.filter((item) => item !== best && item.part === best.part && item.one !== best.one && Math.sign(item.gap) === Math.sign(best.gap) && Math.abs(item.since[0] - best.since[0]) <= 1 && next(values[best.one], values[item.one])).sort((a, b) => b.weight - a.weight);
+    // A wait that is parted by a step in between now and then is several times: they are one finding. So is the wait for one step after either of two others, whose day is found less exactly on half the cases each.
+    const sameWait = (a: CaseValue, b: CaseValue) => a.kind === "time" && b.kind === "time" && a.to === b.to;
+    const beside = candidates.filter((item) => item !== best && item.part === best.part && item.one !== best.one && Math.sign(item.gap) === Math.sign(best.gap) && Math.abs(item.since[0] - best.since[0]) <= (sameWait(values[best.one], values[item.one]) ? 2 : 1) && next(values[best.one], values[item.one])).sort((a, b) => b.weight - a.weight);
     chosen.push({ item: best, also: beside.slice(0, ALSO).map((item) => values[item.one] as CaseTime) });
     const told = new Map([best, ...beside].map(({ one }) => { const cases = new Uint8Array(size); if (best.part) for (const index of best.part.cases) cases[index] = 1; else cases.fill(1); return [one, cases]; }));
     const left: Candidate[] = [];

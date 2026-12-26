@@ -1,3 +1,4 @@
+import { withUnits } from "../unit-words";
 import { carriedFiltersOffer, type CarriedFilters } from "../carry-filters";
 import type { LogClock } from "../log-clock";
 
@@ -36,7 +37,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
     <div className="lifecycle-steps-notice carried-filters-notice" role="status">
       <p>
         {nothing ? <><strong>{carried.from}</strong> has the same columns and steps: another export of this process.</> : <><strong>{same ? `${carried.from} was ${did} before it was opened again` : `${carried.from} was ${did}`}:</strong>{" "}
-        {offer.phrases.length ? offer.phrases.join(" · ") : "its settings were changed"}.</>}
+        {offer.phrases.length ? offer.phrases.map(withUnits).join(" · ") : "its settings were changed"}.</>}
         {offer.missing.length > 0 && <> This log {offer.missing.join(" and ")}{offer.keepsNothing ? ", so the same filters would keep no case" : ""}.</>}
       </p>
       <span className="carried-filters-actions">

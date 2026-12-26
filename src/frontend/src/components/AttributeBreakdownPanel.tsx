@@ -32,7 +32,7 @@ import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import { cutName } from "../display-label";
 import { eventsOf } from "../lean-cases";
-import { withUnits } from "../unit-words";
+import { namedWithUnit, sheetWithUnits, withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const share = (part: number, whole: number) => {
@@ -412,7 +412,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const renamable = (row: AttributeValueRow) => onRenameValue !== undefined && !row.band && !row.period && !row.item && !row.picked && !entry.numeric && !entry.dates;
   const renameId = (row: AttributeValueRow) => `${entry.level}:${entry.key}\u0000${row.value}`;
   const sheetAmount = amount && worth && worth.cases > 0 ? { label: amount.label, total: worth.total } : null;
-  const showWorth = worth !== null && worth.cases > 0;
+  const showWorth = worth !== null && worth.cases > 0, worthNamed = namedWithUnit(amount?.label ?? "");
   // Round LM-C179: a log that says when a case started and nothing else (a list of cases opened again) had "0 seconds" beside every value.
   const timed = entry.values.length === 0 || entry.values.some((row) => (row.mean ?? 0) > 0);
   // The answer of the column shown before stands until the new one is there.
@@ -433,15 +433,15 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             tables={function* (only) {
               const shown = breakdownTable(entry, total, stepName, wholeShares(entry, stepShown), sheetAmount, reach);
               if (only) return [working ? inWorkingHours(shown) : shown];
-              return [shown, ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...(yield* sheetsOf(breakdowns.filter((other) => other !== whole && other.values.length > 0))), ...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(combined && combined.length ? [causeTable(combined, activities, working !== null)] : []), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map((table) => working ? inWorkingHours(table) : table);
+              return [shown, ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...(yield* sheetsOf(breakdowns.filter((other) => other !== whole && other.values.length > 0))), ...[...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(combined && combined.length ? [causeTable(combined, activities, working !== null)] : []), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map(sheetWithUnits)].map((table) => working ? inWorkingHours(table) : table);
             }} />
         )}
       </div>
       {amounts && amounts.columns.length > 0 && (
         <div className="attribute-breakdown-worth">
-          {showWorth && <p>{amount!.label}{amountReading(amounts, amount!) && ` (${amountReading(amounts, amount!)})`}: <strong>{amountTextOf(amount!.label)(worth.total)}</strong> in all for the {count(worth.cases)} case{worth.cases === 1 ? "" : "s"}{worth.cases < total && <> of {count(total)} that carry one</>}
-            {worth.cases > 1 && <>, typically {amountTextOf(amount!.label)(worth.median)} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${amountTextOf(amount!.label)(worth.mean)}` : ""}</>}
-            {wholeWorth && wholeWorth.total > 0 && !amount!.difference && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {amountText(wholeWorth.total)} of all the log's cases</>}.{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
+          {showWorth && <p>{worthNamed.name}{amountReading(amounts, amount!) && ` (${amountReading(amounts, amount!)})`}: <strong>{worthNamed.say(amountTextOf(amount!.label)(worth.total))}</strong> in all for the {count(worth.cases)} case{worth.cases === 1 ? "" : "s"}{worth.cases < total && <> of {count(total)} that carry one</>}
+            {worth.cases > 1 && <>, typically {worthNamed.say(amountTextOf(amount!.label)(worth.median))} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${worthNamed.say(amountTextOf(amount!.label)(worth.mean))}` : ""}</>}
+            {wholeWorth && wholeWorth.total > 0 && !amount!.difference && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {worthNamed.say(amountText(wholeWorth.total))} of all the log's cases</>}.{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
           {showWorth && plan && <p>{plan.cases < total ? `For the ${count(plan.cases)} case${plan.cases === 1 ? "" : "s"} with both, ` : ""}{plan.names.actual} comes to <strong>{amountText(plan.actual)}</strong> against {amountText(plan.planned)} of {plan.names.planned}: <strong>{againstWords(plan)}</strong>. It is more in {count(plan.more)} case{plan.more === 1 ? "" : "s"} and less in {count(plan.less)}.
             {furthest && <>{" "}{plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} {plan.far.past ? "over" : "under"} by 10% or more{plan.far.cases.length > 1 ? ", most of all " : ": "}<CaseLink id={traces[plan.far.cases[0]].case_id} from={`the cases furthest ${plan.far.past ? "over" : "under"} their ${plan.names.planned}`} /> ({againstWords(furthest)}: {amountText(furthest.actual)} against {amountText(furthest.planned)}).
               {onFilter && plan.far.cases.length < total && <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(plan.far.cases.length)} cases whose ${plan.names.actual} is 10% or more ${plan.far.past ? "above" : "below"} their ${plan.names.planned}`} onClick={keepFar}>Keep {plan.far.cases.length === 1 ? "it" : "them"}</button></>}</>}

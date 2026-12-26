@@ -6,6 +6,7 @@ import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
 import { filtersTold, type FilterPart } from "../filter-parts";
+import { withUnits } from "../unit-words";
 import { boundsInUnit, carriedWithoutFilters, durationFormUnit, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
@@ -2638,9 +2639,9 @@ export function Filters({
           <div className="filters-summary" role="status">
             <span className="filters-summary-count">{shownCasesText(summary.shown, summary.total)}</span>
             {summary.parts && onPut ? summary.parts.length > 0 && <ul className="filters-parts" aria-label="Filters applied">
-              {summary.parts.map((part, at) => <li key={at}><span>{part.text}</span>
+              {summary.parts.map((part, at) => <li key={at}><span>{withUnits(part.text)}</span>
                 <button type="button" disabled={mining} aria-label={`Take off: ${part.text}`} title={part.also ? `Take this off. With it goes what is set on the new name: ${part.also}` : "Take this filter off, the others stay"} onClick={() => onPut(part.without)}>×</button></li>)}
-            </ul> : summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.join(" · ")}</span>}
+            </ul> : summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.map(withUnits).join(" · ")}</span>}
             {onCompare && summary.shown < summary.total && <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={onCompare}
               title="These cases beside those the filters leave out: how long they take, where the difference comes from, what each does">Compare with the rest</button>}
             <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={clearLogFilters}>Clear filters</button>

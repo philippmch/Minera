@@ -98,7 +98,9 @@ const LEFT = 0.5;
 /** Round LM-C175: values of a column at most that says what kind a case is, cases with other amounts a kind needs to be held against, the part of a range's cases that must be of such kinds, and what is left of a difference that is theirs. */
 const KINDS = 20, SAME_KIND = 5, BESIDE_KIND = 0.6, LEFT_KIND = 0.4;
 /** Round LM-C176: how a column says no more than whether something was done. */
-const YES_NO = /^\s*(yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[ií]|n[ãa]o|0|1|x)\s*$/i;
+const YES_NO = /^\s*(yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n[ãa]o|0|1|x)\s*$/i;
+/** Round LM-C197: the one of the two that says it is not so. */
+const NOT_SO = /^\s*(no|false|n|nein|nee|non|n[ãa]o|0)\s*$/i;
 /** Further values named on a line. */
 const MORE = 3;
 /** The other values are alike when their shares lie within this part of the way to the odd one's. */
@@ -290,7 +292,18 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     key: item.column.entry.key, level: item.column.entry.level, row: parts.get(item)?.from?.row ?? item.column.entry.values[item.row], label: parts.get(item)?.from?.label ?? labelOf(item), step: asked[item.step], cases: item.cases, held: item.held,
     ...othersOf(item), ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...lastThere(table, asked[item.step]), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
     ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) && !parts.has(item) ? { within: within.get(item) } : {}), ...(came.has(item) ? came.get(item) : parts.has(item) ? { after: afterOf(parts.get(item)!) } : {}),
-  }))];
+  })).map(byTheYes)];
+
+  /**
+   * Round LM-C197: "8% of the calls with VIP “No” are abandoned, 2% of the others" is about the few with "Yes": where these are
+   * fewer than the others, they are who it is told of. Where "No" is the exception ("Meter reading “no”") it stays.
+   */
+  function byTheYes(item: OutcomeStandOut): OutcomeStandOut {
+    const rows = read.find(({ entry }) => entry.key === item.key && entry.level === item.level)?.entry.values ?? [], yes = rows.length === 2 ? rows.find(({ value }) => value !== item.row.value) : undefined;
+    if (!yes || !NOT_SO.test(item.row.value) || !YES_NO.test(yes.value) || NOT_SO.test(yes.value) || item.others >= item.cases || item.more || item.also || item.within || item.moved || forSomeOnly(item) || alwaysThere(item)) return item;
+    const turned = <T extends OutcomeShares>(shares: T): T => ({ ...shares, cases: shares.others, held: shares.othersHeld, others: shares.cases, othersHeld: shares.held });
+    return { ...turned(item), row: yes, label: `${item.key} “${yes.label}”`, ...(item.after ? { after: turned(item.after) } : {}), ...(item.further ? { further: { ...item.further, held: item.further.othersHeld, othersHeld: item.further.held } } : {}) };
+  }
 
   function afterOf({ from: _, ...after }: After): NonNullable<OutcomeStandOut["after"]> { return after; }
 

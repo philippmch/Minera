@@ -11,6 +11,7 @@ import type { FilterOptions, TimeFilterMode } from "../api";
 import { farDateSlices } from "../far-dates";
 import { describeFilters } from "../filter-summary";
 import { type MineraExport, type Trace, numberFormat } from "../types";
+import { namedWithUnit } from "../unit-words";
 import { amountFigures, amountHeader, amountReading, amountsOfLogSlices, amountTextOf } from "../case-amounts";
 import { useChosenAmount } from "./AmountSelect";
 import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
@@ -977,7 +978,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
       {/* Round LM-C53: the cases shown as a table (one row per case), and Keep / Leave out the cases a search found. */}
       {load.status === "ready" && !pinned && filtered.length > 0 && (
         <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={orders.some((entry) => entry.value === order) ? order : "log"} orders={orders} busy={busy}
-          worth={foundWorth && foundWorth.cases ? `${amount!.label} ${amountTextOf(amount!.label)(foundWorth.total)} in all` : null}
+          worth={foundWorth && foundWorth.cases ? `${namedWithUnit(amount!.label).name} ${namedWithUnit(amount!.label).say(amountTextOf(amount!.label)(foundWorth.total))} in all` : null}
           tables={function* () { return [yield* caseTableSlices(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
             hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount })]; }}
           picker={<CaseColumnsPicker small={small} headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}

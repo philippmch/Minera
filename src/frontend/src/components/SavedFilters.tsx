@@ -1,3 +1,4 @@
+import { withUnits } from "../unit-words";
 import { useEffect, useRef, useState } from "react";
 import { carriedFiltersOffer } from "../carry-filters";
 import { downloadText } from "../download";
@@ -132,7 +133,7 @@ export function SavedFilters({ dataset, applied, activities, resources, span, mi
                   <li key={entry.name} className={current ? "saved-filters-item current" : "saved-filters-item"}>
                     <div className="saved-filters-what">
                       <strong>{entry.name}</strong>
-                      <span>{offer.phrases.length ? offer.phrases.join(" · ") : "miner settings only"}</span>
+                      <span>{offer.phrases.length ? offer.phrases.map(withUnits).join(" · ") : "miner settings only"}</span>
                       {editing && editing.name === entry.name ? (
                         <form className="saved-filters-note-edit" onSubmit={(event) => { event.preventDefault(); saveNote(); }}>
                           <input type="text" autoFocus value={editing.text} maxLength={SAVED_FILTER_NOTE_LIMIT} aria-label={`What “${entry.name}” is for`}

@@ -33,6 +33,7 @@ import { partedTimesWalk } from "./step-spans";
 import { middleOf } from "./timing-overview";
 import { whoDidLines, whoDidSlices, type HandShare } from "./who-did";
 import { ascending, inOrder, orderOf } from "./sorted";
+import { namedWithUnit } from "./unit-words";
 
 /** Which group a case belongs to: 1 the first, 2 the second, 0 neither. */
 export type CaseSides = Uint8Array;
@@ -655,7 +656,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   out.push(...ruleLines(compared.rules, others));
   if (compared.amount?.apart && !keptBy.some((text) => text.includes(compared.amount!.label))) {
     const [own, other] = compared.amount.groups;
-    out.push([`${compared.amount.label} of a typical case: `, { b: amountTextOf(compared.amount.label)(own.median) }, `, ${amountTextOf(compared.amount.label)(other.median)} for ${others}.`]);
+    const { name, say } = namedWithUnit(compared.amount.label), said = (value: number) => say(amountTextOf(compared.amount!.label)(value));
+    out.push([`${name} of a typical case: `, { b: said(own.median) }, `, ${said(other.median)} for ${others}.`]);
   }
   // Round LM-C105: who they are, before what they do: more of a kind says more than fewer of another. What all of the one and
   // none of the others are is what they were picked by; round LM-C111: and then its other values are no news either ("0% of

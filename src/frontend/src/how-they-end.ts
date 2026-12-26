@@ -328,6 +328,15 @@ const IN_SHORT = 4;
 /** Round LM-C125: the board in short: how large each end is and what goes with it (since when it changed is told among the changes). */
 export const endsInShort = (board: EndBoard, names: readonly string[], goal?: number): ComparisonText[][] => endBoardSentences({ ...board, changes: [], told: board.told.slice(0, 2) }, names, goal).slice(0, IN_SHORT);
 /**
+ * Round LM-C197: which of those sentences tell of little: that 77% of one courier's deliveries end with a proof, 69% of the
+ * others, stood among a log's first lines, and that 30% of another's fail, 5% of the others, was not told there.
+ */
+export const slightInShort = (board: EndBoard): boolean[] => [false, ...board.told.slice(0, 2).map(([value, end, also = []]) => {
+  const { cases, over } = board.values[value], others = withoutAlso(board.values, value, end, also), [less, more] = [cases[end] / over, others.held / others.over].sort((a, b) => a - b);
+  return more - less < SLIGHT && more < 2 * less;
+})];
+const SLIGHT = 0.1;
+/**
  * Whether that tells of the cases with a value ("Customer type “New customer”"). Round LM-C167: that 39% of the loans "of
  * 35,000 or more" end with “Decline” says of those "of 50,000 or more" that they go through it: a number's ranges are one matter.
  */

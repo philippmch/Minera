@@ -1,6 +1,7 @@
 // Round LM-C65: everything a report says, worked out as the views do it, in
 // slices (slices.ts) so a big log's report does not hold the page.
 
+import { sheetWithUnits } from "./unit-words";
 import { shownEndMarks } from "./end-marks";
 import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, type SpanMeasure } from "./attribute-breakdown";
 import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
@@ -333,7 +334,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     const durations = (by: Measure) => column ? caseDurationWithStartSlices(traces, column, by) : caseDurationSlices(traces, by);
     tables.push(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings), source, findings.targetColumns));
     if (findings.standing?.length) tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working));
-    if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working));
+    if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working).map(sheetWithUnits));
   }
   if (sections.has("waits")) {
     const timing = source ? yield* stepTimingSlices(data, traces, source, Infinity, measure) : null;
@@ -350,6 +351,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
   }
   yield;
   if (sections.has("differences")) {
+    const from = tables.length;
     if (findings.outcomes?.length) tables.push(outcomeStandOutTable(findings.outcomes, activities));
     if (findings.combined?.length) tables.push(causeTable(findings.combined, activities, working));
     if (findings.lateOutcomes?.length) tables.push(lateOutcomeTable(findings.lateOutcomes, activities));
@@ -360,6 +362,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));
     if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));
     if (findings.stepsLonger?.length) tables.push(inUnit(stepDurationStandOutTable(findings.stepsLonger, activities)));
+    tables.push(...tables.splice(from).map(sheetWithUnits));
   }
   if (sections.has("ends") && findings.endings?.stopped?.along) tables.push(howFarTable(findings.endings.stopped));
   if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
