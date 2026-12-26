@@ -10,7 +10,7 @@
 // (an issue going back to a status, the order it really took) is said.
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
-import { looksLikeDate, plannedColumnName } from "./csv-column-guess";
+import { looksLikeDate, perOne, plannedColumnName } from "./csv-column-guess";
 import { fileRewrittenInPieces } from "./csv-date-time";
 import { stepNameOf } from "./csv-milestones";
 import { DURATION_UNIT_WORDS, durationColumn, durationSeconds, withoutUnit, type DurationReading } from "./csv-durations";
@@ -37,7 +37,7 @@ export interface StatusTimes {
 
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 const LEAD = /^(?:total\s+)?(?:time|duration|days|hours|minutes|zeit|dauer)(?:[\s_]+spent)?[\s_]+(?:in|im|for)[\s_]+(?:status[\s_:]+)?/i;
-const TOTAL_NAME = /^(total|sum|gesamt|summe|overall)|total$|(cycle|lead|resolution|response|elapsed|age)[ _]?(time)?$|time to|first response|estimat|remaining|logged|time spent$|time tracking|(^|[^a-z])sla([^a-z]|$)|plan|target|duration$|dauer$/;
+const TOTAL_NAME = /^(total|sum|gesamt|summe|overall)|total$|(cycle|lead|resolution|response|elapsed|age)[ _]?(time)?$|time to|first response|estimat|remaining|logged|time spent$|time tracking|(^|[^a-z])sla([^a-z]|$)|plan|\((?:scheduled|expected)\)|target|duration$|dauer$/;
 const ID_NAME = /key|(^|[^a-z])(id|nr|no|number|nummer|case|issue|ticket|order|request|incident|auftrag|vorgang|fall)([^a-z]|$)/;
 const LAST_NAME = /updated|modified|(?<![bpel])last(?!er)|(?<!(?:ex|inter)[_ -]?)changed|(?<!(?:re|pre|inter)[_ -]?)viewed|resolved|closed|aktualisiert|geandert/;
 
@@ -76,7 +76,7 @@ export function statusTimes(names: readonly string[], rows: readonly string[][])
       columns.push({ name, step: !TOTAL_NAME.test(plain(inName ? name.trim().replace(LEAD, "") : withoutUnit(name))), reading: found.reading, bare: !found.written });
       return;
     }
-    if (caseColumn === null && filled.length >= rows.length * 0.95 && new Set(filled).size === filled.length && (name === suggested.caseColumn || name === "case_id" || ID_NAME.test(plain(name)))) caseColumn = name;
+    if (caseColumn === null && filled.length >= rows.length * 0.95 && new Set(filled).size === filled.length && (name === suggested.caseColumn || name === "case_id" || ID_NAME.test(plain(name)) && !perOne(name))) caseColumn = name;
   });
   const steps = columns.filter((column) => column.step);
   if (caseColumn === null || steps.length < (steps.every((column) => LEAD.test(column.name)) ? 2 : 3)) return null;

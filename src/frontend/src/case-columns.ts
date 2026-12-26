@@ -42,6 +42,15 @@ const OPINION = /(^|[^\p{L}])(satisfaction|satisfied|csat|nps|net promoter|ces|f
 const RATING = /^(ratings?|rated|bewertung(en)?|valoración|note client|beoordeling|valutazione)(\s*\(.*\))?$/iu;
 /** Round LM-C206: what was charged once the work was done: "Bill", "Amount billed", "Final cost", "Actual costs". A "Cost" or an invoice's amount may be there from the start, and decide who approves it. */
 const BILLED = /(^|[^\p{L}])(bill|billed|charged|facturé|facturado|gefactureerd|fatturato|abgerechnet\p{L}*)([^\p{L}]|$)|(^|[^\p{L}])(final|actual) (costs?|charges?|price)([^\p{L}]|$)/iu;
+/**
+ * Round LM-C216: whether the case was in time: "made_sla", "SLA breached", "On time", "Late_delivery_risk", "Timely response?".
+ * "Cases with made sla “FALSE” take longer" says nothing: that is what the column means. A "Delay reason" or the days of a delay
+ * are not meant, nor an "SLA" by itself, which may name the agreement ("Gold").
+ */
+const IN_TIME = /(^|[^\p{L}])(sla (met|missed|breach(ed)?|made|kept|violat(ed|ion)|status)|(made|met|missed|breached|within|in|out of) (the )?sla|on ?time|in time|timely|(is |was )?(late|overdue|delayed)|p[üu]nktlich|termintreu|fristgerecht|versp[äa]tet|en retard|a tiempo|te laat|in ritardo)([^\p{L}]|$)/iu;
+const ABOUT_IT = /(^|[^\p{L}])(reasons?|causes?|codes?|days?|hours?|minutes?|by|fees?|dates?|at|since|grund|gr[üu]nde|tage|raison|motivo)([^\p{L}]|$)/iu;
+/** Whether a column says whether a case was in time. */
+export const saysInTime = (label: string): boolean => IN_TIME.test(spaced(label)) && !ABOUT_IT.test(spaced(label));
 /** Not every customer says what they thought; a rating that decides what happens is given to (nearly) every case. */
 const GIVEN_TO_ALL = 0.9;
 const spaced = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/_+/gu, " ").trim();
@@ -55,7 +64,7 @@ export const saysBilled = (label: string): boolean => BILLED.test(spaced(label))
  * wrong way round. That those with rework are rated lower is told by numbers-by-value.ts.
  * Round LM-C206: nor what it was billed: "92% of the cases with Bill of 244 or more go through “Surgery”".
  */
-export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label);
+export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
 export const cameOfCases = ({ key, cases }: { key: string; cases: number }, size: number): boolean => saysOutcome(key) || RATING.test(spaced(key)) && cases < GIVEN_TO_ALL * size;
 

@@ -49,13 +49,15 @@ function daysLast(value: string): DatedNote[] {
   const entries = (parts.length > 1 ? parts : value.split(/,\s*(?=\p{L})/u)).map((entry) => entry.replace(/^[-*•–]\s*/, "").trim()).filter(Boolean);
   if (!entries.length || !/\d$|\d\s*[\])]|\d\D{0,24}$/.test(value)) return [];
   const read = entries.map((entry) => DAY_LAST.exec(entry));
-  return read.every((match) => match !== null && looksLikeDate(match[2])) ? read.map((match) => ({ date: match![2].trim(), who: match![3] ?? match![4] ?? "", text: match![1].trim() })) : [];
+  return read.every((match) => match !== null && looksLikeDate(match[2])) && !(read.length === 1 && looksLikeDate(value)) ? read.map((match) => ({ date: match![2].trim(), who: match![3] ?? match![4] ?? "", text: match![1].trim() })) : [];
 }
 function datedLines(value: string): DatedNote[] {
   if (/^\W{0,4}\p{L}/u.test(value)) return daysLast(value);
   if (!/^\W{0,4}\d/.test(value) || !/\p{L}{2}/u.test(value)) return [];
   const starts = [...value.matchAll(LINE_START)].filter((match) => looksLikeDate(match[1]));
-  if (!starts.length || starts[0].index !== 0) return [];
+  // Round LM-C216: "07/01/2026 01:20:00 PM" is a time, not an entry that says "PM": tables of a row for each case lost their
+  // afternoons to the night, half a day early.
+  if (!starts.length || starts[0].index !== 0 || starts.length === 1 && looksLikeDate(value)) return [];
   return starts.map((match, at) => ({ date: match[1].trim(), who: match[2] ?? "", text: value.slice(match.index + match[0].length, starts[at + 1]?.index).replace(/[\s=-]+$/, "").trim() }));
 }
 

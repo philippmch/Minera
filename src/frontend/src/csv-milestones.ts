@@ -14,7 +14,7 @@
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
 import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
-import { caseNamed, personNamed, looksLikeDate, plannedColumnName, surelyStep } from "./csv-column-guess";
+import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subjectNamed, surelyStep, whoseCase } from "./csv-column-guess";
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
@@ -65,17 +65,20 @@ export interface MilestoneColumns {
   fillers?: boolean;
 }
 
+/** Round LM-C216: "NA" where a trip that was cancelled never ended: no date, as an empty cell is none. */
+const NO_VALUE = /^(?:n\/?a|null|none|nan|nat|nil)$/i;
+
 /** An id's name ("Issue key", "Order ID", "Ticket", "Auftragsnr", "Case"; round LM-C108: "trip_uuid"). */
-const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|uuid|guid|nr|no|key|ref|number|nummer)([^a-z]|$)|#\s*$/;
+const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|uuid|guid|nr|no|key|ref|reference|referenz|referencia|referentie|riferimento|number|nummer)([^a-z]|$)|#\s*$/;
 /** A kind of row, not an id ("Issue Type", "Order status", "Ticket category"). */
 const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie|(^|[^a-z])(count|total|anzahl|amount|qty)([^a-z]|$)/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */
 /** Round LM-C120: "Reviewed", "Interviewed", "Credited", "Exchanged" and "Plastered" are steps, though the words are in them. */
-const LAST_NAME = /updated|modified|(?<![bpel])last(?!er)|(?<!(?:ex|inter)[_ -]?)changed|(?<![a-z])edited|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!re)touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
+const LAST_NAME = /updated|modified|(?<![a-z])latest(?![a-z])|(?<![bpel])last(?!er)|(?<!(?:ex|inter)[_ -]?)changed|(?<![a-z])edited|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!re)touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
 /** Round LM-C62: a birthday, no step of the process it is recorded in. */
 const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|(^|[^a-z])dob([^a-z]|$)/;
 /** Round LM-C62: a date something runs out on, ahead of the case as a due date is ("Expiry date", "Valid until"). */
-const EXPIRY_NAME = /expir|(^|[^a-z])valid|warranty|renewal|gultig|ablauf/;
+const EXPIRY_NAME = /expir|(^|[^a-z])valid(?!at)|warranty|renewal|gultig|ablauf/;
 /** Round LM-C62: a column named for a date alone ("cancelled_at", "Refund Date"), where no sampled row fills it. */
 const DATE_NAME = /[^a-z](at|date|datum|timestamp|dt)$/;
 
@@ -133,7 +136,7 @@ const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g
 const CODE = /^#?[A-Z]{0,6}[-_ ]?\d{2,}$/i;
 
 /** A day without a time ("2025-03-04", or its midnight as a workbook or a city's data portal writes it). */
-const isDay = (value: string) => !/\d:\d\d|\dT\d|\d{9}/.test(value) || /[ T](0?0:00(:00(\.0+)?)?|12:00(:00)? ?AM)$/i.test(value);
+const isDay = (value: string) => !/\d:\d\d|\dT\d|\d{9}/.test(value) || /[ T](0?0:00(:00(\.0+)?)?Z?|12:00(:00)? ?AM)$/i.test(value);
 const dayPart = (value: string) => value.trim().split(/[ T](?=\d)/)[0];
 
 /** Timed steps a row needs beside a day for the day to be no step of its own. */
@@ -176,6 +179,43 @@ function saidAgain(names: readonly string[], rows: readonly string[][], dates: M
   return common;
 }
 
+const BEGINS = /(^|[^a-z])(?:begin|start|from|beginn|von|debut|inicio)([^a-z]|$)/g, ENDS = /(^|[^a-z])(?:end|until|to|ende|bis|fin)([^a-z]|$)/g;
+/**
+ * Round LM-C216: dates still to come are no steps: how long the job applied for is to last ("BEGIN_DATE", "END_DATE" of a visa
+ * application, three years on). Each application took three years. Where most of a column's days lie ahead of today, and the
+ * beginning goes with its end. Tells how many dates that many rows have are no steps for it.
+ */
+function notYet(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[], dayFirst: boolean, now = Date.now()): number {
+  const open = dates.filter((date) => date.step && !date.notes && !date.far);
+  const ahead = open.filter((date) => {
+    const at = names.indexOf(date.name), times = rows.map((row) => changeTime((row[at] ?? "").trim(), dayFirst)).filter(Number.isFinite);
+    return times.length >= 5 && times.filter((time) => time > now + DAY).length > times.length * 0.5;
+  });
+  // A file made up or moved in time lies ahead as a whole.
+  if (!ahead.length || open.length - ahead.length < 1) return 0;
+  const stem = (name: string, words: RegExp) => { const own = plain(name); return own.replace(words, "$1$2") === own ? null : own.replace(words, "$1$2"); };
+  const begun = open.filter((date) => !ahead.includes(date) && ahead.some((end) => { const of = stem(end.name, ENDS); return of !== null && stem(date.name, BEGINS) === of; }));
+  const none = [...ahead, ...(open.length - ahead.length - begun.length >= 1 ? begun : [])];
+  for (const date of none) { date.step = false; date.why = "plan"; }
+  return none.filter((date) => date.filled >= rows.length * 0.2).length;
+}
+
+const MADE_AHEAD = /^(?:scheduled|booked|planned|reserved)[ _-]?(?:day|on|at|date|time|datetime)$/;
+/**
+ * Round LM-C216: "ScheduledDay" beside "AppointmentDay" is when the appointment was made, not for when: on nearly every row it lies
+ * at or before the day it was made for, and has a time where that has none. Tells how many more steps there are.
+ */
+function madeAhead(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[], dayFirst: boolean): number {
+  const made = dates.filter((date) => date.why === "plan" && !date.days && MADE_AHEAD.test(plain(date.name.replace(/([a-z\d])([A-Z])/g, "$1_$2")).trim())), done = dates.filter((date) => date.step && !date.notes);
+  if (made.length !== 1 || done.length !== 1 || !done[0].days) return 0;
+  const [from, to] = [made[0], done[0]].map((date) => names.indexOf(date.name));
+  const both = rows.map((row) => [row[from], row[to]].map((value) => changeTime((value ?? "").trim(), dayFirst))).filter((pair) => pair.every(Number.isFinite));
+  if (both.length < rows.length * 0.5 || both.filter(([first, then]) => Math.floor(first / DAY) <= Math.floor(then / DAY)).length < both.length * 0.95) return 0;
+  made[0].step = true;
+  delete made[0].why;
+  return made[0].filled >= rows.length * 0.2 ? 1 : 0;
+}
+
 /** Round LM-C119: "Ordered by" names whoever ordered, not an order. */
 const SIGNED_BY = /[_ ](by|von|door|par|por)$/i;
 
@@ -185,7 +225,7 @@ const SIGNED_BY = /[_ ](by|von|door|par|por)$/i;
  * the rows have.
  */
 function sampledColumns(names: readonly string[], rows: readonly string[][]) {
-  const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim()).filter((value) => value !== "");
+  const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim()).filter((value) => value !== "" && !NO_VALUE.test(value));
   const epochs = epochColumns(names, rows);
   const dates: MilestoneDate[] = [];
   const ids: Array<{ name: string; unique: boolean; distinct: number; filled: number }> = [];
@@ -201,7 +241,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     const values = valuesOf(index);
     // Round LM-C60: a record's system dates ("sys_created_on" beside ServiceNow's "opened_at") are no step either.
     const why = isStageDate(name) ? undefined
-      : plannedColumnName(name) || EXPIRY_NAME.test(plain(name)) ? "plan" as const : LAST_NAME.test(plain(name)) ? "last" as const : ofSystem(plain(name)) ? "system" as const
+      : plannedColumnName(name) || EXPIRY_NAME.test(plain(name)) ? "plan" as const : LAST_NAME.test(plain(name)) || LAST_NAME.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2"))) ? "last" as const : ofSystem(plain(name)) ? "system" as const
         : BIRTH_NAME.test(plain(name)) ? "birth" as const : ofAnother(name) ? "other" as const : undefined;
     if (!values.length) {
       if (!why && rows.length && (isStageDate(name) || DATE_NAME.test(plain(name.trim())) || /[a-z]Date$/.test(name.trim()))) dates.push({ name, filled: 0, step: false, why: "empty" });
@@ -219,7 +259,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}), ...(notesNameSteps(values) ? { said: true } : {}) }); return; }
     // Round LM-C65: or a first column of codes that never repeat, whatever its name ("Contract": C-0001, C-0002, …).
     const codes = index === 0 && new Set(values).size === values.length && values.length === rows.length && !KIND_NAME.test(plain(name));
-    if ((ID_NAME.test(plain(name)) && !SIGNED_BY.test(name.trim()) || /[a-z\d](Id|ID)$/.test(name.trim())) && !KIND_NAME.test(plain(name)) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
+    if ((ID_NAME.test(plain(name)) && !SIGNED_BY.test(name.trim()) || /[a-z\d](Id|ID)$/.test(name.trim())) && !KIND_NAME.test(plain(name)) && !perOne(name) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
   });
   // Round LM-C70: HubSpot's "Create Date" and "Close Date" say again when a deal entered its first and its last stage:
   // each case began and ended with two steps at one moment.
@@ -236,6 +276,9 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     if (same >= 0.9 * date.filled) { date.step = false; date.why = "same"; date.as = [...twins].sort((x, y) => y[1] - x[1])[0][0]; }
   }
   common -= saidAgain(names, rows, dates);
+  const slashes = slashDatesDayFirst(dates.filter((date) => !date.notes).flatMap((date) => valuesOf(names.indexOf(date.name))));
+  common -= notYet(names, rows, dates, slashes);
+  common += madeAhead(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
@@ -262,7 +305,7 @@ export function dateStepColumns(names: readonly string[], rows: readonly string[
  * Orders with "Order Date", "Order Time" and "Date Shipped" were cases of one step each, called by the customer; the other
  * dates have no time either.
  */
-export const daysOfRows = ({ caseColumn, lines, dates }: MilestoneColumns, guessed: string | undefined): boolean => caseColumn !== null && caseColumn === guessed && !lines && dates.every((date) => !date.step || date.days);
+export const daysOfRows = ({ caseColumn, lines, dates }: MilestoneColumns, guessed: string | undefined): boolean => caseColumn !== null && (caseColumn === guessed || guessed !== undefined && !caseNamed(guessed) && !subjectNamed(guessed)) && !lines && dates.every((date) => !date.step || date.days);
 
 /** Dates a row has at least to be read as the way of one unit, one visit or one line of its case. */
 const ALONG = 4;
@@ -313,13 +356,17 @@ const CLOCK_EDGE = /(^|[^a-z])(start|begin|beginn|end|ende|stop|from|von|to|bis)
  * row's own id, or an id that comes back on other days (the flight number) with its day.
  */
 function clockMilestones(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
-  const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim());
+  const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim()).map((value) => NO_VALUE.test(value) ? "" : value);
   const share = (values: readonly string[], test: (value: string) => boolean) => { const filled = values.filter(Boolean); return filled.length >= Math.max(3, 0.2 * rows.length) && filled.filter(test).length >= 0.9 * filled.length; };
   const columns = names.map((name, index) => ({ name, index, values: valuesOf(index), planned: plannedColumnName(name) }));
   const days = columns.filter((column) => share(column.values, looksLikeDateOnly) && column.values.filter(Boolean).length >= 0.9 * rows.length);
   const clocks = columns.filter((column) => !days.includes(column) && (!spanName(column.name) || CLOCK_EDGE.test(plain(column.name))) && share(column.values, looksLikeTimeOfDay));
   const facts = clocks.filter((column) => !column.planned);
-  if (!days.length || facts.length < CLOCKS) return null;
+  // Round LM-C216: two are enough where each row has an id of its own and nothing says what happened (the food orders of a delivery
+  // service: "ID", "Order_Date", "Time_Orderd", "Time_Order_picked"): the couriers were the cases, and the minutes it took their steps.
+  const eachItsOwn = () => /^(?:\w+[ _-])?(?:id|no|nr|key|number)$|[a-z](?:Id|ID)$/i.test(names[0].trim()) && columns[0].values.every(Boolean) && new Set(columns[0].values).size === rows.length && !suggestCsvColumns(names).activityColumn
+    && !names.some((name, at) => at > 0 && (surelyStep(name) && !days.some((day) => day.index === at) || caseNamed(name) && /(?:id|no|nr|key|number|nummer|ref|case|order|ticket)$/i.test(name.trim()) && !/type|kind|class/i.test(name) && !personNamed(name) && new Set(columns[at].values).size > 1));
+  if (!days.length || facts.length < CLOCKS && !(facts.length === 2 && rows.length >= 10 && eachItsOwn())) return null;
   const stem = (name: string) => nameWords(name).filter((word) => !DATE_WORD.test(word)).join(" ");
   const main = days.find((column) => !column.planned) ?? days[0];
   const dayOf = (clock: { name: string }) => days.find((column) => stem(column.name) !== "" && stem(column.name) === stem(clock.name)) ?? main;
@@ -388,7 +435,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const runs = (name: string) => {
     const index = names.indexOf(name);
     let count = 0;
-    for (let row = 1; row < rows.length; row++) if ((rows[row][index] ?? "").trim() && rows[row][index] === rows[row - 1][index]) count++;
+    for (let row = 1; row < rows.length; row++) if ((rows[row][index] ?? "").trim() && !NO_VALUE.test(rows[row][index].trim()) && rows[row][index] === rows[row - 1][index]) count++;
     return count;
   };
   // Round LM-C83: one id on every row (the "project_id" of a list of its issues) is where they all belong, and the id of a
@@ -416,13 +463,17 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (spans.length === 2 && RAN_FROM.test(spans[0]) && RAN_TO.test(spans[1]) && names.some((name) => JOB_NAME.test(plain(name)) && comesBack(name) && names.some((other) => other !== name && caseNamed(other) && comesBack(other) && tellsApart(rows, names.indexOf(other), names.indexOf(name))))) return null;
   // Round LM-C141: nor is a form that was filled in (SurveyCTO's and ODK's "KEY", "uuid:…"), begun and ended, where the household it is about comes back.
   if (names.some((name, at) => /^(?:key|_uuid|(?:meta[/_-])?instanceid)$/i.test(name.trim()) && rows.every((row) => /^uuid:/i.test((row[at] ?? "").trim()))) && names.some((name) => caseNamed(name) && !/device|sim|phone|form|survey/i.test(name) && comesBack(name))) return null;
-  if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
+  if (repeating && !eachRowAStay(rows, ids, dates)) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.
   const named = suggested.caseColumn;
-  if (named !== undefined && ids.some((id) => id.name === named && !id.unique)) return null;
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
-  const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) : undefined);
+  // Round LM-C216: unless it only sorts the rows, each with an id and three dates or more of its own: the "OrderNumber" of the city's
+  // violations is the rule that was broken, one of a few hundred.
+  if (named !== undefined && ids.some((id) => id.name === named && !id.unique) && !(unique.length && onlySorts(rows, names.indexOf(named), dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name))))) return null;
+  // Round LM-C216: the id a table begins with ("SalesOrderID"), not another one a row beside it ("PurchaseOrderNumber").
+  const begins = unique.find((id) => id.name === names[0] && !/^(?:row|sys|record|line)?[ _]?(?:id|key|no|nr|uuid|guid)$/i.test(id.name.trim()) && !whoseCase(id.name));
+  const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
 }
@@ -532,6 +583,26 @@ function eachRowARun(names: readonly string[], rows: readonly string[][], ids: r
   const dated = names.filter((_, index) => { const values = rows.map((row) => (row[index] ?? "").trim()).filter(Boolean); return values.length >= rows.length * 0.2 && areDates(values); }).map(plain);
   return [/creat|queued|submitted|enqueued|requested/, /start/, /finish|complet|(^|[^a-z])end|updated/].every((word) => dated.some((name) => word.test(name)));
 }
+
+/** Whether rows with one value of a column have nothing else in common: none of three dates or more is the same on two of them. */
+function onlySorts(rows: readonly string[][], index: number, steps: readonly number[]): boolean {
+  if (steps.length < 3) return false;
+  const first = new Map<string, readonly string[]>();
+  let again = 0, alike = 0;
+  for (const row of rows) {
+    const value = (row[index] ?? "").trim(), known = value ? first.get(value) : undefined;
+    if (!value) continue;
+    if (!known) { first.set(value, row); continue; }
+    again++;
+    if (steps.some((step) => (row[step] ?? "").trim() && row[step] === known[step])) alike++;
+  }
+  return again >= 10 && alike <= again * 0.05;
+}
+
+const ADMITTED = /admi(?:t|ss)|aufnahme|ingreso|ingresso|admision|opname/, DISCHARGED = /disch|entlass|(?:^|[^a-z])alta(?:[^a-z]|$)|egreso|sortie|dimission|ontslag/;
+/** Round LM-C216: a hospital's list of its stays (MIMIC's "admissions": "hadm_id", "admittime", "dischtime"): each is a case, however often the patient comes back. */
+const eachRowAStay = (rows: readonly string[][], ids: readonly { name: string; unique: boolean; filled: number }[], dates: readonly MilestoneDate[]): boolean =>
+  [ADMITTED, DISCHARGED].every((word) => dates.some((date) => date.step && word.test(plain(date.name)))) && ids.some((id) => id.unique && id.filled >= rows.length * 0.95);
 
 const SPAN_BEGIN = /^(in|start|begin|from|entry|enter|arrival|beginn|von)[ _]?(time|date|datetime|at|zeit|datum)?$/, SPAN_END = /^(out|end|stop|to|exit|leave|departure|ende|bis)[ _]?(time|date|datetime|at|zeit|datum)?$/;
 /** Who has visits, stays or courses, and what tells of which kind each was. */
@@ -788,7 +859,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const place = plan.steps.map((name, order) => dayOnly.has(order) && FIRST_NAME.test(nameWords(name).join(" ")) ? order - plan.steps.length : order);
   const said = new Set(plan.said?.map((name) => plan.steps.indexOf(name)));
   const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
-  const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? (/^1\d{12}$/.test(text) ? anyUnixTimeText(text) ?? text : text); };
+  const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return NO_VALUE.test(text) || text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? (/^1\d{12}$/.test(text) ? anyUnixTimeText(text) ?? text : text); };
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;

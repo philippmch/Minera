@@ -12,7 +12,7 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, readsAsMeasure } from "./measures";
-import { saysOutcome } from "./case-columns";
+import { saysInTime, saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -136,6 +136,10 @@ export interface AttributeBreakdown {
 export const OWNER_KEY = "Case owner";
 /** An event's value in a column, whoever did it in that of the owners. */
 const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => cellAt(event, key) ?? (key === OWNER_KEY ? event.resource : undefined);
+/** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. */
+const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter(({ key, distinct }) => distinct > MOST_IN_TIME || !saysInTime(key));
+/** In time, late, and not yet known: one of more values says something else. */
+const MOST_IN_TIME = 4;
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
 
 /**
@@ -2592,7 +2596,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     const place = new Map(entry.values.flatMap(({ period }, at) => (period?.members ?? []).map((value): [string, number] => [value, at]))), valueOf = caseValues(traces, entry);
     return tellsWhenStarted(traces.length, (index) => place.get(valueOf(index) ?? "") ?? -1, (index) => caseSpan(traces[index], source)?.first ?? NaN);
   };
-  const breakdowns = tellingColumns(columns).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
+  const breakdowns = withoutInTime(tellingColumns(columns)).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));
   if (all.length < 2 * DURATION_CASES) return [];
@@ -3235,11 +3239,18 @@ const withAlso = (item: { label: string; also?: string[] }) => item.also ? `${it
 function sameCasesOnce<T extends { key: string; level: "case" | "event"; label: string; value?: string; cases: number; median: number; others: number; othersMedian: number; also?: string[] }>(items: T[], where: (item: T) => string = () => ""): T[] {
   const first = new Map<string, T>();
   const out: T[] = [];
+  // Round LM-C216: a value read on every step of the same cases is named on two of them; how many more there are is counted.
+  const named = new Map<T, Map<string, { at: number; steps: number; label: string }>>();
   for (const item of items) {
     const id = `${where(item)}\u0000${item.cases}\u0000${item.median}\u0000${item.others}\u0000${item.othersMedian}`;
     const lead = first.get(id);
     // Round LM-C22: or one value on two steps of the same cases (Team “Risk” on “Approve” and on “Escalate”).
-    if (lead && (lead.key !== item.key || (lead.value === item.value && lead.label !== item.label))) { (lead.also ??= []).push(item.label); continue; }
+    if (lead && (lead.key !== item.key || (lead.value === item.value && lead.label !== item.label))) {
+      const also = lead.also ??= [], values = named.get(lead) ?? named.set(lead, new Map()).get(lead)!, value = `${item.level}:${item.key}\u0000${item.value}`, before = values.get(value);
+      if (before) { before.steps++; also[before.at] = `${before.label} and on ${before.steps} more ${before.steps === 1 ? "step" : "steps"}`; }
+      else { values.set(value, { at: also.length, steps: 0, label: item.label }); also.push(item.label); }
+      continue;
+    }
     if (!lead) first.set(id, item);
     out.push(item);
   }
@@ -3559,7 +3570,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
 
 /** Round LM-C33: `waitStandOuts` in slices (see slices.ts). */
 export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
-  const breakdowns = tellingColumns(columns);
+  const breakdowns = withoutInTime(tellingColumns(columns));
   // Round LM-C193: requests with the label "access" wait 40 hours to be approved, the others 16, was said nowhere: a list's items are asked as well, each beside all cases that do not hold it.
   const perCase = [...breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked), ...itemColumns(breakdowns, traces.length, DURATION_CASES)];
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list).map((entry) => entry.key));

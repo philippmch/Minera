@@ -21,7 +21,10 @@ export function WrongColumnsNotice({ data, columns, onRead, onChoose }: {
     <div className="lifecycle-steps-notice wrong-columns-notice" role="status">
       <p>
         {found.role === "case"
-          ? <><strong>Nearly every case has a single event,</strong> so there is no way from one step to the next to see. The case is probably in another column{better.length > 0 && <>: {better.length === 1 ? "this one holds" : "these hold"} several events under one value</>}.</>
+          ? <><strong>Nearly every case has a single event,</strong> so there is no way from one step to the next to see. {better.length > 0
+            ? <>The case is probably in another column: {better.length === 1 ? "this one holds" : "these hold"} several events under one value.</>
+            // Round LM-C216: a list of accidents, bookings or complaints with one date each has no better column to offer.
+            : <>No other column holds several events under one value, so this is probably a list with one row and one date for each case. Its cases can still be counted and told apart by their values. To see a process, open an export with a row for each step or change (often called history, activity or audit log), or a list with a date column for each step.</>}</>
           : <><strong>Nearly every event has a step name of its own</strong> ({data.activities.length.toLocaleString("en-US")} names), so no two cases go the same way. The step is probably in another column.</>}
       </p>
       <div className="query-actions">

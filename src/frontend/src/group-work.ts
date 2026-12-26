@@ -17,6 +17,10 @@ const GROUP_WORDS = /group|team|department|\bdept\b|division|\bunit\b|\brole\b|q
 /** More values than this are people or ids rather than groups. */
 export const GROUP_MAX_VALUES = 60;
 
+/** Round LM-C216: "ALS Unit: true" says what a unit is like, not which one it is. */
+const YES_OR_NO = /^\s*(?:yes|no|true|false|y|n|ja|nein|oui|non|0|1)\s*$/iu;
+const saysYesOrNo = (values: readonly { value: string }[] | undefined) => !!values?.length && values.every(({ value }) => YES_OR_NO.test(value));
+
 /** A column that may hold each event's group: its key, how many values, and whether its name says so. */
 export interface GroupColumn { key: string; values: number; named: boolean; }
 
@@ -27,7 +31,7 @@ export interface GroupColumn { key: string; values: number; named: boolean; }
 export function groupColumnCandidates(data: Pick<MineraExport, "event_attributes">): GroupColumn[] {
   return (data.event_attributes ?? [])
     .filter((stat) => stat.distinct_values >= 2 && stat.distinct_values <= GROUP_MAX_VALUES && stat.key !== "concept:name" && stat.key !== "org:resource" && stat.key !== "time:timestamp")
-    .map((stat) => ({ key: stat.key, values: stat.distinct_values, named: GROUP_WORDS.test(stat.key) }))
+    .map((stat) => ({ key: stat.key, values: stat.distinct_values, named: GROUP_WORDS.test(stat.key) && !saysYesOrNo(stat.values) }))
     .sort((a, b) => Number(b.named) - Number(a.named));
 }
 
