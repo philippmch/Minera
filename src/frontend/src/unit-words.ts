@@ -7,16 +7,19 @@
 
 import type { SheetTable } from "./sheet-export";
 
-const WRITTEN: Readonly<Record<string, string>> = { kwh: "kWh", mwh: "MWh", kw: "kW", km: "km", kg: "kg", cm: "cm", mm: "mm", lbs: "lbs", lb: "lb", pct: "%", percent: "%", prozent: "%", mw: "MW", m2: "m²", m3: "m³", "°c": "°C" };
+const WRITTEN: Readonly<Record<string, string>> = { kwh: "kWh", mwh: "MWh", kw: "kW", km: "km", kg: "kg", cm: "cm", mm: "mm", lbs: "lbs", lb: "lb", pct: "%", percent: "%", prozent: "%", mw: "MW", m2: "m²", m3: "m³", "°c": "°C", "°f": "°F", ml: "ml", mg: "mg", kb: "KB", mb: "MB", gb: "GB", tb: "TB" };
 /** Units that are told from words wherever they end a name, and those only in brackets ("Duration (min)") or after an underscore ("length_m"). */
-const UNIT = "km|kg|cm|mm|lbs?|kwh|mwh|kw|mw|km/h|mph|m/s|secs?|hrs|m2|m3|°c|k€|k\\$|eur|euros?|usd|gbp|chf|sek|nok|dkk|pln|czk|huf|jpy|cny|inr|aud|cad|nzd|brl|mxn|zar|sgd|hkd|m²|m³|%|pct|percent|prozent|€|£|\\$";
-const BRACKETED = `${UNIT}|m|g|t|l|h|hrs?|hours?|mins?|minutes?|sec|seconds?|days?|weeks?|months?|years?|std|stunden|minuten|tagen?|jours?|heures?|mb|gb|tons?|tonnes?`;
+const UNIT = "km|kg|cm|mm|ml|mg|kb|mb|gb|tb|°f|lbs?|kwh|mwh|kw|mw|km/h|mph|m/s|secs?|hrs|m2|m3|°c|k€|k\\$|eur|euros?|usd|gbp|chf|sek|nok|dkk|pln|czk|huf|jpy|cny|inr|aud|cad|nzd|brl|mxn|zar|sgd|hkd|m²|m³|%|pct|percent|prozent|€|£|\\$";
+const BRACKETED = `${UNIT}|m|g|t|l|h|hrs?|hours?|mins?|minutes?|sec|seconds?|days?|weeks?|months?|years?|std|stunden|minuten|tagen?|jours?|heures?|tons?|tonnes?`;
 const CURRENCY = /^(?:eur|usd|gbp|chf|sek|nok|dkk|pln|czk|huf|jpy|cny|inr|aud|cad|nzd|brl|mxn|zar|sgd|hkd)$/iu;
 const NUMBER = "[-−]?\\d[\\d,]*(?:\\.\\d+)?";
 /** A name (not the number of "40% of 12 cases"), its unit, and a range of numbers after it. A name is needed: of a column that is called "km" the cases are those "with km of 40 or more". */
 const RANGE = new RegExp(`([\\p{L}\\p{N}]+)(?:(?:[ _.-]+(?:in )?|\\b(?=[%€£$]))(${UNIT})|_([mglth])| ?[([](?:in )?(${BRACKETED})[)\\]])( (?:of|in|under|over|up to|(?:not )?(?:at least|at most|between))) (${NUMBER})(?:( – | and )(${NUMBER}))?(?![\\d%])`, "giu");
 /** A column's name with its unit at the end. */
 const NAMED = new RegExp(`^(.*?[\\p{L}\\p{N}])(?:[ _.-]+(?:in )?(${UNIT})|_([mglth])| ?[([](?:in )?(${BRACKETED})[)\\]])$`, "iu");
+/** Round LM-C198: a column's name with underscores where a sentence says one of its values or a range: "Amount_requested of 25,000 or more", "no device_os". Not within quotation marks, where steps and values stand as the log has them. */
+const JOINED = /(?<![\p{L}\p{N}_.:/@“"#-])\p{L}[\p{L}\p{N}]*(?:_[\p{L}\p{N}]+)+(?= (?:(?:of|under|over|up to|(?:not )?(?:at least|at most|between)) [€£$]?[-−]?\d|(?:holding |is |is not )?“))/gu, LACKED = /(?<=\bno )\p{L}[\p{L}\p{N}]*(?:_[\p{L}\p{N}]+)+(?![\p{L}\p{N}_])/gu;
+const spaced = (name: string): string => name.replace(/_+/gu, " ");
 const NO_NAME = /^(?:\d+|with|and|or|where|have|has|of|in|by|the|their|no|those|for)$/iu;
 
 const beside = (from: string, to: string | undefined, unit: string, between = " – "): string => {
@@ -26,8 +29,13 @@ const beside = (from: string, to: string | undefined, unit: string, between = " 
   return own === "%" ? to === undefined ? `${from}%` : `${from}%${between}${to}%` : `${range} ${own}`;
 };
 
-/** "distance_km of 40 or more" as "distance of 40 km or more"; everything else as it stands. */
+/** "distance_km of 40 or more" as "distance of 40 km or more", and "Amount_requested of 25,000 or more" as "Amount requested of 25,000 or more"; everything else as it stands. */
 export function withUnits(text: string): string {
+  const said = unitsBeside(text);
+  return said.includes("_") ? said.replace(JOINED, spaced).replace(LACKED, spaced) : said;
+}
+
+function unitsBeside(text: string): string {
   // Most sentences hold no range at all.
   if (!/ (?:of|in|under|over|up to|at least|at most|between) [-−]?\d/u.test(text)) return text;
   return text.replace(RANGE, (all: string, name: string, plain: string | undefined, one: string | undefined, bracketed: string | undefined, how: string, from: string, between: string | undefined, to: string | undefined) => {
@@ -45,7 +53,7 @@ export function withUnits(text: string): string {
  */
 export function namedWithUnit(label: string): { name: string; say: (number: string) => string } {
   const [, name, plain, one, bracketed] = NAMED.exec(label) ?? [], unit = plain ?? one ?? bracketed;
-  return unit === undefined || NO_NAME.test(name) ? { name: label, say: (number) => number } : { name, say: (number) => number === "–" ? number : beside(number, undefined, unit) };
+  return unit === undefined || NO_NAME.test(name) ? { name: spaced(label), say: (number) => number } : { name: spaced(name), say: (number) => number === "–" ? number : beside(number, undefined, unit) };
 }
 
 /** Round LM-C197: a sheet of findings written as the page writes them: "distance of 40 km or more" in its cells. */

@@ -5,6 +5,7 @@
 
 import { amountValues, type AmountColumn } from "./case-amounts";
 import { NO_VALUE } from "./case-columns";
+import { listParts, listSeparator } from "./attribute-breakdown";
 import { caseText, ruleKey, ruleResultSlices, type CaseRule, type RuleResult } from "./case-rules";
 import { columnLabel } from "./case-target";
 import { amountNamed } from "./csv-column-guess";
@@ -49,7 +50,7 @@ function* findSuggestions(traces: readonly Trace[], table: FlatCases, running: U
   const steps = yield* wholeCases(table, cut);
   const found = [
     ...yield* peopleSlices(traces, table, steps),
-    ...yield* partSlices(table, steps),
+    ...yield* partSlices(table, steps, yield* listsOf(traces)),
     ...yield* repeatedIdSlices(traces, table),
     ...yield* onceSlices(table, steps),
     ...yield* orderSlices(table, steps),
@@ -170,8 +171,42 @@ function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, who
   return apart(found, MOST_ORDER);
 }
 
-/** A step taken by the cases from an amount on, or with one value of a column, before most of them go on. */
-function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Steps): Slices<Found[]> {
+/** Round LM-C198: a column of lists ("laptop; access"): its more frequent items, and which of them each case has. */
+interface ListColumn { id: string; list: string; items: readonly string[]; /** Each case's place in `holding`, -1 without a value. */ of: Int32Array; holding: readonly (readonly number[])[]; }
+/** Cases read to find the columns of lists, how long a list may be, and items of each looked at. */
+const LISTS_READ = 1000, LONGEST_LIST = 300, MOST_ITEMS = 40;
+
+/** Requests with the label "security", among others or alone, go through "Security review": nothing was suggested, as a value was only one whole list. */
+function* listsOf(traces: readonly Trace[]): Slices<ListColumn[]> {
+  const every = Math.max(1, Math.floor(traces.length / LISTS_READ)), known = new Set<string>(), out: ListColumn[] = [];
+  for (let index = 0; index < traces.length; index += every) {
+    for (const key in traces[index].attributes ?? {}) if (key !== "concept:name") known.add(`case:${key}`);
+    for (const key in traces[index].events[0]?.attributes ?? {}) known.add(`event:${key}`);
+  }
+  for (const id of known) {
+    yield;
+    const texts = new Map<string, number>();
+    for (let index = 0; index < traces.length; index += every) { const text = caseText(traces[index], id); if (text) texts.set(text, (texts.get(text) ?? 0) + 1); }
+    const list = [...texts.keys()].some((text) => text.length > LONGEST_LIST) ? null : listSeparator([...texts]);
+    if (list === null) continue;
+    const places = new Map<string, number>(), counts: number[] = [], lists: string[][] = [], of = new Int32Array(traces.length).fill(-1), cases = new Map<string, number>();
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      const text = caseText(traces[index], id);
+      if (!text) continue;
+      let place = places.get(text);
+      if (place === undefined) { places.set(text, place = lists.length); lists.push([...new Set(listParts(text, list))]); counts.push(0); }
+      of[index] = place;
+      counts[place]++;
+    } });
+    lists.forEach((items, place) => { for (const item of items) cases.set(item, (cases.get(item) ?? 0) + counts[place]); });
+    const items = [...cases].filter(([, count]) => count >= FEWEST_CASES).sort(([a, x], [b, y]) => y - x || (a < b ? -1 : 1)).slice(0, MOST_ITEMS).map(([item]) => item), at = new Map(items.map((item, own) => [item, own]));
+    out.push({ id, list, items, of, holding: lists.map((own) => own.flatMap((item) => at.get(item) ?? [])) });
+  }
+  return out;
+}
+
+/** A step taken by the cases from an amount on, or with one value of a column, or one item of its lists, before most of them go on. */
+function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Steps, lists: readonly ListColumn[]): Slices<Found[]> {
   const { names } = table, width = ids.length, size = table.ids.length, found: Found[] = [];
   // Round NW: the cases by each amount, from the lowest up: put in order once, not for each step.
   const byAmount = new Map<string, { values: Float64Array; order: Int32Array }>(), ordered = (column: AmountColumn) => {
@@ -198,8 +233,13 @@ function* partSlices(table: FlatCases, { ids, first, cases, place, whole }: Step
       const { values, order } = ordered(column), from = boundOf(order.filter((index) => there[index]), values, did);
       if (from !== null) add({ column: column.id, test: "from", value: String(from) }, (index) => values[index] >= from);
     }
+    for (const { id, list, items, of, holding } of lists) {
+      const counts = items.map(() => [0, 0]), all = [0, 0];
+      for (const index of reached) { all[did[index]]++; if (of[index] >= 0) for (const item of holding[of[index]]) counts[item][did[index]]++; }
+      counts.forEach(([no, yes], item) => { if (isPart(yes, yes + no, all[1] - yes, all[0] + all[1] - yes - no)) add({ column: id, test: "holds", value: items[item], list }, (index) => of[index] >= 0 && holding[of[index]].includes(item)); });
+    }
     for (const [id, column] of table.columns ?? []) {
-      if (!column.tells) continue;
+      if (!column.tells || lists.some((own) => own.id === id)) continue;
       const counts = column.values.map(() => [0, 0]);
       for (const index of reached) if (column.of[index] !== NO_VALUE) counts[column.of[index]][did[index]]++;
       const all = counts.reduce((sum, [no, yes]) => [sum[0] + no, sum[1] + yes], [0, 0]);

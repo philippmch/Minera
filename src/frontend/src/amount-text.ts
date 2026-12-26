@@ -11,3 +11,5 @@ export const amountShare = (part: number, total: number): number | null => total
 export const amountCell = (value: number): number | null => Number.isNaN(value) ? null : Number(value.toPrecision(12));
 /** Round LM-C190: an average of whole numbers has cents nobody asked for: "187", not "187.49", of the windows on order on an average day. */
 export const roughly = (value: number): number => Math.abs(value) >= 100 ? Math.round(value) : value;
+/** Round LM-C198: two amounts beside each other are written alike: "828" beside "1,044", not "828.08". */
+export const besideEachOther = (values: readonly number[]): number[] => values.some((value) => Math.abs(value) >= 1000) ? values.map(roughly) : [...values];

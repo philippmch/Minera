@@ -120,6 +120,8 @@ const MOST_MOMENTS = 4, HOURS_LONG = [2, 3, 4, 5, 6, 8, 10, 12], USUAL = 1 / 3;
 const STAYS = 0.6, BESIDE = 0.5;
 /** Round LM-C176: what kind of case explains two things together as in outcomes.ts: cases beside them a kind must have, of how many of them, and what is left of the difference. */
 const SAME_KIND = 5, BESIDE_KIND = 0.6, LEFT_KIND = 0.4;
+/** Round LM-C198: how much less often is far less often. */
+const FAR_LESS = 0.5;
 const WEEK = 7 * 86_400_000;
 /** What is told of two things must be there without the two weeks that show it most, in a log of so many. */
 const WORST_WEEKS = 2, FEWEST_WEEKS = 6;
@@ -801,6 +803,9 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   const orders = new Map<number, Int32Array>(), placesOf = (way: number) => orders.get(way) ?? orders.set(way, timesInOrder(ways[way].waits)).get(way)!;
   // Round LM-C185: the cases that are over and came to a step.
   const reached = new Map<number, Uint8Array>(), overAt = (gate: number) => { let own = reached.get(gate); if (!own) reached.set(gate, own = goThrough(read, gate).map((came, index) => came & over[index])); return own; };
+  // Round LM-C198: also the steps that nearly all cases take: a sample of too little blood is never measured, so "30% of the cases with Analyser “Cobas B” and
+  // volume_ml of 2 or more go through “Re-measured”, 6% of the others with Analyser “Cobas B”" was only the analyser.
+  const gatesOf = function* (): Slices<number[][]> { return gates ??= yield* comesAfterSlices(start, did, Int32Array.from(read.over.keys()).filter((index) => read.over[index] === 1), steps.length, ALWAYS); };
   let gates: number[][] | undefined, office: [{ measure: SpanMeasure } | null] | undefined;
   const asKinds = facets.filter(({ at, people, number }) => !at && !people && !number);
   // Round LM-C183: where the works do all the street lights, the two say the same: the column's value, which a filter can keep, before who does it.
@@ -831,8 +836,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       const does = going(step, at), over = only === undefined ? read.over : overAt(only), count = (which: (index: number) => boolean) => { const cases = [0, 0, 0, 0], held = [0, 0, 0, 0]; for (let index = 0; index < size; index++) if (side[index] >= 0 && over[index] && which(index)) { cases[side[index]]++; held[side[index]] += does[index]; } return { cases, held }; };
       const { cases, held } = countSides(side, over, does), shares = held.map((value, place) => value / cases[place]);
       // Round LM-C185: who comes to the step at all is told of the one it comes after.
-      const before = only === undefined && !at ? gateOf[step] : undefined, there = before === undefined ? undefined : countSides(side, overAt(before), does);
-      if (there && Math.min(...there.cases) >= FEWEST_BOTH && !apartThere(there)) continue;
+      const before = only === undefined ? gateOf[step] ?? (again[step] ? undefined : (yield* gatesOf())[step].find((gate) => !again[gate])) : undefined, there = before === undefined ? undefined : countSides(side, overAt(before), does);
+      if (there && (Math.min(...there.cases) >= FEWEST_BOTH ? !apartThere(there) : onlyComesTo(there.cases, cases))) continue;
       if (!together(shares[0], shares[1], shares[2], shares[3]) || ![1, 2].every((place) => sharesApart(held[0], cases[0], held[place], cases[place], errors)) || cases[0] < PLENTY && !beyondLuck(held[0], cases[0], held[1] + held[2] + held[3], cases[1] + cases[2] + cases[3], errors + (causes.some(ofADay) ? SURER : 0))) continue;
       // Round LM-C180: "Nights under 3" where it is those of two nights alone, and one night is like the others.
       if (([[a, own], [b, other]] as const).some(([facet, range]) => facet.few && range.from !== range.to && Array.from({ length: facet.bins }, (_, bin) => bin).some((bin) => {
@@ -856,7 +861,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (numbers.some((facet) => furtherAlone(facet, asked, does, shares[0], more))) continue;
       if (numbers.length) {
         // Those refused at once never came to where the number decides, and only how many these are lies in the other thing.
-        const [gate] = only !== undefined ? [] : (gates ??= yield* comesAfterSlices(start, did, Int32Array.from(over.keys()).filter((index) => over[index] === 1), steps.length, ALWAYS))[step];
+        const [gate] = only !== undefined ? [] : (yield* gatesOf())[step];
         if (gate !== undefined) { const came = goThrough(read, gate), there = count((index) => came[index] === 1); if (there.cases[0] >= FEWEST && numbers.some((facet) => furtherAlone(facet, (index) => asked(index) && came[index] === 1, does, there.held[0] / there.cases[0], more))) continue; }
       }
       const came = only === undefined ? undefined : casesThrough(table, steps[only]);
@@ -901,6 +906,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   return withValuesJoined(told, sides, ({ comes }, side) => countSides(side, comes!.after === undefined ? over : overAt(steps.indexOf(comes!.after)), going(steps.indexOf(comes!.step), undefined)));
 }
 
+/** Round LM-C198: whether, where too few are left to tell, one of the two mostly says who comes to the step before at all: those without it do so far less often. */
+const onlyComesTo = (there: readonly number[], cases: readonly number[]): boolean => [1, 2].some((alone) => there[0] >= FEWEST_BOTH && there[alone] >= FEWEST_BOTH && [3 - alone, 3].every((side) => there[side] / cases[side] <= FAR_LESS * there[0] / cases[0]));
 const ofADay = (cause: Cause): boolean => cause.kind === "day" || cause.kind === "when" && cause.window.unit === "day";
 /** How far the share of both lies from that of either alone, the nearer of them. */
 const beyond = ([both, one, two]: readonly number[]): number => Math.min(Math.abs(both - one), Math.abs(both - two));
@@ -1039,6 +1046,8 @@ const limitIn = (words: string) => Number(/-?\d[\d,]*(?:\.\d+)?/.exec(words)?.[0
 function saysRange({ key, sought }: Cause & { kind: "value" }, label: string): boolean {
   if (!sought || "value" in sought || sought.years || !label.startsWith(`${key} `)) return false;
   const words = label.slice(key.length + 1), up = "from" in sought, mine = up ? sought.from : sought.below, limit = limitIn(words);
+  // Round LM-C198: "items_count “6”" and "items_count “7”" are two of the "6 or more" the pair is told of.
+  if (/^“-?\d+(?:\.\d+)?”$/u.test(words)) return up ? limit >= mine : limit < mine;
   return (up ? /^(of .+ or more|over \S+)$/ : /^(under|up to) \S+$/).test(words) && Math.abs(limit - mine) <= SAME_LIMIT * Math.abs(mine);
 }
 /** Whether a cause is the value of this label, or (round LM-C184) one of the values it joins. */
@@ -1117,8 +1126,19 @@ export const pairsWithNewsFirst = (combined: readonly CombinedCause[]): Combined
   return [...combined.filter((item) => !laidOut(item)), ...combined.filter(laidOut)];
 };
 
-/** The values whose cases take longer, without those of whom it is said together with another thing. */
-export const withoutLongerParts = <T extends { label: string }>(longer: readonly T[], combined: readonly CombinedCause[]): T[] => longer.filter(({ label }) => !combined.some((item) => saysLongerPartOf(item, { from: null, to: null }, { label })));
+/** Round LM-C198: by how much more than the wait of the pair cases may take longer for it to be that wait. */
+const BY_THE_WAIT = 1.5;
+/**
+ * The values whose cases take longer, without those of whom it is said together with another thing. Round LM-C198: nor those of a pair that
+ * waits longer somewhere, where it is above all with one thing that they take longer: "Cost centre “CC-410”: typically 9 days, the others 8;
+ * above all with Trip abroad “yes”" is that these two wait 6 days for their approval, said two lines before.
+ */
+export const withoutLongerParts = <T extends { label: string; median?: number; othersMedian?: number; within?: unknown }>(longer: readonly T[], combined: readonly CombinedCause[]): T[] => longer.filter(({ label, median = 0, othersMedian = 0, within }) => !combined.some((item) => saysLongerPartOf(item, { from: null, to: null }, { label })
+  || within !== undefined && median > othersMedian && item.causes.length === 2 && item.waits !== undefined && item.waits.to !== null && median - othersMedian <= BY_THE_WAIT * (item.waits.median - item.waits.othersMedian) && item.causes.some((cause) => saysValue(cause, label))));
+
+/** Round LM-C198: the values whose cases wait longer between two steps, without those of a pair that is told of there. */
+export const withoutWaitParts = <T extends { label: string; step: number; direction: "before" | "after"; neighbour: number | null; median: number; othersMedian: number; further?: unknown }>(waits: readonly T[], combined: readonly CombinedCause[]): T[] => waits.filter(({ label, step, direction, neighbour, median, othersMedian, further }) =>
+  neighbour === null || further !== undefined || median < othersMedian || !combined.some((item) => saysLongerPartOf(item, direction === "before" ? { from: neighbour, to: step } : { from: step, to: neighbour }, { label })));
 
 export function causeTable(items: readonly CombinedCause[], names: readonly string[], working: boolean): SheetTable {
   const unit = working ? "working hours" : "hours";

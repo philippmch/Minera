@@ -192,15 +192,18 @@ export function* endBoardSlices(table: FlatCases, running: Uint8Array, grouping:
   const closedBehind = (rest: readonly number[], ways: readonly number[]) => { const [others, cases] = [rest, ways].map((counts) => counts.reduce((sum, own) => sum + own, 0)); return rest.some((count, end) => count / others >= 0.05 && ways[end] / cases <= NEVER); };
   const { decided, steps: onTheWay } = yield* settledSlices(table, of, width, groups.flatMap(({ given }) => given === undefined ? [] : [given]), groupings.some(({ id }) => id === "step"));
   const steps = onTheWay ?? [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
-  for (const { step, again, cases: [rest, ways], open: [without, withIt], side, waited, matched } of steps) {
+  for (const { step, again, cases: [rest, ways], open: [without, withIt], side, waited, matched, everyone } of steps) {
     yield;
     const cases = ways.reduce((sum, own) => sum + own, 0), others = rest.reduce((sum, own) => sum + own, 0), name = table.names[step];
     if (cases < FEWEST || others < FEWEST || Math.abs(withIt / (withIt + cases) - without / (without + others)) > STILL) continue;
     if (closedBehind(rest, ways)) continue;
     // Round LM-C125: where a step opens an end the others never come to (the board that rejects), the rest must differ among those that come to neither.
     const both = (counts: readonly number[]) => counts.reduce((sum, own, end) => sum + (Math.min(ways[end] / cases, rest[end] / others) > NEVER ? own : 0), 0), elsewhere = [both(ways), both(rest)];
+    // Round LM-C198: a complaint to the maker takes a week, and refusing a return is quicker than paying it: of the returns "that were open as long without it" 3% were
+    // refused, but 8% of all without it, and 10% of those with it. So they must end otherwise than all of the others, too (or the other way: who is reminded).
+    const all = everyone.reduce((sum, own) => sum + own, 0), byWaiting = (count: number, end: number) => waited !== null && !sharesApart(count, cases, everyone[end], all);
     // An end (nearly) all or none of one side come to lies behind the step, or is reached around it only: that is the way there.
-    const apart = ways.map((count, end) => groups[end].given !== undefined && Math.min(count / cases, rest[end] / others) > NEVER && Math.max(count / cases, rest[end] / others) < ALWAYS && wide(count / cases, rest[end] / others) && wide(count / elsewhere[0], rest[end] / elsewhere[1]) && sharesApart(count, cases, rest[end], others, stepErrors) && (!matched || (count / cases - matched[end]) / (count / cases - rest[end] / others) >= LEFT) ? Math.sign(count / cases - rest[end] / others) : 0);
+    const apart = ways.map((count, end) => groups[end].given !== undefined && Math.min(count / cases, rest[end] / others) > NEVER && Math.max(count / cases, rest[end] / others) < ALWAYS && wide(count / cases, rest[end] / others) && wide(count / elsewhere[0], rest[end] / elsewhere[1]) && sharesApart(count, cases, rest[end], others, stepErrors) && (!matched || (count / cases - matched[end]) / (count / cases - rest[end] / others) >= LEFT) && !byWaiting(count, end) ? Math.sign(count / cases - rest[end] / others) : 0);
     for (let end = 0; end < width; end++) if (apart[end] && !(yield* onSameKinds(side, end, ways[end] / cases - rest[end] / others))) apart[end] = 0;
     if (!apart.some(Boolean)) continue;
     found.push({ by: "step", column: again ? "Done more than once" : "Step on the way", id: `${again ? "again" : "through"}:${name}`, name, words: again ? `cases doing “${name}” more than once` : `cases going through “${name}”`, way: again ? "again" : "step", ...(waited === null ? {} : { waited: true as const }),

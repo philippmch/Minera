@@ -9,7 +9,7 @@ import {
   renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
-import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, type CombinedCause } from "../combined-causes";
+import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import type { SheetTable } from "../sheet-export";
@@ -200,7 +200,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   const allWaits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
-  const waits = useMemo(() => allWaits && withoutSentOn(allWaits, slower?.combined ?? [], activities), [allWaits, slower, activities]);
+  const waits = useMemo(() => allWaits && withoutWaitParts(withoutSentOn(allWaits, slower?.combined ?? [], activities), slower?.combined ?? []), [allWaits, slower, activities]);
   // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
   // (who did it, what it or an earlier step carried, the case's columns), worked out after the waits.
   const ownTimes = useSliced(() => asked && waits !== null ? longerStepSlices(asked) : known(null), [asked, waits !== null], false);

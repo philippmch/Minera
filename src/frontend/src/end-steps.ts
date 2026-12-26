@@ -22,6 +22,8 @@ export interface EndStep {
   waited: number | null;
   /** How often cases come to each end that went on without the step and stood as long at the step before it, case by case; null where they cannot be held so. */
   matched: readonly number[] | null;
+  /** Round LM-C198: all cases without it, also those settled before that. */
+  everyone: readonly number[];
 }
 
 /** Steps looked at: those most cases take. */
@@ -105,7 +107,7 @@ export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, 
   const logEnd = decided ? ends.reduce((most, time) => time > most ? time : most, -Infinity) : NaN;
   // Settled before the others came to the step; one that still runs, where it came to the step before too recently.
   const soon = (index: number, place: number) => least[place] > 0 && first(index, follows[items[place].step]) + least[place] > (of[index] >= 0 ? settled(index, place) : logEnd);
-  const counts = items.map(() => ({ cases: [new Array<number>(width).fill(0), new Array<number>(width).fill(0)] as const, open: [0, 0] as [number, number] }));
+  const counts = items.map(() => ({ cases: [new Array<number>(width).fill(0), new Array<number>(width).fill(0)] as const, open: [0, 0] as [number, number], everyone: new Array<number>(width).fill(0) }));
   seen.fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     for (let at = offsets[index]; at < offsets[index + 1]; at++) { const step = steps[at]; if (seen[step] === index) times[step]++; else { seen[step] = index; times[step] = 1; } }
@@ -113,6 +115,7 @@ export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, 
       const { step, again: twice } = items[place], took = seen[step] === index;
       if (twice ? !took : !took && seen[follows[step]] !== index) continue;
       const one = twice ? Number(times[step] > 1) : Number(took);
+      if (!one && of[index] >= 0) counts[place].everyone[of[index]]++;
       if (!one && soon(index, place)) continue;
       if (of[index] >= 0) counts[place].cases[one][of[index]]++; else counts[place].open[one]++;
     }
