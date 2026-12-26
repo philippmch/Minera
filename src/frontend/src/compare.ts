@@ -15,6 +15,7 @@ import { besideEachOther } from "./amount-text";
 import { amountCell, amountFigures, amountKind, amountTextOf, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { brokenApart, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
+import { alikeInSize, countsOfCases, onlyBySize } from "./case-counts";
 import { errorsAmong } from "./chance";
 import { endBehind } from "./ended-otherwise";
 import { NO_VALUE } from "./case-columns";
@@ -24,7 +25,7 @@ import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
 import { keepsRange } from "./number-bands";
 import { numberList, type Numbers } from "./number-list";
-import { numberBesideSentence, numberInSheet, numbersBesideSlices, type NumberBeside } from "./numbers-by-value";
+import { numberBesideSentence, numberInSheet, numbersBesideSlices, numbersBesideWords, type NumberBeside } from "./numbers-by-value";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
@@ -35,7 +36,7 @@ import { partedTimesWalk } from "./step-spans";
 import { middleOf } from "./timing-overview";
 import { whoDidLines, whoDidSlices, type HandShare } from "./who-did";
 import { ascending, inOrder, orderOf } from "./sorted";
-import { namedWithUnit } from "./unit-words";
+import { namedWithUnit, unitOf } from "./unit-words";
 
 /** Which group a case belongs to: 1 the first, 2 the second, 0 neither. */
 export type CaseSides = Uint8Array;
@@ -82,6 +83,8 @@ export interface TimeShare {
   perCase: Pair<number>;
   /** The averages differ beyond chance (three standard errors, more among many times). */
   notable: boolean;
+  /** Round LM-C205: only as the cases of one group have more to do: the column that says how much ("systems"), and whether the first group has more. Among cases with as much the two take about as long. */
+  bySize?: { of: string; more: boolean };
 }
 
 /** Round LM-C105: the cases of each group with a column's value (`cases`), of those with any (`of`). */
@@ -279,6 +282,32 @@ export function walkCaseTimes(table: FlatCases, index: number, measure: SpanMeas
 }
 
 const gapOfKind = ({ cases, of }: Pick<KindShare, "cases" | "of">) => cases[0] / of[0] - cases[1] / of[1];
+
+/** Times looked at for how much there is to do. */
+const SIZED = 3;
+/**
+ * Round LM-C205: "On average they take 9.4 hours more between “Security review” and “Access granted”", and two lines on "They
+ * have higher systems": that a department asks for three systems at once where the others ask for one is all of it. Marks the
+ * times of which hardly anything is left among cases with as much to do.
+ */
+function* timesBySize(table: FlatCases, sides: CaseSides, by: string | null, measure: SpanMeasure, times: readonly TimeShare[]): Slices<void> {
+  const counts = countsOfCases(table.amounts).filter(({ id }) => id !== by), asked = counts.length ? times.filter(({ notable }) => notable).slice(0, SIZED) : [];
+  if (!asked.length) return;
+  const own = asked.map(() => new Float64Array(table.ids.length).fill(NaN)), place = new Map(asked.map(({ from, to }, at) => [`${from}>${to}`, at])), walk = yield* partedTimesWalk(table, measure);
+  yield* inChunks(table.ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) {
+    if (!sides[index]) continue;
+    const timed = walk(index, (from, to, _shown, seconds, part) => { if (part === "piece") return; const at = place.get(`${from}>${to}`); if (at !== undefined) own[at][index] = (own[at][index] || 0) + seconds; });
+    // As the averages told have it: a case without the time spends none on it.
+    for (const seconds of own) if (Number.isNaN(timed)) seconds[index] = NaN; else if (Number.isNaN(seconds[index])) seconds[index] = 0;
+  } });
+  for (const { label, sizes } of counts) {
+    const alike = alikeInSize(sizes);
+    yield;
+    if (!alike) continue;
+    const middles = [1, 2].map((side) => middleOf(ascending(sizes.filter((size, index) => size > 0 && sides[index] === side))));
+    asked.forEach((time, at) => { if (!time.bySize && Math.sign(middles[0] - middles[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && onlyBySize(alike, own[at], sides)) time.bySize = { of: label, more: middles[0] > middles[1] }; });
+  }
+}
 
 /** What kind of cases each side has: the share with each value of the columns, but for the one (`by`) the sides are told apart by. */
 function* kindSlices({ columns, ids }: FlatCases, sides: CaseSides, by: string | null, missing: readonly MissingValues[]): Slices<KindShare[]> {
@@ -487,6 +516,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const kinds = yield* kindSlices(table, sides, by, missing), next = yield* nextStepSlices(table, sides, running), hands = by === "resource" || by === "systems" ? [] : yield* whoDidSlices(table, sides, by !== null && Boolean(table.columns?.has(by)));
   yield* ownSteps(table, sides, kinds, shares);
   const numbers = yield* numbersBesideSlices(table, sides, by);
+  yield* timesBySize(table, sides, by, measure, times);
   const far = by !== null && PICKED_FAR.has(by) ? null : yield* farSlices(table, sides, running, measure);
   const endings = endsOf(last, [open[0], open[1]], [cases[0], cases[1]]), behind = endings.early || byEnd(by) || far ? null : endsBehind(endings, durations, lasts, together), ended = behind === null ? endings : { ...endings, behind };
   if (!byEnd(by)) yield* followEnds(table, sides, running, ended, shares, [came[0], came[1]]);
@@ -626,6 +656,15 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     else if (compared.meansApart && Math.abs(a.median - b.median) >= A_LONGER * Math.min(a.median, b.median)) out.push([`${first} typically take ${duration(a.median)}, ${others} ${duration(b.median)}.`]);
     else out.push([`${first} take about as long as ${others}: typically ${duration(a.median)} and ${duration(b.median)}${compared.meansApart ? "" : ", no more apart than chance would have them"}.`]);
   }
+  // Round LM-C205: "They have more systems (typically 6, the others 2), and among cases with as many hardly any of that is left."
+  let sized: string | null = null;
+  const sizeText = (parts: readonly TimeShare[]): string[] => {
+    const part = parts.find(({ bySize }) => bySize);
+    if (!part) return [];
+    const { of, more } = part.bySize!, much = amountKind(of) === 1 || unitOf(of) !== undefined, beside = compared.numbers?.find(({ name, notable }) => notable && name === of);
+    sized = beside?.id ?? null;
+    return [` They have ${more ? "more" : much ? "less" : "fewer"} ${namedWithUnit(of).name}${beside ? ` (${numbersBesideWords(beside, others)})` : ""}, and among cases with as ${much ? "much" : "many"} hardly any of ${parts.every(({ bySize }) => bySize) ? "that" : `the difference ${timeWords(part, names)}`} is left.`];
+  };
   // Where the difference between the averages comes from: the notable parts that go its way.
   const gap = a.mean - b.mean;
   // Of cases that end early, the waits they never come to made up all of it: where both wait, and how long.
@@ -644,14 +683,14 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     parts.forEach((time, index) => {
       line.push(index === 0 ? ": " : index === parts.length - 1 ? " and " : ", ", `${gapWords(time.perCase, duration)} `, { b: timeWords(time, names) });
     });
-    line.push(".");
+    line.push(".", ...sizeText(parts));
     out.push(line);
   }
   // Round LM-C114: cases that take as long all in all may still wait longer somewhere, made up for elsewhere: the one place where most of that is.
   else if (!open && !compared.durationsApart && a.timed && b.timed) {
     const time = compared.times.find((time) => time.notable && Math.min(...time.times) >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median) && Math.abs(time.perCase[0] - time.perCase[1]) >= OF_A_CASE * b.mean
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1]));
-    if (time) out.push(["But they typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others} ${duration(time.median[1])}.`]);
+    if (time) out.push(["But they typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others} ${duration(time.median[1])}.`, ...sizeText([time])]);
   }
   // Picked by how long they take, the groups keep a target or miss it by that.
   if (!options.byDuration) for (const { target, kept } of compared.targets) {
@@ -665,7 +704,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     out.push([`${name} of a typical case: `, { b: ours }, `, ${theirs} for ${others}.`]);
   }
   // Round LM-C201: and what else they have more or less of, what comes of the work first.
-  const numbers = numbersTold(compared, keptBy), ofNumber = new Set(numbers.map(({ id }) => id));
+  const numbers = numbersTold(compared, keptBy).filter(({ id }) => id !== sized), ofNumber = new Set([...numbers.map(({ id }) => id), ...(sized === null ? [] : [sized])]);
   out.push(...numbers.map((item) => numberBesideSentence(item, others)));
   // Round LM-C105: who they are, before what they do: more of a kind says more than fewer of another. What all of the one and
   // none of the others are is what they were picked by; round LM-C111: and then its other values are no news either ("0% of

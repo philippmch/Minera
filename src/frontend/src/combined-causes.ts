@@ -845,6 +845,27 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   const rank = ({ a, b, weight }: Candidate) => weight * ([a, b].some(({ at, moment }) => at && !moment) ? BY_WHOM : 1);
   const plainly = errorsAmong(Math.max(1, looked)), byTime = errorsAmong(Math.max(1, looked + timed)), told: CombinedCause[] = [], sides: Int8Array[] = [], out = new Uint8Array(size);
   const byNumber = new Map<Facet, Int32Array>(), numbersInOrder = (facet: Facet) => byNumber.get(facet) ?? byNumber.set(facet, timesInOrder(facet.numbers!)).get(facet)!, tried = new Set<string>();
+  /** How long the cases of each side take or wait there: 0 both things, 1 and 2 one of them alone, 3 neither. */
+  const timesTold = (way: number, side: Int8Array, causes: CombinedCause["causes"]): NonNullable<CombinedCause["waits"]> => {
+    const { from, to, waits, same, raw } = ways[way], part = (which: (index: number) => boolean) => sortedBy(placesOf(way), waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place));
+    // Who operates also closes: of how long the operation takes that is told, not who closes.
+    const others = part((index) => side[index] > 0);
+    // Round LM-C188: "Cases with Material “Steel” and Product “Pro” typically take 6.2 days" left open where they lose them, as of one value it is told.
+    const lost = middle(both) - middle(others);
+    let mostly: NonNullable<CombinedCause["waits"]>["mostly"];
+    if (to === null) for (let at = 0; at < ways.length; at++) {
+      const { from: before, to: after, waits, raw: own = waits } = ways[at];
+      if (after === null) continue;
+      const order = own === waits ? placesOf(at) : timesInOrder(own), theirs = sortedBy(order, own, (index) => side[index] === 0), usual = sortedBy(order, own, (index) => side[index] > 0);
+      if (theirs.length < MOST_HAVE * both.length || usual.length < FEWEST) continue;
+      const more = middle(theirs) - middle(usual);
+      if (more >= MOST_OF_IT * lost && more > (mostly ? mostly.median - mostly.othersMedian : 0)) mostly = { from: before, to: after, median: middle(theirs), othersMedian: middle(usual) };
+    }
+    // Round LM-C204: of large quantities no times are told as they would be at the same quantity.
+    const asTheyAre = same && causes.some((cause) => cause.kind === "value" && cause.key === same.of) ? raw! : null, order = asTheyAre && timesInOrder(asTheyAre), typical = (which: (place: number) => boolean, times: Float64Array) => middle(asTheyAre ? sortedBy(order!, asTheyAre, (index) => which(side[index])) : times);
+    const alones = ([0, 1] as const).map((at) => ({ cases: alone[at].length, median: typical((place) => place === at + 1, alone[at]) })) as [Wait, Wait];
+    return { from, to, cases: both.length, median: typical((place) => place === 0, both), others: others.length, othersMedian: typical((place) => place > 0, others), alone: alones, ...(same && !asTheyAre ? { same } : {}), ...(mostly ? { mostly } : {}) };
+  };
   for (const candidate of candidates.sort((x, y) => rank(y) - rank(x))) {
     const { step, gate: only, way, weight } = candidate;
     if (told.length === TOLD) break;
@@ -925,27 +946,14 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (onlyOtherMonths(waits.map((wait) => Number.isNaN(wait) ? 0 : wait), side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), periods)) continue;
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0)), logsOf(way!))) continue;
       // Who operates also closes: of how long the operation takes that is told, not who closes.
-      const others = part((index) => side[index] > 0), doing = from === null && to !== null ? causes.map((cause) => cause.kind === "who" ? { ...cause, step: to } : cause) as [Cause, Cause] : causes;
-      // Round LM-C188: "Cases with Material “Steel” and Product “Pro” typically take 6.2 days" left open where they lose them, as of one value it is told.
-      const lost = middle(both) - middle(others);
-      let mostly: NonNullable<CombinedCause["waits"]>["mostly"];
-      if (to === null) for (let at = 0; at < ways.length; at++) {
-        const { from: before, to: after, waits, raw: own = waits } = ways[at];
-        if (after === null) continue;
-        const order = own === waits ? placesOf(at) : timesInOrder(own), theirs = sortedBy(order, own, (index) => side[index] === 0), usual = sortedBy(order, own, (index) => side[index] > 0);
-        if (theirs.length < MOST_HAVE * both.length || usual.length < FEWEST) continue;
-        const more = middle(theirs) - middle(usual);
-        if (more >= MOST_OF_IT * lost && more > (mostly ? mostly.median - mostly.othersMedian : 0)) mostly = { from: before, to: after, median: middle(theirs), othersMedian: middle(usual) };
-      }
-      // Round LM-C204: of large quantities no times are told as they would be at the same quantity.
-      const { same, raw } = ways[way!], asTheyAre = same && causes.some((cause) => cause.kind === "value" && cause.key === same.of) ? raw! : null, order = asTheyAre && timesInOrder(asTheyAre), typical = (which: (place: number) => boolean, times: Float64Array) => middle(asTheyAre ? sortedBy(order!, asTheyAre, (index) => which(side[index])) : times);
-      const alones = ([0, 1] as const).map((at) => ({ cases: apart[at]!.cases, median: asTheyAre ? typical((place) => place === at + 1, alone[at]) : apart[at]!.median })) as [Wait, Wait];
-      told.push({ causes: doing, ids: idsOf((index) => side[index] === 0, size), waits: { from, to, cases: both.length, median: typical((place) => place === 0, both), others: others.length, othersMedian: typical((place) => place > 0, others), alone: alones, ...(same && !asTheyAre ? { same } : {}), ...(mostly ? { mostly } : {}) } });
+      const doing = from === null && to !== null ? causes.map((cause) => cause.kind === "who" ? { ...cause, step: to } : cause) as [Cause, Cause] : causes;
+      told.push({ causes: doing, ids: idsOf((index) => side[index] === 0, size), waits: timesTold(way!, side, causes) });
     }
     for (const index of told.at(-1)!.ids) out[index] = 1;
     sides.push(side);
   }
-  return withValuesJoined(told, sides, ({ comes }, side) => countSides(side, comes!.after === undefined ? over : overAt(steps.indexOf(comes!.after)), going(steps.indexOf(comes!.step), undefined)));
+  return withValuesJoined(told, sides, ({ comes }, side) => countSides(side, comes!.after === undefined ? over : overAt(steps.indexOf(comes!.after)), going(steps.indexOf(comes!.step), undefined)),
+    ({ waits }, side, causes) => { const way = ways.findIndex(({ from, to }) => from === waits!.from && to === waits!.to), times = timesTold(way, side, causes); return times.alone!.every(({ median }) => far(times.median, median, longerOf(ways[way]))) ? times : null; });
 }
 
 /** Round LM-C198: whether, where too few are left to tell, one of the two mostly says who comes to the step before at all: those without it do so far less often. */
@@ -968,15 +976,18 @@ function casesThrough({ offsets, steps }: Pick<LogCases["table"], "offsets" | "s
  * Round LM-C184: two values of a column that go the same way with one of another, told as one: "100% of the cases with plan “No” and
  * type “New” go through “Neighbours heard”; 29% of the others with plan “No”", and the same again of type “Extension”: the 29% were
  * mostly the other line's. Now "with plan “No” and type “New” or “Extension”: 100%; 2% of the others with plan “No”".
+ * Round LM-C205: and two by which something takes as long: that loading without a lift takes 7.4 hours on floor 5 and 7.5 hours on floor 4 were a log's first two lines.
  */
-function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Array[], count: (item: CombinedCause, side: Int8Array) => { cases: number[]; held: number[] }): CombinedCause[] {
+function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Array[], count: (item: CombinedCause, side: Int8Array) => { cases: number[]; held: number[] }, timed: (item: CombinedCause, side: Int8Array, causes: CombinedCause["causes"]) => CombinedCause["waits"] | null): CombinedCause[] {
   const out: CombinedCause[] = [], taken = new Set<number>(), same = (a: Cause, b: Cause) => a.kind === "value" && b.kind === "value" && a.key === b.key && a.words === b.words;
   told.forEach((item, first) => {
     if (taken.has(first)) return;
     let joined = item, side = sides[first];
     for (let next = first + 1; next < told.length; next++) {
       const other = told[next];
-      if (taken.has(next) || !joined.comes || joined.comes.again || !other.comes || other.comes.again || other.comes.step !== joined.comes.step || other.comes.after !== joined.comes.after || joined.causes.length !== 2 || other.causes.length !== 2) continue;
+      if (taken.has(next) || joined.causes.length !== 2 || other.causes.length !== 2) continue;
+      const asEnds = joined.comes && !joined.comes.again && other.comes && !other.comes.again && other.comes.step === joined.comes.step && other.comes.after === joined.comes.after;
+      if (!asEnds && !(joined.waits && other.waits && joined.waits.from === other.waits.from && joined.waits.to === other.waits.to)) continue;
       const own = [0, 1].find((at) => other.causes.some((cause) => same(cause, joined.causes[at])));
       if (own === undefined) continue;
       const shared = joined.causes[own], value = joined.causes[1 - own]!, at = other.causes.findIndex((cause) => same(cause, shared)), more = other.causes[1 - at]!;
@@ -984,20 +995,33 @@ function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Ar
       // 0: both; 1: the first thing alone; 2: the second alone. Here the thing they share is the first, whichever it was.
       const withShared = (from: Int8Array, place: number, index: number) => from[index] === 0 || from[index] === 1 + place, withValue = (from: Int8Array, place: number, index: number) => from[index] === 0 || from[index] === 2 - place, before = side, beside = sides[next];
       const both = Int8Array.from(before, (_, index) => before[index] < 0 || beside[index] < 0 ? -1 : (withShared(before, own, index) ? 0 : 2) + (withValue(before, own, index) || withValue(beside, at, index) ? 0 : 1));
-      const { cases, held } = count(joined, both), shares = held.map((one, place) => one / cases[place]), [mine, theirs] = [joined.comes, other.comes].map((comes) => comes.held / comes.cases);
-      // Only two that go alike, and by which the cases without either stand as far off as before.
-      if (Math.min(...cases.slice(0, 3)) === 0 || Math.abs(mine - theirs) > ALIKE || !together(shares[0], shares[1], shares[2], cases[3] ? shares[3] : Math.min(shares[1], shares[2]))) continue;
+      const causes = [shared, { ...value, words: inOrderOfNumbers(`${value.words} or ${more.words}`), sought: { ...value.sought, or: [...(value.sought.or ?? []), more.sought.value] } }] as const, ids = Int32Array.from(new Set([...joined.ids, ...other.ids])).sort();
+      if (asEnds) {
+        const { cases, held } = count(joined, both), shares = held.map((one, place) => one / cases[place]), [mine, theirs] = [joined.comes!, other.comes!].map((comes) => comes.held / comes.cases);
+        // Only two that go alike, and by which the cases without either stand as far off as before.
+        if (Math.min(...cases.slice(0, 3)) === 0 || Math.abs(mine - theirs) > ALIKE || !together(shares[0], shares[1], shares[2], cases[3] ? shares[3] : Math.min(shares[1], shares[2]))) continue;
+        joined = { causes, ids, comes: { ...joined.comes!, cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } };
+      } else {
+        const [mine, theirs] = [joined.waits!.median, other.waits!.median], waits = Math.max(mine, theirs) <= AS_LONG * Math.min(mine, theirs) ? timed(joined, both, causes) : null;
+        if (!waits) continue;
+        joined = { causes, ids, waits };
+      }
       taken.add(next);
-      joined = { causes: [shared, { ...value, words: `${value.words} or ${more.words}`, sought: { ...value.sought, or: [...(value.sought.or ?? []), more.sought.value] } }], ids: Int32Array.from(new Set([...joined.ids, ...other.ids])).sort(),
-        comes: { ...joined.comes, cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } };
       side = Int8Array.from(both);
     }
     out.push(joined);
   });
   return out;
 }
+/** "“5” or “4”" as "“4” or “5”"; what are no numbers as they come. */
+const inOrderOfNumbers = (words: string): string => {
+  const parts = words.split(" or ").map((part) => ({ part, number: Number(part.replace(/[“”]/gu, "").trim() || NaN) }));
+  return parts.some(({ number }) => Number.isNaN(number)) ? words : parts.sort((a, b) => a.number - b.number).map(({ part }) => part).join(" or ");
+};
 /** By how much two values' shares may differ and be told as one. */
 const ALIKE = 0.1;
+/** And how many times as long the one's times may be as the other's. */
+const AS_LONG = 1.2;
 
 /**
  * Round LM-C179: whether the cases of both take no longer than those of one of the two alone that end the same way. Half of the

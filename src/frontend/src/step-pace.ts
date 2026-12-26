@@ -34,7 +34,8 @@ const spaced = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(
 /** Whether a column may say how much there is to do: "Quantity", "Anzahl Teile", "pages", "Weight (kg)"; not money, a share, an age, or what came of the work ("Scrap"). */
 export const mayCount = (label: string): boolean => !shareNamed(label) && !saysOutcome(label) && !comesOfWork(label) && (saysQuantity(label) || amountKind(label) === 0 && !NO_COUNT.test(spaced(label)));
 
-function together(a: Float64Array, b: Float64Array): number {
+/** How closely two numbers go together, by their places in the order of all (0 to 1): 1 where both are in the same order. */
+export function together(a: Float64Array, b: Float64Array): number {
   let across = 0, own = 0, others = 0;
   for (let at = 0; at < a.length; at++) { across += (a[at] - 0.5) * (b[at] - 0.5); own += (a[at] - 0.5) ** 2; others += (b[at] - 0.5) ** 2; }
   return own > 0 && others > 0 ? across / Math.sqrt(own * others) : 0;
@@ -53,7 +54,8 @@ function paceBy(label: string, seconds: Float64Array, sizes: Float64Array): { fo
   const both: number[] = [];
   let whole = true;
   for (let at = 0; at < seconds.length; at++) if (sizes[at] > 0) { both.push(at); whole &&= Number.isInteger(sizes[at]); }
-  if (both.length < FEWEST || both.length < KNOWN * seconds.length || !whole && !saysQuantity(label)) return null;
+  // Round LM-C205: "Volumen (m³)" and "Fläche (m²)" measure something by their unit, whatever they are called.
+  if (both.length < FEWEST || both.length < KNOWN * seconds.length || !whole && !saysQuantity(label) && unitOf(label) === undefined) return null;
   const own = Float64Array.from(both, (at) => seconds[at]), counts = Float64Array.from(both, (at) => sizes[at]), close = together(shareRanks(own), shareRanks(counts));
   if (close < TOGETHER) return null;
   const sorted = ascending(counts), cuts = [...new Set(Array.from({ length: GROUPS - 1 }, (_, at) => sorted[Math.floor((at + 1) * sorted.length / GROUPS)]))].filter((cut) => cut > sorted[0]);

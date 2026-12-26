@@ -24,6 +24,7 @@ import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
+import { countsWork, withoutPrices } from "./case-counts";
 import { fromTheNumber } from "./limit-sides";
 import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBandsOf, type NumberBand } from "./number-bands";
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
@@ -912,13 +913,14 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     let limits: readonly StepLimit[] = [], jump: number | null = null;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
+    const ranged = tallies.length > 12 || numeric && !idLike && perCase && thinsOut(key, tallies.map(([value, tally]) => [Number(value), tally.cases]));
     // On one step only, or for a filter's own column, the ranges stay those of all.
-    if (list === null && numeric && !idLike && perCase && activity === undefined && (tallies.length > 12 || severalAmounts(key, tallies.map(([value]) => Number(value))) || countsUp(key, tallies.map(([value]) => Number(value))))) {
-      const few = tallies.length <= 12 && !severalAmounts(key, tallies.map(([value]) => Number(value)));
+    if (list === null && numeric && !idLike && perCase && activity === undefined && (ranged || severalAmounts(key, tallies.map(([value]) => Number(value))) || countsUp(key, tallies.map(([value]) => Number(value))))) {
+      const few = !ranged && !severalAmounts(key, tallies.map(([value]) => Number(value)));
       ({ limits, jump } = yield* (numbers ? numberLimitSlices(numbers, valueOf(entry), few) : stepLimitSlices(traces!, entry, few)));
     }
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
-    else if (numeric && !idLike && (tallies.length > 12 || limits.length > 0 || jump !== null)) {
+    else if (numeric && !idLike && (ranged || limits.length > 0 || jump !== null)) {
       const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer, [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
@@ -970,6 +972,19 @@ export function severalAmounts(key: string, numbers: readonly number[]): boolean
   const kind = SPAN_NAMED.test(key) || measureNamed(key) || shareNamed(key) ? 1 : amountKind(key), sorted = [...numbers].sort((a, b) => a - b);
   if (sorted.length < 4 || kind === null) return false;
   return kind > 0 || sorted[0] > 0 && sorted[sorted.length - 1] >= 10 * sorted[0] && sorted.some((value, at) => at > 1 && value - sorted[at - 1] !== sorted[1] - sorted[0]) && sorted.every((value) => String(value).replace(/0+$/, "").length <= 2);
+}
+
+/** Different numbers a count needs to be told by its ranges, and the part of the cases that may have one of the upper half of them. */
+const RANGED = 7, UPPER = 0.25;
+/**
+ * Round LM-C205: whether a column counts something most cases have few of: of 1 to 12 rooms a claim has mostly one or two, and
+ * what takes longer with more of them was told as "Rooms affected “9”: typically 3 days (21 cases)". Machines and shops 1 to
+ * 12 have about as many cases each, and are values.
+ */
+function thinsOut(key: string, tallies: readonly (readonly [number, number])[]): boolean {
+  if (tallies.length < RANGED || !countsWork(key) || !countsUp(key, tallies.map(([value]) => value))) return false;
+  const middle = (Math.min(...tallies.map(([value]) => value)) + Math.max(...tallies.map(([value]) => value))) / 2;
+  return tallies.reduce((sum, [value, cases]) => sum + (value > middle ? cases : 0), 0) <= UPPER * tallies.reduce((sum, [, cases]) => sum + cases, 0);
 }
 
 /** Numbers a column needs for them to count something, and names of what only numbers something. */
@@ -2621,6 +2636,9 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   yield* leaveOutChance(traces, found, breakdowns, varying, durationsOf);
   yield* leaveOutSteps(traces, found, varying);
   yield* leaveOutWaits(traces, found, breakdowns, durationsOf, measure);
+  // Round LM-C205: translations with a fee of 400 or more take longer as they have more words.
+  const unpriced = new Set(withoutPrices(traces, found, breakdowns, (item) => `${item.step ?? ""}`));
+  for (let at = found.length - 1; at >= 0; at--) if (!unpriced.has(found[at])) found.splice(at, 1);
   if (running && found.some((item) => item.step === null)) yield* leaveOutRunning(traces, found, breakdowns, yield* running(), durationsOf);
   const left = leftOff && found.some((item) => item.step === null) ? yield* leftOff() : null;
   if (left) yield* leaveOutLeavers(traces, found, breakdowns, left, durationsOf);
@@ -3595,7 +3613,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     && other.direction === item.direction && other.neighbour === item.neighbour && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
   const at = ({ step, direction, neighbour }: WaitStandOut) => `${step}:${direction}${neighbour === null ? "" : `:${neighbour}`}`;
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
-  const told = withoutEchoes(sameCasesOnce(found.filter((item) => !complement(item)), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
+  const told = withoutEchoes(sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
     (item) => wayOf(item)?.all ?? allOf(item.direction === "before" ? allBefore : allAfter, item.step), () => true)
     .sort(byGap).slice(0, STANDING_MOST);
   const timesOf = (item: WaitStandOut): TimesOfCases => wayOf(item)?.noted ?? (item.direction === "after" ? allAfter : allBefore).get(item.step)!;

@@ -6,6 +6,7 @@
 // So the time of each case is given, piece by piece, to whoever does the step the piece ends with.
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
 import { kindColumns } from "./case-columns";
+import { alikeInSize, countsOfCases } from "./case-counts";
 import type { ComparisonText } from "./compare";
 import { helped, type HelpWanted } from "./finding-help";
 import type { FlatCases } from "./flat-cases";
@@ -117,8 +118,9 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
   // is no wait where the operation itself takes longer.
   // Round LM-C140: nor is a surgeon slow whose operations are all hips: held against each other are the cases of one kind,
   // column by column. Where nobody else has that kind it is the kind that takes longer, and Cases by attribute says so.
+  // Round LM-C205: nor is a radiologist who is given the large scans: held against each other are the cases with as much to do.
   if (found.length) {
-    const { starts, offsets, columns } = table, kinds = kindColumns(columns, people.names);
+    const { starts, offsets, columns } = table, kinds = [...kindColumns(columns, people.names), ...countsOfCases(table.amounts).flatMap(({ sizes }) => { const of = alikeInSize(sizes); return of ? [{ of }] : []; })];
     interface Done { who: number[]; seconds: number[]; before: number[]; cases: number[]; work: Map<number, number[]>; waited: Map<number, number[]>; }
     const asked = new Map(found.map(({ step }): [number, Done] => [step, { who: [], seconds: [], before: [], cases: [], work: new Map(), waited: new Map() }]));
     let index = 0;

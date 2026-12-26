@@ -252,6 +252,12 @@ export function numberBesideSentence({ name: label, mean, per, figures: [figure,
   return ["They have ", { b: higher(item, name) }, `: ${typical}, ${others} ${theirs}.`];
 }
 
+/** "typically 6, the others 2". */
+export function numbersBesideWords({ name, mean, per, figures: [figure, othersFigure] }: NumberBeside, others: string): string {
+  const { typical, others: theirs } = numberFigures({ name, mean, per, figure, othersFigure });
+  return `${typical}, ${others} ${theirs}`;
+}
+
 /** Each number a step carries, where the case's steps have their own. */
 function* stepNumbers(traces: readonly Trace[], key: string): Slices<Omit<OfSteps, keyof Omit<Measured, "values">> | null> {
   const cases: number[] = [], events: number[] = [], steps: number[] = [], values: number[] = [], own = eventNumbers(traces, key, (cells) => { const text = cells[key]?.trim(); return text ? Number(text) : NaN; });

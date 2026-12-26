@@ -25,11 +25,12 @@ import { ascending, inOrder, orderOf } from "./sorted";
 import { standIns, STANDING_TIMES } from "./stand-ins";
 import { longDuration, middleOf } from "./timing-overview";
 import { amountKind } from "./case-amounts";
+import { countsWork, NUMBERS_NAME, withoutPrices } from "./case-counts";
 import { personNamed, subjectNamed } from "./csv-column-guess";
 import { readsAsMeasure } from "./measures";
 import { bareNumber, numbersInOrder, withNumbers, otherNumbersWords, type OtherNumber } from "./numbers-in-order";
 import { bandLabel, bandWords, fromWords, numberBandsOf } from "./number-bands";
-import { atUsual, mayCount, paceOf, paceWords, sameWords, scaleOf, type Pace, type PaceFound } from "./step-pace";
+import { atUsual, paceOf, paceWords, sameWords, scaleOf, type Pace, type PaceFound } from "./step-pace";
 
 export interface PathWaitReason {
   /** "step": the case went through `step` before; "value": the path's first step had the value (`level` "event"), or the case has it ("case"). */
@@ -71,8 +72,6 @@ const SHORTLIST = 12;
 const PATH_VALUES = 100;
 /** Round LM-C158: a column of more different numbers than this says how much: its ranges are compared, as in Cases by attribute, and whole numbers different in this part of the cases number them. */
 const MOST_NUMBERS = 12, EVERY_CASE = 0.9;
-/** Columns whose numbers say which one it was, not how much. */
-const NUMBERS_NAME = /(?:^|[^\p{L}])(?:no|nr|id|code|number|nummer|key|machine|maschine|station|desk|bench|line|linie|room|raum|zimmer|bay|dock|gate|lane|team|group|gruppe|unit|ward|shift|schicht|plant|werk|store|filiale|zip|plz|postcode|postleitzahl|zone|region|version|batch|charge|lot|resource|clerk|agent|operator)\s*$/iu;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 /** Columns that name the step, its time or its lifecycle, not something the wait could depend on. */
 const NOT_COMPARED = new Set(["concept:name", "time:timestamp", "lifecycle:transition", "start_timestamp", "case:concept:name", "@@index", "@@case_index"]);
@@ -257,7 +256,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       else if (ranges.size) yield* take(level, key, () => byText((position) => ranges.get(textAt(position) ?? "")?.label), new Map([...ranges.values()].map(({ label, value }) => [label, value])));
     };
     const count = (level: "case" | "event", key: string, textAt: (position: number) => string | null | undefined) => {
-      if (!work || NOT_COMPARED.has(key) || !mayCount(key) || NUMBERS_NAME.test(columnWords(key)) || personNamed(key) || subjectNamed(key)) return;
+      if (!work || NOT_COMPARED.has(key) || !countsWork(key)) return;
       const sizes = new Float64Array(size), known = new Map<string, number>();
       for (let position = 0; position < size; position++) {
         const text = textAt(position);
@@ -381,7 +380,9 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     const byWeight = (a: Found, b: Found) => weight(b) - weight(a) || a.times - b.times || (a.label < b.label ? -1 : 1);
     // The weightiest few are told apart widest gap first: the cause has the widest (Risk approvals at 2.2d, not
     // Finance ones at 5.0h, which look quick only beside them), and its echoes are then left out.
-    const heaviest = found.sort(byWeight).slice(0, 2 * SHORTLIST), standing = yield* standInsOf(heaviest, waits);
+    // Round LM-C205: nor is a fee the reason where the words it is paid for are.
+    const priced = found.map((item) => ({ item, key: item.name, level: item.level ?? "case" as const, median: item.median, othersMedian: item.othersMedian })), causes = withoutPrices(traces, priced, null, ({ item }) => item.kind).map(({ item }) => item);
+    const heaviest = causes.sort(byWeight).slice(0, 2 * SHORTLIST), standing = yield* standInsOf(heaviest, waits);
     const shortlist = heaviest.filter((item) => !standing.has(item)).slice(0, SHORTLIST).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || byWeight(a, b));
     const kept: Found[] = [];
     const marks = new Uint8Array(waits.length);

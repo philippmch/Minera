@@ -471,7 +471,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   else if (slow) tell({ view: "resources", ...farBehind }, slow);
   // Round LM-C146: a surgeon whose operations take twice as long holds up no case of a week, but the theatre: held against the time all work.
   const worked = f.stepDurations.reduce((sum, { total }) => sum + total, 0);
-  const longWork = slowWorkers(f.stepsLonger ?? []).find(({ when, step, reason }) => !(when && f.weekTimes?.length) && apart(reason) >= FAR_LONGER && (reason.median - reason.othersMedian) * reason.times >= WORK_LOST * worked
+  // Round LM-C205: held against as many pieces, a quarter longer is enough: a press at 1.45 times the others' stood in the report alone, below that printing takes 2.6 minutes for every 100 sheets.
+  const longerWork = (reason: StepDurationStandOut["reason"]) => apart(reason) >= (reason.same ? NOTABLY_LONGER : FAR_LONGER);
+  const longWork = slowWorkers(f.stepsLonger ?? []).find(({ when, step, reason }) => !(when && f.weekTimes?.length) && longerWork(reason) && (reason.median - reason.othersMedian) * reason.times >= WORK_LOST * worked
     && !partlyLonger(null, step, { name: reason.value }) && !holding.some((item) => item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())));
   if (longWork) tell({ view: "resources", kind: "longer" }, slowWorkSentence(longWork, activityNames, duration));
   // Round LM-C137: and after whose work something else follows, where that is ten points or more.
@@ -497,7 +499,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C187: or the step that does: that builders' rentals take 10.9 days, the others 5.1, is that they keep the machine for 8 days instead of 2.
   const longStep = value && !value.within && !lostAt ? f.stepsLonger?.find(({ reason, when }) => !when && reason.kind === "value" && reason.short === value.label && reason.times >= MOST_OF_THEM * value.cases && (reason.median - reason.othersMedian) * Math.sign(value.median - value.othersMedian) >= MOST_OF_IT * Math.abs(value.median - value.othersMedian)) : undefined;
   const opens = value !== undefined && (opensWith(value) || lostAt !== undefined && longestHeld({ ...f, waitingLonger: [lostAt] }, FAR_LOST, longStanding(value) ? FAR_LOST : WAIT_LOST) !== undefined);
-  if (value) tell((opens || apart(value) >= NOTABLY_LONGER) && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
+  const amongFirst = value !== undefined && (opens || apart(value) >= NOTABLY_LONGER);
+  if (value) tell(amongFirst && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${lostAt ? ` Most of that is the wait ${lostAt.neighbour === null && lostAt.direction === "before" ? `for “${activityNames[lostAt.step]}”` : waitWords(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
   ]);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
@@ -516,9 +519,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   ]);
   // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.
   // Round LM-C204: that painting takes 42 minutes for each part comes after a machine that is slower at the same number of them.
-  const elsewhere = longWork ? undefined : [...f.stepsLonger ?? []].sort((a, b) => Number(Boolean(a.reason.pace)) - Number(Boolean(b.reason.pace))).find((item) => !item.when && item.reason.kind === "value" && item.reason.name !== "org:resource" && item !== longStep && item.reason.short !== value?.label && item.reason.median > item.reason.othersMedian && apart(item.reason) >= FAR_LONGER
+  // Round LM-C205: what the report alone says of whole cases too comes last, where there is room, unless it was asked at the same number of pieces.
+  const saidOfCases = (item: StepDurationStandOut) => item === longStep || item.reason.short === value?.label, lastOf = (item: StepDurationStandOut) => saidOfCases(item) && !item.reason.same, placeOf = (item: StepDurationStandOut) => lastOf(item) ? 2 : item.reason.pace ? 1 : 0;
+  const elsewhere = longWork ? undefined : [...f.stepsLonger ?? []].sort((a, b) => placeOf(a) - placeOf(b)).find((item) => !item.when && item.reason.kind === "value" && item.reason.name !== "org:resource" && !(amongFirst && saidOfCases(item)) && item.reason.median > item.reason.othersMedian && longerWork(item.reason)
     && (item.reason.median - item.reason.othersMedian) * item.reason.times >= WORK_LOST * worked && !partlyLonger(null, item.step, { label: item.reason.short }));
-  if (elsewhere) tell({ view: "log", kind: "here" }, slowWorkSentence(elsewhere, activityNames, duration));
+  if (elsewhere) tell({ view: "log", kind: lastOf(elsewhere) ? "slight" : "here" }, slowWorkSentence(elsewhere, activityNames, duration));
   // Round LM-C117: and what comes of them, where it is ten points or more apart.
   // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
   const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}.${item.within ? ` ${whereWords(item)}` : ""}`]); };
