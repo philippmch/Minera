@@ -142,20 +142,24 @@ const CODE = /^#?[A-Z]{0,6}[-_ ]?\d{2,}$/i;
 const isDay = (value: string) => !/\d:\d\d|\dT\d|\d{9}/.test(value) || /[ T](0?0:00(:00(\.0+)?)?Z?|12:00(:00)? ?AM)$/i.test(value);
 const dayPart = (value: string) => value.trim().split(/[ T](?=\d)/)[0];
 
+/** The day of a shift, a watch or a business day: it begins in the morning. */
+const SHIFT_DAY = /^(?:watch|shift|duty|business|schicht|dienst)[ _-]?(?:date|day|datum|tag)$/;
 /** Timed steps a row needs beside a day for the day to be no step of its own. */
 const TIMED = 4;
 /**
  * Round LM-C91: a day that only says on which one the first of several timed steps was ("Call Date" and "Watch Date" beside
  * "Received", "Dispatch", "On Scene"…): two more steps, at midnight, from which every call took half a day.
  */
-function daysOfSteps(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[]): void {
+function daysOfSteps(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[], dayFirst: boolean): void {
   const timed = dates.filter((date) => date.step && !date.days && !date.notes && date.filled >= rows.length * 0.5);
   if (timed.length < TIMED) return;
   const first = timed[0], at = names.indexOf(first.name);
   for (const date of dates) {
     if (!date.step || !date.days) continue;
     const own = names.indexOf(date.name), both = rows.filter((row) => (row[own] ?? "").trim() && (row[at] ?? "").trim());
-    if (both.length && both.filter((row) => dayPart(row[own]) === dayPart(row[at])).length >= both.length * 0.95) { date.step = false; date.why = "day"; date.as = first.name; }
+    // Round LM-C226: the day a shift began on is, for a call after midnight, the one before.
+    const before = (row: readonly string[]) => SHIFT_DAY.test(plain(date.name)) && [row[at], row[own]].map((value) => Math.floor(changeTime(dayPart(value), dayFirst) / DAY)).reduce((day, shift) => day - shift) === 1;
+    if (both.length && both.filter((row) => dayPart(row[own]) === dayPart(row[at]) || before(row)).length >= both.length * 0.95) { date.step = false; date.why = "day"; date.as = first.name; }
   }
 }
 
@@ -307,7 +311,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common -= notYet(names, rows, dates, slashes);
   common -= askedFor(names, rows, dates, slashes);
   common += madeAhead(names, rows, dates, slashes);
-  daysOfSteps(names, rows, dates);
+  daysOfSteps(names, rows, dates, slashes);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
     return date.notes ? values.flatMap((value) => datedNotes(value).map((note) => note.date)) : values;
@@ -475,7 +479,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // record within the record ("author.id" of a service's answer) is that one's; neither has the rows as its events.
   const own = ids.some((id) => id.unique && !id.name.includes(".") && id.filled >= rows.length * 0.95);
   // Round LM-C111: nor has one of two or three values over a table ("number name" of a phone system's calls: Support, Sales), whose rows follow each other by chance.
-  const repeating = ids.find((id) => !id.unique && !(own && id.distinct <= 3 && id.filled >= 40) && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5);
+  const comeInRuns = ids.filter((id) => !id.unique && !(own && id.distinct <= 3 && id.filled >= 40) && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5), repeating = comeInRuns[0];
   const comesBack = (name: string) => { const values = rows.map((row) => (row[names.indexOf(name)] ?? "").trim()).filter(Boolean), distinct = new Set(values).size; return values.length >= rows.length * 0.95 && distinct > 1 && values.length >= distinct * 1.5; };
   if (listsTasks(names, rows, dates)) return null;
   // Round LM-C114: an event with when it happened and when it came in (Paddle's "occurred_at" and "received_at", Google
@@ -496,7 +500,11 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (spans.length === 2 && RAN_FROM.test(spans[0]) && RAN_TO.test(spans[1]) && names.some((name) => JOB_NAME.test(plain(name)) && comesBack(name) && names.some((other) => other !== name && caseNamed(other) && comesBack(other) && tellsApart(rows, names.indexOf(other), names.indexOf(name))))) return null;
   // Round LM-C141: nor is a form that was filled in (SurveyCTO's and ODK's "KEY", "uuid:…"), begun and ended, where the household it is about comes back.
   if (names.some((name, at) => /^(?:key|_uuid|(?:meta[/_-])?instanceid)$/i.test(name.trim()) && rows.every((row) => /^uuid:/i.test((row[at] ?? "").trim()))) && names.some((name) => caseNamed(name) && !/device|sim|phone|form|survey/i.test(name) && comesBack(name))) return null;
-  if (repeating && !eachRowAStay(rows, ids, dates)) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
+  if (repeating && !eachRowAStay(rows, ids, dates)) {
+    // Round LM-C226: a customer's orders stand together, too, each with days of its own: of "Customer Id" and "Order Id" the order.
+    const of = common >= 2 ? comeInRuns.find((id) => (id === repeating || caseNamed(id.name)) && oneDateEach(names, rows, id.name, dates)) : undefined;
+    return of ? { caseColumn: of.name, dates, dayFirst, lines: true, ...filler } : null;
+  }
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.
   const named = suggested.caseColumn;

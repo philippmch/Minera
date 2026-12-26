@@ -14,6 +14,7 @@ import { guessCsvRoles, STEP_CODE } from "./csv-column-guess";
 import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { changeTime } from "./csv-activity-join";
+import { bareWords, codesOfEvents } from "./code-lists";
 import { gatheredLines, holdsLines } from "./case-lines";
 import { columnsOfPeople, peopleList, ROW_STAMP, saidOfPeople, whoseName } from "./people-tables";
 
@@ -58,6 +59,8 @@ export interface ParsedTable {
   through?: string[];
   /** Round LM-C225: its column that says what happened in words, where it was given one (an SAP change document's). */
   steps?: string;
+  /** Round LM-C226: its column that says what each row is, by a list of codes ("procedure_concept" of the procedures). */
+  said?: string;
 }
 
 /** A column with one row per id: its index and the row of each id. */
@@ -318,7 +321,8 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
           // Round LM-C74: two tables' own "id" (machines and products, each numbered from 1) name nothing in each other.
           const ownId = numeric && ID_WORD.test(plain(column.name)) && ID_WORD.test(plain(table.names[key])) && index < own.length && new Set(filled).size === filled.length && tableStem(eventsName) !== tableStem(table.name);
           const named = !ownId && namesTheKey(column.name, table.names[key], table.name);
-          if (index === codes && !(named && saysWords(table, key))) return;
+          // Round LM-C226: "id_assessment", taken for the step where nothing else is one, still leads to the assessments.
+          if (index === codes && !(named && (saysWords(table, key) || /^id(?=[_A-Z -])|(?:[_ -]id|I[Dd])$/.test(column.name.trim())))) return;
           // Plain numbers match by chance (an order number against a product number): only under a name that says so,
           // or a case table's (cases.csv, "Case number") numbers against the case column.
           // Round LM-C89: or long ones that nearly all of the events' rows share ("run_id" of jobs.csv and the "databaseId" of runs.csv).
@@ -346,9 +350,10 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
         progress = true;
         continue;
       }
-      const added: LookupStep["added"] = [];
+      const added: LookupStep["added"] = [], words = bareWords(table), said = whoseName(source.name);
       table.names.forEach((raw, index) => {
-        const name = raw.trim();
+        // Round LM-C226: the "name" of a status is the ticket's "status", as its "status_id" is.
+        const name = index === words && said !== source.name.trim() ? taken.has(said) ? `${said} name` : said : raw.trim();
         if (index === chosen.key || !name) return;
         // A column the events already carry with the same values ("customer" in both) is not added twice.
         const same = columns.find((column) => plain(column.name) === plain(name));
@@ -371,6 +376,22 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
       progress = true;
     }
   } };
+  // Round LM-C226: "from_status_id" and "to_status_id" of the events, both numbers of one list of codes. It may still say more of
+  // the tickets, whose "status_id" is the one they have now.
+  const listing = new Set<ParsedTable>();
+  for (const table of pending) {
+    const codes = codesOfEvents(own, rows, table);
+    if (!codes) continue;
+    const listed = { name: table.name, names: [codes.keyName, "name"], rows: [...codes.words].map(([id, words]) => [id, words]) }, byId = new Map(listed.rows.map(([id], place) => [id, place]));
+    for (const index of codes.columns) {
+      const column = own[index], values = rows.map((row) => idText(row[index])), found = values.flatMap((id) => codes.words.has(id) ? [codes.words.get(id)!] : []);
+      let name = whoseName(column);
+      for (let n = 2, first = name; taken.has(name); n += 1) name = n === 2 ? `${first} name` : `${first} name ${n}`;
+      taken.add(name);
+      plan.steps.push({ table: listed, column, key: codes.keyName, byId, share: found.length / Math.max(1, values.filter(Boolean).length), added: [{ index: 1, name, chars: found.reduce((sum, text) => sum + text.length, 0) / Math.max(1, found.length) }] });
+    }
+    listing.add(table);
+  }
   settle();
   // Round LM-C91: a table with several rows a case (an order's articles, its payments) adds them gathered into one; what
   // it brings may lead to another table (the articles' seller).
@@ -416,7 +437,7 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
     }
     if (at.length) pending = pending.filter((other) => other !== table);
   }
-  for (const table of pending)
+  for (const table of pending) if (!listing.has(table))
     plan.skipped.push({ name: table.name, reason: keyColumns(table).length ? `shares no ids with ${eventsName}` : "has no column with one row per id" });
   return plan;
 }

@@ -439,6 +439,18 @@ function toldSubject(names: readonly string[], rows: readonly string[][]): strin
 }
 
 /**
+ * Round LM-C226: a call centre's log, one row a call ("CALL ID", "ANI", "DISPOSITION"; Five9, Genesys): who calls again is the
+ * case, and how each call ended its step. It opened with the ends of the calls for cases.
+ */
+function callsOf(names: readonly string[], rows: readonly string[][]): { caller: string; outcome: string } | null {
+  const kinds = (name: string) => new Set(rows.map(row => (row[names.indexOf(name)] ?? "").trim()).filter(Boolean)).size;
+  const caller = names.find(name => /^(?:ani|(?:caller|calling)[ _-]?(?:id|number|phone|party)?|customer[ _-]?ani)$/i.test(name.trim())), outcome = names.find(name => /^(?:call[ _-]?)?(?:disposition|outcome|result)$/i.test(name.trim()));
+  if (!caller || !outcome || rows.length < 10 || kinds(outcome) < 2 || kinds(outcome) > Math.min(40, rows.length * 0.3)) return null;
+  const known = kinds(caller), call = names.find(name => /^(?:call|contact|interaction|session)[ _-]?(?:id|key|guid)$/i.test(name.trim()));
+  return call && kinds(call) >= rows.length * 0.95 && known > 1 && known <= rows.length * 0.9 ? { caller, outcome } : null;
+}
+
+/**
  * Round LM-C109: a number of its own on every row ("Belegnummer" of each quote, delivery note and invoice) is no case
  * where the order they belong to ("Auftragskennung") stands beside it and comes back: that column, else nothing. A
  * table of one row for each case has more than one date and stays as it is, unless a column says what each row did (Round
@@ -476,6 +488,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.resourceColumn ??= native(["resource", "org:resource"].filter(name => !names.includes(name) || !calledForItsKind(names, rows, name)));
   const columns = profile(names, rows);
   guess.caseColumn = wholeCase(names, rows, suggested.caseColumn) ?? guess.caseColumn;
+  const calls = callsOf(names, rows);
+  if (calls) { guess.caseColumn = calls.caller; guess.activityColumn = calls.outcome; }
   // Round LM-C184: "Lifecycle" of a bank's trades ("Booked", "Confirmed", "Settled") is what was done, not whether a step starts or ends.
   const phases = columns.find(column => column.name === guess.lifecycleColumn);
   if (phases && phases.distinct > 2 && rows.filter(row => { const value = (row[phases.index] ?? "").trim(); return LIFECYCLE_VALUE.test(value) || stepMark(value) !== null; }).length < phases.filled * 0.5) {

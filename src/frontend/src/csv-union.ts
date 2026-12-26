@@ -11,6 +11,8 @@ import { csvHeaderNames, csvRecords } from "./app-logic";
 import { plainAmount } from "./csv-amounts";
 import { guessCsvRoles, looksLikeDate, personNamed } from "./csv-column-guess";
 import { keepMended, mendedNote, mendedTable } from "./csv-mended";
+import { changeTime } from "./csv-activity-join";
+import { ownParts } from "./csv-file-cases";
 import { headedTable, namesTheKey, tableSample } from "./lookup-join";
 import { looseTimeText } from "./loose-times";
 import { nextTurn } from "./slices";
@@ -24,6 +26,8 @@ export interface UnionNote {
   /** Columns whose dates or amounts the files write in different ways. */
   written: string[];
   files: number;
+  /** Round LM-C226: steps two files name alike under headings of their own, told apart by the file each is from. */
+  apart?: string[];
   /** Round LM-C154: a case that a later file has without such a column keeps what an earlier one says of it. */
   kept?: boolean;
 }
@@ -159,6 +163,8 @@ export interface UnionPlan {
   common: number[];
   delimiter: string;
   note: UnionNote;
+  /** Round LM-C226: the column of the step, and what is added to the steps of a table (by its index), where two name them alike. */
+  apart?: { step: number; endings: ReadonlyMap<number, string> };
 }
 
 const shapeOf = (value: string) => value.trim().replace(/\p{L}+/gu, "a").replace(/\d+/g, (digits) => digits.length === 4 ? "4" : "1");
@@ -214,7 +220,10 @@ export function unionPlan(samples: readonly Sample[], titles: readonly string[])
     const common = keys.flatMap((key, at) => parts.every((part) => part.keys.includes(key)) ? [at] : []);
     const partly = keys.flatMap((key, at) => common.includes(at) ? [] : [{ column: names[at], files: parts.filter((part) => part.keys.includes(key)).map((part) => titles[part.index]) }]);
     const renamed = parts.flatMap((part) => part.renamed.map(([column, as]) => ({ column, as, file: titles[part.index] })));
-    return { members: parts.map(({ index, keys: own }) => ({ index, keys: own, from: keys.map((key) => own.indexOf(key)) })), names, keys, common, delimiter: samples[base.index].delimiter, note: { partly, renamed, written: [], files: parts.length } };
+    const plan: UnionPlan = { members: parts.map(({ index, keys: own }) => ({ index, keys: own, from: keys.map((key) => own.indexOf(key)) })), names, keys, common, delimiter: samples[base.index].delimiter, note: { partly, renamed, written: [], files: parts.length } };
+    if (!renamed.some(({ as }) => as === base.roles[1])) return plan;
+    const endings = stepsApart(samples, plan, base.roles.map((role) => names.indexOf(role)), titles);
+    return endings.size ? { ...plan, apart: { step: names.indexOf(base.roles[1]), endings }, note: { ...plan.note, apart: [...endings.values()] } } : plan;
   }
   return null;
 }
@@ -238,7 +247,7 @@ export async function underOneHeader(given: readonly File[], opened: readonly Fi
   for (const { index, keys, from } of plan.members) {
     const set = from.join();
     if (!sets.includes(set)) sets.push(set);
-    const written = await rewritten(headed[index], samples[index].delimiter, keys.length, from, plan, alike, signal);
+    const written = await rewritten(headed[index], samples[index].delimiter, keys.length, from, plan, alike, signal, plan.apart?.endings.get(index));
     parts.set(written, { set: sets.indexOf(set), common: plan.common, delimiter: plan.delimiter, lacks: new Set(from.flatMap((place, at) => place < 0 ? [at] : [])) });
     if (!mendedNote(written)) keepMended(opened[index], written);
     files[index] = written;
@@ -246,7 +255,7 @@ export async function underOneHeader(given: readonly File[], opened: readonly Fi
   return { files, note: plan.note };
 }
 
-async function rewritten(file: File, own: string, width: number, from: readonly number[], plan: UnionPlan, alike: ReadonlyMap<number, Writing>, signal?: AbortSignal): Promise<File> {
+async function rewritten(file: File, own: string, width: number, from: readonly number[], plan: UnionPlan, alike: ReadonlyMap<number, Writing>, signal?: AbortSignal, ending?: string): Promise<File> {
   const { names, delimiter } = plan, out: string[] = [];
   let lines = [names.map((name) => cell(name, delimiter)).join(delimiter)];
   const records = csvRecords(await file.text(), false, Infinity), convert = new Map<number, (value: string) => string>();
@@ -256,14 +265,14 @@ async function rewritten(file: File, own: string, width: number, from: readonly 
     const dayFirst = (dayOrder(records.slice(1).map((record) => csvHeaderNames(record, own)[from[at]] ?? "")) ?? writing.order) === "day";
     convert.set(at, (value) => looseTimeText(value, dayFirst) ?? value);
   }
-  const written = (value: string, at: number) => cell(value && convert.get(at)?.(value) || value, delimiter);
+  const written = (value: string, at: number) => cell(ending && at === plan.apart!.step && value.trim() ? stepApart(value, ending) : value && convert.get(at)?.(value) || value, delimiter);
   for (let at = 1; at < records.length; at++) {
     if (at % 20_000 === 0) { await nextTurn(); signal?.throwIfAborted(); out.push(lines.join("\n"), "\n"); lines = []; }
     const values = csvHeaderNames(records[at], own);
     if (values.length > width && values.slice(width).some((value) => value.trim()) && !mendedNote(file)) {
       // A row with a value too many is put right first: its values would land in other columns.
       const mended = await mendedTable(file, undefined, signal);
-      if (mended) { const read = await rewritten(mended, own, width, from, plan, alike, signal); keepMended(mended, read); return read; }
+      if (mended) { const read = await rewritten(mended, own, width, from, plan, alike, signal, ending); keepMended(mended, read); return read; }
     }
     lines.push(from.map((index, to) => index < 0 ? "" : written(values[index] ?? "", to)).join(delimiter));
   }
@@ -271,9 +280,39 @@ async function rewritten(file: File, own: string, width: number, from: readonly 
   return new File(out, file.name, { type: file.type, lastModified: file.lastModified });
 }
 
+/** "comp2" of failures.csv, where maint.csv has a "comp2" too. */
+export const stepApart = (step: string, ending: string): string => `${step.trim()} (${ending})`;
+/** The share of a table's rows, at least, that another table must hold for it to be a part of that one. */
+const HELD_ROWS = 0.6;
+/** And that share of the other's rows, at most, that the first holds in the time they both cover. */
+const HOLDS_BACK = 0.5;
+/**
+ * Round LM-C226: a machine's failures ("failure": "comp2") beside its maintenance ("comp": "comp2"), each repair after a failure in
+ * both at the same moment. Read as parts of one export each failure was a row held twice and kept once: none was left in the
+ * log. Two exports whose periods overlap hold each other's rows of that time; here one holds the other's, and many more.
+ * For each part the ending its steps get ("failures"), or undefined.
+ */
+function stepsApart(samples: readonly Sample[], plan: UnionPlan, [id, step, time]: readonly number[], titles: readonly string[]): Map<number, string> {
+  const found = new Map<number, string>();
+  const read = plan.members.map(({ index, from }) => {
+    const { names, rows } = samples[index], all = rows.map((row) => ({ key: [id, step, time].map((at) => (row[from[at]] ?? "").trim()).join("\u0000"), time: changeTime((row[from[time]] ?? "").trim()) })).filter((row) => Number.isFinite(row.time));
+    const times = all.map((row) => row.time), edge = (pick: (a: number, b: number) => number) => times.reduce((a, b) => pick(a, b), times[0]);
+    return { index, heading: names[from[step]] ?? "", all, keys: new Set(all.map(({ key }) => key)), from: edge(Math.min), to: edge(Math.max) };
+  });
+  const called = ownParts(titles.map((title) => title.replace(/^“|”$/g, "")));
+  for (const fewer of read) for (const more of read) {
+    if (fewer === more || plain(fewer.heading) === plain(more.heading) || fewer.all.length < 5 || !more.all.length) continue;
+    const from = Math.max(fewer.from, more.from), to = Math.min(fewer.to, more.to), both = (rows: typeof fewer.all) => rows.filter((row) => row.time >= from && row.time <= to);
+    const few = both(fewer.all), many = both(more.all);
+    if (few.length < 5 || few.filter(({ key }) => more.keys.has(key)).length < HELD_ROWS * few.length || many.filter(({ key }) => fewer.keys.has(key)).length > HOLDS_BACK * many.length) continue;
+    for (const { index } of [fewer, more]) found.set(index, called[index].toLowerCase());
+  }
+  return new Set(found.values()).size === found.size ? found : new Map();
+}
+
 const listed = (names: readonly string[], most: number) => names.length > most ? `${names.slice(0, most).join(", ")} and ${names.length - most} more` : names.join(", ");
 /** "“Channel” is only in orders_03.csv, and empty for the rows of the others." */
-export function unionText({ partly, renamed, written, files, kept }: UnionNote, unit = "files"): string {
+export function unionText({ partly, renamed, written, files, kept, apart }: UnionNote, unit = "files"): string {
   // Columns the same files have stand in one sentence.
   const groups = new Map<string, { columns: string[]; files: string[] }>();
   for (const { column, files: having } of partly) {
@@ -287,6 +326,7 @@ export function unionText({ partly, renamed, written, files, kept }: UnionNote, 
   if (partly.length) sentences.push(`${partly.length === 1 ? "It is" : "They are"} empty in the rows of the other ${unit}${kept ? ", but for the cases that are in both" : ""}.`);
   for (const { column, as, file } of renamed.slice(0, 3)) sentences.push(`“${column}” in ${file} is read as “${as}”.`);
   if (renamed.length > 3) sentences.push(`${renamed.length - 3} more columns are read under the name another has for them.`);
+  if (apart?.length) sentences.push(`${listed(apart.map((name) => `“${name}”`), 3)} name some steps alike, so each step of theirs says in brackets which of them it is from.`);
   if (written.length) sentences.push(`${listed(written.map((name) => `“${name}”`), 4)} ${written.length === 1 ? "is" : "are"} not written alike in all ${unit}, and ${written.length === 1 ? "was" : "were"} read as each writes ${written.length === 1 ? "it" : "them"}.`);
   return sentences.join(" ");
 }

@@ -4,9 +4,10 @@
 // zip of XML parts; the cells (xlsx-cells.ts), shared strings and date formats are all this
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
+import { saysWhatRowsAre } from "./code-lists";
 import { monthDays, tabColumn, tableOfSheet, tablesOfSheet, weeksAsOne, type SheetLayoutNote } from "./sheet-layout";
 import { suggestCsvColumns } from "./app-logic";
-import { unionPlan, type UnionNote } from "./csv-union";
+import { stepApart, unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sheetWithoutClosing } from "./csv-closing";
@@ -480,7 +481,8 @@ function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: Workb
   }
   const held = new Map<string, number>(), written = [...sheets];
   for (const { index, from } of plan.members) {
-    const rows = read[index].body.map((row) => likeRow(row, from.map((at) => at < 0 ? "" : row[at] ?? "")));
+    const ending = plan.apart?.endings.get(index);
+    const rows = read[index].body.map((row) => likeRow(row, from.map((at, to) => { const value = at < 0 ? "" : row[at] ?? ""; return ending && to === plan.apart!.step && value.trim() ? stepApart(value, ending) : value; })));
     const keys = rows.map((row) => JSON.stringify(plan.common.map((at) => row[at])));
     // Sheets of the same columns are taken as they are, as before.
     const again = keys.filter((key) => held.has(key) && held.get(key) !== index).length;
@@ -491,16 +493,20 @@ function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: Workb
   return { sheets: written, note: plan.note, lacks: new Map(plan.members.map(({ index, from }) => [sheets[index].name, new Set(from.flatMap((place, at) => place < 0 ? [at] : []))])) };
 }
 /** Whether a sheet is an event log, by its columns' names or by what they say. */
-const tellsSteps = (names: readonly string[], rows: readonly string[][]) => isEventTable(names, rows) || suggestCsvColumns(names).activityColumn === undefined && ownStepColumn(names, rows) !== undefined;
+function tellsSteps(names: readonly string[], rows: readonly string[][], name = "", others: readonly ParsedTable[] = []): boolean {
+  if (isEventTable(names, rows)) return true;
+  const step = suggestCsvColumns(names).activityColumn === undefined ? ownStepColumn(names, rows) : undefined;
+  return step !== undefined && !saysWhatRowsAre(name, step, others.map((other) => other.names));
+}
 /** Round LM-C74: a workbook of tables that each hold a step of the cases, none of them an event log (or one, `beside` the others). */
 function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = false, alone = false): Slices<WorkbookTable | null> {
   const parts = new Map<string, WorkbookSheet[]>();
   for (const sheet of sheets) { const key = headerKey(headerAndBody(sheet.rows).header); parts.set(key, [...parts.get(key) ?? [], sheet]); }
   if (parts.size < 2) return null;
   const tables = [...parts.values()].map((same): ParsedTable => ({ name: same.map((sheet) => sheet.name).join(", "), names: headerAndBody(same[0].rows).header.map((name) => name.trim()), rows: same.flatMap((sheet) => headerAndBody(sheet.rows).body) }));
-  if (!beside && tables.some((table) => tellsSteps(table.names, table.rows.slice(0, 5000)))) return null;
+  if (!beside && tables.some((table) => tellsSteps(table.names, table.rows.slice(0, 5000), table.name, tables.filter((other) => other !== table)))) return null;
   const made = yield* stepTablesCsvSlices(tables, alone);
-  if (!made || alone && !made.lookups) return null;
+  if (!made || alone && !made.lookups && !made.info.named) return null;
   const sheetName = (name: string) => `the ${kind} “${name}”`, unused = new Set(made.info.skipped.map((table) => table.name));
   const others = [...parts.values()].filter((_, at) => unused.has(tables[at].name)).flat(), left = new Set(others);
   const steps = { ...made.info, skipped: [], ...(made.info.named ? { named: made.info.named.map((people) => ({ ...people, list: sheetName(people.list) })) } : {}), tables: made.info.tables.map((table) => ({ ...table, name: sheetName(table.name), ...(table.via ? { via: sheetName(table.via) } : {}) })) };

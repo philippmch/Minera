@@ -4,6 +4,7 @@
 // under row behind one header, XES logs trace by trace. A row that two files
 // both hold (exports whose periods overlap) is kept once, and an XES case that
 // runs across files becomes one case.
+import { saysWhatRowsAre } from "./code-lists";
 import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, csvDataRows, suggestCsvColumns } from "./app-logic";
 import { completeRecordsEnd } from "./csv-date-time";
 import { withNumberedColumns } from "./csv-headerless";
@@ -412,7 +413,8 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     return suggestCsvColumns(names).activityColumn || guessCsvRoles(names, rows.slice(0, 200)).timestampColumn ? 1 : 0;
   };
   // Round LM-C225: a table with a column of steps that change within its cases, whatever these are called.
-  const told = new Map([...groups.values()].map(group => { const {names, rows} = samples.get(group)!; return [group, isEventTable(names, rows) || suggestCsvColumns(names).activityColumn === undefined && ownStepColumn(names, rows) !== undefined] as const; }));
+  const told = new Map([...groups.values()].map(group => { const {names, rows} = samples.get(group)!; const step = suggestCsvColumns(names).activityColumn === undefined ? ownStepColumn(names, rows) : undefined;
+    return [group, isEventTable(names, rows) || step !== undefined && !saysWhatRowsAre(given[group[0]].name, step, heads.filter((_, index) => !group.includes(index)).map(head => head.names))] as const; }));
   const historic = [...told.values()].some(Boolean);
   const rank = new Map([...groups.values()].map(group => [group, [eventful(group), historic && repeats(group) && told.get(group) ? 1 : 0, repeats(group), refers(group), -named(group)]]));
   const ranked = [...groups.values()].sort((a, b) => rank.get(b)!.map((value, at) => value - rank.get(a)![at]).find(Boolean) || total(opened, b) - total(opened, a));
@@ -446,11 +448,13 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     // Round LM-C225: orders with the days they were placed, paid and delivered on beside their articles and customers: the
     // dates are the steps, though an order has several articles. The orders opened as cases of one step, called by their status.
     const own = await stepped(true);
-    if (own && (!mode || combined.get(own)!.lookups)) return own;
+    if (own && (!mode || combined.get(own)!.lookups || combined.get(own)!.steps!.named)) return own;
   }
   let best: {group: number[]; plan: LookupPlan; delimiter: string; tables: ParsedTable[]} | null = null;
   // The largest table first; the next when the largest is the one that describes the other (a wide case table).
   for (const [attempt, group] of ranked.slice(0, 2).entries()) {
+    // Round LM-C226: never a list without steps or times: a ticket's 2,200 changes were added to the six states of statuses.csv.
+    if (attempt && !eventful(group) && eventful(ranked[0]) && total(opened, group) < total(opened, ranked[0])) break;
     const sample = samples.get(group)!;
     const tables: ParsedTable[] = [], unread: Array<{name: string; reason: string}> = [];
     for (let index = 0; index < opened.length; index += 1) {

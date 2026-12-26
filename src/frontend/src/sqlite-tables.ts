@@ -369,13 +369,16 @@ function showNames(tables: Loaded[]): { meanings: Map<Loaded, Array<ReadonlyMap<
   const byName = new Map(tables.map((loaded) => [loaded.table.name.toLowerCase(), loaded]));
   const known = new Map(tables.map((loaded) => [loaded, namesOf(loaded)] as const));
   const used = new Map<Loaded, string>();
+  const called = ({ table }: Loaded) => [singular(plain(table.name)), singular(plain(table.name.replace(/^[^_]+_/, "")))];
   for (const loaded of tables) {
     const stored = loaded.table.columns.filter((column) => column.stored);
     stored.forEach((column, at) => {
       const declared = column.references && byName.get(column.references.table.toLowerCase());
       // Without a declared reference: "status_id" for the table "status", "statuses" or "app_status".
       const word = /^(.+?)_?id$/i.exec(column.name)?.[1];
-      const target = declared ?? (word && !column.primaryKey ? tables.find((other) => other !== loaded && known.get(other) && [singular(plain(other.table.name)), singular(plain(other.table.name.replace(/^[^_]+_/, "")))].includes(singular(plain(word)))) : undefined);
+      const target = declared ?? (word && !column.primaryKey ? tables.find((other) => other !== loaded && known.get(other) && called(other).includes(singular(plain(word))))
+        // Round LM-C226: "from_status_id" and "to_status_id" of a ticket's history, both for the table "statuses".
+        ?? tables.find((other) => other !== loaded && known.get(other) && called(other).includes(singular(plain(/[a-z\d]_([^_]+)$/i.exec(word)?.[1] ?? /[a-z\d]([A-Z][a-z]+)$/.exec(word)?.[1] ?? "")))) : undefined);
       const names = target && target !== loaded ? known.get(target) : null;
       if (!target || !names || column.primaryKey) return;
       const shown = new Map(target.rows.map((row, index) => [row[names.key], names.shown[index]]));

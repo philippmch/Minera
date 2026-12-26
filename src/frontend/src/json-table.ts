@@ -372,7 +372,7 @@ async function steppedLists(lists: ReadonlyArray<{ path: string; items: readonly
   // A parcel's tracking inside an order's shipments is some of its steps, not a log on its own.
   if (tables.length < 2 || !beside && tables.some((table) => !deeper.has(table) && isEventTable(table.names, table.rows.slice(0, 5000)))) return null;
   let made = dates < 2 ? null : await inSlices(stepTablesCsvSlices(tables), signal);
-  if (!made && alone) { made = await inSlices(stepTablesCsvSlices(tables, true), signal); if (!made?.lookups) made = null; }
+  if (!made && alone) { made = await inSlices(stepTablesCsvSlices(tables, true), signal); if (!made?.lookups && !made?.info.named) made = null; }
   if (!made) return null;
   const root = lists.length === 1 && !lists[0].path ? tables[0].name : undefined;
   const shown = (name: string) => name === root ? source.name : `“${name}”`;
