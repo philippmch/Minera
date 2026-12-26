@@ -1571,6 +1571,11 @@ export default function App() {
   const applySearchFilters = (filters: FilterOptions & MinerOptions) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
   // Round LM-C24/C25: keep or leave out cases by id (the cases that stop early, those with a value on a path), the filter saying it in words.
   const filterCases = (ids: string[], keep: boolean, text: string) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
+  // Round LM-C211: every case up to the end of the work, without the rating or survey that comes after it.
+  const dropSteps = (names: readonly string[]) => {
+    const {keepActivities, removeActivities = [], ...others} = appliedFilters ?? {};
+    putFilters({...others, ...(keepActivities ? {keepActivities: keepActivities.filter((name) => !names.includes(name))} : {}), removeActivities: [...new Set([...removeActivities, ...names])]});
+  };
   // Round LM-C45: the cases a resource worked on, kept or left out from its row on the Resources view: through the
   // attribute filter on the resource (beside other resources kept there), or by id when that filter holds another column.
   const keepResource = (name: string, keep: boolean) => {
@@ -2598,7 +2603,7 @@ export default function App() {
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} part={partShown} filterWords={filterWords} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
             onKeepPeriod={source ? keepPeriod : undefined} onNearSpan={(nearSpan) => setSource((current) => current && current.nearSpan?.[0] !== nearSpan[0] ? { ...current, nearSpan } : current)}
             wholeId={wholeId}
-            onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
+            onDropSteps={source ? dropSteps : undefined} onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
             caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} onCompare={compareValue} columnNames={exportNames}
             appliedFilters={appliedFilters} onApplyFilters={source ? applySearchFilters : undefined} />
         </main>
@@ -2650,7 +2655,7 @@ export default function App() {
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
-        logSpan={source?.nearSpan ?? source?.span} filtered={partShown} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate}/>}
+        logSpan={source?.nearSpan ?? source?.span} filtered={partShown} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate} onDropSteps={source ? dropSteps : undefined}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && models.status === "ready" && (
         <main className="layout-log">

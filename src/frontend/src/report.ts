@@ -38,7 +38,7 @@ import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { FarCounts } from "./how-far";
-import { leaversNote, likelyEnd, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
+import { leaversNote, likelyEnd, measuresAnswers, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import { largerJobsSentence, longestWaitedSentence, slowHandsSentences, workedSentence, type ResourceWaits } from "./resource-waits";
 import { handsNextSentence, type HandsNext } from "./hands-next";
@@ -334,6 +334,8 @@ function howFarSentence({ finished, total, usual }: StoppedCases, along: readonl
     `; the others leave off on the way, most often at “${worst.name}”: ${shareText(worst.ids.length, worst.came)} of those that come to it go no further.`];
 }
 
+const quoted = (names: readonly string[], join: string) => names.map((name) => `“${name}”`).join(` ${join} `);
+
 /** Whether the cases that come to a step nearly always end with it. */
 function endsThere({ variants }: MineraExport, step: number): boolean {
   let come = 0, end = 0;
@@ -389,7 +391,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const gap = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return Math.abs(held / cases - othersHeld / others); };
   const also = outcome && telling.filter((item) => item.key !== outcome.key && item.step !== outcome.step && item.step !== outcome.twin && item.twin !== outcome.step && gap(item) >= FAR_APART), further = also?.[0]?.after ? also[0] : undefined;
   // Round LM-C181: 12% of the ENT patients are brought back to the theatre, 2% of the others, and 17% of those under a general anaesthetic: less than ten points, and a log with room for five lines more did not say it.
-  const tellsMuch = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item), share = held / cases, beside = othersHeld / others; return gap(item) >= 0.1 || share - beside >= 0.05 && share >= TIMES_APART * beside || Boolean(item.within && item.within.there.held / item.within.there.cases - item.within.there.othersHeld / item.within.there.others >= 0.1 && share >= 2 * beside); };
+  const tellsMuch = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item), share = held / cases, beside = othersHeld / others; return gap(item) >= 0.1 || share - beside >= 0.05 && share >= MANY_TIMES * beside || Boolean(item.within && item.within.there.held / item.within.there.cases - item.within.there.othersHeld / item.within.there.others >= 0.1 && share >= 2 * beside); };
   // Round LM-C164: that Cork's deviations end with “Effectiveness checked” is said by their doing it after “Closed”.
   const turned = f.outcomes?.find(({ before }) => before !== undefined), saysEnd = (label: string, end: number | null) => turned !== undefined && label === `cases with ${turned.label}` && [turned.step, turned.before].some((step) => step === end);
   const every = f.overview?.value.board, all = every && turned ? { ...every, told: every.told.filter(([value, end]) => !saysEnd(every.values[value].words, every.ends[end].step)) } : every,
@@ -452,7 +454,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const [work] = f.stepDurations, spent = ([first]: readonly { total: number; share: number }[]) => first && first.share > 0 ? first.total / first.share : 0;
   const inSteps = !!work && !(work.held && work.held >= work.total / 2) && spent(f.stepDurations) >= IN_STEPS * spent(f.waits);
   if (inSteps) tell({ view: "timing", kind: "wait", part: "How long each step takes" }, ["Cases spend most time in ", { b: `“${work.activity}”` }, `: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take.`]);
-  const [wait] = f.waits, onDays = f.weekTimes?.find((item): item is WeekFinding & { kind: "days" } => item.kind === "days" && !item.by && !item.where);
+  const asked = f.endings?.asked, [wait] = asked ? f.waits.filter(({ to }) => !asked.asked.includes(to)) : f.waits, onDays = f.weekTimes?.find((item): item is WeekFinding & { kind: "days" } => item.kind === "days" && !item.by && !item.where);
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
   if (wait && !inSteps && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
@@ -605,6 +607,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     tell(null, [{ b: finished && usual.length ? `${finished.toLocaleString("en-US")} of ${counted(total, "case")} (${shareText(finished, total)}) end with ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` : `Most cases (${shareText(stopped!, total)}) leave off on the way` },
       `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
   } else if (stopped && !along) { const over = likelyEnd(f.endings!.stopped!); tell(null, over ? [{ b: `${counted(over.cases, "case")} (${shareText(over.cases, f.endings!.stopped!.total)})` }, ` end with “${over.name}”, though most cases go on from there${stopped > over.cases ? `; ${counted(stopped - over.cases, "other")} stop${stopped - over.cases === 1 ? "s" : ""} early too` : ""}.`] : [{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]); }
+  // Round LM-C211: the rating comes once the order is delivered, whenever the customer finds the time.
+  if (asked) tell(null, [`Cases are finished with ${quoted(asked.done, "or")}: ${quoted(asked.asked, "and")} ${asked.asked.length === 1 ? "is" : "are"} up to the customer, and ${asked.asked.length === 1 ? "comes" : "come"} after that in `, { b: shareText(asked.cases, asked.total) }, ` of them.${measuresAnswers(asked) ? ` Up to there a case typically takes ${duration(asked.doneMedian!)}, with the wait for an answer ${duration(asked.median!)}.` : ""}`]);
   if (f.endMarks?.length) tell(null, [`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
   // Round LM-C200: that one line's batches lose twice as much as the others', and the night shift's; what a case is given is for the report.
   const written = items.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));

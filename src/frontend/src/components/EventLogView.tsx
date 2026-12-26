@@ -737,7 +737,7 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, part = logFiltered, filterWords, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, allCases = null, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
+export function EventLogView({ data, onDropSteps, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, part = logFiltered, filterWords, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, allCases = null, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
   data: MineraExport; available?: boolean; filtered?: boolean; /** Round OC: the filters leave some of the log out; else they only give steps, people or values other names. */ part?: boolean;
   /** Round LM-C55: the filters applied now, and how to apply others (a search's Keep / Leave out as filters of its own). */
   appliedFilters?: FilterOptions | null;
@@ -754,6 +754,8 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   onCaseShown?: () => void;
   /** Round LM-C43: merge steps written in more than one way ("Prüfung", "Pruefung"). */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
+  /** Round LM-C211: leave steps out of every case. */
+  onDropSteps?: (names: readonly string[]) => void;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"). */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
   /** Round LM-C45: merge another column's values written in more than one way (Cases by attribute). */
@@ -923,7 +925,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     {/* Round LM-C158: of a filtered log the filters may have left those out that were over. */}
     {carried && !part && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} of={traces.length} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
     {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
-      onFilter={filterIds} />}
+      onFilter={filterIds} onDropSteps={onDropSteps} />}
     {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={part} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} part={part} filterWords={filterWords} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} />}
     <section className="panel log-panel reveal" ref={casesPanel}>

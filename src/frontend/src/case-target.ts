@@ -16,6 +16,7 @@
 // `runningCaseSlices` tells them as open-cases.ts does, on the flat cases, so
 // that it also works for a log opened earlier.
 
+import { askedAfterOf } from "./asked-after";
 import { lateEntrySlices } from "./late-entries";
 import { otherEndSlices } from "./other-ends";
 import { endSteps, shownEndMarks } from "./end-marks";
@@ -273,10 +274,12 @@ const over = (seconds: number, limit: number) => seconds > limit + 0.001;
 export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarget[], measure: (start: number, end: number) => number, running: Uint8Array,
   logEnds: readonly { until: number; end: number }[] = [{ until: table.ids.length, end: flatSpan(table)?.[1] ?? NaN }]): Slices<TargetResult[]> {
   const { offsets, steps, ends, starts, names } = table, size = table.ids.length;
-  const results: TargetResult[] = [], leavers = targets.some(({ span, due }) => !span && !due?.step) ? yield* leaverSlices(table, running) : null;
+  const results: TargetResult[] = [], whole = targets.some(({ span, due }) => !span && !due?.step), leavers = whole ? yield* leaverSlices(table, running) : null;
+  // Round LM-C211: an order delivered within the hour was in time, whenever its customer rates it.
+  const asked = whole ? yield* askedAfterOf(table) : null, isAfter = (index: number, step: number) => asked !== null && asked.endsAt[index] >= 0 && asked.asked.includes(step);
   for (const target of targets) {
     const met = new Int8Array(size).fill(NOT_FOR), took = new Float64Array(size).fill(NaN), waits = new Uint8Array(size);
-    if (target.due) { const margin = new Float64Array(size).fill(NaN); yield* dueSlices(table, target.due, { met, took, waits, margin }, measure, running, logEnds); results.push(finished({ target, met, took, waits, margin })); continue; }
+    if (target.due) { const margin = new Float64Array(size).fill(NaN); yield* dueSlices(table, target.due, { met, took, waits, margin }, measure, running, logEnds, isAfter); results.push(finished({ target, met, took, waits, margin })); continue; }
     const column = target.by ? table.columns?.get(target.by.id) : undefined, own = column?.values.map((value) => target.by!.own.get(value) ?? target.seconds);
     const from = target.span ? names.indexOf(target.span[0]) : -1, to = target.span ? names.indexOf(target.span[1]) : -1;
     let log = 0;
@@ -303,7 +306,7 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
         } else {
           for (let at = offsets[index]; at < offsets[index + 1]; at++) {
             const end = ends[at];
-            if (Number.isNaN(end)) continue;
+            if (Number.isNaN(end) || isAfter(index, steps[at])) continue;
             const start = starts && starts[at] <= end ? starts[at] : end;
             if (start < first) first = start;
             if (end > last) last = end;
@@ -329,7 +332,7 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
 
 /** Round LM-C70: the same for a target by each case's date: against its last step, or the last time it reached the target's. */
 function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met, took, waits: waiting, margin }: Required<Omit<TargetResult, "target" | "ended">>, measure: (start: number, end: number) => number, running: Uint8Array,
-  logEnds: readonly { until: number; end: number }[]): Slices<void> {
+  logEnds: readonly { until: number; end: number }[], isAfter: (index: number, step: number) => boolean): Slices<void> {
   const { offsets, steps, ends } = table, dates = table.dates?.get(due.id)?.at, wanted = due.step === null ? -1 : table.names.indexOf(due.step);
   if (!dates || (due.step !== null && wanted < 0)) return;
   let log = 0;
@@ -339,7 +342,7 @@ function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met
       const date = dates[index];
       if (Number.isNaN(date)) continue;
       let reached = -Infinity;
-      for (let at = offsets[index]; at < offsets[index + 1]; at++) if ((wanted < 0 || steps[at] === wanted) && ends[at] > reached) reached = ends[at];
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) if ((wanted < 0 ? !isAfter(index, steps[at]) : steps[at] === wanted) && ends[at] > reached) reached = ends[at];
       // Not there yet: late once the date has passed. A case that stopped long ago is done when all of it counts, and never got to a step.
       const waits = wanted < 0 ? running[index] === RUNNING && reached <= date : reached === -Infinity;
       if (waits && !running[index]) continue;

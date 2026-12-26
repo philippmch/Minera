@@ -289,8 +289,8 @@ const TEAMS = 40, TEAM_ROWS = 0.7;
 const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|(?:case|social)?[ _-]?worker|case[ _-]?(?:manager|handler|officer|owner)|personnel|clinician|nurse|performer)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
 /** Round LM-C135: SAP's personnel number and the badge scanned at a machine, where no other column says who it was. */
 const BADGE = /^pernr$|(^|[^a-z])badge([ _-]?(id|no|nr|num|number))?$/;
-/** Round LM-C210: a public servant in Portuguese, and a computer in it and in Spanish: by its values. */
-const SERVANT = /^servidor[a]?(?: responsavel)?$/;
+/** Round LM-C210: a public servant in Portuguese, and a computer in it and in Spanish: by its values. Round LM-C211: who waits on a table, and a computer everywhere else. */
+const SERVANT = /^servidor[a]?(?: responsavel)?$|^server(?: name)?$/;
 /** Round LM-C135: who did a step beside whom it was given to ("Completed By" beside "Assigned To"). */
 const GIVEN_TO = /^assign(?:ed(?:[ _-]?to)?|ee)$/, DONE_BY = /^(?:completed|done|performed|finished|executed|signed[ _-]?off|erledigt|ausgefuhrt)[ _-]?(?:by|von|durch)$/;
 /** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). Round LM-C210: and "Ausgeführt von" beside the "Mitarbeiter" whose leave it is. */

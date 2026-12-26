@@ -15,6 +15,7 @@ import { clockDay, clockText, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
+import { askedAfterOf } from "./asked-after";
 import { saidOverOf } from "./said-over";
 import { sameEndSlices } from "./same-ends";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
@@ -356,10 +357,13 @@ export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: 
   const closing = closingStep({ names, offsets, steps, ids }, (index) => running[index] !== RUNNING);
   // Round LM-C208: those declined by that, not by the call that is closed a minute later.
   const said = closing === null ? wholly(saidOverOf({ names, offsets, steps, ids })) : null;
+  // Round LM-C211: and those the customer rates by what was done, not by whether they rate it.
+  const asked = closing === null ? wholly(askedAfterOf({ names, offsets, steps, ids })) : null;
   let open = 0;
   for (let index = 0; index < size; index++) {
     if (running[index] === RUNNING) { open++; continue; }
     if (said && said[index] >= 0) { counts[end[index] = said[index]]++; continue; }
+    if (asked && asked.endsAt[index] >= 0) { counts[end[index] = asked.endsAt[index]]++; continue; }
     const last = beforeClosing(offsets, steps, index, closing);
     if (last > offsets[index]) counts[end[index] = steps[last - 1]]++;
   }

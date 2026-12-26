@@ -5,6 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
+import { askedAfterOf, asksCustomer } from "./asked-after";
 import { givenAfter, givenAtTheEnd } from "./given-late";
 import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
 import { onlyOffsets } from "./zoned-times";
@@ -2477,22 +2478,26 @@ export function compareMedians(all: Float64Array, part: Float64Array | undefined
   const others = othersQuartiles(all, part);
   if (!others) return null;
   const valueMedian = median(part)!, othersMedian = others[1];
-  const gap = valueMedian - othersMedian;
+  const gap = valueMedian - othersMedian, rank = () => rankScore(all, part) * Math.sign(gap);
   if (Math.abs(gap) < 60 || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return null;
   // Round LM-C22: steps go by Mood's test alone (a rare step's cases spread over weeks, yet nearly all lie above the typical case).
   if (!spreads) return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
   const spread = (q1: number, q3: number, size: number) => 1.2533 * ((q3 - q1) / 1.349) / Math.sqrt(size);
   const error = Math.hypot(spread(quantile(part, 0.25), quantile(part, 0.75), part.length), spread(others[0], others[2], all.length - part.length));
-  if (Math.abs(gap) < errorsAmong(looked) * error) return null;
+  // Round LM-C211: the theses of one professor of four took 28 days to mark, the others' 11, and nothing was said: 25 times that lie
+  // between 12 and 70 days leave their middle one uncertain, though nearly all of them stand above the others'.
+  if (Math.abs(gap) < errorsAmong(looked) * error && !(Math.abs(gap) >= UNSURE * error && rank() >= Math.max(SURELY, errorsAmong(2 * looked)))) return null;
   // Round LM-C137: office hours part the waits into those within a day and those over a night, and a middle one that lies
   // between the two jumps by 16 hours on a few cases: of staff dealt the cases at random every second log called somebody slow.
-  if (!apart(all, part, looked)) return null;
-  if (rankScore(all, part) * Math.sign(gap) < RANKED) return null;
+  if (!apartInOrder(all, part, looked)) return null;
+  if (rank() < RANKED) return null;
   return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
 }
 
 /** How far, in standard errors, a value's times must also lie from the others' all in all. */
 const RANKED = 3;
+/** Round LM-C211: how far for them to do where their middle one is as uncertain as this. */
+const SURELY = 4, UNSURE = 2;
 /**
  * Round LM-C143: how much further up in order the times of `part` stand than the others (both sorted, equal ones sharing
  * their place), in standard errors. Cases done in office hours take one day, two or three and few of them two and a half:
@@ -2562,7 +2567,7 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
     let rest = without(allOf(item), leadPart);
     for (const other of found) if (other !== lead && other !== item && disjoint(other) && side(other) === side(lead) && parts.has(other)) rest = without(rest, parts.get(other)!);
     // Still apart from the rest, and on the same side of it.
-    const again = apart(rest, part) ? compareMedians(rest, part) : null;
+    const again = apartInOrder(rest, part) ? compareMedians(rest, part) : null;
     return again !== null && Math.sign(again.median - again.othersMedian) === Math.sign(gap(item));
   });
 }
@@ -2672,7 +2677,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const complement = (item: DurationStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     // Round LM-C85: or nearly (helpdesk's service type 1 and 2, 30 of 4,580 cases have another): the smaller one said it.
     && Math.sign(other.median - other.othersMedian) !== Math.sign(item.median - item.othersMedian) && other.cases + item.cases >= 0.95 * (item.cases + item.others) && other.cases + item.cases <= item.cases + item.others
-    && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
+    && namesBoth(other, item));
   const perCase = new Set(breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list).map((entry) => `${entry.level}:${entry.key}`));
   const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
   const told = withoutEchoes(sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
@@ -2787,7 +2792,7 @@ function* leaveOutWaits(traces: readonly Trace[], found: DurationStandOut[], bre
       if (!column) continue;
       const holds = rowTest(item.row), numberOf = caseValues(traces, column), all = numberList(), own = numberList();
       yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { const took = without[index], value = numberOf(index); if (Number.isNaN(took) || !value) continue; all.push(took); if (holds(value)) own.push(took); } });
-      const sorted = inOrder(all.all()), part = inOrder(own.all()), again = apart(sorted, part) ? compareMedians(sorted, part) : null;
+      const sorted = inOrder(all.all()), part = inOrder(own.all()), again = apartInOrder(sorted, part) ? compareMedians(sorted, part) : null;
       if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(item.median - item.othersMedian)) found.splice(at, 1);
     }
   }
@@ -3390,7 +3395,7 @@ function* withoutStandIns<T extends { key: string; level: "case" | "event"; step
       if (!against.length) continue;
       yield;
       const beside = read.filter((_, at) => against.every(({ values }) => values[at] !== 1)), part = read.filter((_, at) => own.values[at] === 1 && against.every(({ values }) => values[at] !== 1));
-      const all = inOrder(Float64Array.from(beside)), held = inOrder(Float64Array.from(part)), left = apart(all, held) ? compareMedians(all, held) : null;
+      const all = inOrder(Float64Array.from(beside)), held = inOrder(Float64Array.from(part)), left = apartInOrder(all, held) ? compareMedians(all, held) : null;
       if (!left || longer(item) !== left.median > left.othersMedian) out.add(item);
     }
   }
@@ -3414,10 +3419,23 @@ export function apart(all: Float64Array, part: ArrayLike<number>, looked = 1): b
  * professor takes 39 days to read a thesis, the others 20, was not told, as each column looked at beside it raises the bar.
  * The shares above the middle must still lie three standard errors apart (`apart` of one looked at).
  */
-function apartInOrder(all: Float64Array, part: Float64Array, looked: number): boolean {
+function apartInOrder(all: Float64Array, part: Float64Array, looked = 1): boolean {
   const score = moodScore(all, part);
-  return score >= errorsAmong(looked) || score >= errorsAmong(1) && Math.abs(rankScore(all, inOrder(part.slice()))) >= errorsAmong(2 * looked);
+  if (score >= errorsAmong(looked)) return true;
+  if (score < UNSURE) return false;
+  const rank = Math.abs(rankScore(all, inOrder(part.slice()))), bar = errorsAmong(2 * looked);
+  // Round LM-C211: of times counted in whole days many are the middle one itself, and which side they are on is a matter of luck.
+  return rank >= bar && (score >= errorsAmong(1) || rank >= SURELY);
 }
+
+/** The smaller of two values that split the cases is named, but for one of nearly as many. */
+const AS_MANY = 0.8;
+/**
+ * Round LM-C211: "Manufacturer “Kern”: typically 2.3 days (444 cases), the others 5 days (449)": the parts of the other one take
+ * long, and that is what is looked for. Of two values with about as many cases the slower one is named.
+ */
+const namesBoth = (one: { cases: number; median: number }, other: { cases: number; median: number }): boolean =>
+  Math.min(one.cases, other.cases) >= AS_MANY * Math.max(one.cases, other.cases) && one.median !== other.median ? one.median > other.median : one.cases < other.cases;
 
 /** Round LM-C78: whether a value's times, and the others', are enough to be compared (each such value is one looked at). */
 export const comparable = (all: number, part: number): boolean => part >= DURATION_CASES && all - part >= DURATION_CASES;
@@ -3631,9 +3649,9 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       }
     }
   }
-  // Two values that split the cases waiting there (Partner and Web) say one thing: the one with fewer cases is named.
+  // Two values that split the cases waiting there (Partner and Web) say one thing: the one with fewer cases is named (`namesBoth`).
   const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
-    && other.direction === item.direction && other.neighbour === item.neighbour && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
+    && other.direction === item.direction && other.neighbour === item.neighbour && other.cases === item.others && other.others === item.cases && namesBoth(other, item));
   const at = ({ step, direction, neighbour }: WaitStandOut) => `${step}:${direction}${neighbour === null ? "" : `:${neighbour}`}`;
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
   const told = withoutEchoes(sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
@@ -3883,7 +3901,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (part.length < DURATION_CASES || between < WAY_BY_WAY * item.others) return false;
     const all = new Float64Array(part.length + others.length), mine = inOrder(part.all());
     all.set(mine); all.set(others.all(), mine.length); inOrder(all);
-    const compared = apart(all, mine) ? compareMedians(all, mine) : null;
+    const compared = apartInOrder(all, mine) ? compareMedians(all, mine) : null;
     return !compared || compared.median - compared.othersMedian < WAY_BY_WAY * (item.median - item.othersMedian);
   };
   /** The most of its cases that come on one way hardly any of the others take. */
@@ -3915,7 +3933,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (sides.others.length < DURATION_CASES) { kept.push(item); return; }
     const all = new Float64Array(sides.part.length + sides.others.length), part = inOrder(sides.part.all());
     all.set(part); all.set(sides.others.all(), part.length); inOrder(all);
-    const compared = apart(all, part) ? compareMedians(all, part) : null;
+    const compared = apartInOrder(all, part) ? compareMedians(all, part) : null;
     if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(item.median - item.othersMedian)) kept.push({ ...item, ...compared, neighbour: way });
   });
   // Round LM-C207: a repair that cost little is one not worth doing: which way its case came says how long the wait was, not the cost.
@@ -4044,8 +4062,10 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   const name = (step: number) => `“${activities[step] ?? `step ${step + 1}`}”`;
   let looked = 0, atOnce: boolean | undefined;
   for (const [step, members] of through) looked += Number(comparable(timed.length, members.length)) + Number(comparable(members.length, again.get(step)?.length ?? 0));
+  // Round LM-C211: that orders somebody rates take longer is the hour until they do.
+  const asked = activities.some(asksCustomer) ? (yield* askedAfterOf(yield* casesOfLogSlices(traces, activities)))?.asked : undefined;
   for (const [step, members] of through) {
-    if (members.length < DURATION_CASES || timed.length - members.length < DURATION_CASES) continue;
+    if (members.length < DURATION_CASES || timed.length - members.length < DURATION_CASES || asked?.includes(step)) continue;
     const part = sortedOf(members);
     const compared = apart(all, part, looked) ? compareMedians(all, part, false) : null;
     // Round LM-C188: "through “Phone screen”: typically 9.1 days, the other cases 0 seconds" is that the others were rejected in their only move.

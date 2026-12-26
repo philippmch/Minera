@@ -30,6 +30,7 @@
 // Round LM-C187: a case whose last step has started and not ended (open-steps.ts)
 // still runs whichever step that is.
 
+import type { AskedAfter } from "./asked-after";
 import { codedEvents } from "./event-codes";
 import { farDateSlices, isNear } from "./far-dates";
 import { eventsIn, stepsIn } from "./lean-cases";
@@ -238,7 +239,16 @@ export function caseEndings(traces: readonly Trace[], activities: readonly strin
   return wholly(caseEndingSlices(traces, activities, span, measure));
 }
 
-export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null };
+/**
+ * Round LM-C211: what only asks the customer once a case is done (asked-after.ts): the steps, those the cases are over with
+ * before, how many were asked, and how long a case typically takes with the time until an answer and up to the end.
+ */
+export interface AskedNote { asked: readonly string[]; done: readonly string[]; cases: number; total: number; median: number | null; doneMedian: number | null; }
+
+/** Whether the time until an answer makes a case typically take longer by enough to be said. */
+export const measuresAnswers = ({ median, doneMedian }: AskedNote): boolean => median !== null && doneMedian !== null && doneMedian > 0 && median - doneMedian >= 0.05 * median;
+
+export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null; asked?: AskedNote };
 
 /** Round LM-C85: the cases cut short by the log's time frame and those that stop early, as one set of ids. */
 /** Those still running when the log ends. */
@@ -325,7 +335,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const unended = yield* stillAtSlices(traces, activities, end);
   // Round LM-C107: a case with a late entry after its end ends at the end it reached.
   const lastSteps = Int32Array.from(lasts, ([step]) => step), known = codedEvents(traces, []), stepAt = known ? (c: number, at: number) => known.steps[known.starts[c] + at] : (c: number, at: number) => traces[c].events[at].activity;
-  yield* lateEntrySlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep);
+  const askedOf = yield* lateEntrySlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep);
   for (let c = 0; c < lasts.length; c++) if (lastSteps[c] !== lasts[c][0]) lasts[c] = [lastSteps[c], lasts[c][1]];
   const lastOnes = endSteps(activities, ending, withStep);
   // The cases stopping early (at the end side only), gathered beside those cut short.
@@ -363,7 +373,9 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   yield;
   if (stopped) { const along = dropOffs(traces, activities, early, lasts, lastOnes, withStep, unended); if (along) stopped.along = along; }
   yield;
-  if (!atEnd && !atStart) return { open: null, stopped };
+  const asked = askedOf ? { asked: yield* askedNote(traces, activities, askedOf, measure ?? calendarSeconds, farCases) } : {};
+  yield;
+  if (!atEnd && !atStart) return { open: null, stopped, ...asked };
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);
   const ids: string[] = [], open: number[] = [], others: number[] = [];
   let total = 0;
@@ -379,7 +391,26 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     if (Number.isFinite(duration)) (isCut ? open : others).push(duration);
   }
   const all = [...open, ...others];
-  return { open: { end: atEnd, start: atStart, ids, median: median(open), othersMedian: median(others), allMedian: median(all), total }, stopped };
+  return { open: { end: atEnd, start: atStart, ids, median: median(open), othersMedian: median(others), allMedian: median(all), total }, stopped, ...asked };
+}
+
+/** Round LM-C211: how long the cases take with what the customer is asked, and up to the step they are over with. */
+function* askedNote(traces: readonly Trace[], activities: readonly string[], { asked, done, cases, endsAt }: AskedAfter, length: SpanMeasure, farCases: ReadonlySet<string>): Slices<AskedNote> {
+  const source = logStartSource(traces), only = new Set(asked), whole: number[] = [], upTo: number[] = [];
+  yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
+    const bounds = farCases.has(traces[c].case_id) ? null : caseSpan(traces[c], source);
+    if (!bounds) continue;
+    let last = bounds.last;
+    if (endsAt[c] >= 0) {
+      const own = stepsIn(traces[c]), at = eventTimes(traces[c]);
+      last = -Infinity;
+      for (let i = 0; i < own.length; i++) if (at[i] > last && !only.has(own[i])) last = at[i];
+      if (last < bounds.first) last = bounds.last;
+    }
+    whole.push(length(bounds.first, bounds.last)); upTo.push(length(bounds.first, last));
+  } });
+  const names = (steps: readonly number[]) => steps.map((step) => activities[step]);
+  return { asked: names(asked), done: names(done), cases, total: traces.length, median: median(whole), doneMedian: median(upTo) };
 }
 
 /** Round LM-C187: 1 for each case whose last step has started and not ended when the log ends; null where there is none. */

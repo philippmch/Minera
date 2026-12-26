@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
-import { howFarTable, likelyEnd, mostStop, STOPPED_CASES_TEXT, worstDropOff, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
+import { howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED_CASES_TEXT, worstDropOff, type AskedNote, type CaseEndings, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
 import { durationCell, longDuration } from "../timing-overview";
 import { numberFormat } from "../types";
 import { FoldingNote } from "./FoldingNote";
@@ -261,6 +261,19 @@ function EndMarksNote({ marked }: { marked: readonly string[] }) {
   );
 }
 
+/** Round LM-C211: cases are over before the customer is asked how it went; with a way to measure them up to there. */
+function AskedNoteLine({ note, duration, onDropSteps, busy }: { note: AskedNote; duration: (seconds: number | null) => string; onDropSteps?: (names: readonly string[]) => void; busy?: boolean }) {
+  const quoted = (names: readonly string[], join: string) => names.map((name) => `“${cutName(name)}”`).join(` ${join} `), { asked, done, median, doneMedian } = note, one = asked.length === 1;
+  const words = measuresAnswers(note) ? [duration(doneMedian), duration(median)] : null;
+  return (
+    <p className="end-marks-note" role="note" aria-label="Steps after the end">
+      Cases count as finished with {quoted(done, "or")}: whether {quoted(asked, "or")} follows is up to the customer.
+      {words && words[0] !== words[1] && <> Up to there a case typically takes <strong>{words[0]}</strong>; the times here count the wait for an answer too ({words[1]}).
+        {onDropSteps && <>{" "}<button type="button" className="link-button" disabled={busy} title={`Leaves ${quoted(asked, "and")} out of every case, on every view; the filter shows among the others and can be removed`} onClick={() => onDropSteps(asked)}>Leave {one ? "that step" : "those steps"} out</button></>}</>}
+    </p>
+  );
+}
+
 /** Cases that say little: under this share of a log of so many. */
 const FEW = 0.05, FEW_OF = 100;
 /** Round LM-C135: and that leave the median within this share of itself (15 and 15.1 days). */
@@ -277,8 +290,8 @@ function fewWords(open: OpenCases | null, stopped: StoppedCases | null): string 
 }
 
 /** Round LM-C24: both notes on how cases end, for the Event log and Timing. */
-export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stoppedFiltered = false, fileBase }: {
-  endings: { open: OpenCases | null; stopped: StoppedCases | null };
+export function CaseEndNotes({ endings, timeText, duration, onFilter, onDropSteps, busy, stoppedFiltered = false, fileBase }: {
+  endings: CaseEndings;
   /** The filters already keep or leave out the cases that stop early (`stoppedCasesFiltered`). */
   stoppedFiltered?: boolean;
   /** Names the downloads. */
@@ -286,6 +299,8 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
   timeText: (ms: number) => string;
   duration?: (seconds: number | null) => string;
   onFilter?: (ids: string[], keep: boolean, text: string) => void;
+  /** Round LM-C211: leaves steps out of every case. */
+  onDropSteps?: (names: readonly string[]) => void;
   busy?: boolean;
 }) {
   const marked = useShownEndMarks();
@@ -303,5 +318,6 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
     {!fewStopped && stoppedNote}
     {said && <details className="few-case-ends"><summary>{said}</summary>{fewOpen && openNote}{fewStopped && stoppedNote}</details>}
     {marked.length > 0 && <EndMarksNote marked={marked} />}
+    {endings.asked && <AskedNoteLine note={endings.asked} duration={shown} onDropSteps={onDropSteps} busy={busy} />}
   </>;
 }
