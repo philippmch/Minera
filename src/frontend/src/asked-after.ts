@@ -63,6 +63,30 @@ export function* askedAfterSlices({ cases, names, length, step }: CaseSteps): Sl
   return { asked: names.map((_, own) => own).filter((own) => told[own]), done: done.sort((a, b) => came[b] - came[a]), cases: over, endsAt };
 }
 
+/**
+ * Round LM-C212: the waits between steps without those for an answer, the first `limit` of them, each with its share of
+ * what is left. "Where cases wait longest" of 9,000 food orders began with the hour until somebody rated one.
+ */
+export function ownWaits<T extends { to: string; total: number; share: number }>(waits: readonly T[], asked: readonly string[] | undefined, limit = Infinity): { waits: T[]; answers: T[] } {
+  const answers = asked?.length ? waits.filter(({ to }) => asked.includes(to)) : [];
+  if (!answers.length || answers.length === waits.length) return { waits: waits.slice(0, limit), answers: [] };
+  const own = waits.filter((wait) => !answers.includes(wait)), all = own.reduce((sum, { total }) => sum + total, 0);
+  return { waits: own.slice(0, limit).map((wait) => ({ ...wait, share: all > 0 ? wait.total / all : 0 })), answers };
+}
+
+/** Every wait for a download: those for an answer at the end, without a share of the waiting. */
+export function answersLast<T extends { to: string; total: number; share: number }>(waits: readonly T[], asked: readonly string[] | undefined): T[] {
+  const { waits: own, answers } = ownWaits(waits, asked);
+  return [...own, ...answers.map((wait) => ({ ...wait, share: NaN }))];
+}
+
+/** "The wait for “customer_rated” (typically 1 hour) is up to the customer and left out here." */
+export function answersNote(answers: readonly { to: string; count: number; median: number }[], duration: (seconds: number) => string): string | null {
+  if (!answers.length) return null;
+  const most = answers.reduce((first, wait) => wait.count > first.count ? wait : first), names = [...new Set([most.to, ...answers.map(({ to }) => to)])];
+  return `The wait for ${names.map((name) => `“${name}”`).join(" and ")} (typically ${duration(most.median)}) is up to the customer and left out here.`;
+}
+
 const known = sharedSlices<AskedAfter | null>();
 /** The same of a table of cases, worked out once. */
 export const askedAfterOf = (table: Pick<FlatCases, "names" | "offsets" | "steps" | "ids">): Slices<AskedAfter | null> => known(table.steps, [], () =>

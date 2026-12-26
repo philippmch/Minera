@@ -36,14 +36,17 @@ export interface StepStay {
 export const stepStays = (activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY): StepStay[] =>
   wholly(stepStaySlices(activities, traces, measure, limit));
 
-export function* stepStaySlices(activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY): Slices<StepStay[]> {
+/** Round LM-C212: `asked` are the steps that only ask the customer once a case is done (asked-after.ts): a case that ends with them stays nowhere until the answer, and is over at the step before. */
+export function* stepStaySlices(activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY, asked?: readonly string[]): Slices<StepStay[]> {
+  const answers = asked?.length ? new Set(asked.map((name) => activities.indexOf(name))) : null;
   const values = new Map<number, number[]>(), last = new Map<number, number>(), soFar = new Map<number, number[]>();
   let dayFirst: boolean | null = null;
   yield* inChunks(traces.length, (lower, upper) => {
     for (let place = lower; place < upper; place++) {
       const trace = traces[place], times = eventTimes(trace);
-      let previous = -1;
-      for (let index = 0; index < times.length; index++) {
+      let previous = -1, until = times.length;
+      if (answers) { while (until > 0 && answers.has(trace.events[until - 1].activity)) until--; if (!until) until = times.length; }
+      for (let index = 0; index < until; index++) {
         const time = times[index];
         if (!Number.isFinite(time)) continue;
         if (previous >= 0) {
@@ -55,11 +58,11 @@ export function* stepStaySlices(activities: readonly string[], traces: readonly 
         previous = index;
       }
       if (previous < 0) continue;
-      const { activity, attributes } = trace.events[previous], until = attributes?.[SEEN_UNTIL];
+      const { activity, attributes } = trace.events[previous], seenUntil = attributes?.[SEEN_UNTIL];
       last.set(activity, (last.get(activity) ?? 0) + 1);
-      if (!until) continue;
+      if (!seenUntil) continue;
       dayFirst ??= dayFirstColumn(traces.slice(0, 1000).map((other) => other.events.at(-1)?.attributes?.[SEEN_UNTIL] ?? ""));
-      const seen = parseStartTime(until, dayFirst);
+      const seen = parseStartTime(seenUntil, dayFirst);
       if (!(seen > times[previous])) continue;
       const waited = measure(times[previous], seen), list = soFar.get(activity);
       if (list) list.push(waited); else soFar.set(activity, [waited]);

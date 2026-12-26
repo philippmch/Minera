@@ -4004,6 +4004,14 @@ export interface StepStandOut {
   ids: string[];
 }
 
+/**
+ * Round LM-C212: the steps but for those the very cases of a value go through: "Claim amount of 8,000 or more: typically 22 days
+ * (137 cases), the others 17.2" and "through “Assessor visit”: typically 22 days (137 cases), the others 17.2" were one thing told
+ * twice. That these cases are the ones to go through it is told with what comes of them.
+ */
+export const withoutOnesOfValues = (steps: readonly StepStandOut[], values: readonly DurationStandOut[]): StepStandOut[] => steps.filter((step) => step.kind !== "through" || step.also?.length ||
+  !values.some((value) => value.cases === step.cases && value.others === step.others && value.median === step.median && value.othersMedian === step.othersMedian));
+
 /** Round LM-C178: the part of the cases through a step that must end with it for the line to be told of those that end so. */
 const NEARLY_ALL_END = 0.9;
 

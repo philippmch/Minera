@@ -254,6 +254,6 @@ export function waitTable(waits: readonly WaitingStep[], working: boolean, why?:
     name: "Waits",
     columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }, { header: `Median wait (${unit})`, kind: "hours" }, { header: `Mean wait (${unit})`, kind: "hours" }, { header: "Share of all waiting", kind: "percent" }, ...(amount ? [{ header: tiedHeader(amount.label) }] : []),
       ...(why ? [{ header: why.rows >= waits.length ? "What it depends on" : `What it depends on (the first ${why.rows} waits)` }] : [])],
-    rows: waits.map((wait, index) => [wait.from, wait.to, wait.count, hours(wait.median), hours(wait.mean), wait.share, ...(amount ? [amountCell(amount.tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : []), ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
+    rows: waits.map((wait, index) => [wait.from, wait.to, wait.count, hours(wait.median), hours(wait.mean), Number.isNaN(wait.share) ? "customer's answer" : wait.share, ...(amount ? [amountCell(amount.tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : []), ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
   };
 }

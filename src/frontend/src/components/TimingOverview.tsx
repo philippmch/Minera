@@ -36,6 +36,7 @@ import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
 import type { MapFilterRequest } from "./ProcessMap";
 import { caseDurationWithStartSlices, findStartSource, stepTimingSlices, type StartSource, type StepTiming } from "../step-durations";
+import { answersLast, answersNote, ownWaits } from "../asked-after";
 import { TableExport } from "./TableExport";
 import { StepSpanTiming } from "./StepSpanTiming";
 import { CasesBehind } from "./MapCaseList";
@@ -101,15 +102,17 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
   const counted = useSliced(() => startSource?.kind === "column" ? caseDurationWithStartSlices(traces, startSource, measure) : caseDurationSlices(traces, measure), [traces, startSource, measure], small);
   const durations = counted ?? NO_DURATIONS;
-  const steps = useSliced(() => startSource ? stepTimingSlices(data, traces, startSource, 8, measure) : known(null), [data, traces, startSource, measure], small);
+  const steps = useSliced(() => startSource ? stepTimingSlices(data, traces, startSource, Infinity, measure) : known(null), [data, traces, startSource, measure], small);
   const summary = useMemo(() => summarizeDurations(durations), [durations]);
-  // Round LM-C58: a log whose steps are moments (status changes) has no step durations: how long cases stay at each
-  // step until their next one stands in for them (the time in status).
-  const stays = useSliced(() => !startSource && load.status === "ready" ? stepStaySlices(data.activities.map((activity) => activity.name), traces, measure) : known(null), [startSource, load.status, data.activities, traces, measure], small);
-  const [allStays, setAllStays] = useState(false);
   // Round LM-C24: the cases the log's time frame cuts short or that stop early make "half the cases finish within" read short; say so here too.
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : known(null), [load.status, traces, activityNames, logSpan, schedule], small);
+  // Round LM-C212: the steps that only ask the customer once a case is done: the tables below are about the waits before that.
+  const asked = endings?.asked?.asked;
+  // Round LM-C58: a log whose steps are moments (status changes) has no step durations: how long cases stay at each
+  // step until their next one stands in for them (the time in status).
+  const stays = useSliced(() => !startSource && endings ? stepStaySlices(activityNames, traces, measure, Infinity, asked) : known(null), [startSource, endings, activityNames, asked, traces, measure], small);
+  const [allStays, setAllStays] = useState(false);
   const manyRounds = useManyRounds(traces, activityNames, shownLogName(data.dataset), small);
   // Round LM-C68: the times cases should keep, shared with Compare and the report. Round LM-C69: several of them, and
   // since when cases take longer or shorter, both read as Compare reads them.
@@ -161,9 +164,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C166: of a log people drop out of on the way, how long those take that get to its end.
   const reached = useMemo(() => stoppedFiltered ? null : reachedEnd(durations, buckets, endings), [stoppedFiltered, durations, buckets, endings]), told = reached?.summary ?? summary;
   const slowest = useMemo(() => slowestCases(durations), [durations]);
-  const caseWaits = useSliced(() => schedule && !startSource ? traceWaitSlices(data, traces, measure) : known(null), [data, traces, startSource, schedule, measure], small);
-  const serverWaits = useMemo(() => waitingSteps(data), [data]);
-  const waits = startSource ? steps?.waits ?? NO_WAITS : schedule ? caseWaits ?? NO_WAITS : serverWaits;
+  const caseWaits = useSliced(() => schedule && !startSource ? traceWaitSlices(data, traces, measure, Infinity) : known(null), [data, traces, startSource, schedule, measure], small);
+  const serverWaits = useMemo(() => waitingSteps(data, Infinity), [data]);
+  const everyWait: readonly WaitingStep[] = startSource ? steps?.waits ?? NO_WAITS : schedule ? caseWaits ?? NO_WAITS : serverWaits;
+  const { waits, answers } = useMemo(() => ownWaits(everyWait, asked, 8), [everyWait, asked]);
   const peak = Math.max(1, ...buckets.map(b => b.count));
   // Round LM-C26: what a wait depends on, as a click on the path tells on the Process map. Round LM-C27: also with
   // step starts (the waits then run from one step's end to the next one's start), and for a step's own duration.
@@ -177,14 +181,14 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     name={from === null ? `“${to}”` : `${from} → ${to}`} place="on Timing" count={null} format={shown} measure={schedule?.measure} starts={steps?.source} /></div></td></tr>;
   const columns = canWhy ? 6 : 5;
   // Round LM-C92: a step's time on hold, where its pauses were read with it.
-  const held = steps?.durations.some((step) => step.held) ?? false;
+  const held = steps?.durations.slice(0, 8).some((step) => step.held) ?? false;
   // Round LM-C10: keep a band's cases, measured as these bands measure them.
   // Round LM-C42: with a start column too, as the app has the filter count from each case's first step start since
   // LM-C41 (LM-C39 kept the band's cases by id: 50,000 ids sent for a band of 100,000 orders, and no bounds to edit).
   const bandFilter = onFilter && ((b: DurationBucket) => onFilter({ kind: "duration", min: b.from > 0 ? b.from : undefined, max: Number.isFinite(b.to) ? b.to : undefined, working: Boolean(schedule) }));
   // Round LM-C13: the whole of it to a workbook (every case, every step, every wait), not only the first eight rows.
   const allWaitSlices = () => steps ? stepTimingSlices(data, traces, steps.source, Infinity, measure) : schedule ? traceWaitSlices(data, traces, measure, Infinity) : known(waitingSteps(data, Infinity));
-  const allWaits = () => { const found = wholly<StepTiming | WaitingStep[]>(allWaitSlices()); return Array.isArray(found) ? found : found.waits; };
+  const allWaits = () => { const found = wholly<StepTiming | WaitingStep[]>(allWaitSlices()); return answersLast<WaitingStep>(Array.isArray(found) ? found : found.waits, asked); };
   // Round LM-C30: the workbook's step and wait sheets say what their first rows depend on, as Why? does here.
   const whyRows = eventsOf(traces) > WHY_LARGE_LOG ? 3 : 10;
   // As Why? says it: the row names the step or path, so a value is said without it.
@@ -195,7 +199,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const timingTables = function* (): Slices<SheetTable[]> {
     const calendar = schedule ? yield* startSource?.kind === "column" ? caseDurationWithStartSlices(traces, startSource, calendarSeconds) : caseDurationSlices(traces, calendarSeconds) : null;
     const found: StepTiming | WaitingStep[] = yield* allWaitSlices();
-    const allSteps = !Array.isArray(found) && steps?.durations.length ? found.durations : [], waitRows = Array.isArray(found) ? found : found.waits;
+    const allSteps = !Array.isArray(found) && steps?.durations.length ? found.durations : [], waitRows = answersLast<WaitingStep>(Array.isArray(found) ? found : found.waits, asked);
     const index = (name: string) => activityNames.indexOf(name);
     const stepTexts: string[] = [], waitTexts: string[] = [];
     if (canWhy && steps) for (const { activity } of allSteps.slice(0, whyRows)) stepTexts.push(whyText(yield* stepDurationReasonSlices(traces, activityNames, index(activity), steps.source, schedule?.measure)));
@@ -262,7 +266,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       <h3>How long each step takes</h3>
       <p className="query-intro">From the start of a step to its end ({startText(steps.source)}), ranked by the time all cases together spend on it. {busyText(steps.busyShare, steps.heldShare)}</p>
       <div className="query-table-wrap"><table className="activity-table timing-step-durations"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Share of all work</th>{held && <th title="How much of the time between start and end the step was suspended">On hold</th>}{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
-        <tbody>{steps.durations.map(d => { const key = `step\u0000${d.activity}`; return <Fragment key={key}>
+        <tbody>{steps.durations.slice(0, 8).map(d => { const key = `step\u0000${d.activity}`; return <Fragment key={key}>
           <tr><td>{d.activity}{onFilter && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy} aria-expanded={renaming === d.activity} aria-label={`Rename or merge “${d.activity}”`}
             title="Give the step another name, or another step's name to merge the two (every view and download then uses it)" onClick={() => setRenaming(renaming === d.activity ? null : d.activity)}>Rename…</button>}</td><td>{count(d.count)}</td><td title={`${Math.round(d.median)} s`}>{shown(d.median)}</td><td title={`${Math.round(d.mean)} s`}>{shown(d.mean)}</td><td>{Math.round(d.share * 100)}%</td>
             {held && <td title={d.held ? `${shown(d.held / d.count)} on average` : undefined}>{d.held ? percentOf(d.held, d.total) : "–"}</td>}
@@ -285,7 +289,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     </>}
     {waits.length > 0 && <>
       <div className="timing-table-head"><h3>Where cases wait longest</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - waits`} label="every wait between two steps" tables={() => [waitTable(allWaits(), Boolean(schedule), undefined, tiedColumn)]} />}</div>
-      <p className="query-intro">{steps ? "Steps that follow each other, ranked by the time all cases together spend from the end of one to the start of the next." : "Steps that follow each other directly, ranked by the time all cases together spend between them."}</p>
+      <p className="query-intro">{steps ? "Steps that follow each other, ranked by the time all cases together spend from the end of one to the start of the next." : "Steps that follow each other directly, ranked by the time all cases together spend between them."}{answers.length > 0 && ` ${answersNote(answers, shown)}`}</p>
       <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Average wait</th><th>Share of all waiting</th>{tiedHead}{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
         <tbody>{waits.map(w => { const key = `${w.from}\u0000${w.to}`; return <Fragment key={key}>
           <tr><td>{w.from}</td><td>{w.to}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{shown(w.median)}</td><td title={`${Math.round(w.mean)} s`}>{shown(w.mean)}</td><td>{Math.round(w.share * 100)}%</td>{tiedHead && <td>{amountText(tied!.waits.get(key) ?? 0)}</td>}

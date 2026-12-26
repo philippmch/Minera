@@ -8,6 +8,7 @@ import { amountKind } from "./case-amounts";
 import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
 import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { codedColumn } from "./event-codes";
+import { givenAtTheEnd } from "./given-late";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -236,7 +237,8 @@ export function* caseGapSlices(traces: readonly Trace[]): Slices<CaseGaps> {
   });
   const gaps = new Map<string, Uint8Array | null>();
   for (const level of ["case", "event"] as const) for (const [key, { given, cases, first, changing }] of seen[level])
-    if (first >= FROM_START * cases && changing <= CHANGING * cases) gaps.set(`${level}:${key}`, cases === size ? null : given.map((one) => 1 - one));
+    // Round LM-C212: nor one written into every row of a case once it is over: "100% of them are cases with no stars", of the orders cancelled, said that nobody rates these.
+    if (first >= FROM_START * cases && changing <= CHANGING * cases && !(cases < size && givenAtTheEnd(traces, { level, key }))) gaps.set(`${level}:${key}`, cases === size ? null : given.map((one) => 1 - one));
   return gaps;
 }
 

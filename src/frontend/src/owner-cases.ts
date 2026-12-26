@@ -9,7 +9,7 @@ import { caseEndingSlices, runningIds } from "./open-cases";
 import { furtherStep, furtherValues, outcomeAmong, outcomeDeed, outcomeShares, whereWords } from "./outcomes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
-import type { MineraExport } from "./types";
+import type { MineraExport, Trace } from "./types";
 import { whereLongerWords } from "./where-longer";
 
 export interface OwnerEnds { over: number; last: readonly { step: number; cases: number }[]; }
@@ -30,7 +30,14 @@ const SAME_END = 0.98;
 
 /** How each owner's cases end, and how many each one has. */
 export function* ownerEndSlices({ traces, activities, logSpan, measure }: Omit<FindingsAsked, "breakdowns">): Slices<{ ends: OwnerCases["ends"]; held: ReadonlyMap<string, number> }> {
-  const running = runningIds(yield* caseEndingSlices(traces, activities, logSpan ?? null, measure)), all = new Map<number, number>(), owners = new Map<string, Map<number, number>>(), held = new Map<string, number>();
+  const endings = yield* caseEndingSlices(traces, activities, logSpan ?? null, measure), running = runningIds(endings), all = new Map<number, number>(), owners = new Map<string, Map<number, number>>(), held = new Map<string, number>();
+  // Round LM-C212: whether the customer rates a courier's delivery is not how it ends ("customer_rated 51% · delivered 49%").
+  const { asked = [], done = [] } = endings.asked ?? {}, asks = (step: number) => asked.includes(activities[step]);
+  const lastOf = (events: Trace["events"]) => {
+    let at = events.length - 1;
+    while (at > 0 && asks(events[at].activity)) at--;
+    return events[done.includes(activities[events[at].activity]) ? at : events.length - 1].activity;
+  };
   let over = 0;
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
@@ -38,7 +45,7 @@ export function* ownerEndSlices({ traces, activities, logSpan, measure }: Omit<F
       if (!owner) continue;
       held.set(owner, (held.get(owner) ?? 0) + 1);
       if (running.has(case_id)) continue;
-      const step = events[events.length - 1].activity, own = owners.get(owner) ?? new Map<number, number>();
+      const step = lastOf(events), own = owners.get(owner) ?? new Map<number, number>();
       owners.set(owner, own.set(step, (own.get(step) ?? 0) + 1));
       all.set(step, (all.get(step) ?? 0) + 1);
       over++;

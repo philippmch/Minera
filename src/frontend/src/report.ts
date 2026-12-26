@@ -18,6 +18,7 @@ import { endsInShort, onlyTheseEndSo, slightInShort, toldOfEnds, endShare, type 
 import { shareText } from "./share-words";
 import { amountLines, comparisonSentences, durationFigures, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import { FILTER_NAMES } from "./case-groups";
+import { answersNote } from "./asked-after";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
@@ -125,6 +126,8 @@ export interface ReportFindings {
   stepDurations: readonly StepDuration[];
   stays: readonly StepStay[] | null;
   waits: readonly (WaitingStep | StepWait)[];
+  /** Round LM-C212: the waits for the customer's answer once a case is done, which `waits` leaves out. */
+  answers?: readonly (WaitingStep | StepWait)[];
   /** Round LM-C108: steps that wait for each other while others go on. */
   spans?: readonly StepSpan[];
   endings: CaseEndings | null;
@@ -505,21 +508,25 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C187: or the step that does: that builders' rentals take 10.9 days, the others 5.1, is that they keep the machine for 8 days instead of 2.
   const longStep = value && !value.within && !lostAt ? f.stepsLonger?.find(({ reason, when }) => !when && reason.kind === "value" && reason.short === value.label && reason.times >= MOST_OF_THEM * value.cases && (reason.median - reason.othersMedian) * Math.sign(value.median - value.othersMedian) >= MOST_OF_IT * Math.abs(value.median - value.othersMedian)) : undefined;
   const opens = value !== undefined && (opensWith(value) || lostAt !== undefined && longestHeld({ ...f, waitingLonger: [lostAt] }, FAR_LOST, longStanding(value) ? FAR_LOST : WAIT_LOST) !== undefined);
-  const amongFirst = value !== undefined && (opens || apart(value) >= NOTABLY_LONGER);
-  if (value) tell(amongFirst && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
-    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${lostAt ? ` Most of that is the wait ${lostAt.neighbour === null && lostAt.direction === "before" ? `for “${activityNames[lostAt.step]}”` : waitWords(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
-  ]);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
   // Round LM-C168: nor that the loans of one advisor wait longer for an offer, right after that the offers wait longer for that advisor.
   const waitsUntold = slow && holding[0].people.length === 1 ? f.waitingLonger.filter(({ step, direction, neighbour, value: whose }) => !((direction === "before" ? step : neighbour) === holding[0].step && sameName(whose, holding[0].people[0].name))) : f.waitingLonger;
   const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
-  const held = longestHeld({ ...f, waitingLonger: waitsApart }), // Round LM-C189: nor the wait that has just been named as what makes these cases longer: it stood below them once more.
-    told = (item: WaitStandOut | undefined) => item !== undefined && (item === lostAt || value && opens && (value.label === item.label || Boolean(value.within)));
+  const held = longestHeld({ ...f, waitingLonger: waitsApart });
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
   const besideWait = (first: WaitStandOut) => ({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== first.key && (item.step !== first.step || item.direction !== first.direction) && item.step !== (first.neighbour ?? -1)) });
   const alsoHeld = held ? longestHeld(besideWait(held)) : longestHeld({ ...f, waitingLonger: waitsApart }, ROOM_LOST, ROOM_WAIT);
   // Round LM-C182: with room there is one for a second wait of another kind of cases too: the dearer houses wait 46 days for an offer, the others 19.
-  const thirdHeld = !held && alsoHeld ? longestHeld(besideWait(alsoHeld), ROOM_LOST, ROOM_WAIT) : undefined;
+  // Round LM-C212: and of what waits at the same place for a reason of its own: requests of a low priority wait two days to be begun, and so do those for the network team.
+  const samePlace = (first: WaitStandOut) => ({ ...f, waitingLonger: waitsApart.filter((item) => item.key !== first.key && item.step === first.step && item.direction === first.direction && item.neighbour === first.neighbour) });
+  const thirdHeld = !held && alsoHeld ? longestHeld(besideWait(alsoHeld), ROOM_LOST, ROOM_WAIT) ?? longestHeld(samePlace(alsoHeld), ROOM_LOST, ROOM_WAIT) : undefined;
+  // Round LM-C212: a wait that has its place there with room is told with the cases it makes longer: neither line stood there, each left to the other.
+  const amongFirst = value !== undefined && (opens || apart(value) >= NOTABLY_LONGER || lostAt !== undefined && lostAt === alsoHeld);
+  if (value) tell(amongFirst && !newly.some((line) => line.includes(value.label)) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
+    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${lostAt ? ` Most of that is the wait ${lostAt.neighbour === null && lostAt.direction === "before" ? `for “${activityNames[lostAt.step]}”` : waitWords(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
+  ]);
+  // Round LM-C189: nor the wait that has just been named as what makes these cases longer: it stood below them once more.
+  const told = (item: WaitStandOut | undefined) => item !== undefined && (item === lostAt || value && opens && (value.label === item.label || Boolean(value.within)));
   for (const [at, item] of [held, alsoHeld, thirdHeld].entries()) if (item && !told(item) && !newly.some((line) => line.includes(item.label))) tell({ view: "log", kind: at ? "here" : "longer" }, [
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitWords(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
@@ -752,6 +759,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const tied = f.amount && f.tied;
   if (f.waits.length && !even) waits.push(
     { kind: "subheading", text: "Where cases wait longest" },
+    ...(f.answers?.length ? [{ kind: "text" as const, small: true, text: [answersNote(f.answers, duration)!] }] : []),
     ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${namedWithUnit(f.amount!.label).say(amountText(roughly(tied.all)))} (${namedWithUnit(f.amount!.label).name}); the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
       rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });

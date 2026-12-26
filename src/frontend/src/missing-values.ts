@@ -4,6 +4,7 @@
 // nobody learned that two thirds came without an order number.
 import { caseValues, saysNothing, type AttributeBreakdown } from "./attribute-breakdown";
 import type { FlatCases } from "./flat-cases";
+import { givenAtTheEnd } from "./given-late";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -46,7 +47,8 @@ export function* missingValueSlices(traces: readonly Trace[], columns: readonly 
       if (entry.level === "case" || traces[index].events[0]?.attributes?.[entry.key]) first++;
     } });
     // One that is filled in on the way says how far a case got.
-    if (lacking < FEWEST || given < FEWEST || first < 0.95 * given) continue;
+    // Round LM-C212: so does one written into every row of a case once it is over: "100% of them are cases with no stars", of the orders cancelled.
+    if (lacking < FEWEST || given < FEWEST || first < 0.95 * given || givenAtTheEnd(traces, entry)) continue;
     const values = entry.values.filter(({ value }) => !saysNothing(value));
     tellOnce(found, { id: `${entry.level}:${entry.key}`, key: entry.key, lacks, lacking, also: [], ...(values.length === 1 && !entry.more && !values[0].band && !values[0].period ? { only: values[0].label } : {}) });
   }

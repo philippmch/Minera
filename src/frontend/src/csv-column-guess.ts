@@ -193,6 +193,11 @@ const THING_NAME = /(^|[^a-z])(product|produkt|category|kategorie|article|artike
 const TASK_NAME = /(?:task|order|transfer|movement|request|requisition|ticket|job|claim|return|auftrag|umlagerung|anforderung|bestellung|reklamation)$/;
 const thingNamed = (name: string) => hinted(name, THING_NAME) && !TASK_NAME.test(folded(name).trim());
 const taskNamed = (name: string) => hinted(name, THING_NAME) && TASK_NAME.test(folded(name).trim());
+/**
+ * Round LM-C212: a parcel tracker's "tag" is its step ("InTransit", "Delivered") and its "message" the sentence to it, one a town
+ * ("Departed facility in Lyon"). Elsewhere a tag is the program that wrote a line.
+ */
+const TAG_NAME = /^(?:checkpoint|tracking|shipment)?[ _-]?tag$/, TRACKED = /track|checkpoint|shipment|parcel|courier|carrier/;
 /** Round LM-C113: who speaks in a chat's messages ("sender_type": visitor, bot, agent), the step where nothing else tells one. */
 const SPEAKER = /^(?:sender|author|speaker|participant|message|actor|from|user)[ _-]?(?:type|role|kind)$|^role$/, SPOKEN = /^(?:(?:message|chat)[ _-]?)?(?:message|text|body|content|utterance|transcript|nachricht)$/;
 /** Values that read as numbers of something ("REQ-001", "PO 4711"). */
@@ -307,7 +312,7 @@ export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED
 const ACTUAL_HINT = /^(?!.*(?:start|begin|departure|inizio|debut|anfang)).*(^|[^a-z])(actual|ist|tatsachlich\w*|effective|effettiv[ao]|reell?e?|real)([^a-z]|$)/;
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
 // Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
-const RESOURCE_HINT = /(^|[^a-z])(sender|absender|speaker|who|person|initials|member|recruiter|adjuster|assessor|inspector|examiner|grader|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|utilizador|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])(sender|absender|speaker|who|person|initials|member|recruiter|adjuster|assessor|inspector|examiner|grader|clerk|cashier|accountant|buyer|planner|updater|deployer|committer|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|utilizador|empleado|utilisateur|employe/;
 
 /**
  * Round LM-C98: roles without the columns that are empty on nearly every row, whatever their names say (Toggl's "Task",
@@ -657,9 +662,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const most = Math.max(...labels.map(column => column.filled));
     // Round LM-C108: what an event came with is not called for it ("event_properties.Subject" beside "metric.name").
     const own = (name: string) => name.replace(/^event[_ ]?(?:properties|params|data|attributes|details)\./i, "");
-    const chat = names.some(name => SPOKEN.test(folded(name).trim()));
+    const chat = names.some(name => SPOKEN.test(folded(name).trim())), tracked = names.some(name => hinted(name, SAID_WORD)) && names.some(name => TRACKED.test(folded(name)));
     const became = (column: ColumnProfile) => !kindsSay && hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : chat && SPEAKER.test(folded(column.name).trim()) && column.distinct <= 8 ? 1.4 : person(column) || hinted(column.name, COMPANY_WORD) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : LIES_IN.test(folded(column.name).trim()) ? -0.5 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : chat && SPEAKER.test(folded(column.name).trim()) && column.distinct <= 8 ? 1.4 : person(column) || hinted(column.name, COMPANY_WORD) ? -2 : surelyStep(own(column.name)) || hinted(column.name, SAP_STATUS) || flowNode(column.name, names) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : tracked && TAG_NAME.test(folded(column.name).trim()) ? 2 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, PAGE_WORD) ? 1 : hinted(column.name, SAP_STEP) ? 1 : LIES_IN.test(folded(column.name).trim()) ? -0.5 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;

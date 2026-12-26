@@ -5,7 +5,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { FilterOptions } from "../api";
 import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
-  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
+  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
@@ -199,7 +199,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       combined: yield* combinedSlices(asked) };
   }, [asked], false);
   const longer = useMemo(() => slower && withoutLongerParts(slower.items, slower.combined ?? []), [slower]);
-  const byStep = slower?.steps ?? null;
+  const byStep = useMemo(() => slower && withoutOnesOfValues(slower.steps ?? [], slower.items), [slower]);
   const outcomes = slower?.outcomes ?? null, combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(slower.combined, outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
