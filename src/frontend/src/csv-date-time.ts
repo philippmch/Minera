@@ -78,6 +78,28 @@ const PAIR_END = /ied[dz]|clock[ _-]?out(?:[^a-z]|$)|(?:^|[^a-z])(?:ist)?(?:end|
 // A plan or a deadline beside the facts ("Fällig am", "Due date", "Planned Start"): not the event's time.
 const PAIR_PLAN = /plan|schedul|target|(?:^|[^a-z])due(?:[^a-z]|$)|expected|deadline|soll|geplant|frist|fallig|faellig|termin|wunsch/;
 
+/** Round LM-C62: a birthday, no step of the process it is recorded in. */
+export const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|nascimento|nascita|geboorte|urodzen|(^|[^a-z])(dob|born|geb)([^a-z]|$)/;
+/** Round LM-C62: a date something runs out on, ahead of the case as a due date is ("Expiry date", "Valid until"). */
+export const EXPIRY_NAME = /expir|(^|[^a-z])valid(?!at)|warranty|renewal|gultig|ablauf/;
+/** The day someone began to work here. */
+const HIRED = /(?:^|[^a-z])hire[ _-]?date/;
+/** From when to when a timetable or a contract holds is this many days apart at the least. */
+const HOLDS_DAYS = 28;
+/**
+ * Round LM-C227: the columns whose dates say nothing of the day a row was on, for all there is a time of day beside them. An emergency
+ * room's list has "Date of birth" and "Time": the two were joined, and patients were treated in 1984 for fifty years. Nor do the first
+ * and the last day a timetable holds ("start_date" 20250101, "end_date" 20251231) that a trip's lines came to by their calendar.
+ */
+export function datesOfNoRow(names: readonly string[], rows: readonly (readonly string[])[]): Set<number> {
+  const none = new Set(names.flatMap((name, index) => [BIRTH_NAME, EXPIRY_NAME, HIRED].some(says => says.test(fold(name.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")))) ? [index] : []));
+  const day = (value: string) => { const text = value.trim(), compact = COMPACT_DATE.exec(text); return Date.parse(compact ? `${compact[1]}-${compact[2]}-${compact[3]}` : text); };
+  const start = names.findIndex(name => /^start[ _-]?date$/.test(fold(name))), end = names.findIndex(name => /^end[ _-]?date$/.test(fold(name)));
+  const both = start < 0 || end < 0 ? [] : rows.filter(row => (row[start] ?? "").trim() && (row[end] ?? "").trim());
+  if (both.length > 1 && both.every(row => day(row[end]) - day(row[start]) >= HOLDS_DAYS * 86_400_000)) { none.add(start); none.add(end); }
+  return none;
+}
+
 /**
  * A column whose sampled values are dates without a time and one whose values are times of day without a date (at
  * least 80% of the filled values each), with the name the joined column gets; null when the file has no such pair.
@@ -90,13 +112,13 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
     const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
     return values.length > 0 && values.filter(test).length >= values.length * 0.8;
   };
-  const dates = names.flatMap((_, index) => share(index, value => looksLikeDateOnly(withoutWeekday(value))) ? [index] : []);
+  const elsewhere = datesOfNoRow(names, rows), dates = names.flatMap((_, index) => !elsewhere.has(index) && share(index, value => looksLikeDateOnly(withoutWeekday(value))) ? [index] : []);
   // Six digits are a time of day only under a time's name ("UTIME", "Uhrzeit"): an order number looks the same.
   const timeNamed = (index: number) => new RegExp(TIME_WORD.source).test(fold(names[index]));
   const worded = (index: number) => /heure(?!s)|hora(?!s)|(?:^|[^a-z])ora(?:[^a-z]|$)/.test(fold(names[index])) ? WORDED_CLOCK : /^\d+:\d+\s?(?:uhr|h|hrs?)$/i;
   // Four digits, or three, only where they all are: of twenty numbers of anything else some would have more than 59 "minutes".
   const short = (index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length >= 20 && new Set(values).size > 5 && values.every(value => SHORT_CLOCK.test(value)); };
-  const times = names.flatMap((_, index) => !dates.includes(index) && (share(index, looksLikeTimeOfDay) || timeNamed(index) && !spanName(names[index]) && short(index) || timeNamed(index) && share(index, value => COMPACT_CLOCK.test(value) || looksLikeTimeOfDay(value) || worded(index).test(value) && WORDED_CLOCK.test(value))) ? [index] : []);
+  const times = names.flatMap((_, index) => !dates.includes(index) && !elsewhere.has(index) && (share(index, looksLikeTimeOfDay) || timeNamed(index) && !spanName(names[index]) && short(index) || timeNamed(index) && share(index, value => COMPACT_CLOCK.test(value) || looksLikeTimeOfDay(value) || worded(index).test(value) && WORDED_CLOCK.test(value))) ? [index] : []);
   // Round LM-C64: "Handle Time 0:54:48" beside "Start 07:19 AM" is how long the call took, not when it was.
   const clocks = times.filter(index => !spanName(names[index]));
   if (clocks.length) times.splice(0, times.length, ...clocks);

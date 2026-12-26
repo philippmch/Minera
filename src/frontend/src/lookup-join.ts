@@ -16,6 +16,7 @@ import { withoutPreamble } from "./csv-preamble";
 import { changeTime } from "./csv-activity-join";
 import { bareWords, codesOfEvents } from "./code-lists";
 import { gatheredLines, holdsLines } from "./case-lines";
+import { calledTables, withoutKeyMark } from "./table-calls";
 import { columnsOfPeople, peopleList, ROW_STAMP, saidOfPeople, whoseName } from "./people-tables";
 
 /**
@@ -45,6 +46,10 @@ export function lookupModeOf(files: readonly File[]): LookupOpen | undefined {
 /** A table read whole: its column names and rows of cell texts. */
 export interface ParsedTable {
   name: string;
+  /** Round LM-C227: what the columns of the other tables call it: "application" for loan_applications.csv. */
+  called?: string;
+  /** Its name without what all of them begin with, or what says how the file came about: "orders" for shop_orders.csv. */
+  titled?: string;
   names: string[];
   rows: string[][];
   /**
@@ -127,7 +132,7 @@ export const idText = (value: string | undefined): string => {
 };
 
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-const singular = (word: string) => word.replace(/ies$/, "y").replace(/(ss|tus|x|ch|sh)es$/, "$1").replace(/([^s])s$/, "$1");
+const singular = (word: string) => word.replace(/ies$/, "y").replace(/(ss|tus|x|ch|sh)es$/, "$1").replace(/(?<!s|i|tu)s$/, "");
 /** "customers.csv", "Customers" (a sheet), "data.customers" (a JSON path): "customer". */
 export const tableStem = (name: string): string => singular(plain(name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?$/i, "").replace(/^.*[/.]/, "")));
 const ID_WORD = /^(id|key|nr|no|num|number|code|ref|nummer)$/;
@@ -135,17 +140,19 @@ const NUMBER = /^-?\d+(\.\d+)?$/;
 const CASE_TABLE = /case|fall|vorgang|order|auftrag|ticket|instance|trace|claim|application|antrag|request|incident|dossier|zaak|caso/;
 const DATE_LIKE = /^\d{4}-\d{2}-\d{2}[ T]\d|^\d{1,2}[./]\d{1,2}[./]\d{2,4}\s+\d/;
 
+/** What the other tables call it, else its own name. */
+export const calledName = (table: string | Pick<ParsedTable, "name" | "called">): string => typeof table === "string" ? table : table.called ?? table.name;
 /**
  * Whether an event column's name says it holds the ids of a table's key
  * column: the same name ("customer_id" and "customer_id"), or the table's name
  * before the key ("customer_id" or "CustomerID" for "id" in customers.csv), or
  * a key named after its table ("customer" for "customer_id").
  */
-export function namesTheKey(column: string, key: string, table: string): boolean {
-  const c = plain(column), k = plain(key), stem = tableStem(table);
+export function namesTheKey(column: string, key: string, table: string | Pick<ParsedTable, "name" | "called">): boolean {
+  const c = plain(withoutKeyMark(column)), k = plain(key), stem = tableStem(calledName(table));
   if (!c || !k) return false;
   if (c === k) return true;
-  if (ID_WORD.test(k) && stem && (c === stem + k || c === stem || c === `${stem}s${k}`)) return true;
+  if (ID_WORD.test(k) && stem && (c === stem + k || c === stem || c === `${stem}s${k}` || c === k + stem)) return true;
   // "customer" (events) for "customer_id" / "customer_nr" (the customers' key), and the other way round.
   const word = k.replace(/(id|key|nr|no|number|code|ref)$/, "");
   if (word && word !== k && (c === word || c === singular(word))) return true;
@@ -232,7 +239,7 @@ function withTheirOwn(table: ParsedTable, key: number, others: readonly ParsedTa
     if (other.records || of.includes(other)) continue;
     let found: { column: number; key: KeyColumn } | undefined;
     for (const own of keyColumns(other)) {
-      const column = names.findIndex((name, index) => index !== key && !ID_WORD.test(plain(name)) && namesTheKey(name, other.names[own.index], other.name));
+      const column = names.findIndex((name, index) => index !== key && !ID_WORD.test(plain(name)) && namesTheKey(name, other.names[own.index], other));
       if (column < 0) continue;
       let filled = 0, held = 0;
       for (const row of rows) { const id = idText(row[column]); if (!id) continue; filled += 1; if (own.ids.has(id)) held += 1; }
@@ -277,6 +284,7 @@ function calendarOf(table: ParsedTable, joined: readonly (readonly string[] | un
 
 export function planLookups(names: readonly string[], rows: readonly string[][], tables: readonly ParsedTable[], eventsName: string): LookupPlan {
   const own = names.map((name) => name.trim());
+  tables = calledTables(tables, [{ name: eventsName, names: own }]);
   const roles = guessCsvRoles(own, rows.slice(0, 200)), caseColumn = roles.caseColumn;
   // Columns to look ids up in: the events' own, then those the added tables bring. Not the activity or the time:
   // a report's count per activity ("Summary") describes the log, not its events.
@@ -291,7 +299,7 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
   // Round LM-C83: a ticket's table and its history have their id, status and date in common; the history's "ticket_id"
   // says that the tickets are what it is about, not more of it. Their title, category and priority were left out.
   const about = (table: ParsedTable) => keyColumns(table).some((key) => columns.some((column) => {
-    if (plain(column.name) === plain(table.names[key.index]) || !namesTheKey(column.name, table.names[key.index], table.name)) return false;
+    if (plain(column.name) === plain(table.names[key.index]) || !namesTheKey(column.name, table.names[key.index], table)) return false;
     const filled = column.values.filter(Boolean);
     return filled.length > 0 && filled.filter((value) => key.ids.has(value)).length >= filled.length / 2;
   }));
@@ -320,7 +328,7 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
           if (!filled.length) return;
           // Round LM-C74: two tables' own "id" (machines and products, each numbered from 1) name nothing in each other.
           const ownId = numeric && ID_WORD.test(plain(column.name)) && ID_WORD.test(plain(table.names[key])) && index < own.length && new Set(filled).size === filled.length && tableStem(eventsName) !== tableStem(table.name);
-          const named = !ownId && namesTheKey(column.name, table.names[key], table.name);
+          const named = !ownId && namesTheKey(column.name, table.names[key], table);
           // Round LM-C226: "id_assessment", taken for the step where nothing else is one, still leads to the assessments.
           if (index === codes && !(named && (saysWords(table, key) || /^id(?=[_A-Z -])|(?:[_ -]id|I[Dd])$/.test(column.name.trim())))) return;
           // Plain numbers match by chance (an order number against a product number): only under a name that says so,

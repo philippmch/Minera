@@ -13,6 +13,7 @@
 // Round LM-C158: and those of one plant, priority or line. Ulm has two test benches for more parts than they get through,
 // Kassel and Jena have one free most of the time: all three together show no queue, and their log names nobody who tests. The
 // cases of each value of a column are looked at by themselves as well, and those of several values that queue together.
+import { beginTogether, caseSpanSlices } from "./case-groups";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { kindColumns, NO_VALUE, saysOutcome } from "./case-columns";
 import { errorsAmong } from "./chance";
@@ -102,6 +103,8 @@ export const queueWaitSlices = ({ table, end }: Pick<LogCases, "table" | "end">,
 function* findQueues(table: FlatCases, clock: LogClock, measure: SpanMeasure, dayHours: number | null): Slices<QueueFinding[]> {
   const { names, ids, offsets, steps, ends, starts, columns, people } = table, size = ids.length, units = weekUnits(table, clock);
   if (size < FEWEST) return [];
+  // Round LM-C227: times counted from each case's own start say nothing of who stood in front of whom.
+  if (beginTogether(yield* caseSpanSlices(table, measure))) return [];
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
   // Over a night nobody gets anything done: where the log keeps hours, waits are counted in them.
   const office = dayHours === null && units.includes("day") ? yield* ownHours(table, clock) : null;

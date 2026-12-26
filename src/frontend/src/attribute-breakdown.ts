@@ -35,6 +35,7 @@ import { tellsWhenStarted } from "./when-started";
 import { zeroIsUnset } from "./zero-unset";
 import { marksSlices } from "./marked-steps";
 import { namesCases } from "./restarted-numbers";
+import { holdsCodes, holdsWords, namesVariants, sayTheSame } from "./column-doubles";
 import { casePartSlices, countsParts } from "./case-parts";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
@@ -121,8 +122,11 @@ export interface AttributeBreakdown {
    * Round LM-C69: a step's code or a row's number says again which step it is ("step"); round LM-C74: a number that
    * goes up and down with the case's own duration is that duration ("duration"). Nothing is told of either.
    * Round LM-C218: nor of the ticket's number that starts over each day and each case is named after ("case").
+   * Round LM-C227: nor of the variant a process mining tool wrote down ("path"), nor of a number whose word stands in another column ("code").
    */
-  restates?: "step" | "duration" | "case";
+  restates?: "step" | "duration" | "case" | "path" | "code";
+  /** Round LM-C227: the column with the words of a "code". */
+  sameAs?: string;
   /** Round LM-C126: the numbers from which on, or below which, the cases go through a step (step-limits.ts). */
   limits?: readonly StepLimit[];
   /** Round LM-C143: the number at which the share of a step, or the wait for one, jumps, where the column has no limit. */
@@ -973,6 +977,16 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     const parts = yield* casePartSlices(traces), counted = parts && countsParts(parts) ? result.find(({ level, key }) => level === "event" && key === parts.column) : undefined;
     if (counted && !counted.restates) counted.restates = "case";
   }
+  for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && namesVariants(traces, entry.level, entry.key)) entry.restates = "path";
+  // Round LM-C227: of "GroupID" 103 and "GroupName" Desktop the one with words is told.
+  const textsOf = ({ level, key }: AttributeBreakdown) => [...columnOf.get(`${level}:${key}`)!.values.keys()];
+  for (const entry of result) {
+    if (entry.restates || entry.dates || entry.list || entry.distinct < 2 || entry.distinct > CODES_READ || columnOf.get(`${entry.level}:${entry.key}`)!.apart || SPAN_NAMED.test(entry.key) || !holdsCodes(entry.key, textsOf(entry))) continue;
+    yield;
+    const words = result.find((other) => other !== entry && other.level === entry.level && !other.numeric && !other.dates && !other.list && !other.restates && other.values.length > 0
+      && other.distinct === entry.distinct && other.cases === entry.cases && other.events === entry.events && holdsWords(textsOf(other)) && sayTheSame(traces, entry.level, entry.key, other.key));
+    if (words) { entry.restates = "code"; entry.sameAs = words.key; }
+  }
   // Round LM-C92: a step's time on hold is part of how long its case took.
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index], 1000))) entry.restates = "duration";
@@ -982,6 +996,9 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || sameInEveryCase(entry, size) ? 3 : entry.values[0].band || entry.datePeriod ? 1 : REMARKS.test(plainWords(entry.key).trim()) ? 2.5 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
+
+/** Round LM-C227: more codes than this are those of cases or things, of which nothing is told one by one. */
+const CODES_READ = 200;
 
 /** Round LM-C180: "Minutes to connect", "Days booked", "Age": 35, 45 or 55 minutes are less than 70, and not each a kind of its own. */
 const SPAN_NAMED = /(?:^|[^\p{L}])(?:minutes?|mins|hours|days|nights|weeks|months|years|age|alter|minuten|stunden|tage|nächte|wochen|monate|jahre|jours|nuits|heures|semaines|mois|âge|días|noches|horas|edad)(?:$|[^\p{L}])/iu;
@@ -2355,7 +2372,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
     if (gone > 0 && gone === whole.cases - total) emptied.add(id);
   };
   // Round LM-C188: the stage a move left tells which steps they take, no more (“from “Imaging failed” on “Imaging”: 38% of these cases, 0% of the others”).
-  const saysMore = breakdowns.filter(({ restates }) => restates !== "step");
+  const saysMore = breakdowns.filter(({ restates }) => restates !== "step" && restates !== "path" && restates !== "code");
   for (const entry of saysMore) {
     yield;
     const column = whole.columns.get(`${entry.level}:${entry.key}`);

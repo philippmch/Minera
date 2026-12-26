@@ -14,6 +14,7 @@ import { keepMended, mendedNote, mendedTable } from "./csv-mended";
 import { changeTime } from "./csv-activity-join";
 import { ownParts } from "./csv-file-cases";
 import { headedTable, namesTheKey, tableSample } from "./lookup-join";
+import { callsOf } from "./table-calls";
 import { looseTimeText } from "./loose-times";
 import { nextTurn } from "./slices";
 import { isEventTable } from "./step-tables";
@@ -87,7 +88,7 @@ function describesTheOther(base: { keys: readonly string[]; rows: readonly strin
 }
 
 /** Round LM-C224: whether one of two tables names the rows of the other by number ("ticket_id" of the comments and the "id" of tickets.csv): two kinds of things, not parts of one export. */
-const namesRowsOf = (table: Sample, other: Sample, title: string): boolean => other.names.some((key, at) => {
+const namesRowsOf = (table: Sample, other: Sample, title: string | { name: string; called?: string }): boolean => other.names.some((key, at) => {
   const ids = other.rows.map((row) => (row[at] ?? "").trim()).filter(Boolean), held = new Set(ids);
   if (ids.length < 5 || held.size < ids.length) return false;
   return table.names.some((name, place) => {
@@ -205,7 +206,8 @@ function samePlan(samples: readonly Sample[]): UnionPlan | null {
 
 /** How the tables that are parts of one export go under one header (one part's names, then the columns only others have); null where none are, or their headers are the same. */
 export function unionPlan(samples: readonly Sample[], titles: readonly string[]): UnionPlan | null {
-  const headers = samples.map(({ names, delimiter }) => names.join("\n") + delimiter);
+  const headers = samples.map(({ names, delimiter }) => names.join("\n") + delimiter), calls = callsOf(samples.map(({ names }, index) => ({ name: titles[index], names })));
+  const table = (index: number) => ({ name: titles[index], called: calls[index] });
   // The part the others are read by: an event table, the one whose header most files share.
   const candidates = samples.flatMap((sample, index) => {
     if (headers.indexOf(headers[index]) !== index) return [];
@@ -213,7 +215,7 @@ export function unionPlan(samples: readonly Sample[], titles: readonly string[])
     return roles && (!byValue || eventsByValue(sample, roles)) ? [{ index, roles, byValue, names: sample.names, rows: sample.rows, keys: keysOf(sample.names), alike: headers.filter((header) => header === headers[index]).length }] : [];
   }).sort((a, b) => b.alike - a.alike || Number(a.byValue) - Number(b.byValue));
   for (const base of candidates) {
-    const parts = samples.flatMap((sample, index) => { const read = headers[index] === headers[base.index] ? { keys: base.keys, renamed: [] } : namesRowsOf(sample, samples[base.index], titles[base.index]) || namesRowsOf(samples[base.index], sample, titles[index]) ? null : namesIn(base, sample); return read ? [{ index, ...read }] : []; });
+    const parts = samples.flatMap((sample, index) => { const read = headers[index] === headers[base.index] ? { keys: base.keys, renamed: [] } : namesRowsOf(sample, samples[base.index], table(base.index)) || namesRowsOf(samples[base.index], sample, table(index)) ? null : namesIn(base, sample); return read ? [{ index, ...read }] : []; });
     if (new Set(parts.map(({ index }) => headers[index])).size < 2) continue;
     const names = [...base.names], keys = [...base.keys];
     for (const part of parts) part.keys.forEach((key, at) => { if (!keys.includes(key)) { keys.push(key); names.push(samples[part.index].names[at]); } });

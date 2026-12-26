@@ -6,10 +6,11 @@
 // a person and holds the numbers of such a list is given the names here.
 import { idText, keyColumns, namesTheKey, tableStem, type KeyColumn, type ParsedTable } from "./lookup-join";
 import { personNamed } from "./csv-column-guess";
+import { plainName, withoutKeyMark } from "./table-calls";
 
 /** What a table of people is called, by its last word ("app_users.csv", "Mitarbeiter"). */
 const PEOPLE = /(user|employee|staff|agent|person|people|member|operator|technician|clerk|doctor|nurse|physician|provider|caregiver|driver|mitarbeiter|benutzer|anwender|personal|personen|techniker|utilisateur|employe|usuario|empleado|utente|medewerker|gebruiker|contact|assignee|worker|profile)$/;
-const ID = /^(id|key|nr|no|number|code|uuid|guid|nummer)$|[a-z](id|nr|no|key|number|nummer|code)$/;
+const ID = /^(id|key|nr|no|number|code|uuid|guid|nummer)$|^id[a-z]{3}|[a-z](id|nr|no|key|number|nummer|code)$/;
 const WHOLE_NAME = /^(?:(?:full|display|real|user|employee|agent|staff|person|member|complete|voll|anzeige)[ _-]?)?name$|^(?:nom|nombre|nome|naam|navn|namn)$/i;
 const FIRST = /^(?:first|given|fore|vor)[ _-]?name$/i, LAST = /^(?:last|family|sur|nach)[ _-]?name$/i, LOGIN = /^(?:login|username|user[ _-]?name|e-?mail)$/i;
 /** Who else of a case is told by number, beside those a column of people is usually named for. */
@@ -33,7 +34,7 @@ export function peopleList(table: ParsedTable): PeopleList | null {
   return list;
 }
 function listed(table: ParsedTable): PeopleList | null {
-  if (table.records || !PEOPLE.test(tableStem(table.name))) return null;
+  if (table.records || !PEOPLE.test(tableStem(plainName(table.name)))) return null;
   const key = keyColumns(table).find(({ index }) => ID.test(folded(table.names[index]).replace(/[^a-z0-9]/g, "")));
   if (!key) return null;
   const at = (said: RegExp) => table.names.findIndex((name, index) => index !== key.index && said.test(name.trim()));
@@ -48,13 +49,19 @@ function listed(table: ParsedTable): PeopleList | null {
 }
 
 /** What a column of people's numbers is called once it holds their names: "author" for "author_id", "Assignee" for "AssigneeId". */
-export const whoseName = (column: string): string => column.trim().replace(/([ _-]+(?:id|key|nr|no|number|code|uuid)|(?<=[a-z])(?:Id|ID|Key|Nr|No|Uuid))$/, "") || column.trim();
+export const whoseName = (column: string): string => withoutKeyMark(column).replace(/^(?:id[ _-]+|id(?=[A-Z][a-z]))/, "").replace(/([ _-]+(?:id|ID|key|nr|no|number|code|uuid)|(?<=[a-z])(?:Id|ID|Key|Nr|No|Uuid))$/, "") || column.trim();
 
-/** A table's columns that name people of the list by number under a name of their own ("author_id"; not "user_id", which names the list). */
-export function columnsOfPeople(names: readonly string[], rows: readonly string[][], list: ParsedTable, people: PeopleList): number[] {
+/** Those who do the steps, by the name of their list: a loan's clerk, not the user or the member it may be for. */
+const STAFF = /(employee|staff|agent|operator|technician|clerk|doctor|nurse|physician|caregiver|driver|worker|mitarbeiter|techniker|personal|empleado|medewerker)$/;
+/**
+ * A table's columns that name people of the list by number under a name of their own ("author_id"; not "user_id", which names the list).
+ * Round LM-C227: with `steps`, where each table's rows are steps, "clerk_id" beside the clerks as well: the documents' clerk and
+ * the decisions' were two columns, of which one was taken for who did the steps of both.
+ */
+export function columnsOfPeople(names: readonly string[], rows: readonly string[][], list: ParsedTable, people: PeopleList, steps = false): number[] {
   return names.flatMap((name, index) => {
     const said = folded(name);
-    if (!said || namesTheKey(name, people.keyName, list.name) || !(personNamed(name) || personNamed(whoseName(name)) || PART_IN_IT.test(said))) return [];
+    if (!said || namesTheKey(name, people.keyName, list) && !(steps && STAFF.test(tableStem(plainName(list.name)))) || !(personNamed(name) || personNamed(whoseName(name)) || PART_IN_IT.test(said))) return [];
     let filled = 0, held = 0;
     const distinct = new Set<string>();
     for (let row = 0; row < rows.length && row < SAMPLE_ROWS; row += 1) {
@@ -90,7 +97,7 @@ export function withNamesOfPeople(tables: readonly ParsedTable[]): { tables: Par
     const columns = new Set<string>();
     out = out.map((table) => {
       if (table.records || table.name === list.name) return table;
-      const at = columnsOfPeople(table.names, table.rows, list, people);
+      const at = columnsOfPeople(table.names, table.rows, list, people, true);
       if (!at.length) return table;
       const names = table.names.map((name, index) => { const who = whoseName(name); return at.includes(index) && !table.names.some((other, place) => place !== index && folded(other) === folded(who)) ? who : name; });
       for (const index of at) columns.add(table.names[index].trim());

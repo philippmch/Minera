@@ -7,6 +7,7 @@
 // numbers here. A list called "d_labitems" says in the same way what each laboratory value was.
 import { idText, keyColumns, tableStem, type KeyColumn, type ParsedTable } from "./lookup-join";
 import { peopleList, whoseName } from "./people-tables";
+import { keyWords, plainName } from "./table-calls";
 
 const folded = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1_$2").toLowerCase().trim().replace(/[^a-z\d]+/g, "_");
 /** A key of two words at least: "concept_id", "status_code", not a table's plain "id". */
@@ -37,7 +38,7 @@ function codeList(table: ParsedTable): CodeList | null {
   if (key) return { key, keyName: table.names[key.index].trim(), words };
   // statuses.csv with "id" and "name", as the tables of a program are: "from_status_id" and "to_status_id" name its rows.
   const plain = table.rows.length > 1 && table.rows.length <= SHORT && !peopleList(table) ? keyColumns(table).find(({ index }) => index !== words && PLAIN_ID.test(folded(table.names[index]))) : undefined;
-  const noun = plain ? folded(table.name.replace(/\.[a-z]+$/i, "").replace(/^(?:d|lkp|lookup|ref|dim|dbo|public)[_.]/i, "")).replace(/ies$/, "y").replace(/(ss|us|x|ch|sh)es$/, "$1").replace(/([^sui])s$/, "$1") : "";
+  const noun = plain ? folded((table.called ?? plainName(table.name)).replace(/^(?:d|lkp|lookup|ref|dim|dbo|public)[_.]/i, "")).replace(/ies$/, "y").replace(/(ss|us|x|ch|sh)es$/, "$1").replace(/([^sui])s$/, "$1") : "";
   return plain && /[a-z]{3}/.test(noun) ? { key: plain, keyName: `${noun}_${folded(table.names[plain.index])}`, words } : null;
 }
 
@@ -74,7 +75,7 @@ export function codesOfEvents(names: readonly string[], rows: readonly string[][
   const list = codeList(table);
   if (!list) return null;
   const ending = `_${folded(list.keyName)}`, events: ParsedTable = { name: "", names: [...names], rows: rows as string[][] };
-  const columns = names.flatMap((name, index) => folded(name).endsWith(ending) && folded(name).length > ending.length && holds(list, events, index) ? [index] : []);
+  const columns = names.flatMap((name, index) => keyWords(name).endsWith(ending) && keyWords(name).length > ending.length && holds(list, events, index) ? [index] : []);
   return columns.length ? { keyName: table.names[list.key.index].trim(), words: new Map([...list.key.ids].map(([id, row]) => [id, (table.rows[row][list.words] ?? "").trim() || id])), columns } : null;
 }
 
@@ -94,9 +95,9 @@ export function withNamesOfCodes(tables: readonly ParsedTable[]): { tables: Pars
     let several = false;
     const written = out.map((other) => {
       if (other === table || other.records) return other;
-      const at = other.names.flatMap((name, index) => `_${folded(name)}`.endsWith(ending) && holds(list, other, index) ? [index] : []);
+      const at = other.names.flatMap((name, index) => `_${keyWords(name)}`.endsWith(ending) && holds(list, other, index) ? [index] : []);
       if (!at.length) return other;
-      several ||= at.some((index) => folded(other.names[index]).length > ending.length);
+      several ||= at.some((index) => keyWords(other.names[index]).length > ending.length);
       const names = other.names.map((name, index) => { const words = whoseName(name); return at.includes(index) && !other.names.some((one, place) => place !== index && folded(one) === folded(words)) ? words : name; });
       columns.push(...at.map((index) => names[index].trim()));
       // "procedure_concept_id" of procedure_occurrence: what each row is.

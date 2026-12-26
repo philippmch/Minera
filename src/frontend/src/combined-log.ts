@@ -28,6 +28,7 @@ import { withElements } from "./xes-text";
 import { xmlEscape, xmlUnescape } from "./xes-starts";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
+import { callsOf } from "./table-calls";
 import { isEventTable, ownStepColumn, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
 import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-archive";
 import { keepMended, mendedNote, mendedTable, noteMended, tableFaults } from "./csv-mended";
@@ -396,16 +397,17 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   };
   // Round LM-C30: then a table whose case column is named for another table's column (events.csv's "order_id" in
   // orders.csv) before one whose is not (a large orders.csv whose "customer_id" was guessed as its case column).
+  const calls = callsOf(heads.map(({names}, index) => ({name: given[index].name, names})));
   const refers = (group: number[]) => {
     const column = caseColumns.get(group);
-    return column && heads.some((head, index) => !group.includes(index) && head.names.some(name => namesTheKey(column, name, given[index].name))) ? 1 : 0;
+    return column && heads.some((head, index) => !group.includes(index) && head.names.some(name => namesTheKey(column, name, {name: given[index].name, called: calls[index]}))) ? 1 : 0;
   };
   // Round LM-C31: and a table no other table's case column names (the events) before one that is named so (orders.csv,
   // whose "order_id" events.csv's case column names, although its own "customer_id" repeats and names customers.csv).
   // Picked as events.csv, a larger orders.csv and customers.csv, the orders were tried as the events first and the
   // open failed ("events.csv could not be added to orders.csv").
   const named = (group: number[]) => [...groups.values()].some(other => other !== group && caseColumns.get(other) &&
-    heads[group[0]].names.some(name => namesTheKey(caseColumns.get(other)!, name, given[group[0]].name))) ? 1 : 0;
+    heads[group[0]].names.some(name => namesTheKey(caseColumns.get(other)!, name, {name: given[group[0]].name, called: calls[group[0]]}))) ? 1 : 0;
   // Round LM-C91: a table with neither times nor steps (the customers beside an order list, whose postal codes repeat like
   // a case) holds no events, whatever else is said of it.
   const eventful = (group: number[]) => {

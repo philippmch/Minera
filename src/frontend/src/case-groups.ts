@@ -165,6 +165,21 @@ interface StartPeriods { of: (time: string) => string; name: (period: string) =>
 /** Whether cases started from the first to the last of these moments ("2000-01-03T08:05") are on made-up days. */
 const madeUpLog = (first: string, last: string) => isMadeUp(Date.parse(`${first}Z`), Date.parse(`${last}Z`));
 
+/**
+ * Round LM-C227: whether the cases of a log on made-up days all begin at about the same time: within what a typical one takes. Counted in
+ * minutes from the patient's own admission, the arrival is on the evening before for all of them, hours before for some: "since
+ * 21:30 cases take 2.6 hours less" said that who came shortly before the admission waited shortly for it. None came later than another.
+ */
+export function beginTogether({ first, last }: Pick<CaseSpans, "first" | "last">): boolean {
+  let from = Infinity, to = -Infinity;
+  for (let index = 0; index < first.length; index++) if (first[index] < from) from = first[index];
+  if (!isMadeUp(from, from)) return false;
+  for (let index = 0; index < last.length; index++) if (last[index] > to) to = last[index];
+  if (!isMadeUp(from, to)) return false;
+  const known = first.filter((time) => !Number.isNaN(time)).sort(), took = first.map((time, index) => last[index] - time).filter((time) => !Number.isNaN(time)).sort();
+  return known[Math.floor(known.length * 0.95)] - known[Math.floor(known.length * 0.05)] < took[Math.floor(took.length / 2)];
+}
+
 /** The days a log may last to be looked through by its days, and by its weeks. */
 const DAYS_TOLD = 27, WEEKS_TOLD = 124;
 /** Round LM-C151: the days a log may last to be looked through by parts of its days, and the hours of one. */
@@ -249,7 +264,7 @@ function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null, 
       clocked ||= !text.endsWith("T00:00");
     }
   });
-  if (!cases) return null;
+  if (!cases || beginTogether(spans)) return null;
   const periods = startPeriods(first, last, byMonth, !byMonth, clocked), larger = startPeriods(first, last, byMonth), wholes = [first, last].every((time) => larger.name(larger.of(time)).short === periods.name(periods.of(time)).short) ? null : new Map<string, number>(), whole: string[] = wholes ? new Array<string>(size).fill("") : [];
   // A day's cases are parted at an hour (or a part of one), longer logs at a day.
   const oneDay = withinADay(first, last), moment = oneDay ? periods.of : (time: string) => time.slice(0, 10);

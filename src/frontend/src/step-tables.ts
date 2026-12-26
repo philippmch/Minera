@@ -19,6 +19,7 @@ import { DATE_WORD, nameWords, PREFIX_WORD } from "./csv-step-pairs";
 import { idText, joinedRows, keyColumns, lookupInfo, lookupNames, namesTheKey, planLookups, type KeyColumn, type LookupInfo, type ParsedTable } from "./lookup-join";
 import { listsCodes, MOST_SAID, withNamesOfCodes } from "./code-lists";
 import { saidOfPeople, whoseName, withNamesOfPeople, type NamedPeople } from "./people-tables";
+import { calledTables } from "./table-calls";
 import { inChunks, wholly, type Slices } from "./slices";
 import { sapChange, sapDate, sapDateName, sapDocument, sapStepWords } from "./sap-codes";
 
@@ -267,7 +268,7 @@ const SOME_TIME = 5 * 60_000;
 const SAME_ROWS = 20;
 
 function sourceOf(table: ParsedTable): Source {
-  const sample = [...sampleOf(table.rows)], noun = tableNoun(table.name);
+  const sample = [...sampleOf(table.rows)], noun = tableNoun(table.titled ?? table.name);
   const { dates: found, dayFirst } = tableDates(table.names, sample);
   const dated = new Set(found.map((date) => date.name));
   let dates = found.filter((date) => date.step).map((date) => date.name);
@@ -359,7 +360,7 @@ export function ownStepColumn(names: readonly string[], rows: readonly string[][
   return again.length >= 0.5 * cases.size && again.filter(({ other }) => other).length >= 0.8 * again.length && steps.size > 1 && steps.size <= 0.2 * Math.min(rows.length, LOOKED_AT) ? activityColumn : undefined;
 }
 /** SAP names the order a delivery or an invoice came from "VBELV", "VGBEL" or "AUBEL", where the order has "VBELN". */
-const namesKey = (column: string, key: string, table: string) => namesTheKey(column, key, table) || /^vbeln$/i.test(key.trim()) && /^(vbelv|vgbel|aubel)$/i.test(column.trim())
+const namesKey = (column: string, key: string, table: ParsedTable) => namesTheKey(column, key, table) || /^vbeln$/i.test(key.trim()) && /^(vbelv|vgbel|aubel)$/i.test(column.trim())
   // Round LM-C225: a change document names what was changed "OBJECTID": the order's number in one of purchase orders.
   || /^objectid$/i.test(column.trim()) && /^(ebeln|banfn|vbeln|belnr|aufnr|matnr|lifnr|kunnr|qmnum)$/i.test(key.trim());
 
@@ -411,7 +412,7 @@ function* linksFor(sources: readonly Source[], root: { table: number; key: numbe
   } else {
     const { table, keys } = sources[root.table], key = keys.find((column) => column.index === root.key)!;
     ids = key.ids; numeric = allNumbers(key.ids);
-    named = (column) => namesKey(column, table.names[root.key], table.name);
+    named = (column) => namesKey(column, table.names[root.key], table);
     links[root.table] = { cases: columnIds(table, root.key), column: table.names[root.key], reverse: false };
   }
   yield;
@@ -430,7 +431,7 @@ function* linksFor(sources: readonly Source[], root: { table: number; key: numbe
       // A payment names its invoice, whose order is known; or (`reverse`) the order names its invoice.
       for (const key of sources[reverse ? at : other].keys) {
         const to = reverse ? table : known;
-        const index = linkColumn(sources[reverse ? other : at], key.ids, (column) => namesKey(column, to.names[key.index], to.name), allNumbers(key.ids),
+        const index = linkColumn(sources[reverse ? other : at], key.ids, (column) => namesKey(column, to.names[key.index], to), allNumbers(key.ids),
           // A purchase order's history names its goods receipts beside its invoices: a part of its rows leads to them.
           reverse ? 0.05 : LINKED);
         if (index < 0) continue;
@@ -473,7 +474,7 @@ function* bestLinks(sources: readonly Source[]) {
   const roots: Array<{ table: number; key: number } | { column: string }> = [];
   // An order that names its one invoice has that number once a row, too: it is the invoice's.
   const borrowed = (at: number, key: KeyColumn) => key !== sources[at].keys[0] && sources.some(({ table, keys }, other) => other !== at && keys.length > 0
-    && namesKey(sources[at].table.names[key.index], table.names[keys[0].index], table.name));
+    && namesKey(sources[at].table.names[key.index], table.names[keys[0].index], table));
   // A row of an event table is one event: its number names no case (an entry in a purchase order's history).
   sources.forEach(({ keys, activity }, at) => { if (!activity) for (const key of keys) if (!borrowed(at, key) && (key === keys[0] || ID_LIKE.test(plain(sources[at].table.names[key.index])))) roots.push({ table: at, key: key.index }); });
   const shared = new Map<string, { name: string; tables: number }>();
@@ -591,7 +592,7 @@ function* stepTablesSlices(tables: readonly ParsedTable[], alone = false): Slice
   for (const [at, source] of sources.entries()) {
     const key = source.activity ? source.keys[0] : undefined;
     if (!key || !sources.some((other, index) => index !== at && other.activity && other.table.rows.length > source.table.rows.length
-      && linkColumn(other, key.ids, (column) => namesKey(column, source.table.names[key.index], source.table.name), allNumbers(key.ids)) >= 0)) continue;
+      && linkColumn(other, key.ids, (column) => namesKey(column, source.table.names[key.index], source.table), allNumbers(key.ids)) >= 0)) continue;
     delete source.activity;
     delete source.words;
     source.dates = [];
@@ -822,7 +823,7 @@ export interface StepTablesCsv { parts: string[]; rows: number; own: number; inf
 /** `alone`: the dates of one of them, the others describing it, are enough. */
 export function* stepTablesCsvSlices(tables: readonly ParsedTable[], alone = false): Slices<StepTablesCsv | null> {
   // Round LM-C226: the words of a list of codes first; a table and such a list are a log where its dates are.
-  const codes = withNamesOfCodes(tables), called = withNamesOfPeople(codes.tables);
+  const codes = withNamesOfCodes(calledTables(tables)), called = withNamesOfPeople(codes.tables);
   tables = called.tables;
   const log = yield* stepTablesSlices(tables, alone);
   if (!log) return null;
@@ -834,7 +835,7 @@ export function* stepTablesCsvSlices(tables: readonly ParsedTable[], alone = fal
   // A customer's "name" or "status" says whose it is.
   const rest = tables.filter((table) => info.skipped.some((other) => other.name === table.name))
     .map((table) => called.named.some(({ list }) => list === table.name) ? saidOfPeople(table) : table)
-    .map((table) => ({ ...table, names: table.names.map((name) => GENERIC.test(plain(name)) ? `${tableNoun(table.name)} ${name.trim().toLowerCase()}` : name) }));
+    .map((table) => ({ ...table, names: table.names.map((name) => GENERIC.test(plain(name)) ? `${tableNoun(table.titled ?? table.name)} ${name.trim().toLowerCase()}` : name) }));
   const plan = rest.length ? planLookups(names, rows.slice(0, 5000), rest, "the log") : null;
   let lookups: LookupInfo | undefined;
   if (plan?.steps.length) {

@@ -114,7 +114,7 @@ describe("round LM-C102: work over time", () => {
     expect(periodRangeLabel(course, 1, 3)).toBe("week 2 to week 4");
     expect(workTicks(course, 12).every(({ label }) => /^week \d+$/.test(label))).toBe(true);
     const start = Date.parse("2000-01-03"), first = Float64Array.from([0, 1, 9, 30, 31, 40], (day) => start + day * DAY);
-    const groups = startGrouping({ first } as unknown as CaseSpans, UTC_CLOCK, null)!.groups;
+    const groups = startGrouping({ first, last: first } as unknown as CaseSpans, UTC_CLOCK, null)!.groups;
     expect(groups.map(({ name }) => name.short)).toEqual(["From day 31 on", "Before day 31", "Week 1", "Week 2", "Week 5", "Week 6"]);
     expect(groups[4].name.words).toBe("cases started in week 5");
   });

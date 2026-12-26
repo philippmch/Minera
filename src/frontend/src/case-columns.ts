@@ -6,6 +6,7 @@
 import { onlyOffsets } from "./zoned-times";
 import { amountKind } from "./case-amounts";
 import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
+import { holdsCodes, holdsWords, namesVariants } from "./column-doubles";
 import { namesCases } from "./restarted-numbers";
 import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { codedColumn } from "./event-codes";
@@ -174,7 +175,26 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     order.forEach((place, at) => { moved[place] = at; });
     columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases ? { late: true as const } : {}) });
   }
+  // Round LM-C227: a number whose word stands in another column says nothing by itself, nor does the variant a process mining tool wrote down.
+  for (const [id, column] of columns) {
+    const level = id.startsWith("case:") ? "case" : "event";
+    if (!column.tells) continue;
+    if (namesVariants(traces, level, column.label)) column.tells = false;
+    else if (holdsCodes(column.label, column.values)) column.tells = ![...columns].some(([other, words]) => other.startsWith(`${level}:`) && words.tells && holdsWords(words.values) && sameCases(column, words));
+  }
   return columns;
+}
+
+/** Whether two columns split the cases the same way. */
+function sameCases(one: CaseColumn, other: CaseColumn): boolean {
+  if (one.values.length !== other.values.length) return false;
+  const to = new Map<number, number>(), from = new Map<number, number>();
+  return one.of.every((place, index) => {
+    const there = other.of[index];
+    if ((to.get(place) ?? there) !== there || (from.get(there) ?? place) !== place) return false;
+    to.set(place, there); from.set(there, place);
+    return true;
+  });
 }
 
 /** The columns named in the rows between a case's first and last one, of a sample of the cases. */

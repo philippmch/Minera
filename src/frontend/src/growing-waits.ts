@@ -8,6 +8,7 @@
 //
 // Not every step that cases are missing from is behind: whoever has not paid by the end may never pay. So whoever does get
 // to the step must have waited longer and longer for it, and of the cases that came to wait early on nearly all must be through.
+import { beginTogether, caseSpanSlices } from "./case-groups";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { ComparisonText } from "./compare";
 import { helped, type HelpWanted } from "./finding-help";
@@ -66,6 +67,8 @@ export const growingWaitSlices = ({ table, end }: Pick<LogCases, "table" | "end"
 function* findGrowing(table: LogCases["table"], end: number, clock: LogClock, measure: SpanMeasure, dayHours: number | null): Slices<GrowingWait[]> {
   const { names, ids, offsets, steps, ends, starts } = table, size = ids.length, width = names.length;
   if (size < FEWEST) return [];
+  // Round LM-C227: times counted from each case's own start say nothing of who stood in front of whom.
+  if (beginTogether(yield* caseSpanSlices(table, measure))) return [];
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
   // The first time a case comes to each step, and from where; where each case stops.
   const came = names.map(() => ({ since: numberList(), until: numberList(), from: placeList() })), stopped = names.map(() => ({ at: numberList(), index: placeList() })), left = names.map(() => ({ at: numberList(), to: placeList() })), seen = new Int32Array(width);

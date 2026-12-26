@@ -5,7 +5,7 @@
 // The times are put on a day here: the one the file's name says, or a made-up Monday; past midnight on the next one.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
-import { forEachPieceOf, plainClock, unixTimeUnit } from "./csv-date-time";
+import { datesOfNoRow, forEachPieceOf, plainClock, unixTimeUnit } from "./csv-date-time";
 import { looseTimeText } from "./loose-times";
 import { MADE_UP_DAY } from "./made-up-day";
 
@@ -31,8 +31,9 @@ export interface ClockColumns { columns: string[]; caseColumn?: string; }
 /** The columns that hold the time of day of a table that says of no row which day it was; null for any other. */
 export function clockColumns(names: readonly string[], rows: readonly string[][]): ClockColumns | null {
   if (rows.length < 3) return null;
-  const found: number[] = [];
+  const found: number[] = [], elsewhere = datesOfNoRow(names, rows);
   for (const [at, name] of names.entries()) {
+    if (elsewhere.has(at)) continue;
     const values = rows.map((row) => (row[at] ?? "").trim()).filter(Boolean);
     if (!values.length) continue;
     const clocks = values.filter((value) => !Number.isNaN(clockMinutes(value))).length;
