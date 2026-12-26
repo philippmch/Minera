@@ -383,7 +383,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
 }
 
 /** Tells the number each event of a case has, NaN without, with its step, and returns how many events there are. Round NS: in a column whose values were numbered while the cases were read (`key`) each text is read once, and no event is looked at. */
-function eventNumbers(traces: readonly Trace[], key: string | null, read: Source["read"]): (index: number, tell: (value: number, activity: number) => void) => number {
+export function eventNumbers(traces: readonly Trace[], key: string | null, read: Source["read"]): (index: number, tell: (value: number, activity: number) => void) => number {
   const known = key === null ? null : codedEvents(traces, [key]), columns = key === null || known ? null : readColumns(traces), byCase = columns?.byCase.get(key!);
   // Round NT: a column with one value through each case, of too many to number them.
   if (columns && byCase) { const { starts, steps } = columns; return (index, tell) => { const value = numberIn(byCase[index]); for (let at = starts[index]; at < starts[index + 1]; at++) tell(value, steps[at]); return starts[index + 1] - starts[index]; }; }

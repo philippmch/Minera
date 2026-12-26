@@ -231,11 +231,13 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
 }
 
 /** Round LM-C152: an export of all cases that were touched in a quarter holds of those started before it only the ones still open then. */
-export function CarriedCasesNote({ ids, day, typical, onFilter, busy = false }: { ids: readonly string[]; day: string; /** Round LM-C153: how long a case typically takes with them and without, in words. */ typical?: readonly [string, string]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
+export function CarriedCasesNote({ ids, of = 0, day, typical, onFilter, busy = false }: { ids: readonly string[]; /** Cases of the log. */ of?: number; day: string; /** Round LM-C153: how long a case typically takes with them and without, in words. */ typical?: readonly [string, string]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
   const [dismissed, setDismissed] = useState("");
   if (dismissed === day) return null;
-  return (
-    <FoldingNote className="open-cases-note carried-cases-note" label="Cases carried over into the log"
+  // Round LM-C200: a few that change no figure are one line, as those still running are.
+  const few = of >= FEW_OF && ids.length < FEW * of && typical !== undefined && typical[0] === typical[1];
+  const note = (
+    <FoldingNote open={few} className="open-cases-note carried-cases-note" label="Cases carried over into the log"
       short={<><strong>{numberFormat.format(ids.length)} cases are older than the log's own time</strong><WithoutThem typical={typical} /></>}
       actions={<>
         {onFilter && <button type="button" className="lifecycle-steps-action" disabled={busy} title={`Leave out the cases started before ${day}, on every view`} onClick={() => onFilter([...ids], false, `cases started before ${day}`)}>Leave them out</button>}
@@ -245,6 +247,7 @@ export function CarriedCasesNote({ ids, day, typical, onFilter, busy = false }: 
         They are the slow ones of their time, so what changed over time is told without them.{typical && typical[0] !== typical[1] && <> The figures of all cases count them: a case typically takes {typical[0]}, without them <strong>{typical[1]}</strong>.</>}
     </FoldingNote>
   );
+  return few ? <details className="few-case-ends"><summary>{`${numberFormat.format(ids.length)} case${ids.length === 1 ? " is" : "s are"} older than the log's own time: too few to change the figures.`}</summary>{note}</details> : note;
 }
 
 /** Round LM-C118: the steps marked as an end of the process, each with the way back. */

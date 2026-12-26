@@ -4,7 +4,7 @@ import type { LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
 import { known } from "../slices";
-import { evenWeek, FEW_TIMES, weekCasesWords, weekCountSlices, WEEKDAYS, weekLengthSlices, weekSentence, weekShades, weekUnits, whoseWords, type WeekFinding } from "../week-times";
+import { busyWeekWords, evenWeek, FEW_TIMES, weekCasesWords, weekCountSlices, WEEKDAYS, weekLengthSlices, weekSentence, weekShades, weekUnits, whoseWords, type WeekFinding } from "../week-times";
 import { daysOffWords } from "../work-calendar";
 import { useWorkCalendar } from "../working-hours";
 import { useSliced } from "./useSliced";
@@ -69,7 +69,7 @@ function WeekGrid({ cases, names, clock, small, measure, duration, working }: { 
           style={held ? { background: `color-mix(in srgb, var(--copper) ${Math.round(8 + 92 * Math.max(0, Math.min(1, (held - low) / (top - low))))}%, var(--paper))` } : undefined} onPointerEnter={() => setOver([at, from])} onPointerDown={() => setOver([at, from])}><span className="visually-hidden">{held === null ? "" : long ? duration(held) : held}</span></td>)}</tr>)}</tbody>
       </table>
       {long ? <p className="query-intro">{lengthText()}</p>
-        : !over && even ? <p className="query-intro">Spread evenly over the week: no hour of it stands out.</p> : <p className="query-intro">{over ? "" : "Most often on "}{when}: {count(counts![day][hour])} of {count(all)} ({shareText(counts![day][hour], all)})</p>}
+        : !over && even ? <p className="query-intro">Spread evenly over the week: no hour of it stands out.</p> : !over ? <p className="query-intro">{busyWeekWords(counts!, shareText)}</p> : <p className="query-intro">{when}: {count(counts![day][hour])} of {count(all)} ({shareText(counts![day][hour], all)})</p>}
     </>}
   </div>;
 }

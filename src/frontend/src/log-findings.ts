@@ -14,6 +14,7 @@ import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { logCasesSlices } from "./over-time";
 import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
 import { turnedOrderSlices } from "./turned-orders";
+import { numberStandOutSlices, type NumberStandOut } from "./numbers-by-value";
 import { logClock } from "./log-clock";
 import { sharedSlices, type Slices } from "./slices";
 import type { Measure } from "./timing-overview";
@@ -39,7 +40,7 @@ const endingsOf = ({ traces, activities, logSpan, measure }: FindingsAsked) => c
 /** Round NH: by a helper thread, where the log has one and it goes by the same columns (`own` where that does not matter). */
 const byHelper = <T>(job: FindingJob, asked: FindingsAsked, own: () => Slices<T>, anyColumns = false): Slices<T> => anyColumns || areUsualColumns(asked.traces, asked.breakdowns, asked.measure) ? helped(job, asked, own) : own();
 
-const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>();
+const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>(), numbers = sharedSlices<NumberStandOut[]>();
 
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
@@ -72,6 +73,10 @@ export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> =>
     const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), clock = logClock(asked.traces);
     return yield* combinedCauseSlices(asked.traces, cases, asked.breakdowns, clock, asked.measure ?? calendarSeconds);
   }));
+
+/** Round LM-C200: the values whose cases, or whose steps, carry higher or lower numbers: whichever steps are marked as an end. */
+export const numberSlices = (asked: FindingsAsked): Slices<NumberStandOut[]> => numbers(asked.traces, keyOf({ ...asked, logSpan: null, measure: undefined }, null),
+  () => byHelper("numbers", asked, () => numberStandOutSlices(asked.traces, asked.breakdowns, asked.activities)));
 
 /** The values whose cases wait longer or shorter at a step: whichever steps are marked as an end. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }, null),

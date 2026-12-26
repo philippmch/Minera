@@ -21,7 +21,7 @@ import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./wo
 /** What the notices above the Event log look for (each notice's own function): it depends on the cases alone. */
 export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
 /** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, resource-work.ts and resource-waits.ts. */
-export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "combined" | "steps" | "week" | "late" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
+export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "combined" | "numbers" | "steps" | "week" | "late" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
 
 /** What a finding depends on besides the cases, as it can be sent. */
 export interface FindingSettings {
@@ -82,14 +82,14 @@ const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "colum
  * was found anew, also what cannot come out otherwise. Every finding goes by the steps' names, the log's span, its clock and the amounts picked.
  */
 export const WHATEVER: Partial<Record<FindingJob, readonly ("hours" | "endMarks")[]>> = {
-  cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"],
+  cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"], numbers: ["endMarks"],
 };
 /** What the answer to a question depends on, as a text; the clock apart. */
 const goesBy = ({ names, logSpan, hours, endMarks, picks }: FindingSettings, job: FindingJob): string =>
   JSON.stringify([names, logSpan, picks, WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || endMarks]);
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
-const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "combined", "longer", "waits"];
+const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "combined", "longer", "waits", "numbers"];
 /** Those that go by the columns, or are found sooner with them. */
 const WITH_COLUMNS: readonly FindingJob[] = [...AFTER_COLUMNS, "steps"];
 

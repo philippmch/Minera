@@ -12,7 +12,7 @@
 
 import { apart, compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { besideEachOther } from "./amount-text";
-import { amountCell, amountFigures, amountTextOf, type AmountFigures, type ChosenAmount } from "./case-amounts";
+import { amountCell, amountFigures, amountKind, amountTextOf, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { brokenApart, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { errorsAmong } from "./chance";
@@ -801,7 +801,10 @@ export const amountRows = (label: string): [string, (figures: AmountFigures) => 
 /** Round LM-C198: the same as a page and the report write them: "Weight, total", "17,508 kg"; both groups with cents or both without. */
 export const amountLines = ({ label, groups }: NonNullable<Comparison["amount"]>): [string, string, string][] => {
   const { name, say } = namedWithUnit(label), text = amountTextOf(label);
-  return amountRows(name).map(([head, of]) => [head, ...besideEachOther(groups.map(of)).map((value) => say(text(value)))] as [string, string, string]);
+  // Round LM-C200: whole things (tablets, defects) come to "1.5 a case" on average, not to "1.48".
+  const whole = amountKind(label) !== 2 && groups.every(({ total, median }) => Number.isInteger(total) && Number.isInteger(2 * median)), round = (value: number) => whole ? Math.round(value * 10) / 10 : value;
+  const apart = (figures: number[]) => { const rounded = figures.map(round); return rounded[0] === rounded[1] ? figures : rounded; };
+  return amountRows(name).map(([head, of]) => [head, ...besideEachOther(apart(groups.map(of))).map((value) => say(text(value)))] as [string, string, string]);
 };
 
 /** The comparison as sheets: figures, times, steps and paths, every row. */

@@ -29,6 +29,7 @@ import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
+import { numberFigures, numberLine, numberSentence, type NumberStandOut } from "./numbers-by-value";
 import { slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
@@ -133,6 +134,8 @@ export interface ReportFindings {
   waitingLonger: readonly WaitStandOut[];
   /** Round LM-C77: on a log with step starts, the values with which steps themselves take longer or shorter. */
   stepsLonger?: readonly StepDurationStandOut[];
+  /** Round LM-C200: the values whose cases or steps carry higher or lower numbers (waste, a rating, costs). */
+  numbers?: readonly NumberStandOut[];
   /** Round LM-C117: the values whose cases go more or less often through a step, those they end with first. */
   outcomes?: readonly OutcomeStandOut[];
   /** Round LM-C118: after how long a wait the cases go on otherwise. */
@@ -587,6 +590,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
   } else if (stopped && !along) { const over = likelyEnd(f.endings!.stopped!); tell(null, over ? [{ b: `${counted(over.cases, "case")} (${shareText(over.cases, f.endings!.stopped!.total)})` }, ` end with “${over.name}”, though most cases go on from there${stopped > over.cases ? `; ${counted(stopped - over.cases, "other")} stop${stopped - over.cases === 1 ? "s" : ""} early too` : ""}.`] : [{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]); }
   if (f.endMarks?.length) tell(null, [`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
+  // Round LM-C200: that one line's batches lose twice as much as the others', and the night shift's; what a case is given is for the report.
+  const written = items.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
+  const [most, besides] = (f.numbers ?? []).filter((item) => item.result && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
+  if (most) tell({ view: "log", kind: farOff(most) ? "longer" : "here" }, numberSentence(most));
+  if (besides) tell({ view: "log", kind: "here" }, numberSentence(besides));
   // Round LM-C196: a rule of the process is no news, but where nothing else is told of what cases differ by (58 grants, those of 50,000 or more to the board) it is what there is to say.
   const rule = f.outcomes?.find(({ limit, moved }) => limit && !moved);
   if (rule && !items.some(({ at }) => at && (at.kind === "news" || at.kind === "longer" || at.kind === "plain" || at.kind === "here"))) tellOutcome(rule, "here");
@@ -769,6 +777,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     { b: reason.short }, `: “${name(step)}” typically takes ${duration(reason.median)} (${counted(reason.times, "time")}), its other times ${duration(reason.othersMedian)} (${count(reason.others)})${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}`,
     too ? `, and so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), data.activities.map((activity) => activity.name))}.` : ".",
   ]) });
+  if (f.numbers?.length) differences.push({ kind: "text", text: ["Some numbers are notably higher or lower with:"] }, { kind: "list", items: f.numbers.map(numberLine) });
   if (differences.length) differences.push({ kind: "text", small: true, text: ["Differences go together with these values; they need not be caused by them."] });
   add("differences", differences);
 

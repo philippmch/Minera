@@ -10,7 +10,8 @@ import {
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
+import { numberLine, numberStandOutTable } from "../numbers-by-value";
 import { stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import type { SheetTable } from "../sheet-export";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../slices";
@@ -204,6 +205,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
   // (who did it, what it or an earlier step carried, the case's columns), worked out after the waits.
   const ownTimes = useSliced(() => asked && waits !== null ? longerStepSlices(asked) : known(null), [asked, waits !== null], false);
+  // Round LM-C200: and those with which what the cases carry (waste, a rating, costs) is higher or lower.
+  const numbers = useSliced(() => asked && waits !== null ? numberSlices(asked) : known(null), [asked, waits !== null], false);
   // Round LM-C17: the column (and step) read stay picked when a Keep re-filters the log.
   const [picked, setPickedState] = useState<string | null>(() => remembered.picked);
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };
@@ -317,7 +320,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         ) : (
           <li key={`${step}:${reason.label}`}>
             <span className="attribute-breakdown-step-label">{withUnits(reason.short)}</span>
-            {reason.also && <span className="attribute-breakdown-also">{` (also ${reason.also.join(", ")})`}</span>}
+            {reason.also && <span className="attribute-breakdown-also">{` (also ${reason.also.map(withUnits).join(", ")})`}</span>}
             {`: “${stepOfName(step)}” typically takes `}<strong>{inWords(reason.median)}</strong> ({count(reason.times)} time{reason.times === 1 ? "" : "s"}), its other times {inWords(reason.othersMedian)} ({count(reason.others)})
             <span className={reason.median > reason.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{reason.median > reason.othersMedian ? " longer" : " shorter"}</span>
             {numbersToo(numbers)}
@@ -336,7 +339,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         {byStep.map((item) => (
           <li key={`${item.kind}:${item.step}`}>
             <span className="attribute-breakdown-step-label">{withUnits(item.label.charAt(0).toUpperCase() + item.label.slice(1))}</span>
-            {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
+            {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.map(withUnits).join(", ")})`}</span>}
             {": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {part ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
             <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
             {stepKeep(item)}
@@ -433,7 +436,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             tables={function* (only) {
               const shown = breakdownTable(entry, total, stepName, wholeShares(entry, stepShown), sheetAmount, reach);
               if (only) return [working ? inWorkingHours(shown) : shown];
-              return [shown, ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...(yield* sheetsOf(breakdowns.filter((other) => other !== whole && other.values.length > 0))), ...[...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(combined && combined.length ? [causeTable(combined, activities, working !== null)] : []), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map(sheetWithUnits)].map((table) => working ? inWorkingHours(table) : table);
+              return [shown, ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...(yield* sheetsOf(breakdowns.filter((other) => other !== whole && other.values.length > 0))), ...[...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(combined && combined.length ? [causeTable(combined, activities, working !== null)] : []), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : []), ...(numbers && numbers.length ? [numberStandOutTable(numbers)] : [])].map(sheetWithUnits)].map((table) => working ? inWorkingHours(table) : table);
             }} />
         )}
       </div>
@@ -487,7 +490,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 <li key={`${item.level}:${item.key}:${item.step}:${item.before ?? ""}:${item.label}`}>
                   <button type="button" className="link-button" title={`Show ${item.key}`}
                     onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{withUnits(item.label)}</button>
-                  {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
+                  {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.map(withUnits).join(", ")})`}</span>}
                   {": "}{movedLimit(item)[0]}<strong>{share}</strong> of the {count(outcomeCounts(item).cases)} cases{outcomeAmong(item, activities)} {outcomeDeed(item, activities)}, {others} of the {count(outcomeCounts(item).others)} others{movedLimit(item)[1]}{" "}
                   {!item.limit && !item.moved && <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}
                   {item.within && <span className="attribute-breakdown-also">{`. ${whereWords(item)}`}</span>}
@@ -506,7 +509,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               <li key={`${item.level}:${item.key}:${item.step ?? ""}:${item.label}`}>
                 <button type="button" className="link-button" title={`Show ${item.key}${item.step !== null ? ` on “${activities[item.step] ?? `step ${item.step + 1}`}”` : ""}`}
                   onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{withUnits(item.label)}</button>
-                {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
+                {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.map(withUnits).join(", ")})`}</span>}
                 {item.reached ? ", of those that get to the end: typically " : ": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {part ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {numbersToo(item.numbers)}
@@ -527,7 +530,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               <li key={`${item.level}:${item.key}:${item.step}:${item.direction}:${item.label}`}>
                 <button type="button" className="link-button" title={`Show ${item.key} on “${stepOf(item.step)}”`}
                   onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{withUnits(item.label)}</button>
-                {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
+                {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.map(withUnits).join(", ")})`}</span>}
                 {": typically "}<strong>{inWords(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {part ? "cases shown" : "cases"} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {numbersToo(item.numbers)}
@@ -540,6 +543,13 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         </div>
       )}
       {stepTimesBlock}
+      {numbers && numbers.length > 0 && (
+        <div className="attribute-breakdown-standout attribute-breakdown-numbers">
+          <p className="filters-hint">Some numbers are notably higher or lower with{part ? " (among these cases)" : ""}:</p>
+          <ul>{numbers.map((item) => <li key={`${item.id}:${item.steps}:${item.label}`}>{numberLine(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
+            {item.ids.length < total && keepCases(`cases ${item.kind === "through" ? "" : "with "}${item.label}`, item.ids.length, () => Array.from(item.ids, (index) => traces[index].case_id))}</li>)}</ul>
+        </div>
+      )}
       <div className="filter-chips attribute-breakdown-keys" role="tablist" aria-label="Column">
         {columnsShown.map((item) => {
           const id = `${item.level}:${item.key}`;

@@ -694,6 +694,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C137: "Bearbeitung" of a German office's list, where cases go from one name to another ("Vogt", "Fachamt"): its states are no names.
     guess.resourceColumn ??= notDates().find(column => /^\W*bearbeitung\W*$/i.test(column.name) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= column.filled * 0.5 && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index) &&
       !rows.some(row => WORK_STATE.test(folded(row[column.index] ?? ""))))?.name;
+    // Round LM-C200: "Personal" of a German clinic is who treated ("Dr. Yildiz", "Pfl. Engel"); an English one says whether something is private, once a case.
+    guess.resourceColumn ??= notDates().find(column => /^(?:(?:behandelndes|medizinisches|ausfuhrendes|zustandiges|arztliches) )?personal$/.test(folded(column.name).trim()) && column.numbers < column.filled * 0.5 && column.distinct > 2 && column.distinct <= column.filled * 0.5 && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
     // Round LM-C106: with no person anywhere, the team, where the steps of a case are done by several; one that stays through each case is whose case it is.
     // Round LM-C165: "Schicht" with "Früh" and "Spät" is when a patient came, not who saw them; nor is the queue a person waits in.
     const ofPeople = guess.caseColumn !== undefined && PERSON_CASE.test(folded(guess.caseColumn));

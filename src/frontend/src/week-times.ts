@@ -884,6 +884,35 @@ export function weekTable(items: readonly WeekFinding[], names: readonly string[
   };
 }
 
+/** Of all that happens, how much the days and the hours told hold at least. */
+const NEARLY_ALL = 0.9;
+/** The shortest stretch that holds nearly all, as its first place and its length; it does not run over the end. */
+function stretchOf(counts: readonly number[]): [from: number, length: number, held: number] {
+  const all = counts.reduce((sum, times) => sum + times, 0);
+  for (let length = 1; length < counts.length; length++) {
+    let best = 0, from = 0;
+    for (let at = 0; at + length <= counts.length; at++) { const held = counts.slice(at, at + length).reduce((sum, times) => sum + times, 0); if (held > best) { best = held; from = at; } }
+    if (best >= NEARLY_ALL * all) return [from, length, best];
+  }
+  return [0, counts.length, all];
+}
+
+/**
+ * Round LM-C200: the week in a sentence. "Most often on Fridays from 8:00 to 9:00: 99 of 5,500 (2%)" said little of an office that
+ * works from Monday to Friday, 7:00 to 18:00: the days and the hours that hold nearly all are told first.
+ */
+export function busyWeekWords(counts: readonly (readonly number[])[], share: (part: number, all: number) => string): string {
+  const all = counts.flat().reduce((sum, times) => sum + times, 0), [day, days, onDays] = stretchOf(counts.map((hours) => hours.reduce((sum, times) => sum + times, 0)));
+  const own = counts.slice(day, day + days), [hour, hours, held] = stretchOf(Array.from({ length: 24 }, (_, at) => own.reduce((sum, week) => sum + week[at], 0)));
+  let top: [number, number] = [0, 0];
+  counts.forEach((week, at) => week.forEach((times, from) => { if (times > counts[top[0]][top[1]]) top = [at, from]; }));
+  const most = `${WEEKDAYS[top[0]]}s from ${top[1]}:00 to ${top[1] + 1}:00`, times = counts[top[0]][top[1]].toLocaleString("en-US");
+  const inHours = hours <= 14 ? ` between ${hour}:00 and ${hour + hours}:00` : "", last = WEEKDAYS[day + days - 1];
+  const onlyDays = days > 6 ? inHours && "on any day" : days > 2 ? `from ${WEEKDAYS[day]} to ${last}` : `on ${WEEKDAYS[day]}s${days > 1 ? ` and ${last}s` : ""}`;
+  if (!onlyDays || days === 1 && hours === 1) return `Most often on ${most}: ${times} of ${all.toLocaleString("en-US")} (${share(counts[top[0]][top[1]], all)})`;
+  return `${share(inHours ? held : onDays, all)} of the ${all.toLocaleString("en-US")} are ${onlyDays}${inHours}, most of all on ${most} (${times}).`;
+}
+
 /** Round LM-C129: whether the hours of a week differ by no more than chance: "Most often on Mondays from 21:00 to 22:00: under 1%" was said of a web shop's returns. */
 export function evenWeek(counts: readonly (readonly number[])[]): boolean {
   const all = counts.flat(), mean = all.reduce((sum, times) => sum + times, 0) / Math.max(1, all.length);
