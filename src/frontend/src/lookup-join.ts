@@ -13,6 +13,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { guessCsvRoles, STEP_CODE } from "./csv-column-guess";
 import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
+import { changeTime } from "./csv-activity-join";
 import { gatheredLines, holdsLines } from "./case-lines";
 import { columnsOfPeople, peopleList, ROW_STAMP, saidOfPeople, whoseName } from "./people-tables";
 
@@ -55,6 +56,8 @@ export interface ParsedTable {
   lines?: number;
   /** Round LM-C224: the tables whose columns its rows were given before they were gathered (the articles' products). */
   through?: string[];
+  /** Round LM-C225: its column that says what happened in words, where it was given one (an SAP change document's). */
+  steps?: string;
 }
 
 /** A column with one row per id: its index and the row of each id. */
@@ -172,7 +175,7 @@ export interface LookupPlan {
   names: string[];
   steps: LookupStep[];
   /** Tables not added, with why (as a clause: "shares no ids with events.csv"). */
-  skipped: Array<{ name: string; reason: string; part?: boolean }>;
+  skipped: Array<{ name: string; reason: string; part?: boolean; /** A calendar, whose days the events tell themselves. */ calendar?: boolean }>;
 }
 
 /** Columns whose every filled value is different (and filled in nearly every row): a table's ids, with the row of each. */
@@ -221,8 +224,9 @@ const saysWords = (table: ParsedTable, key: number): boolean => table.names.some
 function withTheirOwn(table: ParsedTable, key: number, others: readonly ParsedTable[]): { table: ParsedTable; of: ParsedTable[] } {
   const names = [...table.names], of: ParsedTable[] = [];
   let rows = table.rows;
-  for (const other of others) {
-    if (other.records) continue;
+  // Round LM-C225: again as long as one is found: an article's category is told by its product, whichever table comes first.
+  const next = () => { for (const other of others) {
+    if (other.records || of.includes(other)) continue;
     let found: { column: number; key: KeyColumn } | undefined;
     for (const own of keyColumns(other)) {
       const column = names.findIndex((name, index) => index !== key && !ID_WORD.test(plain(name)) && namesTheKey(name, other.names[own.index], other.name));
@@ -237,7 +241,9 @@ function withTheirOwn(table: ParsedTable, key: number, others: readonly ParsedTa
     for (const index of added) { const name = other.names[index].trim(); names.push(taken.has(plain(name)) ? `${tableStem(other.name) || "table"}.${name}` : name); }
     rows = rows.map((row) => { const at = own.ids.get(idText(row[column])), whole = at === undefined ? undefined : other.rows[at]; return [...row, ...added.map((index) => whole?.[index] ?? "")]; });
     of.push(other);
-  }
+    return true;
+  } return false; };
+  while (next());
   return { table: of.length ? { ...table, names, rows, through: of.map(({ name }) => name) } : table, of };
 }
 
@@ -250,6 +256,22 @@ function withTheirOwn(table: ParsedTable, key: number, others: readonly ParsedTa
  * columns to the next (customers through a case table's customer id). A table
  * with mostly the event table's own columns is another part of it, not added.
  */
+const CALENDAR_WORD = /^(year|quarter|month(name|no|number)?|week(no|number)?|weekday(name)?|day|day(name|number)|day(of|in)(week|month|year)|is(weekend|holiday|workday)|jahr|quartal|monat|woche|kalenderwoche|wochentag|tag|annee|trimestre|mois|semaine|jour|ano|mes|semana|dia)$/;
+const DAY = 86_400_000;
+/**
+ * Round LM-C225: the calendar of a data warehouse ("dim_date" with date, year, month and weekday) says of each event's day what
+ * its own time says. Its "date" at midnight was read as each step's start, and the hours since as work.
+ */
+function calendarOf(table: ParsedTable, joined: readonly (readonly string[] | undefined)[], times: readonly string[]): boolean {
+  if (table.names.filter((name) => CALENDAR_WORD.test(plain(name))).length < 2) return false;
+  const day = (text: string) => Math.floor(changeTime(/^\d{8}$/.test(text) ? text.replace(/(\d{4})(\d\d)(\d\d)/, "$1-$2-$3") : text) / DAY);
+  return table.names.some((_, index) => {
+    let filled = 0, same = 0;
+    joined.forEach((row, at) => { const said = day((row?.[index] ?? "").trim()), own = day((times[at] ?? "").trim()); if (Number.isFinite(said) && Number.isFinite(own)) { filled++; if (said === own) same++; } });
+    return filled >= 0.5 * joined.length && same >= 0.95 * filled;
+  });
+}
+
 export function planLookups(names: readonly string[], rows: readonly string[][], tables: readonly ParsedTable[], eventsName: string): LookupPlan {
   const own = names.map((name) => name.trim());
   const roles = guessCsvRoles(own, rows.slice(0, 200)), caseColumn = roles.caseColumn;
@@ -258,6 +280,7 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
   // Round LM-C121: but a sheet that says what its codes mean ("S10", "Received") names the steps.
   const codes = roles.activityColumn === undefined ? -1 : own.indexOf(roles.activityColumn), coded = codes >= 0 && rows.length > 0 && rows.every((row) => !idText(row[codes]) || STEP_CODE.test(idText(row[codes])));
   const columns = own.map((name, index) => ({ name, values: name === roles.activityColumn && !coded || name === roles.timestampColumn ? [] : rows.map((row) => idText(row[index])) }));
+  const when = roles.timestampColumn === undefined ? -1 : own.indexOf(roles.timestampColumn);
   const plan: LookupPlan = { names: own, steps: [], skipped: [] };
   const taken = new Set(own);
   const ownNames = new Set(own.map(plain).filter(Boolean));
@@ -269,9 +292,14 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
     const filled = column.values.filter(Boolean);
     return filled.length > 0 && filled.filter((value) => key.ids.has(value)).length >= filled.length / 2;
   }));
+  // Round LM-C225: a hospital's triage measures what the vital signs do later, once a stay: a row per case without a date is
+  // no more of the events.
+  const ofCases = (table: ParsedTable) => { const cases = columns.find((column) => column.name === caseColumn)?.values.filter(Boolean) ?? [];
+    return rowCount(table) >= 5 && new Set(cases).size <= 0.7 * cases.length && !(table.records?.texts.slice(0, 50) ?? table.rows.slice(0, 50).flat()).some((value) => /\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2}/.test(value))
+      && keyColumns(table).some((key) => plain(table.names[key.index]) === plain(caseColumn ?? "")); };
   for (const table of tables) {
     const shared = table.names.filter((name) => ownNames.has(plain(name))).length;
-    if (shared * 2 > Math.min(ownNames.size, table.names.filter((name) => name.trim()).length) && !about(table)) {
+    if (shared * 2 > Math.min(ownNames.size, table.names.filter((name) => name.trim()).length) && !about(table) && !ofCases(table)) {
       plan.skipped.push({ name: table.name, reason: `has mostly the columns of ${eventsName}`, part: true });
       pending = pending.filter((other) => other !== table);
     }
@@ -312,6 +340,12 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
       const source = columns[chosen.column];
       // The table's row of each sampled event (split once: a large table's rows are records).
       const sampled = source.values.map((id) => { const at = id ? byId.get(id) : undefined; return at === undefined ? undefined : rowAt(table, at); });
+      if (when >= 0 && calendarOf(table, sampled, rows.map((row) => row[when] ?? ""))) {
+        plan.skipped.push({ name: table.name, reason: "only says of each day what the events' own times say", calendar: true });
+        pending = pending.filter((other) => other !== table);
+        progress = true;
+        continue;
+      }
       const added: LookupStep["added"] = [];
       table.names.forEach((raw, index) => {
         const name = raw.trim();

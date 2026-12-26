@@ -362,14 +362,17 @@ function caseNoun(id: string): string {
 async function steppedLists(lists: ReadonlyArray<{ path: string; items: readonly Json[] }>, source: File, beside: boolean, signal?: AbortSignal): Promise<File | null> {
   // Told by the first records before a large document is read again: two lists with dates, and no event log among them.
   const first = lists.map(({ path, items }) => ({ path, items: items.slice(0, 5000) }));
-  if (first.reduce((sum, { items }) => sum + Number(items.some((item) => { const record = recordOf(item); return !!record && dated(record); })) + datedListKeys(items).length, 0) < 2) return null;
+  // Round LM-C225: or one with several, beside the lists of those it names: its dates are the steps.
+  const dates = first.reduce((sum, { items }) => sum + Number(items.some((item) => { const record = recordOf(item); return !!record && dated(record); })) + datedListKeys(items).length, 0), alone = lists.length > 1 && !beside;
+  if (dates < 2 && !(alone && dates)) return null;
   // A ticket's history is its log, whatever was said meanwhile; beside an order's payments it is some of its steps.
   if (!beside && first.some(({ items }) => heldHistory(items) && datedListKeys(items).filter((key) => !TALK.test(key)).length < 2)) return null;
   if (!beside && lists.length > 1 && listTables(first).tables.some((table) => first.some(({ path }) => path === table.name) && isEventTable(table.names, table.rows))) return null;
   const { tables, deeper } = listTables(lists);
   // A parcel's tracking inside an order's shipments is some of its steps, not a log on its own.
   if (tables.length < 2 || !beside && tables.some((table) => !deeper.has(table) && isEventTable(table.names, table.rows.slice(0, 5000)))) return null;
-  const made = await inSlices(stepTablesCsvSlices(tables), signal);
+  let made = dates < 2 ? null : await inSlices(stepTablesCsvSlices(tables), signal);
+  if (!made && alone) { made = await inSlices(stepTablesCsvSlices(tables, true), signal); if (!made?.lookups) made = null; }
   if (!made) return null;
   const root = lists.length === 1 && !lists[0].path ? tables[0].name : undefined;
   const shown = (name: string) => name === root ? source.name : `“${name}”`;

@@ -109,6 +109,21 @@ function sameValues(base: { names: string[]; roles: Roles; rows: readonly string
 }
 
 /**
+ * Round LM-C225: whether two tables of one system tell other things of the same cases: a hospital's transfers between wards and
+ * its changes of service both head the stay "hadm_id" and hold the same stays, but their steps have not one name in common, and
+ * neither these nor their times are headed alike. Put under one header, "NSURG" stood among "admit" and "discharge".
+ */
+function otherStepsOf(base: { names: string[]; roles: Roles; rows: readonly string[][] }, table: Sample, step: string): boolean {
+  const values = (names: readonly string[], rows: readonly string[][], name: string) => { const at = names.indexOf(name); return new Set(rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)); };
+  const id = table.names.find((name) => plain(name) === plain(base.roles[0]));
+  if (id === undefined) return false;
+  const steps = values(base.names, base.rows, base.roles[1]), theirs = values(table.names, table.rows, step);
+  if ([...theirs].some((value) => steps.has(value))) return false;
+  const cases = values(base.names, base.rows, base.roles[0]), known = values(table.names, table.rows, id);
+  return [...known].filter((value) => cases.has(value)).length >= 0.3 * Math.min(cases.size, known.size);
+}
+
+/**
  * What a table's columns are called in `base`: its own names, but for a case, step or time column `base` has under
  * another name. Null where the two are not parts of one export: a table that describes the cases, or other steps.
  */
@@ -122,6 +137,7 @@ function namesIn(base: { keys: string[]; names: string[]; roles: Roles; rows: re
     const index = own ? table.names.indexOf(own[at]) : sameValues(base, table, at);
     if (index < 0 || base.keys.includes(keys[index])) return null;
     if (at === 0 && describesTheOther(base, table)) return null;
+    if (at === 2 && renamed.length === 1 && renamed[0][1] === base.roles[1] && otherStepsOf(base, table, own?.[1] ?? renamed[0][0])) return null;
     renamed.push([table.names[index], role]);
     keys[index] = key;
   }

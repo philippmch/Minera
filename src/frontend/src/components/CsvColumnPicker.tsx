@@ -214,8 +214,9 @@ export function rolesByFile(names: readonly string[], rows: readonly string[][],
 export function ownColumnRoles(names: readonly string[], rows: readonly string[][], own: number, byFile?: string): Partial<Record<CsvPickerRole, string>> {
   const guessed = rolesByFile(names.slice(0, own), rows.map(row => row.slice(0, own)), byFile);
   // Round LM-C121: but what the steps' codes mean ("S10", "Received"), from the sheet that lists them, names the steps.
+  // Round LM-C225: one text for each code, not a claim's number, which comes back as the codes do.
   const step = guessed.activityColumn === undefined ? -1 : names.indexOf(guessed.activityColumn);
-  const meant = step < 0 ? undefined : names.slice(own).find((_, at) => codeNameColumn(["code", "code text"], rows.map(row => [row[step] ?? "", row[own + at] ?? ""]), "code") !== undefined);
+  const meant = step < 0 ? undefined : names.slice(own).find((_, at) => codeNameColumn(["code", "text"], rows.map(row => [row[step] ?? "", row[own + at] ?? ""]), "code") !== undefined);
   if (meant !== undefined) guessed.activityColumn = meant;
   // Round LM-C224: numbers alone say nothing of a person ("author_id" 17); with the names the list of users gave them they do.
   if (guessed.resourceColumn === undefined) {

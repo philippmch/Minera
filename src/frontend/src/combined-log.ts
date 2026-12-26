@@ -27,7 +27,7 @@ import { withElements } from "./xes-text";
 import { xmlEscape, xmlUnescape } from "./xes-starts";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
-import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
+import { isEventTable, ownStepColumn, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
 import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-archive";
 import { keepMended, mendedNote, mendedTable, noteMended, tableFaults } from "./csv-mended";
 import { caseVersions, goesOn, versionsText, type ExportPart } from "./export-versions";
@@ -411,11 +411,14 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     const {names, rows} = samples.get(group)!;
     return suggestCsvColumns(names).activityColumn || guessCsvRoles(names, rows.slice(0, 200)).timestampColumn ? 1 : 0;
   };
-  const rank = new Map([...groups.values()].map(group => [group, [eventful(group), repeats(group), refers(group), -named(group)]]));
+  // Round LM-C225: a table with a column of steps that change within its cases, whatever these are called.
+  const told = new Map([...groups.values()].map(group => { const {names, rows} = samples.get(group)!; return [group, isEventTable(names, rows) || suggestCsvColumns(names).activityColumn === undefined && ownStepColumn(names, rows) !== undefined] as const; }));
+  const historic = [...told.values()].some(Boolean);
+  const rank = new Map([...groups.values()].map(group => [group, [eventful(group), historic && repeats(group) && told.get(group) ? 1 : 0, repeats(group), refers(group), -named(group)]]));
   const ranked = [...groups.values()].sort((a, b) => rank.get(b)!.map((value, at) => value - rank.get(a)![at]).find(Boolean) || total(opened, b) - total(opened, a));
   const read = new Map<number, ParsedTable | string>();
   // Round LM-C74: without an event log among them, tables that each hold a step (orders, deliveries, invoices).
-  const stepped = async (): Promise<File | null> => {
+  const stepped = async (alone = false): Promise<File | null> => {
     if (opened.some((file, index) => file.size > LOOKUP_LIMIT || typeof read.get(index) === "string")) return null;
     const tables: ParsedTable[] = [];
     for (const members of groups.values()) {
@@ -429,7 +432,7 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
       }
       tables.push(parts.length > 1 ? {name: eventsName(members), names: parts[0].names, rows: parts.flatMap(part => part.rows)} : parts[0]);
     }
-    const made = await inSlices(stepTablesCsvSlices(tables), signal);
+    const made = await inSlices(stepTablesCsvSlices(tables, alone), signal);
     signal?.throwIfAborted();
     if (!made) return null;
     const file = markOwnColumns(new File(made.parts, combinedName([...given].sort((a, b) => Number(b.name === made.info.caseTable) - Number(a.name === made.info.caseTable))), {type: "text/csv"}), made.own);
@@ -437,8 +440,14 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     return file;
   };
   const eventsName = (group: readonly number[]) => group.length > 1 ? combinedName(group.map(index => given[index])) : given[group[0]].name;
-  const historic = ranked.some(group => isEventTable(samples.get(group)!.names, samples.get(group)!.rows));
-  if (!historic) { const file = await stepped(); if (file) return file; }
+  if (!historic) {
+    const file = await stepped();
+    if (file) return file;
+    // Round LM-C225: orders with the days they were placed, paid and delivered on beside their articles and customers: the
+    // dates are the steps, though an order has several articles. The orders opened as cases of one step, called by their status.
+    const own = await stepped(true);
+    if (own && (!mode || combined.get(own)!.lookups)) return own;
+  }
   let best: {group: number[]; plan: LookupPlan; delimiter: string; tables: ParsedTable[]} | null = null;
   // The largest table first; the next when the largest is the one that describes the other (a wide case table).
   for (const [attempt, group] of ranked.slice(0, 2).entries()) {
@@ -458,20 +467,25 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     const plan = planLookups(sample.names, sample.rows, tables, eventsName(group));
     plan.skipped.push(...unread);
     if (!best || plan.steps.length > best.plan.steps.length) best = {group, plan, delimiter: sample.delimiter, tables};
-    if (!plan.skipped.length) break;
+    if (plan.skipped.every(({calendar}) => calendar)) break;
   }
   const {group, delimiter, tables: beside} = best!;
   let {plan} = best!;
-  if (historic && plan.skipped.length) { const file = await stepped(); if (file) return file; }
   // Round LM-C224: a table that has nothing to do with the events (public holidays, exchange rates) does not keep them from
   // opening: it is left out and said so. Not a second event log: which of the two is meant only its reader knows.
   const holdsLog = (members: number[]) => {
     const {names, rows} = samples.get(members)!, roles = guessCsvRoles(names, rows.slice(0, 200));
-    return isEventTable(names, rows) || repeats(members) === 1 && !!roles.timestampColumn && !!roles.activityColumn && surelyStep(roles.activityColumn);
+    return told.get(members)! || repeats(members) === 1 && !!roles.timestampColumn && !!roles.activityColumn && surelyStep(roles.activityColumn);
   };
-  const besides = plan.skipped.every(({name, part}) => !part && ![...groups.values()].some(other => other !== group && other.some(index => given[index].name === name) && holdsLog(other)));
-  if (!mode && plan.skipped.length && !(besides && holdsLog(group))) {
-    const skipped = plan.skipped[0], at = given.findIndex(file => file.name === skipped.name);
+  const kept = plan.skipped.filter(({calendar}) => !calendar);
+  if (historic && kept.length) {
+    const file = await stepped(), unused = file ? combined.get(file)!.steps!.skipped.map(({name}) => name) : [];
+    // Round LM-C225: where the tables that keep the events from being put together give no steps either, those are the log.
+    if (file && !(holdsLog(group) && kept.every(({name}) => unused.includes(name)))) return file;
+  }
+  const besides = kept.every(({name, part}) => !part && ![...groups.values()].some(other => other !== group && other.some(index => given[index].name === name) && holdsLog(other)));
+  if (!mode && kept.length && !(besides && holdsLog(group))) {
+    const skipped = kept[0], at = given.findIndex(file => file.name === skipped.name);
     if (skipped.part || at < 0) {
       // Parts of one export whose headers differ: named against the first file, as before.
       const other = heads.findIndex(head => head.header !== heads[0].header);

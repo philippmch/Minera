@@ -215,8 +215,56 @@ export function sapDocument(name: string): string | undefined {
   for (const word of name.toUpperCase().split(/[^A-Z]+/)) { const found = DOCUMENTS.get(word); if (found) return found; }
   return undefined;
 }
+/** Round LM-C225: the fields of purchasing, sales and invoices that change documents (CDPOS) tell of most, by FNAME. */
+const FIELDS = table(`
+NETPR Price
+EFFPR Price
+NETWR Net value
+BRTWR Gross value
+KTMNG Target quantity
+MENGE Quantity
+KWMENG Quantity
+WMENG Quantity
+EINDT Delivery date
+SLFDT Delivery date
+EDATU Delivery date
+VDATU Requested delivery date
+LFDAT Delivery date
+ELIKZ Delivery completed flag
+EREKZ Final invoice flag
+LOEKZ Deletion flag
+MATNR Material
+WERKS Plant
+LGORT Storage location
+LIFNR Vendor
+KUNNR Customer
+EKGRP Purchasing group
+EKORG Purchasing organization
+ZTERM Payment terms
+ZLSPR Payment block
+ZLSCH Payment method
+ZFBDT Baseline date
+FRGKE Release status
+FRGZU Release status
+FRGRL Release status
+PROCSTAT Processing status
+LIFSK Delivery block
+FAKSK Billing block
+CMGST Credit status
+ABGRU Rejection reason
+KNUMV Conditions
+KBETR Condition amount
+INCO1 Incoterms
+TXZ01 Description
+WAERS Currency`);
+/** What was done, for a field of a change document: "Price changed"; "Item added" for a whole row that was. */
+export function sapChange(field: string, kind: string, sheet: string): string {
+  const name = field.trim().toUpperCase(), what = FIELDS.get(name);
+  if (name === "KEY") return /p$|po$/i.test(sheet.trim()) ? kind.trim() === "I" ? "Item added" : "Item removed" : kind.trim() === "I" ? "Entry added" : "Entry removed";
+  return `${what ?? name} changed`;
+}
 /** What a date of an SAP table says of its document: "" is the document's own date. */
-const DATES: Readonly<Record<string, string>> = { BEDAT: "", BUDAT: "", BLDAT: "", AUDAT: "", FKDAT: "", WADAT_IST: "goods issue", ERDAT: "created", AEDAT: "changed", BADAT: "", CPUDT: "entered", AUGDT: "cleared", KODAT: "picked", GSTRI: "started", GLTRI: "finished", IDAT1: "released", IDAT2: "technically completed", QMDAT: "", ERSDA: "created" };
+const DATES: Readonly<Record<string, string>> = { BEDAT: "", BUDAT: "", BLDAT: "", AUDAT: "", FKDAT: "", WADAT_IST: "goods issue", ERDAT: "created", AEDAT: "changed", BADAT: "", CPUDT: "entered", AUGDT: "cleared", KODAT: "picked", GSTRI: "started", GLTRI: "finished", UDATE: "", IDAT1: "released", IDAT2: "technically completed", QMDAT: "", ERSDA: "created" };
 /** A purchase order's header (EKKO) has the day it was created in the field others keep their last change in. */
 export const sapDate = (column: string, document?: string): string | undefined => document === "Purchase order" && /^aedat$/i.test(column.trim()) ? "created" : DATES[column.trim().toUpperCase()];
 const DATE_NAMES: Readonly<Record<string, string>> = { BUDAT: "posting date", BLDAT: "document date", BEDAT: "order date", AUDAT: "document date", FKDAT: "billing date", BADAT: "request date" };

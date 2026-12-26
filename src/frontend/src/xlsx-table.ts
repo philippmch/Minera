@@ -5,6 +5,7 @@
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
 import { monthDays, tabColumn, tableOfSheet, tablesOfSheet, weeksAsOne, type SheetLayoutNote } from "./sheet-layout";
+import { suggestCsvColumns } from "./app-logic";
 import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { guessCsvRoles } from "./csv-column-guess";
@@ -19,7 +20,7 @@ import { readThrough, SharedStringReader, SheetReader, xmlText, type NumberShown
 import { archiveEntries, type ArchiveEntry } from "./zip-archive";
 import { repeatedRowsSlices, type HeldPart } from "./export-versions";
 import { eachFileACase, fileColumnName } from "./csv-file-cases";
-import { isEventTable, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
+import { isEventTable, ownStepColumn, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
 
 const NOT_WORKBOOK = "the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file.";
@@ -368,7 +369,8 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
     const own = withData.filter((candidate) => !candidate.hidden), aligned = kind === "sheet" && own.length > 1 ? sheetsUnderOneHeader(own) : null, visible = aligned?.sheets ?? own;
     union = aligned?.note;
     lacks = aligned?.lacks;
-    const stepped = visible.length > 1 ? yield* stepSheets(visible, kind) : null;
+    // Round LM-C225: or a sheet of orders with several dates beside those of its customers and articles.
+    const stepped = visible.length > 1 ? (yield* stepSheets(visible, kind)) ?? (yield* stepSheets(visible, kind, false, true)) : null;
     if (stepped) return stepped;
     const pool = visible.length ? visible : withData;
     let best = pool[0], bestScore = sheetLogScore(best.rows);
@@ -432,6 +434,10 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
     const names = Array.from({ length: width }, (_, i) => header[i] ?? "");
     const tables: ParsedTable[] = others.map((other) => { const { header: otherHeader, body: rows } = headerAndBody(other.rows); return { name: other.name, names: otherHeader.map((name) => name.trim()), rows }; });
     const plan = planLookups(names, body.slice(0, 5000), tables, chosen.map((part) => `“${part.name}”`).join(", "));
+    // Round LM-C74: the events beside sheets with more of the cases' steps (their payments). Round LM-C225: also where other
+    // sheets describe the events, unless those that do not have no steps either.
+    const left = plan.skipped.filter(({ calendar }) => !calendar), stepped = left.length && tellsSteps(names, body.slice(0, 5000)) ? yield* stepSheets(withData.filter((candidate) => !candidate.hidden), kind, true) : null;
+    if (stepped && !left.every(({ name }) => stepped.others.some((other) => other.name === name))) return stepped;
     if (plan.steps.length) {
       const matched = plan.steps.map(() => 0);
       const rows = joinedRows(plan, body, matched);
@@ -442,9 +448,6 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
       info.skipped = [];
       return { parts: yield* rowsCsvSlices([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length, ...told, ...(byFile !== undefined ? { byFile } : {}) };
     }
-    // Round LM-C74: the events beside sheets with more of the cases' steps (their payments).
-    const stepped = isEventTable(names, body.slice(0, 5000)) ? yield* stepSheets(withData.filter((candidate) => !candidate.hidden), kind, true) : null;
-    if (stepped) return stepped;
   }
   const titled = chosen.length === 1 && !dated ? full.find((sheet) => sheet.name === chosen[0].name) : undefined, entire = titled && titled.rows !== chosen[0].rows ? headerAndBody(titled.rows) : null;
   return {
@@ -487,15 +490,17 @@ function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: Workb
   }
   return { sheets: written, note: plan.note, lacks: new Map(plan.members.map(({ index, from }) => [sheets[index].name, new Set(from.flatMap((place, at) => place < 0 ? [at] : []))])) };
 }
+/** Whether a sheet is an event log, by its columns' names or by what they say. */
+const tellsSteps = (names: readonly string[], rows: readonly string[][]) => isEventTable(names, rows) || suggestCsvColumns(names).activityColumn === undefined && ownStepColumn(names, rows) !== undefined;
 /** Round LM-C74: a workbook of tables that each hold a step of the cases, none of them an event log (or one, `beside` the others). */
-function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = false): Slices<WorkbookTable | null> {
+function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = false, alone = false): Slices<WorkbookTable | null> {
   const parts = new Map<string, WorkbookSheet[]>();
   for (const sheet of sheets) { const key = headerKey(headerAndBody(sheet.rows).header); parts.set(key, [...parts.get(key) ?? [], sheet]); }
   if (parts.size < 2) return null;
   const tables = [...parts.values()].map((same): ParsedTable => ({ name: same.map((sheet) => sheet.name).join(", "), names: headerAndBody(same[0].rows).header.map((name) => name.trim()), rows: same.flatMap((sheet) => headerAndBody(sheet.rows).body) }));
-  if (!beside && tables.some((table) => isEventTable(table.names, table.rows.slice(0, 5000)))) return null;
-  const made = yield* stepTablesCsvSlices(tables);
-  if (!made) return null;
+  if (!beside && tables.some((table) => tellsSteps(table.names, table.rows.slice(0, 5000)))) return null;
+  const made = yield* stepTablesCsvSlices(tables, alone);
+  if (!made || alone && !made.lookups) return null;
   const sheetName = (name: string) => `the ${kind} “${name}”`, unused = new Set(made.info.skipped.map((table) => table.name));
   const others = [...parts.values()].filter((_, at) => unused.has(tables[at].name)).flat(), left = new Set(others);
   const steps = { ...made.info, skipped: [], ...(made.info.named ? { named: made.info.named.map((people) => ({ ...people, list: sheetName(people.list) })) } : {}), tables: made.info.tables.map((table) => ({ ...table, name: sheetName(table.name), ...(table.via ? { via: sheetName(table.via) } : {}) })) };

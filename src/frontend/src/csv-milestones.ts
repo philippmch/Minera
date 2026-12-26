@@ -79,7 +79,7 @@ const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kate
 /** Round LM-C120: "Reviewed", "Interviewed", "Credited", "Exchanged" and "Plastered" are steps, though the words are in them. */
 const LAST_NAME = /updated|modified|(?<![a-z])latest(?![a-z])|(?<![bpel])last(?!er| ?_?-?day)|(?<!(?:ex|inter)[_ -]?)changed|(?<![a-z])edited|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!re)touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
 /** Round LM-C62: a birthday, no step of the process it is recorded in. */
-const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|(^|[^a-z])dob([^a-z]|$)/;
+const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|(^|[^a-z])(dob|born|geb)([^a-z]|$)/;
 /** Round LM-C62: a date something runs out on, ahead of the case as a due date is ("Expiry date", "Valid until"). */
 const EXPIRY_NAME = /expir|(^|[^a-z])valid(?!at)|warranty|renewal|gultig|ablauf/;
 /** Round LM-C62: a column named for a date alone ("cancelled_at", "Refund Date"), where no sampled row fills it. */
@@ -680,12 +680,22 @@ function stepStem(name: string): string {
   return words.join(" ");
 }
 
+/** Round LM-C225: how the hospital database MIMIC shortens the word before "time". */
+const SHORTENED: Readonly<Record<string, string>> = { admit: "Admission", disch: "Discharge", edreg: "ED registration", edout: "ED departure", chart: "Charted", store: "Stored" };
+/** Round LM-C225: "transfertime", "deathtime", "admittime": the step of a column whose words are written as one; none where it is not. */
+export function gluedDate(name: string): string | undefined {
+  const stem = /^([a-z]{4,})(?:time|date)$/.exec(name.trim())?.[1];
+  return stem === undefined || /^(?:real|life|over|down|lead|date|unix|epoch|local|event|start|stop|finish|begin|birth|candi|vali|consoli)$/.test(stem) ? undefined : SHORTENED[stem] ?? stem.charAt(0).toUpperCase() + stem.slice(1);
+}
+
 /**
  * Round LM-C60: a step's name from its column's: a name written for a program ("opened_at", "sys_created_on",
  * "CreatedDate", "resolved_date") reads as a word ("Opened", "Created", "Resolved"); a name written with spaces
  * ("Ship Date", "Approval Date") is kept as the table wrote it.
  */
 export function stepNameOf(name: string): string {
+  const glued = gluedDate(name);
+  if (glued !== undefined) return glued;
   // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
   // Round LM-C83: and what was done without the word that it is a date ("Approved Date", Salesforce's "Closed Date"); "Ship Date" stays.
   // Round LM-C91: "On Scene DtTm", "Arrival DateTime": no word of the step.
